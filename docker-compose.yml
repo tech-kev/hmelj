@@ -1,33 +1,31 @@
-# 🌿 Hmelj webmail — docker compose example
+# 🌿 Hmelj webmail — compose file for the Portainer git deploy (tech-kev fork)
 #
-#   1. cp .env.example .env    and edit it (at minimum, read through it once)
-#   2. docker compose up -d
-#   3. open http://localhost:3000 and create the first account — it becomes the admin
+# Built from this checkout (not the upstream image), so changes in the fork are
+# what gets deployed. Port and data path come from stack variables:
+#   HOST_PORT  host port the web UI is published on
+#   DATA_DIR   host directory for accounts, settings, secret.key and the cache
 #
+# The first account created in the UI becomes the admin.
+#
+# Optional settings are passed through from stack variables; empty means
+# "unset" (see .env.example for what each one does).
 services:
   hmelj:
-    image: ghcr.io/thehijacker/hmelj:latest
-    # To build from a checkout instead of pulling the published image, comment
-    # out `image:` above and uncomment this:
-    # build: .
-    container_name: hmelj
+    build: .
+    image: hmelj:local
     restart: unless-stopped
     ports:
-      - "3000:3000"
-    env_file: .env
+      - "${HOST_PORT:-3000}:3000"
+    environment:
+      - ALLOW_SIGNUP=${ALLOW_SIGNUP:-true}
+      - HMELJ_PUBLIC_URL=${HMELJ_PUBLIC_URL:-}
+      - TRUST_PROXY=${TRUST_PROXY:-}
+      - HMELJ_SECRET=${HMELJ_SECRET:-}
+      - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
+      - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
+      - VAPID_SUBJECT=${VAPID_SUBJECT:-}
+      - LOG=${LOG:-info}
     volumes:
       # Mail accounts, settings, filters, the encryption key (secret.key) and the
       # message cache all live in here. Back it up.
-      #
-      # A bind mount works too (- /srv/hmelj/data:/data): the container takes
-      # ownership of /data at startup and then drops to an unprivileged user, so
-      # a root-owned host directory needs no preparation. Add PUID/PGID to
-      # `environment:` above if you want the files owned by a specific account
-      # rather than the default 1000:1000.
-      - hmelj-data:/data
-    # Users sign in with their own mailbox credentials, which are verified against
-    # the mail server. Put Hmelj behind a reverse proxy with TLS — passwords travel
-    # over this connection, and installing it as a PWA requires HTTPS.
-
-volumes:
-  hmelj-data:
+      - ${DATA_DIR:-./data}:/data
