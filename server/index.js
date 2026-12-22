@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 import sanitizeHtml from 'sanitize-html';
 import multer from 'multer';
 import { config } from './config.js';
-import { store } from './store.js';
+import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
 import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
@@ -1801,28 +1801,12 @@ app.post('/api/push/test', wrap(async (req, res) => {
 
 // ---------- identities ----------
 app.get('/api/identities', (req, res) => {
-  let ids = store.getIdentities();
-  const accts = accounts.listAccounts();
-  if (!accts.length) {
-    // Brand-new user, zero mail accounts yet — no account e-mail to default to.
-    if (!ids.length) {
-      ids = [{ id: 'default', name: '', email: '', organization: '', replyTo: '', signatures: [], defaultSignatureId: null, signatureOn: 'new-reply', default: true }];
-      store.saveIdentities(ids);
-    }
-  } else {
-    // Normally every account gets its identity via accounts.js#saveAccount;
-    // this reconciles accounts that predate that guarantee, or somehow lost
-    // theirs, so the Identities tab never shows an account with zero.
-    let changed = false;
-    for (const a of accts) {
-      if (!ids.some((i) => i.accountId === a.id)) {
-        ids.push({ id: a.id, name: '', email: a.email, organization: '', replyTo: '', signatures: [], defaultSignatureId: null, signatureOn: 'new-reply', accountId: a.id, default: !ids.some((i) => i.default) });
-        changed = true;
-      }
-    }
-    if (changed) store.saveIdentities(ids);
-  }
-  res.json(ids);
+  // Normally every account gets its identity via accounts.js#saveAccount;
+  // this reconciles accounts that predate that guarantee, or somehow lost
+  // theirs, and drops the blank placeholder a user without accounts was given
+  // (store.js#reconcileIdentities).
+  const { ids, changed } = reconcileIdentities(store.getIdentities(), accounts.listAccounts());
+  res.json(changed ? store.saveIdentities(ids) : ids);
 });
 app.put('/api/identities', (req, res) => res.json(store.saveIdentities(req.body || [])));
 

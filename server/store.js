@@ -329,6 +329,53 @@ export function normalizeIdentities(list) {
     });
 }
 
+/**
+ * The identity list made to fit the user's mail accounts — what GET
+ * /api/identities returns. Returns `{ ids, changed }`; `changed` says whether
+ * it has to be written back.
+ *
+ * With no accounts at all there is nothing to bind an identity to, so a
+ * brand-new user gets one blank placeholder (`id: 'default'`) to fill in.
+ *
+ * Once an account exists that placeholder has done its job. Left in place it
+ * was an identity with no address and no account: the composer listed it as
+ * "<>" under "Other", and because it was created as the default it was the
+ * From of every new message — which cannot be sent. So it is dropped, but
+ * only while it is still blank; one the user gave an address keeps it.
+ *
+ * Then every account that has no identity gets one with its own address, as
+ * before.
+ */
+export function reconcileIdentities(list, accts) {
+  let ids = Array.isArray(list) ? [...list] : [];
+  let changed = false;
+  if (!accts.length) {
+    if (!ids.length) {
+      ids = [{ id: 'default', name: '', email: '', organization: '', replyTo: '', signatures: [], defaultSignatureId: null, signatureOn: 'new-reply', default: true }];
+      changed = true;
+    }
+    return { ids, changed };
+  }
+  const blank = (i) => i.id === 'default' && !i.accountId && !String(i.email || '').trim();
+  if (ids.some(blank)) {
+    ids = ids.filter((i) => !blank(i));
+    changed = true;
+  }
+  for (const a of accts) {
+    if (!ids.some((i) => i.accountId === a.id)) {
+      ids.push({ id: a.id, name: '', email: a.email, organization: '', replyTo: '', signatures: [], defaultSignatureId: null, signatureOn: 'new-reply', accountId: a.id, default: false });
+      changed = true;
+    }
+  }
+  if (ids.length && !ids.some((i) => i.default)) {
+    // The first account's own identity, else simply the first one.
+    const first = ids.find((i) => i.id === accts[0].id) || ids[0];
+    ids = ids.map((i) => (i === first ? { ...i, default: true } : i));
+    changed = true;
+  }
+  return { ids, changed };
+}
+
 export const store = {
   getSettings: () => ({ ...DEFAULT_SETTINGS, ...load('settings', {}) }),
   /**
