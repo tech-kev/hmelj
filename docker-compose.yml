@@ -13,6 +13,9 @@ services:
   hmelj:
     build: .
     image: hmelj:local
+    # Never pulled, always built: Portainer's redeploy pulls every image first,
+    # and hmelj:local exists in no registry.
+    pull_policy: build
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-3000}:3000"
