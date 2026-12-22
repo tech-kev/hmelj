@@ -152,15 +152,35 @@ export function createUser(username, password) {
 export function createMailboxUser(email, { admin = false } = {}) {
   const norm = String(email).trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+$/.test(norm)) throw new Error('Invalid e-mail address');
+  return createPasswordlessUser(norm, norm, { admin, auth: 'imap' });
+}
+
+/**
+ * A user made on their first OpenID Connect sign-in (server/oidc.js,
+ * OIDC_AUTO_SIGNUP). No local password, for the same reason a mailbox user
+ * has none: the identity provider is the only thing that says yes. The name
+ * keeps the case the provider sent as displayUsername, like createUser does.
+ */
+export function createSsoUser(username, { admin = false } = {}) {
+  const trimmed = String(username).trim();
+  const norm = trimmed.toLowerCase();
+  if (!/^[^\s]{2,}$/.test(norm)) throw new Error('Invalid username');
+  return createPasswordlessUser(norm, trimmed, { admin, auth: 'oidc' });
+}
+
+/** The shared half of the two above: random salt and hash, so no password
+ *  typed into the local check can ever match. Returns an existing user of
+ *  that name untouched rather than making a second one. */
+function createPasswordlessUser(norm, displayUsername, { admin, auth }) {
   const users = loadUsers();
   const existing = users.find((u) => u.username === norm);
   if (existing) return existing;
   const salt = crypto.randomBytes(16).toString('hex');
   const user = {
-    id: crypto.randomUUID(), username: norm, displayUsername: norm,
+    id: crypto.randomUUID(), username: norm, displayUsername,
     salt, hash: scryptHash(crypto.randomBytes(32).toString('hex'), salt),
     createdAt: new Date().toISOString(), isAdmin: users.length === 0 || !!admin, disabled: false,
-    auth: 'imap',
+    auth,
   };
   clearLeftovers(norm);
   users.push(user);
@@ -168,8 +188,9 @@ export function createMailboxUser(email, { admin = false } = {}) {
   return user;
 }
 
-/** Make a mailbox user an admin (IMAP_LOGIN_ADMINS). Only ever promotes:
- *  taking an address off the list is not a reason to lock someone out. */
+/** Make a mailbox user an admin (IMAP_LOGIN_ADMINS, OIDC_ADMIN_GROUP). Only
+ *  ever promotes: taking an address off the list is not a reason to lock
+ *  someone out. */
 export function promoteToAdmin(userId) {
   const users = loadUsers();
   const u = users.find((x) => x.id === userId);
@@ -179,12 +200,16 @@ export function promoteToAdmin(userId) {
 }
 
 export const isMailboxUser = (u) => u?.auth === 'imap';
+/** Made by an OpenID Connect sign-in. A local user who merely ALSO signs in
+ *  that way keeps auth unset — and keeps their password. */
+export const isSsoUser = (u) => u?.auth === 'oidc';
 
 export function verifyUser(username, password) {
   const u = findUser(username);
   if (!u) return null;
-  // A mailbox user's password is checked by the mail server, never here.
-  if (isMailboxUser(u)) return null;
+  // A mailbox user's password is checked by the mail server, never here; an
+  // SSO user has none at all.
+  if (isMailboxUser(u) || isSsoUser(u)) return null;
   const hash = scryptHash(password, u.salt);
   const ok = hash.length === u.hash.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(u.hash));
   return ok ? u : null;
@@ -199,6 +224,7 @@ export function changePassword(userId, currentPassword, newPassword, keepToken) 
   const target = users.find((u) => u.id === userId);
   if (!target) throw new Error('User not found');
   if (isMailboxUser(target)) throw Object.assign(new Error('Your password is your mailbox password — change it on the mail server'), { status: 400 });
+  if (isSsoUser(target)) throw Object.assign(new Error('Your password is managed by your identity provider'), { status: 400 });
   const hash = scryptHash(currentPassword, target.salt);
   const ok = hash.length === target.hash.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(target.hash));
   if (!ok) throw new Error('Current password is incorrect');
@@ -240,6 +266,9 @@ export function renameUser(userId, newUsername) {
   const target = users.find((u) => u.id === userId);
   if (!target) throw new Error('User not found');
   if (isMailboxUser(target)) throw Object.assign(new Error('Your username is your e-mail address and cannot be changed'), { status: 400 });
+  // The name IS the link to the identity provider (OIDC_USERNAME_CLAIM): a
+  // renamed SSO user would come back as a stranger at the next sign-in.
+  if (isSsoUser(target)) throw Object.assign(new Error('Your username comes from your identity provider and cannot be changed here'), { status: 400 });
   if (target.username === norm) {
     if (target.displayUsername !== trimmed) { target.displayUsername = trimmed; saveUsers(users); }
     return { oldKey: userKey(target.username), newKey: userKey(norm), unchanged: true };
@@ -382,7 +411,7 @@ export function listUsers() {
   return loadUsers().map((u) => ({
     id: u.id, username: u.username, displayUsername: u.displayUsername || u.username, createdAt: u.createdAt,
     isAdmin: !!u.isAdmin, disabled: !!u.disabled,
-    auth: u.auth === 'imap' ? 'imap' : 'local',
+    auth: u.auth === 'imap' || u.auth === 'oidc' ? u.auth : 'local',
   }));
 }
 
@@ -466,10 +495,15 @@ export function setAllowSignup(value) {
 const REMEMBER_TTL_MS = 90 * 24 * 3600e3;
 const SESSION_TTL_MS = 24 * 3600e3;
 
-export function createSession(user, remember = true) {
+/** `via` — how this session was signed in, when it matters later: 'oidc'
+ *  lets logout also end the identity provider's session (OIDC_IDP_LOGOUT). */
+export function createSession(user, remember = true, { via } = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
   const ttlMs = remember ? REMEMBER_TTL_MS : SESSION_TTL_MS;
-  sessions.set(token, { userId: user.id, username: user.username, userKey: userKey(user.username), createdAt: Date.now(), lastSeen: Date.now(), ttlMs });
+  sessions.set(token, {
+    userId: user.id, username: user.username, userKey: userKey(user.username),
+    createdAt: Date.now(), lastSeen: Date.now(), ttlMs, ...(via ? { via } : {}),
+  });
   persistSessionsNow();
   return token;
 }

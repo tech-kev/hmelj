@@ -47,6 +47,35 @@ function readTrustProxy(raw) {
 const imapLogin = readImapLogin();
 
 /**
+ * Sign in with OpenID Connect (server/oidc.js) — off unless OIDC_ISSUER is set.
+ * Whether the values make sense (a client ID, an https issuer) is checked in
+ * oidc.js, which can log about it; this only reads them.
+ */
+function readOidc() {
+  const issuer = String(process.env.OIDC_ISSUER || '').trim();
+  if (!issuer) return null;
+  const list = (v) => String(v || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  const scopes = list(process.env.OIDC_SCOPES);
+  return {
+    issuer,
+    clientId: String(process.env.OIDC_CLIENT_ID || '').trim(),
+    // Optional: a public client (PKCE only) works without one.
+    clientSecret: String(process.env.OIDC_CLIENT_SECRET || ''),
+    // `openid` is what makes it OpenID Connect at all — without it there is no
+    // ID token — so it is added if a custom list leaves it out.
+    scopes: scopes.length ? [...new Set(['openid', ...scopes])] : ['openid', 'profile', 'email'],
+    usernameClaim: String(process.env.OIDC_USERNAME_CLAIM || '').trim() || 'preferred_username',
+    groupsClaim: String(process.env.OIDC_GROUPS_CLAIM || '').trim() || 'groups',
+    adminGroup: String(process.env.OIDC_ADMIN_GROUP || '').trim(),
+    // Empty = the translated default ("Sign in with SSO") on the login page.
+    buttonLabel: String(process.env.OIDC_BUTTON_LABEL || '').trim(),
+    autoSignup: bool(process.env.OIDC_AUTO_SIGNUP, false),
+    only: bool(process.env.OIDC_ONLY, false),
+    idpLogout: bool(process.env.OIDC_IDP_LOGOUT, false),
+  };
+}
+
+/**
  * Which mail servers users may add (server/mailHosts.js). `null` means any —
  * today's behaviour, and the default. With mailbox sign-in on and nothing set,
  * only that server. `*` lifts the restriction explicitly.
@@ -78,6 +107,7 @@ export const config = {
   // household/team has their accounts.
   allowSignup: bool(process.env.ALLOW_SIGNUP, true),
   imapLogin,
+  oidc: readOidc(),
   allowedMailHosts: readAllowedMailHosts(),
   // How often the background poller checks each mail account for new
   // messages (ms). Keep >= 30s to stay a good IMAP citizen.
@@ -125,7 +155,8 @@ export const config = {
   // trailing slash. Only OAuth needs it (server/oauth.js): the redirect_uri
   // sent to Microsoft has to match the one registered with them byte for byte,
   // and it is also what the Admin UI shows you to copy into the app
-  // registration. Left empty, it's derived per request from
+  // registration. OpenID Connect sign-in (server/oidc.js) builds its
+  // redirect_uri from it the same way. Left empty, it's derived per request from
   // X-Forwarded-Proto/X-Forwarded-Host/Host, which is right for the common
   // nginx/Caddy setup — set it explicitly if that guess ever comes out wrong.
   publicUrl: (process.env.HMELJ_PUBLIC_URL || '').replace(/\/+$/, ''),

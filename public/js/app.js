@@ -8433,13 +8433,16 @@ async function boot() {
     if (Outbox.count() && !await Dialog.confirm(
       I18n.t('{n} action(s) have not been sent yet. Logging out will discard them.').replace('{n}', Outbox.count()),
       { title: I18n.t('Log out'), okLabel: I18n.t('Log out'), danger: true })) return;
-    await fetch('/api/logout', { method: 'POST' }).catch(() => {});
+    // `redirect`: the identity provider's logout page, when this session came
+    // from single sign-on and the server is set to end that one too
+    // (OIDC_IDP_LOGOUT, server/oidc.js#logoutUrl).
+    const out = await fetch('/api/logout', { method: 'POST' }).then((r) => r.json()).catch(() => ({}));
     // The offline store holds this person's mail in plain form on this device.
     // Logging out is the one unambiguous "I am done here", so it goes — a
     // session that merely expired does not wipe it (see api.js's 401 path),
     // because re-logging in as the same user should not cost a re-download.
     await Offline.wipe();
-    location.replace('/login.html');
+    location.replace(/^https?:\/\//.test(out?.redirect || '') ? out.redirect : '/login.html');
   });
   applyUsername();
   if (session.version) $('#brand-version').textContent = 'v' + session.version;

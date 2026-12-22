@@ -53,6 +53,7 @@
 <li><a data-scroll="first-user" data-section="first-run" href="#first-user">The first user is the admin</a></li>
 <li><a data-scroll="first-signup" data-section="first-run" href="#first-signup">Letting others sign up</a></li>
 <li><a data-scroll="first-imap" data-section="first-run" href="#first-imap">Sign in with mailbox credentials</a></li>
+<li><a data-scroll="first-oidc" data-section="first-run" href="#first-oidc">Single sign-on (OpenID Connect)</a></li>
 <li><a data-scroll="first-account" data-section="first-run" href="#first-account">Attaching a mailbox</a></li>
 </ul>
 </li>
@@ -839,6 +840,41 @@ SMTP_LOGIN_PORT=465
 SMTP_LOGIN_SECURE=true
 IMAP_LOGIN_ADMINS=me@example.com
 ALLOW_SIGNUP=false</pre></div>
+
+<h2 id="first-oidc">Single sign-on (OpenID Connect)</h2>
+<p>
+  If you already run an identity provider — Authentik, Keycloak, Authelia, Zitadel, Pocket ID —
+  set <code>OIDC_ISSUER</code> and <code>OIDC_CLIENT_ID</code> and the login page gets a
+  <strong>Sign in with SSO</strong> button. Register a client at the provider with the redirect URI
+  <code>https://&lt;your Hmelj&gt;/auth/oidc/callback</code>; it can be a public client (PKCE, no
+  secret) or a confidential one (set <code>OIDC_CLIENT_SECRET</code>).
+</p>
+<ul>
+<li><strong>Users are matched by name.</strong> The <code>preferred_username</code> claim (or
+<code>OIDC_USERNAME_CLAIM</code>) is the Hmelj username, so an existing user signs in as
+themselves and keeps their password. An unknown name is turned away unless
+<code>OIDC_AUTO_SIGNUP=true</code>; the very first user of an empty instance always gets in, as
+admin. Whoever controls a username at the provider controls that Hmelj user — admins included.</li>
+<li><strong>Disabled stays disabled</strong>, whatever the provider says.</li>
+<li><strong>Two-step verification</strong> is the provider's job: signing in this way skips
+Hmelj's own code. App passwords for calendar and contacts clients work as before.</li>
+<li><strong>Admins</strong>: members of <code>OIDC_ADMIN_GROUP</code> (from the <code>groups</code>
+claim) become admins when they sign in.</li>
+<li><strong>SSO only</strong>: <code>OIDC_ONLY=true</code> removes the password form and sign-up.
+It is ignored while the OIDC settings are broken, so a typo cannot lock you out.</li>
+<li><strong>The Android app</strong> opens other hosts in the system browser, so single sign-on
+does not reach the app yet — use the browser or the PWA there.</li>
+</ul>
+<p>
+  In Authentik: <strong>Applications → Providers → Create → OAuth2/OpenID Provider</strong>, client
+  type <em>Public</em> or <em>Confidential</em>, a strict redirect URI as above, the default
+  <code>openid</code>/<code>email</code>/<code>profile</code> scope mappings; then an application
+  for it with the slug <code>hmelj</code>. The issuer has to be <code>https://</code>.
+</p>
+<div class="code-block"><button class="copy-btn">Copy</button><pre>OIDC_ISSUER=https://auth.example.com/application/o/hmelj/
+OIDC_CLIENT_ID=your-client-id
+OIDC_AUTO_SIGNUP=true
+OIDC_ADMIN_GROUP=hmelj-admins</pre></div>
 
 <h2 id="first-account">Attaching a mailbox</h2>
 <p>
@@ -3887,9 +3923,18 @@ and its <strong>Search inside messages</strong> switch with its live index size.
 <tr><td><code>IMAP_LOGIN_TLS_VERIFY</code></td><td><code>true</code></td><td><code>false</code> accepts a self-signed certificate.</td></tr>
 <tr><td><code>IMAP_LOGIN_USERNAME</code></td><td><code>email</code></td><td><code>local</code> sends only the part before the <code>@</code> as the login name.</td></tr>
 <tr><td><code>IMAP_LOGIN_ADMINS</code></td><td>—</td><td>Comma-separated addresses that become admins when they sign in.</td></tr>
+<tr><td><code>OIDC_ISSUER</code> / <code>OIDC_CLIENT_ID</code></td><td>—</td><td>Turn on <a data-section="first-run" data-scroll="first-oidc" href="#first-oidc">single sign-on with OpenID Connect</a>. Both are needed, and the issuer must be <code>https://</code>.</td></tr>
+<tr><td><code>OIDC_CLIENT_SECRET</code></td><td>—</td><td>Only for a confidential client.</td></tr>
+<tr><td><code>OIDC_SCOPES</code></td><td><code>openid profile email</code></td><td>Scopes asked for; <code>openid</code> is always added.</td></tr>
+<tr><td><code>OIDC_USERNAME_CLAIM</code></td><td><code>preferred_username</code></td><td>The claim that is the Hmelj username. <code>email</code> works too, and must then be verified at the provider.</td></tr>
+<tr><td><code>OIDC_AUTO_SIGNUP</code></td><td><code>false</code></td><td><code>true</code> creates unknown users on their first sign-in.</td></tr>
+<tr><td><code>OIDC_ONLY</code></td><td><code>false</code></td><td><code>true</code> turns password sign-in and sign-up off.</td></tr>
+<tr><td><code>OIDC_ADMIN_GROUP</code> / <code>OIDC_GROUPS_CLAIM</code></td><td>— / <code>groups</code></td><td>Members of this group become admins when they sign in (never demoted).</td></tr>
+<tr><td><code>OIDC_BUTTON_LABEL</code></td><td>Sign in with SSO</td><td>Text of the login button.</td></tr>
+<tr><td><code>OIDC_IDP_LOGOUT</code></td><td><code>false</code></td><td><code>true</code> also ends the session at the provider on logout.</td></tr>
 <tr><td><code>ALLOWED_MAIL_HOSTS</code></td><td>any (or the login server)</td><td>Comma-separated hosts users may add accounts on; <code>*.example.com</code> allowed, <code>*</code> means any. Defaults to the <code>IMAP_LOGIN_*</code> servers when that is set. Only adding or changing an account is checked.</td></tr>
 <tr><td><code>LOG</code></td><td><code>info</code></td><td><code>error</code> · <code>warn</code> · <code>info</code> · <code>debug</code>. <code>debug</code> logs every IMAP round trip and HTTP request — useful while diagnosing, very noisy otherwise.</td></tr>
-<tr><td><code>HMELJ_PUBLIC_URL</code></td><td>derived per request</td><td>Public base URL, no trailing slash. Only OAuth needs it. Set it if a reverse proxy rewrites the host.</td></tr>
+<tr><td><code>HMELJ_PUBLIC_URL</code></td><td>derived per request</td><td>Public base URL, no trailing slash. Only OAuth and OpenID Connect need it. Set it if a reverse proxy rewrites the host.</td></tr>
 <tr><td><code>TRUST_PROXY</code></td><td>unset (trust no one)</td><td>Behind a reverse proxy: <code>1</code> for one hop, or the proxy's address/subnet. Decides the client address the login lockout and the logs use. Never <code>true</code>.</td></tr>
 </tbody>
 </table>

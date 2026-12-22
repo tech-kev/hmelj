@@ -170,6 +170,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Everything in one volume** — accounts, settings, filters, cache, encryption key
 - **Two-step verification**, optional and per user — a code from any authenticator app on top of your password, with ten one-time recovery codes. App passwords are deliberately exempt, so calendar and contacts clients keep working
 - **Sign in with mailbox credentials** (optional) — for your own Postfix/Dovecot server: people sign in with their address and mailbox password, and their Hmelj user and mail account are created on the first sign-in, Roundcube-style. `ALLOWED_MAIL_HOSTS` limits which servers accounts may be added on
+- **Single sign-on with OpenID Connect** (optional) — a *Sign in with SSO* button for Authentik, Keycloak, Authelia, Zitadel and the like, next to the password form or instead of it
 - **Admin panel** — users, sign-up control, OAuth clients, account presets, custom fonts
 - **Per-user error log** in plain language, separate from server debug noise
 - **Storage page** — what the server's own cache holds, by category and per account, with safe prunes for cached bodies and analytics
@@ -196,6 +197,15 @@ All configuration is environment variables; every one is optional.
 | `HMELJ_SECRET` | auto-generated | Key encrypting stored mailbox credentials. Unset, Hmelj writes `DATA_DIR/secret.key` instead. **Back it up.** |
 | `ALLOW_SIGNUP` | `true` | Whether new users may register. The first user always can |
 | `IMAP_LOGIN_HOST` (+ `_PORT`, `_SECURE`, `SMTP_LOGIN_*`, `IMAP_LOGIN_TLS_VERIFY`, `IMAP_LOGIN_USERNAME`, `IMAP_LOGIN_ADMINS`) | — | Sign in with mailbox credentials against this IMAP server; users and accounts are created on first sign-in. See `.env.example` |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` | — | Sign in with OpenID Connect. Both are needed; see [Single sign-on](#single-sign-on-with-openid-connect) |
+| `OIDC_CLIENT_SECRET` | — | Only for a confidential client. A public client signs in with PKCE alone |
+| `OIDC_SCOPES` | `openid profile email` | Scopes asked for; `openid` is always added |
+| `OIDC_USERNAME_CLAIM` | `preferred_username` | The claim that is the Hmelj username (`email` works too, and must then be verified at the IdP) |
+| `OIDC_AUTO_SIGNUP` | `false` | `true` creates a Hmelj user on a first sign-in. Off, only existing users may sign in (the very first user of an empty instance always can) |
+| `OIDC_ONLY` | `false` | `true` turns password sign-in and sign-up off; the SSO button is the only way in. Ignored while the OIDC settings are broken, so nobody is locked out |
+| `OIDC_ADMIN_GROUP` / `OIDC_GROUPS_CLAIM` | — / `groups` | Members of this group become Hmelj admins at sign-in (promoted only, never demoted) |
+| `OIDC_BUTTON_LABEL` | `Sign in with SSO` (translated) | Text of the login button, e.g. `Sign in with Authentik` |
+| `OIDC_IDP_LOGOUT` | `false` | `true` also ends the session at the identity provider on logout |
 | `ALLOWED_MAIL_HOSTS` | any (or the login server) | Comma-separated hosts users may add mail accounts on, `*.example.com` allowed, `*` = any |
 | `SYNC_INTERVAL_MS` | `120000` | Default background poll interval, minimum 30000. Overridable per account |
 | `CONTACT_SYNC_INTERVAL_MS` | `300000` | How often synced address books are checked, minimum 60000 |
@@ -229,6 +239,44 @@ things, and getting that wrong is the most common way for this to fail:
 
 📖 **[Google walkthrough →](https://thehijacker.github.io/hmelj/#gmail-client)** ·
 **[Microsoft walkthrough →](https://thehijacker.github.io/hmelj/#ms-register)**
+
+---
+
+## Single sign-on with OpenID Connect
+
+Any OpenID Connect provider works — Authentik, Keycloak, Authelia, Zitadel, Pocket ID, … Hmelj uses
+the authorization code flow with PKCE and finds everything else through the issuer's discovery
+document. Users are matched **by name**: the `preferred_username` claim (or `OIDC_USERNAME_CLAIM`)
+is the Hmelj username, so an existing user `alice` signs in as herself and keeps her password.
+A user Hmelj does not know is turned away unless `OIDC_AUTO_SIGNUP=true`. Whoever controls a
+username at the identity provider controls the Hmelj user of that name, admins included — only
+connect a provider you trust as much as Hmelj's own user list. A user disabled in Hmelj stays out.
+
+Signing in through the provider skips Hmelj's own two-step verification: MFA is the provider's
+job then. CalDAV/CardDAV clients keep using app passwords.
+
+**Authentik:** *Applications → Providers → Create → OAuth2/OpenID Provider*
+
+- **Client type:** *Public* (then leave `OIDC_CLIENT_SECRET` unset) or *Confidential* (set it)
+- **Redirect URI:** strict, `https://mail.example.com/auth/oidc/callback` — your `HMELJ_PUBLIC_URL` plus `/auth/oidc/callback`
+- **Scopes:** the default `openid`, `email`, `profile` mappings are enough (`profile` carries `preferred_username` and `groups`)
+- Create an application for the provider, slug `hmelj`, then:
+
+```bash
+OIDC_ISSUER=https://auth.example.com/application/o/hmelj/
+OIDC_CLIENT_ID=<client ID from the provider>
+# OIDC_CLIENT_SECRET=<only for a confidential client>
+# OIDC_AUTO_SIGNUP=true
+# OIDC_ADMIN_GROUP=hmelj-admins
+```
+
+Keycloak, Authelia and others are the same idea: register a client with that redirect URI and
+put the issuer URL into `OIDC_ISSUER`. The issuer must be `https://` — Hmelj trusts the ID
+token because it fetches it itself over TLS (see `server/oidc.js`). A private CA is added with
+`NODE_EXTRA_CA_CERTS`. If the provider reports a redirect URI mismatch, set `HMELJ_PUBLIC_URL`.
+
+The Android app opens other hosts in the system browser, so single sign-on there does not
+reach the app yet; use the browser or the PWA, or keep password sign-in on.
 
 ---
 

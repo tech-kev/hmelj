@@ -3916,7 +3916,15 @@ const Settings = (() => {
     // no password or username of Hmelj's own: both are the mailbox's. Said
     // once, instead of two forms the server would only refuse.
     const mailboxUser = state.session?.authMode === 'imap';
-    body().innerHTML = mailboxUser ? `
+    // Made by single sign-on (server/oidc.js): no password, username or second
+    // factor here at all — the identity provider has all three. App passwords
+    // stay, since a CalDAV/CardDAV client cannot do single sign-on.
+    const ssoUser = state.session?.authMode === 'oidc';
+    body().innerHTML = ssoUser ? `
+      <div class="card">
+        <p class="set-hint" style="grid-column:auto;margin:0">${esc(I18n.t('You sign in with single sign-on. Your password and two-step verification are managed by your identity provider.'))}</p>
+      </div>
+      <div class="card" style="margin-top:14px" id="ap-card"></div>` : mailboxUser ? `
       <div class="card">
         <p class="set-hint" style="grid-column:auto;margin:0">${esc(I18n.t('You sign in with your e-mail address and mailbox password. To change the password, change it on the mail server — the next sign-in here updates Hmelj to match.'))}</p>
       </div>
@@ -3948,7 +3956,7 @@ const Settings = (() => {
     }
     renderAppPasswords();
     if (apList === null) loadAppPasswords().then(renderAppPasswords);
-    if (mailboxUser) return; // none of the forms below are on screen
+    if (mailboxUser || ssoUser) return; // none of the forms below are on screen
 
     document.getElementById('sec-pass-save').addEventListener('click', async () => {
       const cur = document.getElementById('sec-curpass').value;
@@ -5311,6 +5319,7 @@ const Settings = (() => {
         <b>${esc(u.displayUsername || u.username)}</b>
         ${u.isAdmin ? '<span class="set-hint" style="margin:0">admin</span>' : ''}
         ${u.auth === 'imap' ? `<span class="set-hint" style="margin:0">${esc(I18n.t('mailbox sign-in'))}</span>` : ''}
+        ${u.auth === 'oidc' ? `<span class="set-hint" style="margin:0">${esc(I18n.t('single sign-on'))}</span>` : ''}
         ${u.disabled ? '<span class="set-hint" style="margin:0;color:var(--danger)">disabled</span>' : ''}
         <span class="spacer"></span>
         <button class="link-btn au-toggle">${u.disabled ? 'Enable' : 'Disable'}</button>
