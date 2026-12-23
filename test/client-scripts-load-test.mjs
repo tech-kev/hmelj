@@ -115,6 +115,19 @@ console.log('\nservice-worker precache');
   for (const src of wanted) {
     ok(sw.includes(`'${src}'`), `${src} is precached`);
   }
+
+  // The list itself, evaluated rather than grepped: part of it is generated.
+  const shell = vm.runInNewContext(`(${sw.match(/const SHELL = (\[[\s\S]*?\n\]);/)[1]})`);
+  // addAll() rejects on a duplicate URL (InvalidStateError), and a rejected
+  // install leaves every client on the previous version without any error.
+  const dupes = shell.filter((u, i) => shell.indexOf(u) !== i);
+  ok(!dupes.length, 'no URL is listed twice', dupes.join(', '));
+  // One 404 rejects the install the same way.
+  const gone = shell.filter((u) => u !== '/' && !fs.existsSync(path.join(root, 'public', u)));
+  ok(!gone.length, 'every listed file exists', gone.join(', '));
+  const icons = fs.readdirSync(path.join(root, 'public/images')).filter((f) => f.endsWith('.svg'));
+  const unlisted = icons.filter((f) => !shell.includes(`/images/${f}`));
+  ok(!unlisted.length, 'every icon is precached', unlisted.join(', '));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

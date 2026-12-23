@@ -463,50 +463,45 @@
     </div>
   </div>
 
-  <!-- Settings modal -->
+  <!-- Settings modal. Two panes, as in the redesign prototype: a grouped,
+       searchable navigation on the left and the open page on the right. The
+       navigation buttons are built by settings.js (renderNav) from its TABS
+       list, which is also what the settings search reads. Up to 900px wide it
+       is one pane at a time: the navigation as a list, then a page with Back
+       (see .set-show-page in app.css). There is no dialog-wide Save any more:
+       simple fields save as they change, and the editors that keep a draft
+       (identities, filters, subject rules, saved searches, templates,
+       contacts) carry their own Save button on their page. -->
   <div class="modal-backdrop" id="settings-modal" hidden>
-    <div class="modal">
-      <div class="modal-header">
-        <h2>Settings</h2>
-        <div class="modal-header-actions">
-          <!-- Mobile only (see app.css's mobile media query) — Save shares the
-               title row instead of its own full-width bar, which used to push
-               the tab strip down and waste vertical space. Hidden on desktop,
-               where Save stays in .modal-footer as it always has. -->
-          <span id="settings-status-mobile" class="mobile-save-status"></span>
-          <button class="send-btn mobile-save-btn" id="btn-settings-save-mobile">Save</button>
-          <button class="icon-btn" id="btn-settings-close">✕</button>
+    <div class="modal set-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <nav class="set-nav" aria-labelledby="settings-title">
+        <div class="set-nav-head">
+          <h2 id="settings-title">Settings</h2>
+          <button type="button" class="icon-btn set-nav-close" id="btn-settings-close-nav" aria-label="Close" title="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
         </div>
-      </div>
-      <div class="modal-nav-body">
-        <div class="modal-tabs" id="settings-tabs">
-          <button data-tab="general" class="active"><span class="tab-icon">⚙️</span><span>General</span></button>
-          <button data-tab="reading"><span class="tab-icon">📖</span><span>Reading</span></button>
-          <button data-tab="compose"><span class="tab-icon">✏️</span><span>Compose</span></button>
-          <button data-tab="identities"><span class="tab-icon">👤</span><span>Identities</span></button>
-          <button data-tab="filters"><span class="tab-icon">🧹</span><span>Filters</span></button>
-          <button data-tab="subject"><span class="tab-icon">✂️</span><span>Subject</span></button>
-          <button data-tab="saved"><span class="tab-icon">🔎</span><span>Saved searches</span></button>
-          <button data-tab="templates"><span class="tab-icon">📋</span><span>Templates</span></button>
-          <button data-tab="folders"><span class="tab-icon">📁</span><span>Folders</span></button>
-          <button data-tab="scheduler"><span class="tab-icon">🔔</span><span>Scheduler</span></button>
-          <button data-tab="offline"><span class="tab-icon">💾</span><span>Offline</span></button>
-          <button data-tab="storage"><span class="tab-icon">🗄️</span><span>Storage</span></button>
-          <button data-tab="contacts"><span class="tab-icon">👥</span><span>Contacts</span></button>
-          <button data-tab="calendars"><span class="tab-icon">📅</span><span>Calendars</span></button>
-          <button data-tab="accounts"><span class="tab-icon">✉️</span><span>Accounts</span></button>
-          <button data-tab="security"><span class="tab-icon">🔑</span><span>Login</span></button>
-          <button data-tab="admin" id="tab-admin" hidden><span class="tab-icon">🛡️</span><span>Admin</span></button>
-          <button data-tab="log"><span class="tab-icon">📜</span><span>Log</span></button>
-        </div>
-        <div class="modal-content-col">
-          <div class="modal-body" id="settings-body"></div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <span id="settings-status"></span>
-        <button class="send-btn" id="btn-settings-save">Save</button>
-      </div>
+        <label class="set-search">
+          <span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span>
+          <input type="search" id="settings-search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false">
+          <button type="button" class="set-search-clear" id="settings-search-clear" aria-label="Clear search" title="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+        </label>
+        <div class="set-tabs" id="settings-tabs"></div>
+        <div class="set-results" id="settings-results" role="list" aria-live="polite" hidden></div>
+      </nav>
+      <section class="set-page" aria-labelledby="settings-page-title">
+        <header class="set-page-head">
+          <button type="button" class="icon-btn set-back" id="btn-settings-back" aria-label="Back" title="Back"><span class="app-icon" style="--icon:url(/images/chevron-left.svg)" aria-hidden="true"></span></button>
+          <div class="set-page-titles">
+            <h2 id="settings-page-title"></h2>
+            <p id="settings-page-sub"></p>
+          </div>
+          <button type="button" class="icon-btn set-close" id="btn-settings-close" aria-label="Close" title="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+        </header>
+        <div class="modal-body" id="settings-body"></div>
+        <footer class="set-foot">
+          <span class="app-icon set-foot-ok" style="--icon:url(/images/check.svg)" aria-hidden="true"></span>
+          <span id="settings-status" role="status"></span>
+        </footer>
+      </section>
     </div>
   </div>
 
