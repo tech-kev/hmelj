@@ -100,6 +100,11 @@ const SHELL = [
     'external', 'eye', 'file', 'folder-plus', 'inbox', 'indent', 'mail-open', 'minus', 'move', 'outdent',
     'plus', 'quote', 'send', 'shield', 'signature', 'snooze', 'spam', 'trash', 'user', 'user-plus', 'warning',
   ].map((n) => `/images/${n}.svg`),
+  // The composer: its window buttons, footer and formatting bar. Writing works
+  // offline (outbox.js), so these must be there without a network too.
+  ...['minimize', 'enlarge', 'maximize', 'restore', 'chevron-up', 'chevron-down', 'format', 'more',
+    'text-size', 'list-bullet', 'list-numbered', 'link', 'smile', 'save', 'receipt', 'plain-text',
+  ].map((n) => `/images/${n}.svg`),
   // Offline banners on index, login and message pages: the one icon that only
   // ever shows when the network is gone, so it can never be runtime-cached.
   '/images/wifi-off.svg',

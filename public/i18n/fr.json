@@ -193,7 +193,6 @@
     "Normal priority": "Priorité normale",
     "High priority": "Priorité haute",
     "Low priority": "Priorité basse",
-    "Receipt": "Accusé",
     "Request read receipt": "Demander un accusé de lecture",
     "Save draft now": "Enregistrer le brouillon",
     "Discard draft": "Abandonner le brouillon",
@@ -201,7 +200,6 @@
     "Minimize": "Réduire",
     "Draft discarded": "Brouillon abandonné",
     "Link URL (https://…):": "URL du lien (https://…) :",
-    "recipient@example.com, …": "destinataire@example.com, …",
     "Two-step verification": "Validation en deux étapes",
     "Authentication code": "Code d'authentification",
     "Recovery code": "Code de secours",
@@ -1756,7 +1754,17 @@
     "{n} accounts connected": "{n} comptes connectés",
     "Could not move the folder": "Impossible de déplacer le dossier",
     "There already is a folder with that name there": "Un dossier de ce nom existe déjà à cet endroit",
-    "Empty folder": "Vider le dossier"
+    "Empty folder": "Vider le dossier",
+    "Name or address": "Nom ou adresse",
+    "What is it about?": "De quoi s’agit-il ?",
+    "Write your message": "Écrivez votre message",
+    "Message text": "Texte du message",
+    "Formatting": "Mise en forme",
+    "Templates, signature and more": "Modèles, signature et plus",
+    "Insert and options": "Insérer et options",
+    "Floating window": "Fenêtre flottante",
+    "Full screen": "Plein écran",
+    "Reminder": "Rappel"
   },
   "prefixes": [
     [

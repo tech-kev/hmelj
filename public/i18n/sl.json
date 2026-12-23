@@ -193,7 +193,6 @@
     "Normal priority": "Običajna prednost",
     "High priority": "Visoka prednost",
     "Low priority": "Nizka prednost",
-    "Receipt": "Potrdilo",
     "Request read receipt": "Zahtevaj potrdilo o branju",
     "Save draft now": "Shrani osnutek zdaj",
     "Discard draft": "Zavrzi osnutek",
@@ -201,7 +200,6 @@
     "Minimize": "Pomanjšaj",
     "Draft discarded": "Osnutek zavržen",
     "Link URL (https://…):": "URL povezave (https://…):",
-    "recipient@example.com, …": "prejemnik@domena.com, …",
     "Two-step verification": "Preverjanje v dveh korakih",
     "Authentication code": "Koda za preverjanje",
     "Recovery code": "Koda za obnovitev",
@@ -1756,7 +1754,17 @@
     "{n} accounts connected": "Povezanih računov: {n}",
     "Could not move the folder": "Mape ni bilo mogoče premakniti",
     "There already is a folder with that name there": "Tam že obstaja mapa s tem imenom",
-    "Empty folder": "Izprazni mapo"
+    "Empty folder": "Izprazni mapo",
+    "Name or address": "Ime ali naslov",
+    "What is it about?": "O čem gre?",
+    "Write your message": "Napišite sporočilo",
+    "Message text": "Besedilo sporočila",
+    "Formatting": "Oblikovanje",
+    "Templates, signature and more": "Predloge, podpis in več",
+    "Insert and options": "Vstavi in možnosti",
+    "Floating window": "Plavajoče okno",
+    "Full screen": "Celozaslonsko",
+    "Reminder": "Opomnik"
   },
   "prefixes": [
     [

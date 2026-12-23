@@ -323,20 +323,24 @@
        which already has its own Compose button visible). -->
   <button class="fab-compose" id="btn-fab-compose" title="Compose">+</button>
 
-  <!-- Compose window (floating, Gmail-style) -->
-  <div class="compose-window" id="compose-window" hidden>
+  <!-- Compose window. Desktop: a 600px card docked bottom-right; enlarge and
+       maximize grow it. Up to 900px it is the whole screen (open() forces
+       .large there), with Send moved into the head by app.css. -->
+  <div class="compose-window" id="compose-window" role="dialog" aria-labelledby="compose-title" hidden>
     <div class="compose-titlebar" id="compose-titlebar">
-      <span id="compose-title">New message</span>
-      <span class="spacer"></span>
+      <span class="compose-title" id="compose-title">New message</span>
       <span class="draft-status" id="draft-status"></span>
-      <button class="icon-btn small" id="btn-compose-min" title="Minimize">—</button>
-      <button class="icon-btn small" id="btn-compose-enlarge" title="Enlarge">⤢</button>
-      <button class="icon-btn small" id="btn-compose-close" title="Close">✕</button>
+      <button class="icon-btn small" id="btn-compose-min" title="Minimize" aria-label="Minimize"><span class="app-icon" style="--icon:url(/images/minimize.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn small" id="btn-compose-enlarge" title="Enlarge" aria-label="Enlarge"><span class="app-icon" style="--icon:url(/images/enlarge.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn small" id="btn-compose-close" title="Close" aria-label="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
     </div>
     <div class="compose-body" id="compose-body">
-      <div class="compose-row">
-        <label>From</label>
+      <div class="compose-row c-from-row">
+        <label for="c-identity">From</label>
+        <!-- The account colour of the selected identity (compose.js#syncFromDot). -->
+        <span class="c-from-dot" id="c-from-dot" aria-hidden="true"></span>
         <select id="c-identity"></select>
+        <span class="app-icon c-from-caret" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span>
         <!-- Only for an identity with a catch-all domain (Settings → Identities):
              the part before the @ of the address this message goes out from.
              Hidden for every other identity — see compose.js#syncFromAlias. -->
@@ -347,19 +351,27 @@
         </span>
       </div>
       <div class="compose-row">
-        <label>To</label>
-        <textarea id="c-to" rows="1" placeholder="recipient@example.com, …"></textarea>
+        <label for="c-to">To</label>
+        <textarea id="c-to" rows="1" placeholder="Name or address"></textarea>
         <!-- Out of the tab sequence (tabindex="-1", also on the toolbar below):
              Tab from To goes straight to Subject, and from Subject into the
              message body, instead of stopping on chrome nobody tabs to on
              purpose. Still fully clickable; the Cc/Bcc inputs it reveals are
              normal tab stops once shown. -->
-        <button class="link-btn" id="btn-cc-toggle" tabindex="-1" aria-expanded="false">Cc/Bcc</button>
+        <button class="link-btn c-cc-toggle" id="btn-cc-toggle" tabindex="-1" aria-expanded="false">Cc/Bcc</button>
       </div>
-      <div class="compose-row cc-row" hidden><label>Cc</label><textarea id="c-cc" rows="1"></textarea></div>
-      <div class="compose-row cc-row" hidden><label>Bcc</label><textarea id="c-bcc" rows="1"></textarea></div>
-      <div class="compose-row"><label>Subject</label><input id="c-subject"></div>
+      <div class="compose-row cc-row" hidden><label for="c-cc">Cc</label><textarea id="c-cc" rows="1"></textarea></div>
+      <div class="compose-row cc-row" hidden><label for="c-bcc">Bcc</label><textarea id="c-bcc" rows="1"></textarea></div>
+      <div class="compose-row c-subject-row"><label for="c-subject">Subject</label><input id="c-subject" placeholder="What is it about?"></div>
 
+      <div id="c-editor" class="compose-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message text"></div>
+      <textarea id="c-editor-plain" class="compose-editor-plain" placeholder="Write your message" aria-label="Message text" hidden></textarea>
+    </div>
+    <!-- The formatting bar sits behind the Format button in the footer (the
+         design's "T"), shown and hidden by compose.js#setFormatBar and
+         remembered per device. Just above the footer, so the button that
+         opens it and the bar itself are next to each other. -->
+    <div class="compose-format" id="compose-format" hidden>
       <!-- Every control here is tabindex="-1" on purpose: Tab from Subject
            must land in the message body, not on Bold. Bold/Italic/Underline
            still have their native Ctrl+B/I/U in the contenteditable, and
@@ -383,8 +395,6 @@
         <button id="c-lang" class="pf-lang pf-lang-auto" title="Spell-check language" tabindex="-1" hidden>AUTO</button>
         <label class="mini-toggle" title="Plain text mode"><input type="checkbox" id="c-plain" tabindex="-1"> Plain</label>
       </div>
-      <div id="c-editor" class="compose-editor" contenteditable="true"></div>
-      <textarea id="c-editor-plain" class="compose-editor-plain" hidden></textarea>
     </div>
     <!-- Outside .compose-body on purpose, so it never scrolls away: it used to
          sit under the message, which on a reply to a long thread meant under
@@ -393,27 +403,37 @@
          files than fit; empty, it takes no space at all. -->
     <div class="attach-list" id="c-attach-list"></div>
     <div class="compose-footer">
+      <!-- Send with "Send later" hung on its right. On a full-screen phone
+           composer app.css lifts this pair into the head, where the design has
+           it, and the arrow becomes a clock. -->
       <span class="send-split">
         <button class="send-btn" id="btn-send">Send</button>
-        <button class="send-btn send-later" id="btn-send-later" title="Send later" aria-label="Send later">▾</button>
+        <button class="send-btn send-later" id="btn-send-later" title="Send later" aria-label="Send later" aria-haspopup="menu"><span class="app-icon sl-arrow" style="--icon:url(/images/chevron-up.svg)" aria-hidden="true"></span><span class="app-icon sl-clock" style="--icon:url(/images/snooze.svg)" aria-hidden="true"></span></button>
       </span>
       <input type="file" id="c-file" multiple hidden>
-      <button class="icon-btn" id="btn-attach" title="Attach files">📎</button>
-      <!-- A button rather than a <select>: three choices that are worth SEEING at
-           a glance, and a select can only ever show them as words. The glyph and
-           its colour say which one is set (compose.js#setPriority); `value` is
-           still where the answer lives, which is why payload() reads it exactly
-           as it did when this was a select. -->
-      <button id="c-priority" class="icon-btn prio-btn" value="normal" data-priority="normal" title="Priority" data-no-i18n>≡</button>
-      <label class="mini-toggle" title="Request read receipt"><input type="checkbox" id="c-receipt"> Receipt</label>
+      <button class="icon-btn" id="btn-format" title="Formatting" aria-label="Formatting" aria-expanded="false" aria-controls="compose-format"><span class="app-icon" style="--icon:url(/images/format.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn" id="btn-attach" title="Attach files" aria-label="Attach files"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></button>
+      <!-- Templates, signature, priority, read receipt, reminder, plain text and
+           Save draft (compose.js#openComposeMenu). -->
+      <button class="icon-btn" id="btn-compose-more" title="Templates, signature and more" aria-label="Templates, signature and more" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/plus.svg)" aria-hidden="true"></span></button>
+      <!-- The three per-message options below live in the + menu. Each one also
+           shows here, as a chip, while it is set to something other than its
+           default — so it is visible before Send that a message goes out as
+           high priority, asks for a receipt or arms a reminder. A click on the
+           chip changes it again.
+           Priority is a button rather than a <select>: `value` is still where
+           the answer lives, which is why payload() reads it exactly as it did
+           when this was a select (compose.js#setPriority). -->
+      <button id="c-priority" class="icon-btn prio-btn" value="normal" data-priority="normal" title="Priority" aria-haspopup="menu" data-no-i18n><span class="app-icon" style="--icon:url(/images/minus.svg)" aria-hidden="true"></span></button>
+      <label class="mini-toggle receipt-chip" title="Request read receipt"><input type="checkbox" id="c-receipt"><span class="app-icon" style="--icon:url(/images/receipt.svg)" aria-hidden="true"></span></label>
       <!-- Follow-up reminder (server/followUps.js). Shows the chosen number of
-           days while one is set, so it is visible before Send that a reminder
-           is armed — the reason this is a footer button and not an entry in
-           the Send ▾ menu. -->
-      <button id="c-followup" class="icon-btn followup-btn" title="Remind me if nobody replies" data-no-i18n>⏰</button>
+           days while one is set. -->
+      <button id="c-followup" class="icon-btn followup-btn" title="Remind me if nobody replies" aria-haspopup="menu" data-no-i18n><span class="app-icon" style="--icon:url(/images/bell.svg)" aria-hidden="true"></span></button>
       <span class="spacer"></span>
-      <button class="icon-btn" id="btn-draft-save" title="Save draft now">💾</button>
-      <button class="icon-btn" id="btn-compose-discard" title="Discard draft">🗑</button>
+      <!-- Reached from the + menu (compose.js#openComposeMenu); kept as the one
+           element the explicit save is wired to. -->
+      <button class="icon-btn" id="btn-draft-save" title="Save draft now" aria-label="Save draft now" hidden><span class="app-icon" style="--icon:url(/images/save.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn c-discard" id="btn-compose-discard" title="Discard draft" aria-label="Discard draft"><span class="app-icon" style="--icon:url(/images/trash.svg)" aria-hidden="true"></span></button>
     </div>
   </div>
 

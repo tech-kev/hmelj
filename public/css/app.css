@@ -1260,39 +1260,59 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .attach-chip.attach-chip-static:hover { background: transparent; }
 .mv-priority-high { color: var(--danger); font-weight: 600; }
 
-/* ---------- compose ---------- */
+/* ===== Redesign: compose (Etappe 8) =====
+   The composer after the design (desktop-07/09, mobil-08): a 600×600 card
+   docked bottom-right with a light head, borderless From/To/Subject rows with
+   hairlines between them, a 16px writing area, and a footer of Send with its
+   "Send later" arrow, Format, Attach, + and, far right, Discard. Phone widths
+   are in the max-width: 900px query further down. */
 .compose-window {
-  position: fixed; right: 24px; bottom: 0; width: 560px; max-width: calc(100vw - 32px);
-  background: var(--surface); border-radius: 10px 10px 0 0; box-shadow: 0 6px 24px rgba(0,0,0,.35);
-  display: flex; flex-direction: column; z-index: 50; max-height: 82vh;
-  overflow-x: hidden; /* belt-and-suspenders against any row's content forcing this wider than its own max-width */
+  position: fixed; right: 28px; bottom: 0; width: 600px; height: 600px;
+  max-width: calc(100vw - 32px); max-height: calc(100vh - 16px);
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-bottom: 0; border-radius: 18px 18px 0 0;
+  box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; z-index: 50;
+  /* Also clips the rounded corners; the pickers and the recipient suggestions
+     live on <body>, so nothing that has to stick out is inside. */
+  overflow: hidden;
 }
+/* Minimized: the head alone, docked where the window was. Narrower, so the
+   list behind it stays usable. */
+.compose-window.minimized { height: auto; width: 360px; }
 .compose-window.minimized .compose-body,
+.compose-window.minimized .compose-format,
 .compose-window.minimized .attach-list,
 .compose-window.minimized .compose-footer { display: none; }
+.compose-window.minimized .compose-titlebar { cursor: pointer; }
 
 /* Dragging files over the composer. An outline rather than a covering overlay:
    an overlay would sit between the pointer and the editor, so "drop it where
    the caret is" would have nowhere to aim — and it is the drop TARGET that
    decides whether an image lands in the body or on the attachment strip. */
-.compose-window.drag-over { outline: 2px dashed var(--accent, #0b57d0); outline-offset: -4px; }
+.compose-window.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .compose-window.drag-over .compose-editor { background: var(--hover); }
 
 /* A pasted screenshot is routinely wider than the composer. Bounded here as
    well as by the inline style that travels with the message, so the editor
    stays usable while writing. */
 .compose-editor img { max-width: 100%; height: auto; }
-/* Desktop "enlarge" — bigger, not a full-space takeover (see the mobile
-   override below for the phone-screen equivalent, which is full page size).
-   :not(.minimized) so a minimized (title-bar-only) window doesn't visually
-   widen just because Large was toggled underneath it. */
+/* A plain-text original quoted into a reply arrives as a <pre>; wrapped here
+   so it reads inside the window instead of running off its right edge. Display
+   only — what is sent is untouched. */
+.compose-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Desktop "enlarge" — wider and taller, not a full-space takeover (see the
+   mobile override below for the phone-screen equivalent, which is full page).
+   :not(.minimized) so a minimized (head-only) window doesn't visually widen
+   just because Large was toggled underneath it. */
 .compose-window.large:not(.minimized) {
   width: 900px; max-width: calc(100vw - 48px);
 }
-/* As tall as the normal size would be for the same message
-   (compose.js#matchNormalHeight), with the message taking the height its wider
-   lines no longer need. min() because a min-height beats the max-height. */
 @media (min-width: 901px) {
+  .compose-window.large:not(.minimized) { height: min(760px, calc(100vh - 16px)); }
+  /* Never lower than the normal size would be for the same message
+     (compose.js#matchNormalHeight). min() because a min-height beats the
+     max-height. */
   .compose-window.large:not(.max):not(.minimized) { min-height: min(var(--compose-normal-h, 0px), 82vh); }
   .compose-window.large:not(.minimized) .compose-body { flex: 1 1 auto; min-height: 0; }
   .compose-window.large:not(.minimized) .compose-editor,
@@ -1305,17 +1325,69 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 @media (min-width: 901px) {
   .compose-window.max:not(.minimized) {
     top: 16px; right: 16px; bottom: 16px; left: 16px;
-    width: auto; max-width: none; max-height: none; border-radius: 10px;
+    width: auto; height: auto; max-width: none; max-height: none;
+    border-radius: 18px; border-bottom: 1px solid var(--border);
   }
 }
+
+/* The head: title, draft status, and the window buttons. */
 .compose-titlebar {
-  display: flex; align-items: center; gap: 6px;
-  background: var(--surface-2); padding: 8px 12px; border-radius: 10px 10px 0 0; font-weight: 600; cursor: pointer;
+  flex: 0 0 auto; display: flex; align-items: center; gap: 2px;
+  padding: 10px 10px 10px 20px; min-height: 56px; box-sizing: border-box;
 }
-.draft-status { font-size: calc(11px * var(--ui-scale)); color: var(--text-dim); font-weight: 400; }
-.compose-body { padding: 4px 14px; overflow-y: auto; display: flex; flex-direction: column; }
-.compose-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding: 4px 0; }
-.compose-row label { width: 52px; flex: 0 0 auto; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+.compose-title {
+  flex: 1; min-width: 0; font-size: calc(16px * var(--ui-scale)); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.draft-status {
+  font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); font-weight: 400;
+  padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.compose-titlebar .icon-btn.small { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
+
+/* The scrolling middle: the rows, then the writing area. The editor takes the
+   height that is left and scrolls inside itself, so the rows and the footer
+   stay put while a long quote is read. */
+.compose-window > .compose-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column;
+}
+/* The user's own writing inside the editor carries the same class name (it
+   travels with the sent HTML — see BODY_CLASS in compose.js), so it is put
+   back to an ordinary block here. */
+.compose-editor .compose-body { display: block; padding: 0; }
+
+.compose-row {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 12px;
+  margin: 0 20px; min-height: 48px; box-sizing: border-box;
+  border-bottom: 1px solid var(--border); font-size: calc(15px * var(--ui-scale));
+}
+.compose-row.c-from-row { min-height: 44px; }
+/* The rows draw no box of their own, so the line under the one being typed in
+   is what shows where the caret is. */
+.compose-row:focus-within { border-bottom-color: var(--accent); }
+/* Scaled with the text, so a large font size does not run Subject into its field. */
+.compose-row label { width: calc(52px * var(--ui-scale)); flex: 0 0 auto; color: var(--text-dim); line-height: 1.35; }
+/* min-width:0 — a plain <input>/<select> has its own non-zero intrinsic
+   minimum width regardless of flex:1, which was contributing to the row
+   (and the whole compose window) overflowing on narrow screens. */
+.compose-row input, .compose-row select, .compose-row textarea {
+  flex: 1; min-width: 0; border: none; background: transparent; color: inherit; font: inherit; padding: 0;
+}
+.compose-row input:focus, .compose-row textarea:focus, .compose-row select:focus { outline: none; }
+.compose-row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+.c-subject-row input { font-weight: 600; }
+.compose-row input::placeholder, .compose-row textarea::placeholder { color: var(--text-dim); font-weight: 400; opacity: 1; }
+/* From reads as text with the account's dot in front, the way the design
+   draws it; the caret after it says it is still a choice. */
+.compose-row select {
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.compose-row select option, .compose-row select optgroup { background: var(--surface); color: var(--text); }
+.c-from-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.c-from-dot[hidden] { display: none; }
+.c-from-caret { color: var(--text-dim); font-size: calc(16px * var(--ui-scale)); pointer-events: none; margin-left: -8px; }
 /* "Send as [local] @domain", beside the From select for a catch-all identity
    only (compose.js#syncFromAlias). It takes what it needs and no more, so the
    select keeps the row; on a phone the pair drops to its own line. */
@@ -1327,103 +1399,29 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 }
 .c-from-domain { white-space: nowrap; color: var(--text); }
 @media (max-width: 600px) {
-  .compose-row:has(.c-from-alias:not([hidden])) { flex-wrap: wrap; }
-  .c-from-alias { flex: 1 1 100%; padding-left: 60px; }
+  .compose-row:has(.c-from-alias:not([hidden])) { flex-wrap: wrap; padding-bottom: 8px; }
+  .c-from-alias { flex: 1 1 100%; padding-left: calc(64px * var(--ui-scale)); }
   .compose-row .c-from-alias input { flex: 1 1 auto; width: auto; font-size: 16px; }
 }
-/* min-width:0 — a plain <input>/<select> has its own non-zero intrinsic
-   minimum width regardless of flex:1, which was contributing to the row
-   (and the whole compose window) overflowing on narrow screens. */
-.compose-row input, .compose-row select, .compose-row textarea { flex: 1; min-width: 0; border: none; background: transparent; }
-.compose-row input:focus, .compose-row textarea:focus { outline: none; }
 /* To/Cc/Bcc are textareas, not inputs, for one reason: an input cannot wrap. A
    reply-all to a message with a dozen people on it put them all on one line
    that had to be scrolled sideways to read. Height is set from the content by
-   app.js (growRecipients) — rows="1" is the floor, and past a few lines it
+   compose.js (growRecipients) — rows="1" is the floor, and past a few lines it
    scrolls rather than pushing the message out of the window. */
 .compose-row textarea {
-  resize: none; overflow-y: auto; max-height: 5.4em;
-  font: inherit; color: inherit; line-height: 1.35; padding: 0;
+  resize: none; overflow-y: auto; max-height: 5.4em; line-height: 1.35;
 }
 /* A grown field is several lines tall; its label belongs beside the FIRST of
-   them, not floating in the middle. Scoped with :has so the single-line rows
-   (From, Subject) keep the centring they were built with. */
-.compose-row:has(textarea) { align-items: flex-start; }
-.compose-row:has(textarea) label { padding-top: 1px; }
-.editor-toolbar { display: flex; align-items: center; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border); }
-/* The ACTIONS. Scrolls sideways rather than wrapping (see the mobile query
-   below) — the language chip and the Plain toggle stay outside it because they
-   are state, not actions, and something you read must not scroll out of sight.
-   min-width:0 so the flex item may actually shrink and therefore scroll. */
-.editor-toolbar .tb-scroll { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; }
-.editor-toolbar button { padding: 4px 8px; border-radius: 4px; min-width: 30px; }
-.editor-toolbar button:hover:not(:disabled) { background: var(--hover); }
-.editor-toolbar button:disabled { opacity: .4; }
-/* Lit while the caret is inside that formatting (compose.js#syncToolbarState).
-   Without it the bar is write-only: you can switch italic on, but nothing ever
-   says whether the word you are standing in IS italic, so the only way to find
-   out is to press the button and watch what happens. */
-.editor-toolbar button.active { background: var(--accent-soft); color: var(--accent); }
-.editor-toolbar button.active:hover:not(:disabled) { background: var(--accent-soft); }
-.editor-toolbar select { font-size: calc(12px * var(--ui-scale)); padding: 3px 4px; }
-.editor-toolbar .tb-sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--border); flex: 0 0 auto; }
-/* The ▾ on a button that opens a picker: present so the button reads as a
-   dropdown rather than a toggle, small enough not to compete with its label. */
-.tb-caret { font-size: .7em; opacity: .6; margin-left: 1px; }
-/* The colour button's A sits over a bar of the last colour used, the way every
-   other mail client draws it. */
-.tb-color-a { border-bottom: 3px solid var(--tb-fore, currentColor); line-height: 1.1; padding-bottom: 1px; }
+   them, not floating in the middle. The padding is what centres a single line
+   in the 48px row. */
+.compose-row:has(textarea) { align-items: flex-start; padding: 14px 0; }
+.c-cc-toggle {
+  flex: 0 0 auto; color: var(--text-dim); font-size: calc(13px * var(--ui-scale));
+  border-radius: 8px; padding: 2px 8px; margin: -1px -8px -1px 0;
+}
+.c-cc-toggle:hover { color: var(--text); }
+.c-cc-toggle[aria-expanded="true"] { color: var(--accent-ink); }
 
-/* ---------- the composer's picker panels ----------
-   openCtxMenu (app.js) draws the ⋯ menu, which is a list of named commands.
-   These are the ones that need a grid — fonts in their own faces, swatches,
-   emoji. Same z-index band and the same safe-area max-height as .ctx-menu, for
-   the same reason: a landscape phone is ~360px tall. */
-.compose-popover {
-  position: fixed; z-index: 250; background: var(--surface); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: var(--shadow); padding: 6px;
-  max-width: calc(100vw - var(--sal) - var(--sar) - 16px);
-  max-height: calc(100vh - var(--sat) - var(--sab) - 16px);
-  max-height: calc(100lvh - var(--sat) - var(--sab) - 16px);
-  overflow-y: auto; overscroll-behavior: contain;
-}
-.compose-popover .pop-list { min-width: 170px; }
-.compose-popover .pop-row {
-  display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;
-  padding: 7px 10px; border-radius: 5px; color: var(--text); white-space: nowrap;
-}
-.compose-popover .pop-row:hover { background: var(--hover); }
-.compose-popover .pop-tick { width: 1em; flex: 0 0 auto; color: var(--accent, #0b57d0); }
-.compose-popover .pop-section + .pop-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
-.compose-popover .pop-label {
-  padding: 2px 4px 6px; color: var(--text-dim); font-size: calc(11px * var(--ui-scale));
-  font-weight: 600; letter-spacing: .03em; text-transform: uppercase;
-}
-.compose-popover .pop-clear { justify-content: center; margin-top: 6px; font-size: calc(13px * var(--ui-scale)); }
-/* 10 per row for text, 5 for highlights — the highlight set is a quarter the
-   size and a 10-wide grid of 20 would leave a ragged half-row. */
-.pop-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
-.pop-grid-hilite { grid-template-columns: repeat(5, 1fr); }
-.pop-swatch {
-  width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--border); padding: 0;
-}
-.pop-swatch:hover { outline: 2px solid var(--accent, #0b57d0); outline-offset: 1px; }
-
-/* Emoji. The tab strip scrolls sideways for the same reason the toolbar does. */
-.emoji-tabs {
-  display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none;
-  padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border);
-}
-.emoji-tabs::-webkit-scrollbar { display: none; }
-.emoji-tab {
-  padding: 4px 8px; border-radius: 5px; white-space: nowrap; color: var(--text-dim);
-  font-size: calc(12px * var(--ui-scale));
-}
-.emoji-tab.active { background: var(--hover); color: var(--text); font-weight: 600; }
-.emoji-body { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; width: min(320px, 78vw); }
-.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
-.emoji-cell { font-size: 20px; line-height: 1; padding: 4px 0; border-radius: 5px; }
-.emoji-cell:hover { background: var(--hover); }
 /* font-weight: 400, explicitly, and NOT inherited from --ui-weight.
    Everything in this app inherits the App font weight from `body` — which is
    right for the interface and wrong here, because this is not interface, it is
@@ -1441,9 +1439,23 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
    what the default (system-ui) actually sends. Choosing a real font in the
    toolbar sets an inline style that wins over this. */
 .compose-editor {
-  min-height: 200px; padding: 10px 2px; outline: none; overflow-y: auto;
+  flex: 1 1 auto; min-height: 120px; padding: 16px 20px; outline: none; overflow-y: auto;
+  font-size: calc(16px * var(--ui-scale)); line-height: 1.6; color: var(--text);
   font-weight: 400; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
+/* "Write your message" on the empty first line of a message nobody has typed
+   in yet (the text comes from compose.js#open as --compose-ph). Absolutely
+   placed without offsets, so it sits where the caret is and takes no room. */
+.compose-editor > .compose-body:first-child > div:first-child:has(> br:only-child):is(:last-child, :has(+ .signature-wrap))::before {
+  content: var(--compose-ph, ""); position: absolute; color: var(--text-dim); pointer-events: none;
+}
+.compose-editor-plain {
+  flex: 1 1 auto; min-height: 120px; border: none; resize: none; background: transparent; color: var(--text);
+  padding: 16px 20px; outline: none; line-height: 1.6;
+  font-family: ui-monospace, monospace; font-size: calc(15px * var(--ui-scale));
+}
+.compose-editor-plain::placeholder { color: var(--text-dim); font-family: var(--ui-font); }
+
 /* Spell checking (public/js/proofread.js). ::highlight() styles live Range
    objects, so nothing is inserted into the editor and nothing reaches the sent
    mail — see that file's header. Only a handful of properties are permitted on
@@ -1451,7 +1463,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
    is not. skip-ink off so the wave stays continuous under descenders (g, j, p),
    which is where a broken wave reads as a rendering glitch rather than a mark. */
 ::highlight(hmelj-spell) {
-  text-decoration: var(--danger, #d93025) wavy underline;
+  text-decoration: var(--danger) wavy underline;
   text-decoration-skip-ink: none;
   text-underline-offset: 2px;
 }
@@ -1464,30 +1476,137 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
    strength once the user has pinned one — the difference is the whole point. */
 .pf-lang {
   font-size: calc(11px * var(--ui-scale)); font-weight: 600; letter-spacing: .04em;
-  padding: 2px 6px; border-radius: 5px; border: 1px solid var(--border); color: var(--text);
+  padding: 3px 7px; border-radius: 7px; border: 1px solid var(--border); color: var(--text);
 }
 .pf-lang:hover { background: var(--hover); }
 .pf-lang-auto { color: var(--text-dim); border-style: dashed; }
-.compose-editor-plain { min-height: 200px; border: none; resize: vertical; background: transparent; font-family: ui-monospace, monospace; }
+
+/* ---------- the formatting bar ----------
+   Shared by the composer and the signature and template editors in Settings
+   (compose.js#richToolbarHtml). In the composer it sits behind the Format
+   button, just above the footer. */
+.editor-toolbar { display: flex; align-items: center; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.compose-format { flex: 0 0 auto; margin: 0 12px; padding: 4px 0; border-top: 1px solid var(--border); }
+.compose-format[hidden] { display: none; }
+.compose-format .editor-toolbar { padding: 0; border-bottom: 0; }
+/* One row in the 600px card: scrolls sideways if a long Plain label or the
+   language chip make it too wide, rather than wrapping ⋯ onto a line of its own. */
+.compose-format .tb-scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.compose-format .tb-scroll::-webkit-scrollbar { display: none; }
+.compose-format .tb-scroll button { flex: 0 0 auto; }
+/* The ACTIONS. Scrolls sideways rather than wrapping (see the mobile query
+   below) — the language chip and the Plain toggle stay outside it because they
+   are state, not actions, and something you read must not scroll out of sight.
+   min-width:0 so the flex item may actually shrink and therefore scroll. */
+.editor-toolbar .tb-scroll { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; }
+.editor-toolbar button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 1px;
+  height: 32px; min-width: 30px; padding: 0 5px; border-radius: 8px; color: var(--text);
+}
+.editor-toolbar button .app-icon { font-size: calc(18px * var(--ui-scale)); }
+.editor-toolbar button:hover:not(:disabled) { background: var(--hover); }
+.editor-toolbar button:disabled { opacity: .4; }
+/* Lit while the caret is inside that formatting (compose.js#syncToolbarState).
+   Without it the bar is write-only: you can switch italic on, but nothing ever
+   says whether the word you are standing in IS italic, so the only way to find
+   out is to press the button and watch what happens. */
+.editor-toolbar button.active { background: var(--accent-soft); color: var(--accent-ink); }
+.editor-toolbar button.active:hover:not(:disabled) { background: var(--accent-soft); }
+.editor-toolbar select { font-size: calc(12px * var(--ui-scale)); padding: 3px 4px; }
+.editor-toolbar .tb-sep { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--border); flex: 0 0 auto; }
+.editor-toolbar .mini-toggle { padding: 0 6px; }
+/* The chevron on a button that opens a picker: present so the button reads as
+   a dropdown rather than a toggle, small enough not to compete with its label. */
+.editor-toolbar button .tb-caret { font-size: calc(11px * var(--ui-scale)); opacity: .6; }
+.tb-aa { font-weight: 600; }
+/* The colour button's A sits over a bar of the last colour used, the way every
+   other mail client draws it. */
+.tb-color-a { border-bottom: 3px solid var(--tb-fore, currentColor); line-height: 1.1; padding-bottom: 1px; font-weight: 600; }
+
+/* ---------- the composer's picker panels ----------
+   openCtxMenu (app.js) draws the ⋯ menu, which is a list of named commands.
+   These are the ones that need a grid — fonts in their own faces, swatches,
+   emoji. Same z-index band and the same safe-area max-height as .ctx-menu, for
+   the same reason: a landscape phone is ~360px tall. */
+.compose-popover {
+  position: fixed; z-index: 250; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-pop); padding: 8px;
+  max-width: calc(100vw - var(--sal) - var(--sar) - 16px);
+  max-height: calc(100vh - var(--sat) - var(--sab) - 16px);
+  max-height: calc(100lvh - var(--sat) - var(--sab) - 16px);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.compose-popover .pop-list { min-width: 190px; }
+.compose-popover .pop-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 8px 10px; border-radius: 10px; color: var(--text); white-space: nowrap;
+}
+.compose-popover .pop-row:hover { background: var(--hover); }
+.compose-popover .pop-tick { width: 1em; flex: 0 0 auto; color: var(--accent-ink); }
+.compose-popover .pop-section + .pop-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.compose-popover .pop-label {
+  padding: 2px 4px 6px; color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); font-weight: 600;
+}
+.compose-popover .pop-clear { justify-content: center; margin-top: 6px; font-size: calc(13px * var(--ui-scale)); }
+/* 10 per row for text, 5 for highlights — the highlight set is a quarter the
+   size and a 10-wide grid of 20 would leave a ragged half-row. */
+.pop-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+.pop-grid-hilite { grid-template-columns: repeat(5, 1fr); }
+.pop-swatch {
+  width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--border); padding: 0;
+}
+.pop-swatch:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Emoji. The tab strip scrolls sideways for the same reason the toolbar does. */
+.emoji-tabs {
+  display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  width: min(320px, 78vw); /* as wide as the grid under it, so the strip scrolls instead of widening the panel */
+  padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border);
+}
+.emoji-tabs::-webkit-scrollbar { display: none; }
+.emoji-tab {
+  padding: 4px 10px; border-radius: 8px; white-space: nowrap; color: var(--text-dim);
+  font-size: calc(12px * var(--ui-scale));
+}
+.emoji-tab.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.emoji-body { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; width: min(320px, 78vw); }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.emoji-cell { font-size: 20px; line-height: 1; padding: 4px 0; border-radius: 8px; }
+.emoji-cell:hover { background: var(--hover); }
+
 /* The composer's attachments, pinned between the message and the footer
    (see index.html). One line: more files than fit scroll sideways rather than
    growing a strip that would eat into the writing area. */
 .attach-list {
-  flex: 0 0 auto; display: flex; flex-wrap: nowrap; gap: 6px;
-  padding: 6px 14px; border-top: 1px solid var(--border);
-  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+  flex: 0 0 auto; display: flex; flex-wrap: nowrap; gap: 8px;
+  padding: 8px 20px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
 }
 .attach-list:empty { display: none; }
-.attach-list .attach-chip { flex: 0 0 auto; max-width: 260px; white-space: nowrap; }
+.attach-list .attach-chip {
+  flex: 0 0 auto; max-width: 260px; white-space: nowrap;
+  background: var(--surface-2); border-radius: 10px; padding: 3px 3px 3px 10px;
+}
+.attach-list .attach-chip .app-icon { color: var(--text-dim); }
 .attach-list .attach-chip .attach-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.attach-list .attach-chip button { flex: 0 0 auto; }
-/* flex-wrap — Send + Attach + Priority + Receipt + Save draft + Discard
-   all sharing one unwrapped row is what pushed Save/Discard off the visible
-   edge on a narrow window, reachable only via a horizontal scrollbar (the
-   reported bug) — wrapping onto a second line keeps every button reachable
-   by scrolling the window's own content vertically instead, same as
-   everywhere else in the app already handles a crowded toolbar row. */
-.compose-footer { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.attach-list .attach-chip button {
+  flex: 0 0 auto; width: 28px; height: 28px; border-radius: 8px;
+  display: inline-grid; place-items: center; color: var(--text-dim);
+}
+.attach-list .attach-chip button:hover { background: var(--hover); color: var(--text); }
+
+/* ---------- the footer ----------
+   flex-wrap — on a window too narrow for one row everything stays reachable
+   by wrapping rather than being pushed off the visible edge (a reported bug
+   from when this row held every option). On the desktop card it is pinned to
+   one row below. */
+.compose-footer {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 2px;
+  padding: 12px 16px; flex-wrap: wrap;
+}
+.compose-footer .icon-btn {
+  flex: 0 0 auto; width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale));
+}
+.compose-footer .icon-btn.c-discard { color: var(--danger); }
 .send-btn {
   background: var(--accent); color: var(--on-accent); font-weight: 600;
   padding: 9px 26px; border-radius: 20px;
@@ -1495,49 +1614,45 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .send-btn:hover { filter: brightness(1.1); }
 .send-btn:disabled { opacity: .5; cursor: default; }
 .send-btn.danger { background: var(--danger); color: #fff; }
-/* Split "Send | ▾" — one pill, two buttons, with a hairline between them so the
-   caret reads as a second control rather than as decoration on the first. */
-.send-split { display: inline-flex; align-items: stretch; flex: 0 0 auto; }
-/* Tighter than a lone Send button: the caret adds width the footer doesn't have
-   spare, so the pill gives most of it back rather than pushing 🗑 onto a second
-   line. Together with the trims below this reclaims more than the caret costs. */
-.send-split .send-btn { border-radius: 20px 0 0 20px; padding-left: 18px; padding-right: 18px; }
+/* Send | ˄ — two buttons joined into one block, a 2px gap between them so the
+   arrow reads as its own control ("Send later") rather than decoration. */
+.send-split { display: inline-flex; align-items: stretch; gap: 2px; flex: 0 0 auto; margin-right: 8px; }
+.send-split .send-btn { height: 44px; padding: 0 20px; border-radius: 12px 0 0 12px; font-size: calc(15px * var(--ui-scale)); }
 .send-split .send-later {
-  border-radius: 0 20px 20px 0; padding: 9px 9px;
-  border-left: 1px solid rgba(255, 255, 255, .35);
-  font-size: calc(11px * var(--ui-scale)); line-height: 1;
+  width: 40px; height: 44px; padding: 0; border-radius: 0 12px 12px 0;
+  display: inline-grid; place-items: center; font-size: calc(16px * var(--ui-scale));
 }
-
-/* The footer keeps flex-wrap for genuinely narrow (mobile) windows — wrapping is
-   right there. These just buy back enough room that a 560px desktop compose
-   window doesn't need to. */
-.compose-footer { gap: 6px; }
-/* Priority. The glyph says which of the three is set and the colour says how
-   loudly: red for high, green for low, and NOTHING for normal — that is the
-   default almost every message goes out at, and a default that colours itself
-   is a default that keeps asking to be looked at. */
-.prio-btn { font-size: calc(16px * var(--ui-scale)); line-height: 1; padding: 5px 8px; flex: 0 0 auto; }
+.send-later .sl-clock { display: none; }
+/* Priority, read receipt and reminder: set in the + menu, and shown here as a
+   chip only while they are NOT at their default — so a message going out as
+   high priority, with a receipt or with a reminder armed says so before Send.
+   The glyph says which priority is set and the colour how loudly: red for
+   high, green for low, nothing for normal (which is also when it is hidden). */
+.prio-btn { flex: 0 0 auto; }
 .prio-btn[data-priority="normal"] { color: var(--text-dim); }
-/* The follow-up reminder: dim while off, the accent colour with its day count
-   while armed, so it reads as a setting that is ON at a glance. */
-.followup-btn { font-size: calc(14px * var(--ui-scale)); line-height: 1; padding: 5px 8px; flex: 0 0 auto; color: var(--text-dim); white-space: nowrap; }
-.followup-btn.on { color: var(--accent); font-weight: 600; }
 .prio-btn[data-priority="high"] { color: var(--danger); }
 .prio-btn[data-priority="low"] { color: var(--ok, #0f9d58); }
-/* Shrinkable as a last resort, after the spacer has collapsed and the select has
-   given what it can — so a large --ui-scale trims this label rather than pushing
-   the row wider than the window. */
-.compose-footer .mini-toggle { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; }
-.compose-footer .icon-btn { flex: 0 0 auto; }
-/* Desktop: the window is a fixed 560px, so "does it fit?" has one answer and it
-   is knowable — pin it to a single row instead of leaving it to chance. The
-   shrinkable priority select above is what absorbs the slack. Below 900px the
-   compose window goes full-page and wrapping is the right behaviour, so the
-   base rule's flex-wrap still applies there. */
+.compose-footer .prio-btn[data-priority="normal"] { display: none; }
+.followup-btn { white-space: nowrap; color: var(--text-dim); }
+.followup-btn.on { color: var(--accent-ink); font-weight: 600; }
+.compose-footer .followup-btn { width: auto; min-width: 36px; padding: 0 8px; gap: 4px; }
+.compose-footer .followup-btn:not(.on) { display: none; }
+.followup-btn .fu-days { font-size: calc(13px * var(--ui-scale)); }
+.compose-footer .receipt-chip { display: none; }
+.compose-footer .receipt-chip:has(input:checked) {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 36px; height: 36px; border-radius: 10px; color: var(--accent-ink); font-size: calc(18px * var(--ui-scale));
+}
+.compose-footer .receipt-chip:hover { background: var(--hover); }
+.compose-footer .receipt-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.receipt-chip input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* Desktop: the card is a fixed 600px, so "does it fit?" has one answer — pin
+   the footer to a single row. Below 900px the composer goes full page and
+   wrapping is the right behaviour, so the base rule's flex-wrap still applies
+   there. */
 @media (min-width: 901px) {
   .compose-footer { flex-wrap: nowrap; }
 }
-[data-theme="dark"] .send-split .send-later { border-left-color: rgba(0, 0, 0, .3); }
 
 /* A queued message's due time, in the Scheduled list. */
 .msg-row .m-when {
@@ -2775,44 +2890,82 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   .headers-table th { padding-top: 2px; }
   .headers-table td { padding-bottom: 4px; }
 
-  /* Compose "enlarge" on mobile means full page size — a small floating
-     Gmail-style window is far less useful on a phone screen to begin with,
-     so unlike desktop's "bigger but not full-space", there's no point
-     stopping short of the whole viewport here. :not(.minimized) matches the
-     base (unscoped-by-media-query, so also technically in effect here)
-     desktop rule's own specificity exactly — without it, that rule's
-     :not(.minimized) would outrank this override on pure specificity
-     regardless of which one comes later in the file. */
+  /* ===== Redesign: compose on a phone (mobil-08) =====
+     Full screen: the head is Close, the title, then "Send later" as a clock and
+     Send itself; the rows are 52px; the footer is a row of tools along the
+     bottom edge. open() always opens .large here (compose.js) — the floating
+     card stays reachable from the + menu ("Floating window") as before.
+     :not(.minimized) matches the desktop rules' own specificity exactly —
+     without it their :not(.minimized) would outrank these on pure
+     specificity regardless of which comes later in the file. */
   .compose-window.large:not(.minimized) {
     right: 0; bottom: 0; top: 0; left: 0;
     width: 100%; max-width: 100%; height: 100%; max-height: 100%;
-    border-radius: 0;
-    /* Same safe-area problem the Settings panel had (see #settings-modal
-       above): edge-to-edge on an iOS standalone PWA otherwise puts the
-       titlebar under the status bar and the Send row under the home
-       indicator. Only the side insets go on the window itself (landscape on
-       a notched phone) — the top and bottom are carried by the titlebar and
-       footer below, so each of those keeps its own background running all
-       the way to the screen edge instead of leaving a strip of a slightly
-       different shade above/below it. All four are 0 on Android/desktop. */
+    border: 0; border-radius: 0; box-shadow: none;
+    /* Edge-to-edge on an iOS standalone PWA otherwise puts the head under the
+       status bar and the tools under the home indicator. Only the side insets
+       go on the window itself (landscape on a notched phone) — the top and
+       bottom are carried by the head and footer below. All four are 0 on
+       Android and desktop. */
     padding-left: var(--sal); padding-right: var(--sar);
   }
   /* The floating (not enlarged) composer on a phone sits on the bottom-right
      corner of the SCREEN, so it has the same landscape problem as everything
-     else fixed there: its Send row ended up behind the navigation bar. Same
-     two insets the enlarged one gets from its own rules below. */
-  .compose-window:not(.large) { right: calc(24px + var(--sar)); }
-  .compose-window:not(.large) .compose-footer { padding-bottom: calc(10px + var(--sab)); }
+     else fixed there: its Send row ended up behind the navigation bar. */
+  .compose-window:not(.large) { right: calc(16px + var(--sar)); }
+  .compose-window:not(.large) .compose-footer { padding-bottom: calc(12px + var(--sab)); }
+  .compose-window.minimized .compose-titlebar { padding-bottom: calc(10px + var(--sab)); }
 
-  /* Rounded top corners only ever made sense for the floating window; at full
-     page size they'd be two visible notches in the top corners of the screen. */
+  /* The head. Room is kept on the right for Send, which is lifted out of the
+     footer into this corner below. */
   .compose-window.large:not(.minimized) .compose-titlebar {
-    border-radius: 0;
-    padding-top: calc(8px + var(--sat)); /* the base 8px, plus the status bar it now sits under */
+    padding: calc(10px + var(--sat)) 172px 10px 8px; gap: 4px; min-height: calc(64px + var(--sat));
   }
+  .compose-window.large:not(.minimized) .compose-title { font-size: calc(18px * var(--ui-scale)); padding-left: 4px; }
+  .compose-window.large:not(.minimized) #btn-compose-close {
+    order: -1; width: 44px; height: 44px; font-size: calc(24px * var(--ui-scale)); color: var(--text-dim);
+  }
+  /* No room for these next to Send: Minimize and the window size are in the
+     + menu on a phone (compose.js#openComposeMenu), and an explicit save says
+     "Draft saved" as a toast instead of in the head. */
+  .compose-window.large:not(.minimized) #btn-compose-min,
+  .compose-window.large:not(.minimized) #btn-compose-enlarge,
+  .compose-window.large:not(.minimized) .draft-status { display: none; }
+  .compose-window.large:not(.minimized) .send-split {
+    position: absolute; top: calc(10px + var(--sat)); right: calc(12px + var(--sar));
+    flex-direction: row-reverse; gap: 8px; margin: 0;
+  }
+  .compose-window.large:not(.minimized) .send-split .send-btn {
+    height: 44px; padding: 0 18px; border-radius: 14px; font-size: calc(16px * var(--ui-scale));
+  }
+  .compose-window.large:not(.minimized) .send-split .send-later {
+    width: 44px; border-radius: 12px; background: transparent; color: var(--text-dim);
+    font-size: calc(22px * var(--ui-scale));
+  }
+  .compose-window.large:not(.minimized) .send-split .send-later:hover { background: var(--hover); filter: none; }
+  .compose-window.large:not(.minimized) .send-later .sl-arrow { display: none; }
+  .compose-window.large:not(.minimized) .send-later .sl-clock { display: inline-block; }
+
+  .compose-window.large:not(.minimized) .compose-row { min-height: 52px; font-size: calc(16px * var(--ui-scale)); gap: 0; }
+  .compose-window.large:not(.minimized) .compose-row label { width: calc(68px * var(--ui-scale)); }
+  .compose-window.large:not(.minimized) .c-from-dot { margin-right: 10px; }
+  .compose-window.large:not(.minimized) .c-from-caret { margin-left: 4px; }
+  .compose-window.large:not(.minimized) .compose-row:has(textarea) { padding: 15px 0; }
+  .compose-window.large:not(.minimized) .c-cc-toggle { min-height: 36px; margin-top: -8px; margin-bottom: -8px; }
+  .compose-window.large:not(.minimized) .compose-editor { font-size: calc(17px * var(--ui-scale)); }
+
+  /* The tools along the bottom edge, 44px targets, above the home indicator. */
   .compose-window.large:not(.minimized) .compose-footer {
-    padding-bottom: calc(10px + var(--sab)); /* likewise for the home-indicator strip */
+    border-top: 1px solid var(--border); gap: 4px;
+    padding: 8px 12px calc(16px + var(--sab));
   }
+  .compose-window.large:not(.minimized) .compose-footer .icon-btn,
+  .compose-window.large:not(.minimized) .compose-footer .receipt-chip:has(input:checked) {
+    width: 44px; height: 44px; font-size: calc(22px * var(--ui-scale));
+  }
+  .compose-window.large:not(.minimized) .compose-footer .followup-btn { width: auto; }
+  .compose-window.large:not(.minimized) .compose-format { margin: 0; padding: 4px 8px; }
+
   /* Full page means full page. The window is height:100% here, but .compose-body
      was sizing to its own content — so on a short message the writing area
      stopped a few hundred pixels down and the Send row sat stranded in the
@@ -2839,12 +2992,12 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   }
   .editor-toolbar .tb-scroll::-webkit-scrollbar { display: none; }
   /* Buttons must not be squeezed by the flex container they now overflow. */
-  .editor-toolbar .tb-scroll button { flex: 0 0 auto; min-height: 34px; }
+  .editor-toolbar .tb-scroll button { flex: 0 0 auto; min-height: 40px; min-width: 40px; }
   /* The spacer would eat the width the scroller needs to overflow into. */
   .editor-toolbar .spacer { flex: 0 0 4px; }
   /* A finger is not a mouse pointer. */
   .compose-popover .pop-swatch { width: 28px; height: 28px; }
-  .compose-popover .pop-row { padding: 9px 10px; }
+  .compose-popover .pop-row { padding: 11px 12px; }
   .emoji-cell { font-size: 22px; padding: 6px 0; }
 
   /* Floating Compose button — visible only over the message list itself.
