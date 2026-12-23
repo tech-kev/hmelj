@@ -105,9 +105,9 @@ const Compose = (() => {
    * actually a choice.
    */
   const PRIORITIES = [
-    { value: 'high', glyph: '↑', label: 'High priority' },
-    { value: 'normal', glyph: '≡', label: 'Normal priority' },
-    { value: 'low', glyph: '↓', label: 'Low priority' },
+    { value: 'high', glyph: '↑', icon: 'arrow-up', label: 'High priority' },
+    { value: 'normal', glyph: '≡', icon: 'minus', label: 'Normal priority' },
+    { value: 'low', glyph: '↓', icon: 'arrow-down', label: 'Low priority' },
   ];
 
   /** Puts one on the button. `value` stays the source of truth — payload()
@@ -117,9 +117,24 @@ const Compose = (() => {
     if (!btn) return;
     const p = PRIORITIES.find((x) => x.value === value) || PRIORITIES[1];
     btn.value = p.value;
-    btn.textContent = p.glyph;
+    // The arrow as an icon; the glyph stays in PRIORITIES as the plain-text
+    // name of the same thing (and for the tests that pin the three apart).
+    btn.innerHTML = iconHtml(p.icon);
     btn.dataset.priority = p.value;
     btn.title = I18n.t(p.label);
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  /** The three priorities as menu entries — for the chip in the footer and for
+   *  the Priority page of the + menu, which must offer exactly the same. */
+  function priorityMenuItems() {
+    const current = document.getElementById('c-priority').value;
+    return PRIORITIES.map((p) => ({
+      icon: p.icon,
+      label: p.label,
+      selected: p.value === current,
+      onClick: () => { setPriority(p.value); dirty = true; },
+    }));
   }
 
   /* ---------- follow-up reminder ----------
@@ -137,13 +152,30 @@ const Compose = (() => {
     const btn = document.getElementById('c-followup');
     if (!btn) return;
     // The number on the button is the point: a reminder that is armed has to
-    // be visible before Send, not discovered afterwards.
-    btn.textContent = followUpDays ? `⏰ ${followUpDays} d` : '⏰';
+    // be visible before Send, not discovered afterwards. (The button itself
+    // only shows while one is armed — app.css, .followup-btn.on.)
+    btn.innerHTML = iconHtml('bell') + (followUpDays ? `<span class="fu-days">${followUpDays} d</span>` : '');
     btn.classList.toggle('on', !!followUpDays);
     const label = FOLLOW_UP_CHOICES.find(([d]) => d === followUpDays)?.[1];
     btn.title = followUpDays
       ? `${I18n.t('Remind me if nobody replies')}: ${I18n.t(label)}`
       : I18n.t('Remind me if nobody replies');
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  /** The reminder choices as menu entries — shared by the footer chip and the
+   *  + menu, like priorityMenuItems. */
+  function followUpMenuItems() {
+    return [
+      ...FOLLOW_UP_CHOICES.map(([d, label]) => ({
+        icon: 'bell',
+        label: I18n.t(label),
+        selected: d === followUpDays,
+        onClick: () => { setFollowUp(d); dirty = true; },
+      })),
+      { divider: true },
+      { icon: 'bell-off', label: I18n.t('No reminder'), selected: !followUpDays, onClick: () => { setFollowUp(0); dirty = true; } },
+    ];
   }
 
   /** A reminder was just sent with a message — make the app start asking about
@@ -215,9 +247,9 @@ const Compose = (() => {
   /** The desktop sizes the titlebar button steps through. `glyph` and `title`
    *  describe what the NEXT click does, so each entry names the size after it. */
   const WINDOW_SIZES = [
-    { classes: [], glyph: '⤢', title: 'Enlarge' },
-    { classes: ['large'], glyph: '⛶', title: 'Maximize' },
-    { classes: ['large', 'max'], glyph: '⤡', title: 'Restore size' },
+    { classes: [], icon: 'enlarge', title: 'Enlarge' },
+    { classes: ['large'], icon: 'maximize', title: 'Maximize' },
+    { classes: ['large', 'max'], icon: 'restore', title: 'Restore size' },
   ];
   const storedSize = () => {
     try { return Math.min(2, Math.max(0, parseInt(localStorage.getItem(COMPOSE_LARGE_KEY), 10) || 0)); } catch { return 0; }
@@ -232,8 +264,9 @@ const Compose = (() => {
     const b = document.getElementById('btn-compose-enlarge');
     // On a phone the button is a plain on/off, so it never offers "Maximize".
     const show = isNarrow() && n ? WINDOW_SIZES[2] : WINDOW_SIZES[n];
-    b.textContent = show.glyph;
+    b.innerHTML = iconHtml(show.icon);
     b.title = I18n.t(show.title);
+    b.setAttribute('aria-label', b.title);
     matchNormalHeight();
   }
 
@@ -298,6 +331,7 @@ const Compose = (() => {
   /** Show or hide the box for the selected identity and fill it in: with the
    *  alias a reply or a reopened draft asked for, else the identity's own. */
   function syncFromAlias(fromAddress = '') {
+    syncFromDot();
     const box = document.getElementById('c-from-alias');
     const domain = fromAliasDomain();
     box.hidden = !domain;
@@ -306,6 +340,18 @@ const Compose = (() => {
     const own = FromAddress.atDomain(currentIdentity().email, domain) ? FromAddress.localPart(currentIdentity().email) : '';
     document.getElementById('c-from-local').value =
       FromAddress.atDomain(fromAddress, domain) ? FromAddress.localPart(fromAddress) : own;
+  }
+
+  /** The From row's dot: the colour of the account the selected identity sends
+   *  through, the same colour that account wears in the sidebar and the list.
+   *  Runs wherever the identity changes, which is exactly where syncFromAlias
+   *  runs, so it is called from there. */
+  function syncFromDot() {
+    const dot = document.getElementById('c-from-dot');
+    if (!dot) return;
+    const acct = (state.accounts || []).find((a) => a.id === currentIdentity().accountId);
+    dot.style.background = acct?.color || '';
+    dot.hidden = !acct?.color;
   }
 
   /** What payload() sends as `fromAddress`: nothing unless the box is showing
@@ -682,9 +728,15 @@ const Compose = (() => {
    * between, and the entry would open a menu with one entry and "None".
    */
   function showSignatureMenu(x, y) {
+    if (!signaturesOf(currentIdentity()).length) return;
+    openCtxMenu(signatureMenuItems(), x, y, { title: 'Signature' });
+  }
+
+  /** The signature choices as menu entries — for showSignatureMenu and for the
+   *  Signature page of the + menu. */
+  function signatureMenuItems() {
     const id = currentIdentity();
     const list = signaturesOf(id);
-    if (!list.length) return;
     const active = signatureFor(id);
     const pick = (sigId) => {
       chosenSignatureId = sigId;
@@ -695,7 +747,7 @@ const Compose = (() => {
     // The active one is the selected entry, not a ✓ typed into its label.
     // Did the user say "no signature"? Then that is the selected one.
     const none = chosenSignatureId === NO_SIGNATURE;
-    openCtxMenu([
+    return [
       ...list.map((s) => ({
         // The user's own words — not run through I18n, same as the template
         // menu: a signature called "Kratki" must not be looked up. `plain`
@@ -709,7 +761,83 @@ const Compose = (() => {
       })),
       { divider: true },
       { icon: 'close', label: 'None', selected: none, onClick: () => pick(NO_SIGNATURE) },
-    ], x, y, { title: 'Signature' });
+    ];
+  }
+
+  /* ---------- the footer's Format and + buttons ----------
+   * The design keeps the footer to Send, Format, Attach and +. The formatting
+   * bar sits behind Format; everything else that used to be its own footer
+   * control (priority, read receipt, reminder, plain text, Save draft) and the
+   * template and signature pickers are in the + menu. Nothing went away:
+   * priority, receipt and reminder still show as chips in the footer while
+   * they are set to something other than their default. */
+  const FORMAT_BAR_KEY = 'hmelj-compose-format';
+  function formatBarStored() {
+    try { return localStorage.getItem(FORMAT_BAR_KEY) === '1'; } catch { return false; }
+  }
+  /** Shows or hides the formatting bar. Remembered per device (like the window
+   *  size, see COMPOSE_LARGE_KEY): somebody who formats a lot should not have
+   *  to open the bar on every message. */
+  function setFormatBar(on, remember = false) {
+    document.getElementById('compose-format').hidden = !on;
+    const b = document.getElementById('btn-format');
+    b.setAttribute('aria-expanded', String(!!on));
+    b.classList.toggle('active', !!on);
+    if (!on) closeToolbarPanel();
+    if (remember) { try { localStorage.setItem(FORMAT_BAR_KEY, on ? '1' : '0'); } catch { /* private mode */ } }
+  }
+
+  function openComposeMenu(btn) {
+    const r = btn.getBoundingClientRect();
+    const sigs = signaturesOf(currentIdentity());
+    const prio = PRIORITIES.find((p) => p.value === document.getElementById('c-priority').value) || PRIORITIES[1];
+    const followUpLabel = FOLLOW_UP_CHOICES.find(([d]) => d === followUpDays)?.[1];
+    const receipt = document.getElementById('c-receipt');
+    const plain = document.getElementById('c-plain');
+    const items = [];
+    if (templates.length) {
+      items.push({
+        icon: 'file', label: 'Insert a template',
+        submenu: () => ({
+          title: 'Insert a template',
+          // The user's own words: `plain` keeps openCtxMenu from looking them up.
+          items: templates.map((t) => ({ icon: 'file', label: t.name, plain: true, onClick: () => insertTemplate(t) })),
+        }),
+      });
+    }
+    // Only with a choice to make, the rule openMoreMenu follows too.
+    if (sigs.length > 1) items.push({ icon: 'signature', label: 'Signature', submenu: () => ({ title: 'Signature', items: signatureMenuItems() }) });
+    if (items.length) items.push({ divider: true });
+    items.push(
+      // Hints only for a choice that is not the default — the label is long
+      // enough already, and "Normal priority" next to it says nothing.
+      { icon: prio.icon, label: 'Priority', hint: prio.value === 'normal' ? '' : prio.label, submenu: () => ({ title: 'Priority', items: priorityMenuItems() }) },
+      { icon: 'receipt', label: 'Request read receipt', checked: receipt.checked, onClick: () => { receipt.checked = !receipt.checked; dirty = true; } },
+      {
+        // "Reminder" rather than the full sentence, which wraps beside a hint;
+        // the page it opens carries the sentence as its subtitle.
+        icon: 'bell', label: 'Reminder', hint: followUpLabel || '',
+        submenu: () => ({ title: 'Follow up', subtitle: 'Remind me if nobody replies', items: followUpMenuItems() }),
+      },
+      { divider: true },
+      {
+        icon: 'plain-text', label: 'Plain text', checked: plain.checked,
+        onClick: () => { plain.checked = !plain.checked; plain.dispatchEvent(new Event('change')); },
+      },
+      { icon: 'save', label: 'Save draft now', onClick: () => document.getElementById('btn-draft-save').click() },
+    );
+    // A full-screen phone composer has no room for the titlebar's window
+    // buttons (app.css hides them there), so they are here instead.
+    if (isNarrow()) {
+      items.push(
+        { divider: true },
+        { icon: 'minimize', label: 'Minimize', onClick: () => el().classList.add('minimized') },
+        currentSize()
+          ? { icon: 'restore', label: 'Floating window', onClick: () => document.getElementById('btn-compose-enlarge').click() }
+          : { icon: 'enlarge', label: 'Full screen', onClick: () => document.getElementById('btn-compose-enlarge').click() },
+      );
+    }
+    openCtxMenu(items, r.left, r.top, { anchor: btn, title: 'Insert and options', subtitle: 'Templates, signature and more' });
   }
 
   function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '' } = {}) {
@@ -733,6 +861,17 @@ const Compose = (() => {
     // all — somebody who works in the big window was re-enlarging it on every
     // single message.
     setSize(isNarrow() ? 1 : storedSize());
+    setFormatBar(formatBarStored());
+    {
+      // The rich editor's "Write your message", drawn by app.css on its empty
+      // first line. A custom property, because a pseudo-element's content can
+      // read a string variable; set here rather than once at boot so it is in
+      // the language I18n has by now. The editor's own aria-label is set here
+      // for the same reason: the i18n walker leaves contenteditable alone.
+      const ed = document.getElementById('c-editor');
+      ed.style.setProperty('--compose-ph', JSON.stringify(I18n.t('Write your message')));
+      ed.setAttribute('aria-label', I18n.t('Message text'));
+    }
     closeContactSuggest();
     renderAttachments();
     const idSel = document.getElementById('c-identity');
@@ -1383,7 +1522,8 @@ const Compose = (() => {
     // button is the index into `attachments`, not into the rendered list, so
     // removing a file never removes the wrong one.
     box.innerHTML = attachments.map((a, i) => (a.inline ? ''
-      : `<span class="attach-chip" title="${escAttr(a.filename)}">📎 <span class="attach-name">${esc(a.filename)}</span> <button data-i="${i}" title="Remove">✕</button></span>`)).join('');
+      : `<span class="attach-chip" title="${escAttr(a.filename)}">${iconHtml('attachment')}<span class="attach-name" data-no-i18n>${esc(a.filename)}</span>`
+        + `<button type="button" data-i="${i}" title="${escAttr(I18n.t('Remove'))}" aria-label="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button></span>`)).join('');
     box.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       attachments.splice(+b.dataset.i, 1); renderAttachments();
     }));
@@ -1922,24 +2062,28 @@ const Compose = (() => {
    * composer has no use for (insert an image, edit the HTML source).
    */
   function richToolbarHtml({ extras = '' } = {}) {
+    // The same markup iconHtml() in app.js writes, spelled out here so this
+    // builder stays self-contained (Settings and the tests call it directly).
+    const ic = (name, cls = '') => `<span class="app-icon${cls ? ' ' + cls : ''}" style="--icon:url(/images/${name}.svg)" aria-hidden="true"></span>`;
+    const caret = ic('chevron-down', 'tb-caret');
     const b = (attrs, label, title) =>
-      `<button type="button" ${attrs} title="${escAttr(I18n.t(title))}" tabindex="-1">${label}</button>`;
+      `<button type="button" ${attrs} title="${escAttr(I18n.t(title))}" aria-label="${escAttr(I18n.t(title))}" tabindex="-1">${label}</button>`;
     return [
-      b('data-panel="font" class="tb-font"', `Aa<span class="tb-caret">▾</span>`, 'Font'),
-      b('data-panel="size"', `↕<span class="tb-caret">▾</span>`, 'Text size'),
+      b('data-panel="font" class="tb-font"', `<span class="tb-aa">Aa</span>${caret}`, 'Font'),
+      b('data-panel="size"', `${ic('text-size')}${caret}`, 'Text size'),
       '<span class="tb-sep"></span>',
       b('data-cmd="bold"', '<b>B</b>', 'Bold'),
       b('data-cmd="italic"', '<i>I</i>', 'Italic'),
       b('data-cmd="underline"', '<u>U</u>', 'Underline'),
       b('data-cmd="strikeThrough"', '<s>S</s>', 'Strikethrough'),
-      b('data-panel="color"', '<span class="tb-color-a">A</span><span class="tb-caret">▾</span>', 'Text colour'),
+      b('data-panel="color"', `<span class="tb-color-a">A</span>${caret}`, 'Text colour'),
       '<span class="tb-sep"></span>',
-      b('data-cmd="insertUnorderedList"', '•≡', 'Bullet list'),
-      b('data-cmd="insertOrderedList"', '1≡', 'Numbered list'),
-      b('data-cmd="createLink"', '🔗', 'Insert link'),
-      b('data-panel="emoji"', '🙂', 'Emoji'),
+      b('data-cmd="insertUnorderedList"', ic('list-bullet'), 'Bullet list'),
+      b('data-cmd="insertOrderedList"', ic('list-numbered'), 'Numbered list'),
+      b('data-cmd="createLink"', ic('link'), 'Insert link'),
+      b('data-panel="emoji"', ic('smile'), 'Emoji'),
       '<span class="tb-sep"></span>',
-      b('data-more="1"', '⋯', 'More formatting'),
+      b('data-more="1"', ic('more'), 'More formatting'),
       extras,
     ].join('');
   }
@@ -2462,9 +2606,13 @@ const Compose = (() => {
         // the draft is safe on this device and goes up on reconnect, and the
         // status line says which of the two happened rather than claiming the
         // stronger one.
-        document.getElementById('draft-status').textContent = (r?.queued
+        const status = document.getElementById('draft-status');
+        status.textContent = (r?.queued
           ? I18n.t('Draft saved on this device ')
           : 'Draft saved ') + new Date().toLocaleTimeString();
+        // A full-screen phone composer has no room for the status in its head
+        // (app.css), so an explicit save says so the other way.
+        if (!silent && !status.offsetParent) toast(status.textContent.trim());
         return true;
       } catch (e) {
         if (!silent) toast('Draft save failed: ' + e.message);
@@ -3101,29 +3249,26 @@ const Compose = (() => {
 
     document.getElementById('c-priority').addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
-      const current = e.currentTarget.value;
-      const icons = { high: 'arrow-up', normal: 'minus', low: 'arrow-down' };
-      openCtxMenu(PRIORITIES.map((p) => ({
-        icon: icons[p.value],
-        label: p.label,
-        selected: p.value === current,
-        onClick: () => { setPriority(p.value); dirty = true; },
-      })), r.left, r.bottom + 4, { anchor: e.currentTarget, title: 'Priority' });
+      openCtxMenu(priorityMenuItems(), r.left, r.bottom + 4, { anchor: e.currentTarget, title: 'Priority' });
     });
 
     document.getElementById('c-followup').addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
-      openCtxMenu([
-        ...FOLLOW_UP_CHOICES.map(([d, label]) => ({
-          icon: 'bell',
-          label: I18n.t(label),
-          selected: d === followUpDays,
-          onClick: () => { setFollowUp(d); dirty = true; },
-        })),
-        { divider: true },
-        { icon: 'bell-off', label: I18n.t('No reminder'), selected: !followUpDays, onClick: () => { setFollowUp(0); dirty = true; } },
-      ], r.left, r.bottom + 4, { anchor: e.currentTarget, title: 'Follow up', subtitle: 'Remind me if nobody replies' });
+      openCtxMenu(followUpMenuItems(), r.left, r.bottom + 4,
+        { anchor: e.currentTarget, title: 'Follow up', subtitle: 'Remind me if nobody replies' });
     });
+
+    document.getElementById('btn-format').addEventListener('click', () =>
+      setFormatBar(document.getElementById('compose-format').hidden, true));
+    const moreBtn = document.getElementById('btn-compose-more');
+    // Before focus leaves the editor: a template picked from this menu goes in
+    // at the caret, so the caret has to be remembered first — the same thing
+    // the formatting bar does for its own buttons (wireRichEditor).
+    moreBtn.addEventListener('pointerdown', () => {
+      activeEditor = document.getElementById('c-editor');
+      saveEditorRange();
+    });
+    moreBtn.addEventListener('click', () => openComposeMenu(moreBtn));
 
     document.getElementById('btn-send-later').addEventListener('click', (e) => {
       const p = payload();
@@ -3186,6 +3331,16 @@ const Compose = (() => {
     // Dialog.* confirm/prompt is up — that dialog's own Escape handler
     // (see dialog.js) already owns this keypress; without this check both
     // would fire off the same bubbling keydown event.
+    // Ctrl+Enter (Cmd+Enter on a Mac) sends, from anywhere in the window — the
+    // shortcut every other mail client has. Through the button, so it runs the
+    // same checks (recipient, attachment, subject) a click would.
+    el().addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (!isOpen() || document.querySelector('.dialog-backdrop')) return;
+      e.preventDefault();
+      const send = document.getElementById('btn-send');
+      if (!send.disabled) send.click();
+    });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (!isOpen()) return;

@@ -193,7 +193,6 @@
     "Normal priority": "Normal priority",
     "High priority": "High priority",
     "Low priority": "Low priority",
-    "Receipt": "Receipt",
     "Request read receipt": "Request read receipt",
     "Save draft now": "Save draft now",
     "Discard draft": "Discard draft",
@@ -201,7 +200,6 @@
     "Minimize": "Minimize",
     "Draft discarded": "Draft discarded",
     "Link URL (https://…):": "Link URL (https://…):",
-    "recipient@example.com, …": "recipient@example.com, …",
     "Two-step verification": "Two-step verification",
     "Authentication code": "Authentication code",
     "Recovery code": "Recovery code",
@@ -1799,7 +1797,17 @@
     "Always trust {domain}": "Always trust {domain}",
     "Classic layouts": "Classic layouts",
     "Group by day": "Group by day",
-    "More options": "More options"
+    "More options": "More options",
+    "Name or address": "Name or address",
+    "What is it about?": "What is it about?",
+    "Write your message": "Write your message",
+    "Message text": "Message text",
+    "Formatting": "Formatting",
+    "Templates, signature and more": "Templates, signature and more",
+    "Insert and options": "Insert and options",
+    "Floating window": "Floating window",
+    "Full screen": "Full screen",
+    "Reminder": "Reminder"
   },
   "prefixes": [
     [
