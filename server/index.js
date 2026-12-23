@@ -5564,6 +5564,10 @@ followUps.start();
 // Fills the Attachments page's index from bodies cached before it existed —
 // once, a slice at a time, starting a little after boot.
 cache.backfillAttachmentIndex();
+// Same idea for the message list's preview line: rows whose body was cached
+// before the column existed get their snippet from that body, a slice at a time.
+// Never fetches anything from a mail server — see cache.js#backfillPreviews.
+if (config.cacheEnabled) cache.backfillPreviews(contentCache.listPreview);
 // Calendars DO live in cache.sqlite, so this one genuinely needs it.
 if (config.cacheEnabled) {
   calendarSync.start();

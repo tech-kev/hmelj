@@ -16,6 +16,7 @@ import * as mailClient from './mailClient.js';
 import { log } from './log.js';
 import { receiptAddressOf } from './readReceipt.js';
 import { repairQuotedPrintable } from './transferEncoding.js';
+import { previewText } from './notifyText.js';
 
 const slog = log.scope('contentCache');
 
@@ -63,6 +64,40 @@ function indexFieldsFor(msg) {
     sender: addrText(msg?.from),
     recipients: `${addrText(msg?.to)} ${addrText(msg?.cc)}`.trim(),
   };
+}
+
+/* ---------------- list preview (cache.js#messages.preview) ---------------- */
+
+/** Long enough for two lines of the list's preview row at its widest; the
+ *  client clamps visually, so a little extra costs nothing but a few bytes. */
+const LIST_PREVIEW_LEN = 200;
+/** See cache.js#PREVIEW_HTML_MAX — the same cap on the write path, so a
+ *  multi-megabyte newsletter costs no more here than in the backfill. */
+const PREVIEW_HTML_MAX = 256 * 1024;
+const BLOCK_TAG = /<(?=\/?(?:p|div|br|li|tr|td|th|h[1-6]|table|blockquote)\b)/gi;
+
+/**
+ * The snippet shown under a message's subject in the list. The same cleaning as
+ * the push-notification line (server/notifyText.js explains why a "text/plain"
+ * part cannot be trusted to be plain text), only longer.
+ *
+ * Takes anything with `text`/`html` — a parsed message on the write path, or
+ * the two fields cache.js#backfillPreviews extracts from stored JSON. Never
+ * throws: a body that defeats the cleaner gets no preview, not a failed cache
+ * write.
+ */
+export function listPreview(msg) {
+  try {
+    return previewText(msg, {
+      maxLen: LIST_PREVIEW_LEN,
+      // A space before every block-level tag: stripping tags alone glues
+      // "<p>Hello,</p><p>thanks" into "Hello,thanks", which a notification
+      // gets away with and a list line full of them does not.
+      htmlToText: (html) => flatten(String(html).slice(0, PREVIEW_HTML_MAX).replace(BLOCK_TAG, ' <')),
+    });
+  } catch {
+    return '';
+  }
 }
 
 /** Index one just-cached message, if its account asked for that. `rowid` is
@@ -146,7 +181,7 @@ export async function getMessage(uKey, accountId, folder, uid) {
       const json = JSON.stringify(msg);
       const tooBig = json.length > MAX_CACHE_BYTES
         || (json.length > BIG_BYTES && cache.messageContentBytes() + json.length > TOTAL_BUDGET_BYTES);
-      const rowid = cache.saveMessageContent(uKey, accountId, folder, uid, tooBig ? null : msg, json.length);
+      const rowid = cache.saveMessageContent(uKey, accountId, folder, uid, tooBig ? null : msg, json.length, listPreview(msg));
       // Deliberately NOT indexed when it was too big to cache. The text is in
       // hand right here so it could be, but the row that would carry it has a
       // NULL content_json — nothing the backfill pass could ever re-read. It
