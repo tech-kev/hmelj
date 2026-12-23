@@ -84,8 +84,10 @@ console.log('leaving the calendar');
     'and closes it for ANY other destination, unconditionally — never by inferring the transition from state');
   // switchAccount is the caller that made this visible, and the ordering that
   // broke it is still there (and is fine, now that nothing depends on it).
-  const sw = app.slice(app.indexOf('async function switchAccount('), app.indexOf('async function switchAccount(') + 800);
-  ok(/state\.currentFolder = 'INBOX'/.test(sw) && /openFolder\('INBOX'\)/.test(sw),
+  // The destination is an argument now (the sidebar opens folders of other
+  // accounts' trees directly), defaulting to the Inbox.
+  const sw = app.slice(app.indexOf('async function switchAccount('), app.indexOf('async function switchAccount(') + 1400);
+  ok(/switchAccount\(id, target = 'INBOX'\)/.test(sw) && /state\.currentFolder = target/.test(sw) && /openFolder\(target\)/.test(sw),
     'switchAccount still sets the folder before navigating, which is exactly why the check cannot read it');
 }
 ok(/if \(Calendar\.isOpen\(\)\) Calendar\.close\(\);/.test(app),

@@ -2741,65 +2741,10 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .col-resizer:hover, .col-resizer:active { background: var(--accent-soft); }
 .content.pane-bottom #resizer-list, .content.pane-off #resizer-list, .content.pane-window #resizer-list { display: none; }
 
-/* ---------- accounts (sidebar) ---------- */
-.account-list { list-style: none; margin: 4px 0 0; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
-.account-list .account-row {
-  display: flex; align-items: center; gap: 10px; padding: 7px 12px 7px 14px;
-  border-radius: 0 20px 20px 0; cursor: pointer; user-select: none; font-size: calc(13.5px * var(--ui-scale));
-}
-.account-list .account-row:hover { background: var(--hover); }
-.account-list .account-row.active { background: var(--accent-soft); font-weight: 600; }
+/* ---------- accounts (sidebar) ----------
+   The account rows themselves are the stacks of the folder column now (see
+   "Redesign: folder column" at the end). The dot stays: Settings draws it. */
 .acct-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
-.acct-dot.all { background: none; width: auto; height: auto; font-size: calc(11px * var(--ui-scale)); color: var(--accent); }
-.acct-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* "Notifications are off here right now" (see app.js#updateSilenceMarkers) —
-   on an account row, on a folder row, or both. The faded/smaller variant means
-   the account itself still notifies but one of its folders doesn't, so the two
-   states stay distinguishable at a glance without a second glyph. */
-/* "…and other people can see this account" — the counterpart to the 🔗 that
-   marks an account shared TO you. Same restrained treatment as .mute-mark: a
-   marker beside the label, not a badge competing with the unread count. */
-.acct-shared { flex: 0 0 auto; font-size: .8em; opacity: .75; line-height: 1; }
-
-.mute-mark { flex: 0 0 auto; font-size: .85em; opacity: .8; line-height: 1; }
-.mute-mark.partial { font-size: .7em; opacity: .45; }
-
-/* Reorder mode: the up/down arrows replacing the unread badge while the ↕
-   button next to Compose is active. Sized for a thumb, not a mouse pointer —
-   these are used on the phone at least as often as on the desktop. */
-.account-list.reordering .account-row { cursor: default; }
-.account-list.reordering .account-row:hover { background: none; }
-.account-list.reordering .account-row.active:hover { background: var(--accent-soft); }
-/* Taken OUT OF FLOW, which is the whole point: in flow these buttons were
-   taller than an account row's own line, so every row grew by a few pixels the
-   moment reorder mode came on and the whole list shifted under the pointer —
-   at the exact moment the user is aiming at one of them. Absolutely positioned
-   and centred, the row's height is decided by its label alone and is identical
-   in both modes, so nothing moves when the ↕ button is pressed.
-   The row reserves room for them (below) so the label is never hidden under them. */
-.account-list .account-row { position: relative; }
-.acct-move-wrap {
-  position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
-  display: flex; gap: 2px;
-}
-.acct-move {
-  /* Shorter than it was, to stay inside the row rather than overhanging its
-     neighbour's arrows; the width keeps the target comfortable for a thumb. */
-  width: 30px; height: 26px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--surface); color: var(--text); cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: calc(11px * var(--ui-scale)); line-height: 1;
-  position: relative;
-}
-/* The tap target the visible button gave up, added back without adding a pixel
-   of layout — these are used on a phone as much as with a mouse. */
-.acct-move::after { content: ''; position: absolute; inset: -6px -3px; }
-.acct-move:hover { background: var(--hover); }
-/* Room for the two buttons, reserved on the ROW rather than the label, so the
-   🔗/👥/🔕 markers that trail the label stay clear of them too. Padding changes
-   nothing about the row's height, which is the point of all of this. */
-.account-list.reordering .account-row { padding-right: 80px; }
 
 /* account badge in the message list — small color-coded circle with 1-2
    letter initials (full label still available via the title tooltip) rather
@@ -3657,4 +3602,134 @@ body.no-accounts #folder-list li:not([data-path="__CALENDAR__"]) { display: none
   list-style: none; padding: 10px 14px 4px; font-size: calc(11px * var(--ui-scale));
   font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim);
   border-bottom: 1px solid var(--border);
+}
+
+/* ===== Redesign: folder column ===== */
+/* Fixed views on top, one stack per account with its folder tree, then the
+   saved searches (app.js#renderAccounts). Measurements from the prototype:
+   36px rows with a 10px radius, a pill for counts, and a menu button that only
+   appears on hover, taking the count's place so the row never gets wider. */
+.sidebar .smart-list, .sidebar .saved-list { margin: 0; flex: 0 0 auto; }
+.sidebar .tree, .sidebar .smart-list, .sidebar .saved-list { list-style: none; padding: 0; }
+.sidebar .tree { margin: 0; }
+.sidebar .tree-row {
+  position: relative; display: flex; align-items: center; gap: 0;
+  min-height: 36px; padding: 0 4px 0 0; border-radius: 10px;
+  color: var(--text); font-weight: var(--ui-weight); cursor: default;
+}
+.sidebar .tree-row:hover { background: var(--hover); }
+.sidebar .tree-row.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.sidebar .tree-main {
+  flex: 1; min-width: 0; height: 36px; display: flex; align-items: center; gap: 10px;
+  padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  border-radius: 10px;
+}
+.sidebar .smart-row .tree-main, .sidebar .saved-row .tree-main { padding-left: 10px; gap: 12px; }
+.sidebar .tree-main .f-icon { font-size: calc(17px * var(--ui-scale)); width: 1em; }
+.sidebar .smart-row .tree-main .f-icon { font-size: calc(18px * var(--ui-scale)); }
+.sidebar .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One per level: the line that shows which folder a row hangs from. */
+.sidebar .tree-guide { width: 18px; align-self: stretch; flex: 0 0 auto; border-right: 1px solid var(--border); }
+.sidebar .tree-chev {
+  width: 24px; height: 36px; flex: 0 0 auto; display: grid; place-items: center;
+  padding: 0; background: none; border: 0; color: var(--text-dim); cursor: pointer; border-radius: 8px;
+}
+.sidebar span.tree-chev { cursor: default; }
+.sidebar .tree-chev .app-icon { font-size: calc(14px * var(--ui-scale)); }
+.sidebar .tree-loading { padding: 8px 12px 8px 34px; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); list-style: none; }
+
+/* Counts. In a row they are plain numbers, as in the design; a folded folder
+   or stack shows the sum of what is folded inside it, as a soft pill. */
+.sidebar .f-count {
+  flex: 0 0 auto; margin-left: 4px; padding: 0 8px; height: 20px; line-height: 20px; border-radius: 10px;
+  font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: inherit;
+}
+.sidebar .f-count.roll { background: var(--accent-soft); color: var(--accent-ink); }
+.sidebar .tree-row.active .f-count.roll { background: var(--surface); }
+
+/* The ⋯ button: keeps its place but stays invisible until the row is hovered
+   or the button itself has keyboard focus; then the count steps aside. */
+.sidebar .row-more { width: 28px; height: 28px; flex: 0 0 auto; opacity: 0; border-radius: 8px; color: var(--text-dim); }
+.sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
+.sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
+.sidebar .row-more:focus-visible { opacity: 1; }
+.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: none; }
+
+/* "Accounts" heading with the fold-everything button. */
+.accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
+.accounts-head-label { flex: 1; font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
+.accounts-head .icon-btn { width: 32px; height: 32px; color: var(--text-dim); }
+.accounts-head .icon-btn .app-icon { font-size: calc(16px * var(--ui-scale)); }
+
+/* The stacks. Folded, two cards peek out underneath — the design's way of
+   saying "there is more in here" without a row of its own. */
+.account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; }
+.acct-stack { position: relative; margin-bottom: 10px; }
+.acct-stack.shut { margin-bottom: 18px; }
+.acct-stack.shut::before, .acct-stack.shut::after {
+  content: ''; position: absolute; box-sizing: border-box; border: 1px solid var(--border); pointer-events: none;
+}
+.acct-stack.shut::before { left: 7px; right: 7px; bottom: -5px; height: 20px; border-radius: 12px; background: var(--surface); }
+.acct-stack.shut::after { left: 15px; right: 15px; bottom: -9px; height: 16px; border-radius: 10px; background: var(--surface-2); clip-path: inset(11px 0 0 0); }
+.acct-card { position: relative; z-index: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 4px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: 44px; padding-right: 0; border-radius: 10px; }
+.acct-head:hover { background: var(--hover); }
+.acct-toggle {
+  flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
+  background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px;
+}
+.acct-avatar {
+  width: 28px; height: 28px; flex: 0 0 auto; border-radius: 9px; display: grid; place-items: center;
+  background: var(--acct, var(--accent)); color: #fff; font-weight: 700; font-size: calc(13px * var(--ui-scale));
+}
+.acct-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.acct-name, .acct-mail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-name { font-weight: 600; line-height: 1.2; }
+.acct-mail { font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); }
+.acct-chev { flex: 0 0 auto; display: grid; place-items: center; margin: 0 4px 0 2px; color: var(--text-dim); }
+.acct-chev .app-icon { font-size: calc(16px * var(--ui-scale)); }
+.acct-head.active { background: var(--accent-soft); }
+.acct-stack.open .acct-head { margin-bottom: 2px; }
+
+/* Shared and silenced markers: quiet icons beside the label, not badges
+   competing with the count. The faded variant means one of the account's
+   folders is silent, not the account itself. */
+.acct-shared, .mute-mark { flex: 0 0 auto; display: grid; place-items: center; padding: 0 3px; color: var(--text-dim); }
+.acct-shared .app-icon, .mute-mark .app-icon { font-size: calc(14px * var(--ui-scale)); }
+.mute-mark.partial { opacity: .55; }
+
+/* Saved searches: a foldable section under the stacks. */
+.saved-section { flex: 0 0 auto; }
+.saved-head {
+  width: 100%; height: 36px; display: flex; align-items: center; gap: 4px; padding: 0 10px; margin-top: 8px;
+  border-radius: 10px; background: none; border: 0; cursor: pointer;
+  font: inherit; font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim);
+}
+.saved-head:hover { background: var(--hover); }
+.saved-head-label { flex: 1; text-align: left; }
+.saved-chev { display: grid; place-items: center; }
+.saved-chev .app-icon { font-size: calc(16px * var(--ui-scale)); }
+
+.sidebar .tree-main:focus-visible, .sidebar .tree-chev:focus-visible, .sidebar .row-more:focus-visible,
+.acct-toggle:focus-visible, .saved-head:focus-visible, .accounts-head .icon-btn:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+
+/* Touch: 44px targets, and no hover to reveal the menu button — so on a
+   phone it is always there, beside the count, as the mobile design draws it
+   (long-press opens the same menu). */
+@media (max-width: 900px) {
+  .sidebar .tree-row, .sidebar .tree-chev { min-height: 44px; }
+  .sidebar .tree-main { height: 44px; }
+  .sidebar .tree-chev { width: 32px; height: 44px; }
+  .acct-head, .acct-toggle { min-height: 48px; }
+  .saved-head { height: 44px; }
+  .accounts-head .icon-btn { width: 44px; height: 44px; }
+}
+@media (max-width: 900px), (hover: none) {
+  .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
+  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: inline-block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .row-more { transition: none; }
 }

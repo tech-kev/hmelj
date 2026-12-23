@@ -183,11 +183,23 @@
       </div>
       <div class="sidebar-actions">
         <button class="compose-btn" id="btn-compose">✏️&nbsp; Compose</button>
-        <button class="icon-btn" id="btn-accounts-edit" title="Reorder accounts"><span class="app-icon" style="--icon:url(/images/reorder.svg)" aria-hidden="true"></span></button>
       </div>
       <div class="sidebar-scroll">
-        <ul class="account-list" id="account-list"></ul>
-        <ul class="folder-list" id="folder-list"></ul>
+        <!-- The fixed views (All inboxes, Starred, Snoozed, …) on top, then one
+             stack per account with its folder tree, then the saved searches. -->
+        <ul class="folder-list smart-list" id="folder-list"></ul>
+        <div class="accounts-head" id="accounts-head">
+          <span class="accounts-head-label">Accounts</span>
+          <button type="button" class="icon-btn" id="btn-tree-toggle" title="Collapse everything" aria-label="Collapse everything"></button>
+        </div>
+        <div class="account-list" id="account-list"></div>
+        <div class="saved-section" id="saved-section" hidden>
+          <button type="button" class="saved-head" id="btn-saved-toggle" aria-expanded="false" aria-controls="saved-list">
+            <span class="saved-head-label">Saved searches</span>
+            <span class="saved-chev" aria-hidden="true"></span>
+          </button>
+          <ul class="folder-list saved-list" id="saved-list" hidden></ul>
+        </div>
         <!-- Which calendars are drawn. Its own list rather than rows inside
              #folder-list: these are not folders, they toggle visibility rather
              than navigating, and #folder-list is hidden outright when there is

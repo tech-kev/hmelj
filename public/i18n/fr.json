@@ -1742,7 +1742,14 @@
     "Insert in the text": "Insérer dans le texte",
     "That is not a valid time": "Ce n'est pas une heure valide",
     "Instrument Sans": "Instrument Sans",
-    "System font": "Police du système"
+    "System font": "Police du système",
+    "Starred": "Suivis",
+    "All sent": "Tous les envoyés",
+    "Account menu": "Menu du compte",
+    "Folder menu": "Menu du dossier",
+    "Collapse everything": "Tout replier",
+    "Expand everything": "Tout déplier",
+    "Scheduled mail": "Programmés"
   },
   "prefixes": [
     [

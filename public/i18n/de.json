@@ -453,7 +453,7 @@
     "Create folder": "Ordner erstellen",
     "Accounts": "Konten",
     "Mail accounts": "E-Mail-Konten",
-    "All inboxes": "Alle Posteingänge",
+    "All inboxes": "Alle Eingänge",
     "Add mail account": "E-Mail-Konto hinzufügen",
     "Edit mail account": "E-Mail-Konto bearbeiten",
     "Remove mail account": "E-Mail-Konto entfernen",
@@ -1742,7 +1742,14 @@
     "Insert in the text": "In den Text einfügen",
     "That is not a valid time": "Das ist keine gültige Uhrzeit",
     "Instrument Sans": "Instrument Sans",
-    "System font": "Systemschrift"
+    "System font": "Systemschrift",
+    "Starred": "Markiert",
+    "All sent": "Alle gesendeten",
+    "Account menu": "Kontomenü",
+    "Folder menu": "Ordnermenü",
+    "Collapse everything": "Alles einklappen",
+    "Expand everything": "Alles ausklappen",
+    "Scheduled mail": "Geplant"
   },
   "prefixes": [
     [

@@ -1742,7 +1742,14 @@
     "Insert in the text": "Insert in the text",
     "That is not a valid time": "That is not a valid time",
     "Instrument Sans": "Instrument Sans",
-    "System font": "System font"
+    "System font": "System font",
+    "Starred": "Starred",
+    "All sent": "All sent",
+    "Account menu": "Account menu",
+    "Folder menu": "Folder menu",
+    "Collapse everything": "Collapse everything",
+    "Expand everything": "Expand everything",
+    "Scheduled mail": "Scheduled mail"
   },
   "prefixes": [
     [

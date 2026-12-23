@@ -1742,7 +1742,14 @@
     "Insert in the text": "Vstavi v besedilo",
     "That is not a valid time": "To ni veljaven čas",
     "Instrument Sans": "Instrument Sans",
-    "System font": "Sistemska pisava"
+    "System font": "Sistemska pisava",
+    "Starred": "Označeno",
+    "All sent": "Vse poslano",
+    "Account menu": "Meni računa",
+    "Folder menu": "Meni mape",
+    "Collapse everything": "Strni vse",
+    "Expand everything": "Razširi vse",
+    "Scheduled mail": "Načrtovano"
   },
   "prefixes": [
     [
