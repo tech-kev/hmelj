@@ -152,15 +152,45 @@ export function createUser(username, password) {
 export function createMailboxUser(email, { admin = false } = {}) {
   const norm = String(email).trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+$/.test(norm)) throw new Error('Invalid e-mail address');
+  return createPasswordlessUser(norm, norm, { admin, auth: 'imap' });
+}
+
+/**
+ * A user made on their first OpenID Connect sign-in (server/oidc.js,
+ * OIDC_AUTO_SIGNUP). No local password, for the same reason a mailbox user
+ * has none: the identity provider is the only thing that says yes. The name
+ * keeps the case the provider sent as displayUsername, like createUser does.
+ *
+ * Unlike createMailboxUser this REFUSES a name that is taken instead of
+ * handing back that user: the name here is only a label the provider
+ * suggested, and the user it belongs to is somebody else unless they linked
+ * this identity themselves (linkOidc).
+ */
+export function createSsoUser(username, { admin = false, oidc } = {}) {
+  const trimmed = String(username).trim();
+  const norm = trimmed.toLowerCase();
+  if (!/^[^\s]{2,}$/.test(norm)) throw new Error('Invalid username');
+  if (!oidc?.iss || !oidc?.sub) throw new Error('No identity to link');
+  if (findUser(norm)) throw Object.assign(new Error('User already exists'), { code: 'name_taken' });
+  if (findUserByOidc(oidc.iss, oidc.sub)) throw new Error('This identity is already linked to a user');
+  return createPasswordlessUser(norm, trimmed, {
+    admin, auth: 'oidc', oidc: { iss: oidc.iss, sub: oidc.sub, linkedAt: new Date().toISOString() },
+  });
+}
+
+/** The shared half of the two above: random salt and hash, so no password
+ *  typed into the local check can ever match. Returns an existing user of
+ *  that name untouched rather than making a second one. */
+function createPasswordlessUser(norm, displayUsername, { admin, auth, oidc }) {
   const users = loadUsers();
   const existing = users.find((u) => u.username === norm);
   if (existing) return existing;
   const salt = crypto.randomBytes(16).toString('hex');
   const user = {
-    id: crypto.randomUUID(), username: norm, displayUsername: norm,
+    id: crypto.randomUUID(), username: norm, displayUsername,
     salt, hash: scryptHash(crypto.randomBytes(32).toString('hex'), salt),
     createdAt: new Date().toISOString(), isAdmin: users.length === 0 || !!admin, disabled: false,
-    auth: 'imap',
+    auth, ...(oidc ? { oidc } : {}),
   };
   clearLeftovers(norm);
   users.push(user);
@@ -168,8 +198,9 @@ export function createMailboxUser(email, { admin = false } = {}) {
   return user;
 }
 
-/** Make a mailbox user an admin (IMAP_LOGIN_ADMINS). Only ever promotes:
- *  taking an address off the list is not a reason to lock someone out. */
+/** Make a mailbox user an admin (IMAP_LOGIN_ADMINS, OIDC_ADMIN_GROUP). Only
+ *  ever promotes: taking an address off the list is not a reason to lock
+ *  someone out. */
 export function promoteToAdmin(userId) {
   const users = loadUsers();
   const u = users.find((x) => x.id === userId);
@@ -179,12 +210,53 @@ export function promoteToAdmin(userId) {
 }
 
 export const isMailboxUser = (u) => u?.auth === 'imap';
+/** Made by an OpenID Connect sign-in. A local user who merely ALSO signs in
+ *  that way keeps auth unset — and keeps their password. */
+export const isSsoUser = (u) => u?.auth === 'oidc';
+
+/* ---------- the link to an identity provider (server/oidc.js) ----------
+ *
+ * `oidc: { iss, sub, linkedAt }` on the user. An SSO sign-in finds its user
+ * through this and nothing else — never by name or address. Those are
+ * attributes a provider lets people (or its admins) change, and matching on
+ * them meant that renaming yourself at the IdP to somebody else's Hmelj name
+ * made you that somebody. `sub` is the provider's permanent id for a person;
+ * `iss` belongs to the key because a `sub` is only unique within one provider,
+ * so switching OIDC_ISSUER must not let a stranger's id match.
+ */
+export function findUserByOidc(iss, sub) {
+  if (!iss || !sub) return null;
+  return loadUsers().find((u) => u.oidc?.iss === iss && u.oidc?.sub === sub) || null;
+}
+
+/** Attach an identity to a user. Refused if another user already has it. */
+export function linkOidc(userId, { iss, sub }) {
+  const users = loadUsers();
+  const target = users.find((u) => u.id === userId);
+  if (!target) throw new Error('User not found');
+  const holder = users.find((u) => u.oidc?.iss === iss && u.oidc?.sub === sub);
+  if (holder && holder.id !== userId) {
+    throw Object.assign(new Error('That identity is already linked to another Hmelj user'), { code: 'link_taken' });
+  }
+  target.oidc = { iss, sub, linkedAt: new Date().toISOString() };
+  saveUsers(users);
+}
+
+/** Detach it. The caller decides whether the user still has a way in. */
+export function unlinkOidc(userId) {
+  const users = loadUsers();
+  const target = users.find((u) => u.id === userId);
+  if (!target) throw new Error('User not found');
+  delete target.oidc;
+  saveUsers(users);
+}
 
 export function verifyUser(username, password) {
   const u = findUser(username);
   if (!u) return null;
-  // A mailbox user's password is checked by the mail server, never here.
-  if (isMailboxUser(u)) return null;
+  // A mailbox user's password is checked by the mail server, never here; an
+  // SSO user has none at all.
+  if (isMailboxUser(u) || isSsoUser(u)) return null;
   const hash = scryptHash(password, u.salt);
   const ok = hash.length === u.hash.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(u.hash));
   return ok ? u : null;
@@ -199,6 +271,7 @@ export function changePassword(userId, currentPassword, newPassword, keepToken) 
   const target = users.find((u) => u.id === userId);
   if (!target) throw new Error('User not found');
   if (isMailboxUser(target)) throw Object.assign(new Error('Your password is your mailbox password — change it on the mail server'), { status: 400 });
+  if (isSsoUser(target)) throw Object.assign(new Error('Your password is managed by your identity provider'), { status: 400 });
   const hash = scryptHash(currentPassword, target.salt);
   const ok = hash.length === target.hash.length && crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(target.hash));
   if (!ok) throw new Error('Current password is incorrect');
@@ -382,7 +455,8 @@ export function listUsers() {
   return loadUsers().map((u) => ({
     id: u.id, username: u.username, displayUsername: u.displayUsername || u.username, createdAt: u.createdAt,
     isAdmin: !!u.isAdmin, disabled: !!u.disabled,
-    auth: u.auth === 'imap' ? 'imap' : 'local',
+    auth: u.auth === 'imap' || u.auth === 'oidc' ? u.auth : 'local',
+    oidcLinked: !!u.oidc,
   }));
 }
 
@@ -466,10 +540,15 @@ export function setAllowSignup(value) {
 const REMEMBER_TTL_MS = 90 * 24 * 3600e3;
 const SESSION_TTL_MS = 24 * 3600e3;
 
-export function createSession(user, remember = true) {
+/** `via` — how this session was signed in, when it matters later: 'oidc'
+ *  lets logout also end the identity provider's session (OIDC_IDP_LOGOUT). */
+export function createSession(user, remember = true, { via } = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
   const ttlMs = remember ? REMEMBER_TTL_MS : SESSION_TTL_MS;
-  sessions.set(token, { userId: user.id, username: user.username, userKey: userKey(user.username), createdAt: Date.now(), lastSeen: Date.now(), ttlMs });
+  sessions.set(token, {
+    userId: user.id, username: user.username, userKey: userKey(user.username),
+    createdAt: Date.now(), lastSeen: Date.now(), ttlMs, ...(via ? { via } : {}),
+  });
   persistSessionsNow();
   return token;
 }

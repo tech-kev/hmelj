@@ -41,6 +41,12 @@
   .offline-banner { display: flex; align-items: center; gap: 8px; background: var(--danger-bg, rgba(217,48,37,.1));
     color: var(--danger); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 18px; }
   .offline-banner[hidden] { display: none; }
+  /* Sign in with OpenID Connect (server/oidc.js). Outlined while the password
+     form is the main way in, a normal button when it is the only one. */
+  .login-or { display: flex; align-items: center; gap: 10px; margin-top: 18px; color: var(--text-muted); font-size: 12.5px; }
+  .login-or[hidden] { display: none; }
+  .login-or::before, .login-or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+  .login-card button.secondary { margin-top: 14px; background: none; color: var(--accent); border: 1px solid var(--border); }
 </style>
 </head>
 <body>
@@ -52,10 +58,12 @@
     <div class="sub" id="mode-sub"></div>
     <div class="offline-banner" id="offline-banner" hidden>📶 <span id="offline-banner-text">Offline — waiting for a connection</span></div>
     <div id="step-password">
-      <label for="username">Username or e-mail</label>
-      <input id="username" type="text" autocomplete="username" autofocus>
-      <label for="password">Password</label>
-      <input id="password" type="password" autocomplete="current-password">
+      <div id="password-fields">
+        <label for="username">Username or e-mail</label>
+        <input id="username" type="text" autocomplete="username" autofocus>
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password">
+      </div>
       <label class="remember-row"><input id="remember" type="checkbox" checked> <span id="remember-label">Stay signed in</span></label>
     </div>
     <!-- The second factor, when the account has one (server/totp.js). A step
@@ -69,6 +77,10 @@
       <div class="sub" id="totp-hint">Open your authenticator app and enter the 6-digit code.</div>
     </div>
     <button id="btn-login">Sign in</button>
+    <div id="oidc-block" hidden>
+      <div class="login-or" id="oidc-or">or</div>
+      <button id="btn-oidc" class="secondary">Sign in with SSO</button>
+    </div>
     <div class="login-error" id="error"></div>
     <div class="login-alt">
       <button class="link-btn" id="btn-mode" hidden>Create account</button>
@@ -121,6 +133,7 @@
     offlineBanner.hidden = online;
     if (!online) offlineBannerText.textContent = I18n.t("Offline — waiting for a connection");
     document.getElementById('btn-login').disabled = !online;
+    document.getElementById('btn-oidc').disabled = !online;
   }
   window.addEventListener('offline', () => setOfflineBanner(false));
   // A plain reload is simplest and safest here (unlike the already-logged-in
@@ -132,6 +145,8 @@
   let signupMode = false;
   let allowSignup = false;
   let imapMode = false;
+  let oidc = null;          // { label } when sign-in with OpenID Connect is on
+  let passwordLogin = true; // false with OIDC_ONLY: the SSO button is the only way in
 
   if (navigator.onLine) {
     try {
@@ -141,7 +156,9 @@
       // Mailbox sign-in (server/imapLogin.js): say what to type, since the
       // password asked for is the mailbox's and not a Hmelj one.
       imapMode = !!s.imapLogin && !s.firstRun;
-      if (s.firstRun) {
+      oidc = s.oidc || null;
+      passwordLogin = s.passwordLogin !== false;
+      if (s.firstRun && passwordLogin) {
         signupMode = true;
         document.getElementById('mode-sub').textContent = I18n.t('Welcome! Create the first Hmelj account.');
       }
@@ -159,6 +176,29 @@
   modeBtn.addEventListener('click', () => { signupMode = !signupMode; applyMode(); });
   applyMode();
 
+  /* ---------- single sign-on (server/oidc.js) ----------
+   * A plain navigation, not a fetch: the server answers with a redirect to the
+   * identity provider, which comes back to /auth/oidc/callback and from there
+   * to the app. "Stay signed in" travels along as ?remember=. */
+  const $ = (id) => document.getElementById(id);
+  if (oidc) {
+    $('oidc-block').hidden = false;
+    // The admin's own wording (OIDC_BUTTON_LABEL) is shown as written — it is
+    // usually a product name — and kept away from the translator.
+    if (oidc.label) { $('btn-oidc').textContent = oidc.label; $('btn-oidc').dataset.noI18n = ''; }
+    $('btn-oidc').addEventListener('click', () => {
+      location.assign('/auth/oidc/start?remember=' + ($('remember').checked ? '1' : '0'));
+    });
+  }
+  if (!passwordLogin) {
+    $('password-fields').hidden = true;
+    $('btn-login').hidden = true;
+    $('oidc-or').hidden = true;
+    $('btn-oidc').classList.remove('secondary');
+    modeBtn.hidden = true;
+    $('mode-sub').textContent = '';
+  }
+
   const err = document.getElementById('error');
   const btn = document.getElementById('btn-login');
 
@@ -171,13 +211,13 @@
    */
   let ticket = null;
   let recoveryMode = false;
-  const $ = (id) => document.getElementById(id);
 
   function showTotpStep(on) {
     $('step-password').hidden = on;
     $('step-totp').hidden = !on;
     $('btn-recovery').hidden = !on || recoveryMode;
     $('btn-back').hidden = !on;
+    $('oidc-block').hidden = on || !oidc;
     modeBtn.hidden = on || !allowSignup;
     $('mode-title').textContent = I18n.t(on ? 'Two-step verification' : (signupMode ? 'Create a Hmelj account' : 'Sign in to Hmelj'));
     if (on) $('totp-code').focus();
@@ -272,6 +312,25 @@
     btn.disabled = false;
   }
   btn.addEventListener('click', submit);
+
+  // Back from a failed single sign-on: the server sends a code, never text
+  // (see server/oidc.js#fail), so only these sentences can appear here.
+  const OIDC_ERRORS = {
+    state: 'That sign-in expired or was started in another browser — try again',
+    denied: 'The sign-in was cancelled or refused at the identity provider',
+    idp: 'The identity provider reported an error — try again or ask your administrator',
+    unavailable: 'The identity provider cannot be reached right now — try again later',
+    failed: 'Single sign-on failed — the server log has the details',
+    not_linked: 'This sign-in is not linked to a Hmelj account yet. Sign in with your password and link it under Settings › Login.',
+    name_taken: 'A Hmelj user with this name already exists. If it is yours, sign in with your password and link single sign-on under Settings › Login.',
+    disabled: 'This account is disabled',
+  };
+  const oidcError = new URLSearchParams(location.search).get('oidc_error');
+  if (oidcError) {
+    err.textContent = I18n.t(OIDC_ERRORS[oidcError] || OIDC_ERRORS.failed);
+    // A reload should not show it again.
+    history.replaceState(null, '', location.pathname);
+  }
   document.querySelectorAll('input').forEach((i) =>
     i.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
 })();

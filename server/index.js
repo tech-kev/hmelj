@@ -29,7 +29,7 @@ import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, assertFrom
 import {
   requireAuth, createSession, destroySession, sessionFromRequest,
   setSessionCookie, clearSessionCookie, parseCookies, COOKIE_NAME,
-  createUser, verifyUser, hasAnyUser, findUser, isMailboxUser,
+  createUser, verifyUser, hasAnyUser, findUser, isMailboxUser, isSsoUser, unlinkOidc,
   loginAllowed, loginFailed, loginSucceeded,
   secondFactorAllowed, secondFactorFailed, secondFactorSucceeded,
   isAdminUser, listUsers, setUserDisabled, deleteUser, getAllowSignup, setAllowSignup,
@@ -38,6 +38,7 @@ import {
 } from './session.js';
 import { generateSecret, verify as verifyTotpCode, otpauthUri, generateRecoveryCodes } from './totp.js';
 import * as imapLogin from './imapLogin.js';
+import * as oidc from './oidc.js';
 import { allowedHosts as allowedMailHosts } from './mailHosts.js';
 import * as accounts from './accounts.js';
 import { addContacts, learnRecipients } from './contacts.js';
@@ -386,7 +387,11 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 // ---------- auth (public routes) ----------
 // Hmelj users are local accounts (see session.js); mail accounts are attached
 // per user afterwards through the account wizard.
+// OIDC_ONLY (server/oidc.js): every way in that takes a password says no.
+const PASSWORD_LOGIN_OFF = 'Password sign-in is disabled — use single sign-on';
+
 app.post('/api/signup', wrap(async (req, res) => {
+  if (oidc.passwordLoginDisabled()) return res.status(403).json({ error: PASSWORD_LOGIN_OFF });
   // First user can always register (initial setup); afterwards allowSignup rules.
   if (!getAllowSignup() && hasAnyUser()) return res.status(403).json({ error: 'Sign-up is disabled on this Hmelj instance' });
   const { username, password, remember } = req.body || {};
@@ -441,6 +446,7 @@ function claimTicket(ticket) {
 }
 
 app.post('/api/login', wrap(async (req, res) => {
+  if (oidc.passwordLoginDisabled()) return res.status(403).json({ error: PASSWORD_LOGIN_OFF });
   const ip = req.ip || 'unknown';
   if (!loginAllowed(ip)) return res.status(429).json({ error: 'Too many attempts — try again in a minute' });
   const { username, password, remember } = req.body || {};
@@ -484,6 +490,7 @@ app.post('/api/login', wrap(async (req, res) => {
  * fails even within the same ticket's lifetime.
  */
 app.post('/api/login/totp', wrap(async (req, res) => {
+  if (oidc.passwordLoginDisabled()) return res.status(403).json({ error: PASSWORD_LOGIN_OFF });
   const ip = req.ip || 'unknown';
   if (!loginAllowed(ip)) return res.status(429).json({ error: 'Too many attempts — try again in a minute' });
   const { ticket, code, remember } = req.body || {};
@@ -514,12 +521,17 @@ app.post('/api/login/totp', wrap(async (req, res) => {
   res.json({ ok: true, username: user.username, displayUsername: user.displayUsername || user.username });
 }));
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', wrap(async (req, res) => {
   const token = parseCookies(req)[COOKIE_NAME];
+  // Read before it is destroyed: a session signed in through the identity
+  // provider may end the provider's session too (OIDC_IDP_LOGOUT). The client
+  // goes to `redirect` instead of the login page when there is one.
+  const via = token ? sessionFromRequest(req)?.via : null;
   if (token) destroySession(token);
   clearSessionCookie(res);
-  res.json({ ok: true });
-});
+  const redirect = via === 'oidc' ? await oidc.logoutUrl() : null;
+  res.json({ ok: true, ...(redirect ? { redirect } : {}) });
+}));
 
 app.get('/api/session', (req, res) => {
   const s = sessionFromRequest(req);
@@ -529,14 +541,82 @@ app.get('/api/session', (req, res) => {
         isAdmin: isAdminUser(s.username), version: config.version,
         // 'imap' for a user who signs in with their mailbox password — Settings
         // › Login then has no password or username of Hmelj's own to change.
-        authMode: isMailboxUser(findUser(s.username)) ? 'imap' : 'local',
+        // 'oidc' for a user made by an OpenID Connect sign-in — no password,
+        // username or second factor of Hmelj's own either (server/oidc.js).
+        authMode: authModeOf(findUser(s.username)),
+        // Settings › Login's single sign-on card: shown only when OIDC is on.
+        oidc: oidc.enabled()
+          ? { linked: !!findUser(s.username)?.oidc, canUnlink: oidc.canUnlink(findUser(s.username)) }
+          : null,
         // '' when VAPID isn't configured server-side — the client feature-detects
         // on this to know push notifications aren't available at all right now,
         // same as it already does for `'PushManager' in window`.
         vapidPublicKey: push.vapidConfigured ? config.vapidPublicKey : '',
       }
-    : { loggedIn: false, allowSignup: getAllowSignup() || !hasAnyUser(), firstRun: !hasAnyUser(), imapLogin: imapLogin.enabled() });
+    : {
+        loggedIn: false,
+        allowSignup: !oidc.passwordLoginDisabled() && (getAllowSignup() || !hasAnyUser()),
+        firstRun: !hasAnyUser(), imapLogin: imapLogin.enabled(),
+        // The login page's SSO button ({ label }), and whether the password
+        // form is shown at all (OIDC_ONLY).
+        oidc: oidc.publicInfo(), passwordLogin: !oidc.passwordLoginDisabled(),
+      });
 });
+
+function authModeOf(u) {
+  if (isMailboxUser(u)) return 'imap';
+  return isSsoUser(u) ? 'oidc' : 'local';
+}
+
+// ---------- OpenID Connect sign-in (see server/oidc.js) ----------
+// Outside /api for the same reason /oauth/callback is: these are browser
+// navigations, to and back from the identity provider, not fetch() calls —
+// and nobody has a session yet. Failures go back to the login page as a code
+// (?oidc_error=…) that it translates; the detail is in the server log.
+app.get('/auth/oidc/start', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!oidc.enabled()) return res.redirect(302, '/login.html');
+  try {
+    const { url, state } = await oidc.startLogin({
+      redirectUri: oidc.redirectUriFrom(req),
+      remember: req.query.remember !== '0', // the login page's "Stay signed in"
+    });
+    res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
+    res.redirect(302, url);
+  } catch (e) {
+    log.scope('oidc').warn(`Cannot start a sign-in: ${e.message}`);
+    res.redirect(302, '/login.html?oidc_error=unavailable');
+  }
+}));
+
+app.get('/auth/oidc/callback', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!oidc.enabled()) return res.redirect(302, '/login.html');
+  const result = await oidc.completeLogin({
+    query: req.query,
+    cookieState: parseCookies(req)[oidc.STATE_COOKIE],
+    sessionUserId: sessionFromRequest(req)?.userId || null,
+  });
+  // Settings' "Link with SSO" (POST /api/oidc/link below) ends back in
+  // Settings › Login, which app.js opens and reports from ?oidc_link=.
+  if (result.linked || result.link) {
+    res.setHeader('Set-Cookie', oidc.clearStateCookie());
+    return res.redirect(302, `/?settings=security&oidc_link=${encodeURIComponent(result.ok ? 'ok' : result.error)}`);
+  }
+  if (!result.ok) {
+    res.setHeader('Set-Cookie', oidc.clearStateCookie());
+    return res.redirect(302, `/login.html?oidc_error=${encodeURIComponent(result.error)}`);
+  }
+  // Straight to a session, even on an account with Hmelj's own second factor
+  // turned on: the identity provider has just authenticated this person, and
+  // MFA is its job in this setup (Authentik, Keycloak and friends all do it).
+  // Asking for Hmelj's code on top would only work for users who set one up
+  // before SSO existed, and they can switch it off in Settings.
+  const token = createSession(result.user, result.remember, { via: 'oidc' });
+  setSessionCookie(res, token, req, result.remember);
+  res.append('Set-Cookie', oidc.clearStateCookie()); // after: setSessionCookie replaces the header
+  res.redirect(302, '/');
+}));
 
 // ---------- OAuth redirect landing (see server/oauth.js) ----------
 // Deliberately NOT under /api, and deliberately unauthenticated. The browser
@@ -689,6 +769,10 @@ app.get('/api/totp', wrap(async (req, res) => {
  *  has. */
 app.post('/api/totp/start', wrap(async (req, res) => {
   const { userId, username } = currentUser();
+  // A code nobody is ever asked for (an SSO sign-in skips it, see
+  // /auth/oidc/callback), which could not be turned off again either: that
+  // takes a password, and this user has none.
+  if (isSsoUser(findUser(username))) return res.status(400).json({ error: 'Two-step verification is handled by your identity provider' });
   const secret = generateSecret();
   setPendingTotp(userId, secret);
   res.json({ secret, uri: otpauthUri(secret, { issuer: 'Hmelj', account: username }) });
@@ -739,6 +823,36 @@ app.post('/api/totp/recovery-codes', wrap(async (req, res) => {
   const codes = generateRecoveryCodes();
   resetRecoveryCodes(userId, codes);
   res.json({ ok: true, recoveryCodes: codes });
+}));
+
+/* ---------- linking single sign-on (server/oidc.js) ----------
+ *
+ * Under /api like the TOTP routes above, and protected the same way: a valid
+ * session is required (requireAuth), and the session cookie is SameSite, so a
+ * JSON POST from another site never carries it. The answer is the IdP URL the
+ * page then navigates to; the callback attaches the identity to THIS user —
+ * and only if the browser arriving there is still signed in as them.
+ */
+app.post('/api/oidc/link', wrap(async (req, res) => {
+  if (!oidc.enabled()) return res.status(404).json({ error: 'Single sign-on is not enabled' });
+  try {
+    const { url, state } = await oidc.startLogin({ redirectUri: oidc.redirectUriFrom(req), linkUserId: currentUser().userId });
+    res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
+    res.json({ url });
+  } catch (e) {
+    log.scope('oidc').warn(`Cannot start linking: ${e.message}`);
+    res.status(502).json({ error: 'The identity provider cannot be reached right now — try again later' });
+  }
+}));
+
+app.delete('/api/oidc/link', wrap(async (req, res) => {
+  const user = findUser(currentUser().username);
+  // Never the last way in: an SSO-made user has no password, and with
+  // OIDC_ONLY nobody can use theirs.
+  if (!oidc.canUnlink(user)) return res.status(400).json({ error: 'This account has no other way to sign in, so single sign-on cannot be unlinked' });
+  unlinkOidc(user.id);
+  log.scope('oidc').info(`Unlinked single sign-on from ${user.username}`);
+  res.json({ ok: true });
 }));
 
 app.post('/api/account/username', wrap(async (req, res) => {

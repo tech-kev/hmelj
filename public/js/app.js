@@ -8433,13 +8433,16 @@ async function boot() {
     if (Outbox.count() && !await Dialog.confirm(
       I18n.t('{n} action(s) have not been sent yet. Logging out will discard them.').replace('{n}', Outbox.count()),
       { title: I18n.t('Log out'), okLabel: I18n.t('Log out'), danger: true })) return;
-    await fetch('/api/logout', { method: 'POST' }).catch(() => {});
+    // `redirect`: the identity provider's logout page, when this session came
+    // from single sign-on and the server is set to end that one too
+    // (OIDC_IDP_LOGOUT, server/oidc.js#logoutUrl).
+    const out = await fetch('/api/logout', { method: 'POST' }).then((r) => r.json()).catch(() => ({}));
     // The offline store holds this person's mail in plain form on this device.
     // Logging out is the one unambiguous "I am done here", so it goes — a
     // session that merely expired does not wipe it (see api.js's 401 path),
     // because re-logging in as the same user should not cost a re-download.
     await Offline.wipe();
-    location.replace('/login.html');
+    location.replace(/^https?:\/\//.test(out?.redirect || '') ? out.redirect : '/login.html');
   });
   applyUsername();
   if (session.version) $('#brand-version').textContent = 'v' + session.version;
@@ -8799,6 +8802,24 @@ if (new URLSearchParams(location.search).get('compose')) {
   // …and for a tapped follow-up reminder, opened as /?view=followup.
   if (qs.get('view') === 'followup') {
     addEventListener('load', () => setTimeout(() => openFolder(FOLLOWUP_FOLDER), 300));
+  }  // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
+  // sends a code, never text, so only these sentences can appear.
+  const linkResult = qs.get('oidc_link');
+  if (qs.get('settings') === 'security' && linkResult) {
+    const LINK_MESSAGES = {
+      ok: 'Single sign-on is linked to your account',
+      link_taken: 'That identity is already linked to another Hmelj user',
+      link_session: 'The link was not started from this account — try again from Settings',
+      state: 'That sign-in expired or was started in another browser — try again',
+      denied: 'The sign-in was cancelled or refused at the identity provider',
+      idp: 'The identity provider reported an error — try again or ask your administrator',
+      unavailable: 'The identity provider cannot be reached right now — try again later',
+    };
+    history.replaceState(null, '', '/');
+    addEventListener('load', () => setTimeout(async () => {
+      await Settings.open('security');
+      toast(I18n.t(LINK_MESSAGES[linkResult] || 'Single sign-on failed — the server log has the details'), 6000);
+    }, 300));
   }
 }
 
