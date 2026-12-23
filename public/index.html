@@ -174,15 +174,29 @@
   </div>
 
   <div class="main">
-    <!-- Sidebar -->
-    <nav class="sidebar" id="sidebar">
-      <div class="sidebar-brand" id="btn-reload-app" title="Reload" role="button" tabindex="0">
-        <img class="brand-icon" src="/icons/icon.svg" alt="">
-        <span class="brand-name">Hmelj</span>
-        <span class="brand-version" id="brand-version"></span>
+    <!-- The rail: the app's areas (mail, calendar, contacts), settings and the
+         user menu. The logo doubles as a manual reload (see app.js). -->
+    <nav class="rail" id="rail" aria-label="Areas">
+      <button type="button" class="rail-logo" id="btn-reload-app" title="Reload" aria-label="Reload">
+        <img src="/images/logo-hopfen.svg" alt="">
+        <span class="brand-version" id="brand-version" hidden></span>
+      </button>
+      <div class="rail-areas">
+        <button type="button" class="rail-btn" id="rail-mail" title="Mail" aria-label="Mail" aria-current="page"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span></button>
+        <button type="button" class="rail-btn" id="rail-calendar" title="Calendar" aria-label="Calendar"><span class="app-icon" style="--icon:url(/images/calendar.svg)" aria-hidden="true"></span></button>
+        <button type="button" class="rail-btn" id="rail-contacts" title="Contacts" aria-label="Contacts"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span></button>
       </div>
+      <span class="rail-spacer"></span>
+      <button type="button" class="rail-btn" id="rail-settings" title="Settings" aria-label="Settings"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span></button>
+      <button type="button" class="rail-user" id="btn-user-menu" title="User menu" aria-haspopup="menu">
+        <span class="user-avatar" id="user-avatar"></span>
+        <span class="user-menu-label" id="user-menu-label"></span>
+      </button>
+    </nav>
+    <!-- Folder column -->
+    <nav class="sidebar" id="sidebar" aria-label="Folders">
       <div class="sidebar-actions">
-        <button class="compose-btn" id="btn-compose">✏️&nbsp; Compose</button>
+        <button type="button" class="compose-btn" id="btn-compose"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span><span>New message</span></button>
       </div>
       <div class="sidebar-scroll">
         <!-- The fixed views (All inboxes, Starred, Snoozed, …) on top, then one
@@ -206,56 +220,47 @@
              no mail account — which a calendar does not need. -->
         <ul class="folder-list calendar-list" id="calendar-list" hidden></ul>
       </div>
-      <div class="sidebar-footer">
-        <button class="user-menu-trigger" id="btn-user-menu">
-          <span class="user-avatar" id="user-avatar"></span>
-          <span class="user-menu-label" id="user-menu-label"></span>
-          <span class="user-menu-arrow">▾</span>
-        </button>
-      </div>
     </nav>
     <div class="col-resizer" id="resizer-sidebar" title="Drag to resize"></div>
 
     <!-- Content: list + reading pane -->
     <div class="content" id="content">
       <section class="msg-list-pane" id="msg-list-pane" data-layout="table">
-        <div class="list-search-bar">
-          <button class="icon-btn" id="btn-menu" title="Toggle sidebar">☰</button>
-          <div class="search">
-            <input id="search-input" type="search" placeholder="Search mail (subject, from, to)" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
-            <button class="icon-btn small" id="btn-search-clear" title="Clear search" hidden>✕</button>
-            <button class="icon-btn" id="btn-search" title="Search">🔍</button>
-          </div>
-          <span id="conn-status" class="conn" title="Connection status">●</span>
-          <button class="icon-btn" id="btn-refresh" title="Refresh">⟳</button>
-        </div>
-        <div class="list-toolbar">
-          <button class="icon-btn" id="btn-select-mode" title="Select messages"><span class="app-icon" style="--icon:url(/images/select.svg)" aria-hidden="true"></span></button>
-          <div class="layout-menu-wrap">
-            <button class="icon-btn" id="btn-layout" title="Layout"><span class="app-icon" style="--icon:url(/images/layout.svg)" aria-hidden="true"></span></button>
-            <div class="layout-menu" id="layout-menu">
-              <button data-layout="table">☰ <span>Table</span></button>
-              <button data-layout="small">▁ <span>Small</span></button>
-              <button data-layout="compact">▂ <span>Compact</span></button>
-              <button data-layout="comfort">▄ <span>Comfort</span></button>
-              <button data-layout="wide">▆ <span>Wide</span></button>
+        <div class="list-head">
+          <div class="list-search-bar">
+            <button class="icon-btn" id="btn-menu" title="Toggle sidebar" aria-label="Toggle sidebar"><span class="app-icon" style="--icon:url(/images/sidebar.svg)" aria-hidden="true"></span></button>
+            <div class="search">
+              <button class="icon-btn" id="btn-search" title="Search" aria-label="Search"><span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span></button>
+              <input id="search-input" type="search" placeholder="Search mail" aria-label="Search mail" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
+              <button class="icon-btn small" id="btn-search-clear" title="Clear search" aria-label="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
             </div>
           </div>
-          <button type="button" class="icon-btn small" id="btn-unread-first" title="Unread first" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/unread-first.svg)" aria-hidden="true"></span></button>
-          <button type="button" class="icon-btn small" id="btn-unread-only" title="Show only unread messages" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
-          <button type="button" class="icon-btn small" id="btn-show-muted" title="Also show (and count) messages hidden by the notification scheduler" aria-pressed="false" hidden><span class="app-icon" style="--icon:url(/images/mute.svg)" aria-hidden="true"></span></button>
-          <button type="button" class="icon-btn small" id="btn-starred-only" title="Show only starred messages" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/star.svg)" aria-hidden="true"></span></button>
-          <span class="spacer"></span>
-          <span id="pager" class="pager"></span>
-        </div>
-        <div class="select-toolbar" id="select-toolbar" hidden>
-          <button class="select-count" id="select-count" title="Select…" aria-haspopup="menu">0 selected</button>
-          <span class="spacer"></span>
-          <button class="icon-btn" id="sel-read" title="Mark read"><span class="app-icon" style="--icon:url(/images/read.svg)" aria-hidden="true"></span></button>
-          <button class="icon-btn" id="sel-unread" title="Mark unread"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
-          <button class="icon-btn" id="sel-delete" title="Delete"><span class="app-icon" style="--icon:url(/images/delete.svg)" aria-hidden="true"></span></button>
-          <select id="sel-move-target" title="Move selected to…"><option value="">Move to…</option></select>
-          <button class="icon-btn" id="sel-exit" title="Exit selection"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+          <!-- Title row: where the list is, how much is unread, and the View
+               menu. The connection dot and the refresh spinner only show up
+               when there is something to say. -->
+          <div class="list-title-row" id="list-title-row">
+            <h1 class="list-title" id="list-title" data-no-i18n></h1>
+            <span class="list-sub" id="list-sub"></span>
+            <button type="button" id="conn-status" class="conn" title="Connection status" aria-label="Connection status"></button>
+            <button type="button" class="icon-btn list-spin" id="btn-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn" id="btn-view" title="View" aria-label="View" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/view.svg)" aria-hidden="true"></span></button>
+          </div>
+          <div class="list-chips" id="list-chips" role="group" aria-label="Filter">
+            <button type="button" class="list-chip" id="btn-filter-all" aria-pressed="true">All</button>
+            <button type="button" class="list-chip" id="btn-unread-only" aria-pressed="false">Unread</button>
+            <button type="button" class="list-chip" id="btn-starred-only" aria-pressed="false">Starred</button>
+            <button type="button" class="list-chip" id="btn-attach-only" aria-pressed="false">With attachment</button>
+          </div>
+          <div class="select-toolbar" id="select-toolbar" hidden>
+            <button class="select-count" id="select-count" title="Select…" aria-haspopup="menu">0 selected</button>
+            <span class="spacer"></span>
+            <button class="icon-btn" id="sel-read" title="Mark read" aria-label="Mark read"><span class="app-icon" style="--icon:url(/images/read.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-unread" title="Mark unread" aria-label="Mark unread"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-delete" title="Delete" aria-label="Delete"><span class="app-icon" style="--icon:url(/images/delete.svg)" aria-hidden="true"></span></button>
+            <select id="sel-move-target" title="Move selected to…" aria-label="Move selected to…"><option value="">Move to…</option></select>
+            <button class="icon-btn" id="sel-exit" title="Exit selection" aria-label="Exit selection"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+          </div>
         </div>
         <div class="select-all-banner" id="select-all-banner" hidden></div>
         <div class="msg-list-header" id="msg-list-header">
@@ -275,6 +280,8 @@
           </button>
         </div>
         <ul class="msg-list" id="msg-list"></ul>
+        <!-- Paging, quietly under the list rather than in the header. -->
+        <div class="list-foot" id="list-foot"><span id="pager" class="pager"></span></div>
       </section>
 
       <!-- Calendar (see js/calendar.js). A peer of the mailbox rather than a

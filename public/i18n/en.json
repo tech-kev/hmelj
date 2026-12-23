@@ -1749,7 +1749,18 @@
     "Folder menu": "Folder menu",
     "Collapse everything": "Collapse everything",
     "Expand everything": "Expand everything",
-    "Scheduled mail": "Scheduled mail"
+    "Scheduled mail": "Scheduled mail",
+    "With attachment": "With attachment",
+    "View": "View",
+    "Applies to all folders": "Applies to all folders",
+    "{n} unread": "{n} unread",
+    "With preview": "With preview",
+    "Compact preview": "Compact preview",
+    "Mail": "Mail",
+    "Areas": "Areas",
+    "User menu": "User menu",
+    "Search mail": "Search mail",
+    "Filter": "Filter"
   },
   "prefixes": [
     [

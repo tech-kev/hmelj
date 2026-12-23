@@ -1749,7 +1749,18 @@
     "Folder menu": "Meni mape",
     "Collapse everything": "Strni vse",
     "Expand everything": "Razširi vse",
-    "Scheduled mail": "Načrtovano"
+    "Scheduled mail": "Načrtovano",
+    "With attachment": "S prilogo",
+    "View": "Pogled",
+    "Applies to all folders": "Velja za vse mape",
+    "{n} unread": "{n} neprebranih",
+    "With preview": "S predogledom",
+    "Compact preview": "Strnjen predogled",
+    "Mail": "Pošta",
+    "Areas": "Področja",
+    "User menu": "Uporabniški meni",
+    "Search mail": "Išči po pošti",
+    "Filter": "Filter"
   },
   "prefixes": [
     [

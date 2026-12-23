@@ -120,6 +120,10 @@ const SHELL = [
   '/images/collapse-all.svg',
   '/images/expand-all.svg',
   '/images/refresh.svg',
+  // The frame: the rail and the list's header (sidebar toggle, View menu).
+  '/images/view.svg',
+  '/images/sidebar.svg',
+  '/images/list.svg',
   // The bundled UI font. Without it an offline start falls back to the OS
   // font for the whole session and the layout shifts once the network returns.
   '/fonts/instrument-sans-latin-wght-normal.woff2',

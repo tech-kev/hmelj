@@ -37,11 +37,18 @@ ok(/return !state\.accounts\?\.length/.test(app),
 console.log('every mail action is guarded');
 // id -> the handler must mention requireAccount within a short window of the id.
 const GUARDED = ['btn-compose', 'btn-fab-compose', 'btn-search', 'btn-refresh',
-                 'btn-select-mode', 'btn-run-filters', 'btn-analytics', 'btn-folders-manage'];
+                 'btn-run-filters', 'btn-analytics', 'btn-folders-manage'];
 for (const id of GUARDED) {
   const at = app.indexOf(`$('#${id}').addEventListener`);
   ok(at !== -1 && app.slice(at, at + 400).includes('requireAccount()'),
      `#${id} refuses without a mailbox`, at === -1 ? 'handler not found' : 'no requireAccount() nearby');
+}
+// Select mode moved from its own toolbar button (#btn-select-mode) into the
+// View menu next to the list's title; the entry there is guarded the same way.
+{
+  const at = app.indexOf("label: 'Select messages'");
+  ok(at !== -1 && app.slice(at, at + 300).includes('requireAccount()'),
+     'the View menu\'s "Select messages" refuses without a mailbox', at === -1 ? 'menu entry not found' : 'no requireAccount() nearby');
 }
 // Enter in the search box is a separate path from the search button.
 const searchKeydown = app.indexOf("$('#search-input').addEventListener('keydown'");

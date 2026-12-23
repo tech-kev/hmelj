@@ -161,8 +161,8 @@ export const DEFAULT_SETTINGS = {
   requestReadReceipt: false,
   messagesPerPage: 50,
   runFiltersOnLoad: false,
-  folderColWidth: 232,   // px, user-resizable
-  listColWidth: 420,     // px, user-resizable (right reading pane mode)
+  folderColWidth: 296,   // px, user-resizable (the redesign's folder column: 272 + padding)
+  listColWidth: 416,     // px, user-resizable (right reading pane mode; the redesign's list card)
   sortBy: 'date',        // date | sender | subject
   sortDir: 'desc',       // asc | desc
   // How strongly a row shows which account it belongs to, in the list:

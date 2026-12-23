@@ -83,6 +83,9 @@ const state = {
   // The last two are the same rule, and the server does the widening (see
   // /api/messages/:folder) — a folder path here is just the root to search from.
   starredOnly: false,
+  // The "With attachment" chip — sent as has:attachment (see listQuery). Per
+  // tab, like the two above.
+  attachOnly: false,
   // "Show muted" toggle in the All-inbox toolbar. Confirmed polarity (asked directly,
   // not guessed): UNCHECKED (this default) means filtering IS active — unread mail from
   // whatever the notification scheduler (server/schedule.js, Settings' Scheduler tab)
@@ -90,7 +93,7 @@ const state = {
   // regardless of schedule. This still matches "by default all is always displayed" for
   // anyone who's never touched the Scheduler tab, since filtering an empty mute-set
   // hides nothing either way — see loadMessages() (sends the INVERSE as the server's
-  // `hideMuted` param) and the #btn-show-muted wiring below.
+  // `hideMuted` param) and the View menu's "Show muted" (showViewMenu).
   //
   // The toggle also decides whether muted mail is COUNTED: every unread badge
   // (per account, "All inboxes", tab title, favicon, PWA/Android launcher) sums
@@ -1037,11 +1040,8 @@ function renderSmartRows() {
   const ul = $('#folder-list');
   if (!ul) return;
   ul.innerHTML = '';
-  if (hasNoAccounts()) {
-    // The calendar needs no mailbox — see appendCalendarRow.
-    appendCalendarRow(ul);
-    return;
-  }
+  // The calendar is on the rail, reachable with no mailbox at all.
+  if (hasNoAccounts()) return;
   const single = singleAccount();
   ul.appendChild(smartRow('inbox', single ? 'inbox' : 'all-inboxes', single ? 'Inbox' : 'All inboxes',
     () => openSmartInbox(false), { count: unreadTotal() }));
@@ -1055,7 +1055,6 @@ function renderSmartRows() {
   appendAttachmentsRow(ul);
   appendFollowUpRow(ul);
   appendOutboxRow(ul);
-  appendCalendarRow(ul);
   paintSidebarActive();
 }
 
@@ -1219,6 +1218,7 @@ async function folderMenu(accountId, path, x, y) {
 /** Numbers only, on what is already drawn. */
 function paintSidebarCounts() {
   setCount($('#folder-list li[data-smart="inbox"]'), unreadTotal());
+  paintListTitle();
   for (const head of $$('#account-list .acct-head[data-acct]')) {
     const a = state.accounts.find((x) => x.id === head.dataset.acct);
     setCount(head, a && !isStackOpen(a) ? a.unseen || 0 : 0, { roll: true });
@@ -1261,6 +1261,124 @@ function paintSidebarActive() {
     mark(li, !saved && !onInbox && li.dataset.acct === cur && li.dataset.path === folder);
   }
   for (const li of $$('#saved-list > li')) mark(li, saved && li.dataset.path === savedSearchPath(saved));
+  paintRail();
+  paintListTitle();
+}
+
+/** The rail's current area. (body.calendar-mode, which swaps the folder
+ *  column's mail rows for the calendar list, is calendar.js's own.) */
+function paintRail() {
+  const cal = state.currentFolder === CALENDAR_FOLDER;
+  for (const [id, on] of [['rail-mail', !cal], ['rail-calendar', cal]]) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+}
+
+/** The list's heading: where it is, and under it how much is unread there —
+ *  plus, in a single account's folder while there are several, whose. */
+function listTitleInfo() {
+  const f = state.currentFolder, cur = state.currentAccount;
+  if (state.savedSearchId) {
+    const s = (state.savedSearches || []).find((x) => x.id === state.savedSearchId);
+    if (s) return { title: s.name };
+  }
+  const fixed = {
+    [SNOOZED_FOLDER]: 'Snoozed', [SCHEDULED_FOLDER]: 'Scheduled mail', [TODAY_FOLDER]: 'Today',
+    [ATTACH_FOLDER]: 'Attachments', [FOLLOWUP_FOLDER]: 'Follow up', [OUTBOX_FOLDER]: 'Outbox', [CALENDAR_FOLDER]: 'Calendar',
+  };
+  if (fixed[f]) return { title: I18n.t(fixed[f]) };
+  if (cur === 'all') {
+    if (f === '__SENT__') return { title: I18n.t('All sent') };
+    return { title: I18n.t(singleAccount() ? 'Inbox' : 'All inboxes'), unread: unreadTotal() };
+  }
+  const folder = (state.folders || []).find((x) => x.path === f);
+  return {
+    title: folder ? folderLabel(folder) : String(f || '').split(/[/.]/).pop(),
+    unread: folder?.unseen || 0,
+    account: singleAccount() ? '' : acct()?.label || '',
+  };
+}
+
+function paintListTitle() {
+  const h = $('#list-title');
+  if (!h) return;
+  const { title, unread = 0, account = '' } = listTitleInfo();
+  if (h.textContent !== title) h.textContent = title;
+  const sub = $('#list-sub');
+  sub.setAttribute('data-no-i18n', '');
+  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString()) : ''].filter(Boolean).join(' · ');
+  if (sub.textContent !== text) sub.textContent = text;
+}
+
+/** The list's layouts, in the View menu's order. preview and preview-compact
+ *  are the design's two (default first); the five before them stay. */
+const LIST_LAYOUTS = [
+  ['preview', 'With preview', 'list'], ['preview-compact', 'Compact preview', 'list'],
+  ['table', 'Table', 'layout'], ['small', 'Small', 'layout'], ['compact', 'Compact', 'layout'],
+  ['comfort', 'Comfort', 'layout'], ['wide', 'Wide', 'layout'],
+];
+
+async function setListLayout(layout) {
+  try {
+    state.settings = await saveServerSettings({ listLayout: layout });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  applyListLayout();
+}
+
+/** Persisted, unlike the filter chips: it is a way of reading the list, not
+ *  a narrowing of it. */
+async function toggleUnreadFirst() {
+  try {
+    state.settings = await saveServerSettings({ unreadFirst: !state.settings.unreadFirst });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  state.page = 1;
+  loadMessages();
+}
+
+/** Only means anything in All inboxes (server/index.js's hideMuted filter is
+ *  unified-only by design). Persisted, not per tab: the badges are summed
+ *  server-side from this same preference (see server/unread.js), including for
+ *  a device with no page open, so refreshUnread() repaints them afterwards. */
+async function toggleShowMuted() {
+  state.showMuted = !state.showMuted;
+  state.page = 1;
+  loadMessages();
+  try { await saveServerSettings({ showMuted: state.showMuted }); } catch { /* offline — the list still filtered locally */ }
+  refreshUnread();
+}
+
+/** "View" next to the list's title: layout, ordering, and the list's own
+ *  actions (the old toolbar's select, layout, unread-first and show-muted
+ *  buttons, and refresh). Uses the extended openCtxMenu fields (title,
+ *  subtitle, icon, selected, checked); older renderers just show the labels. */
+function showViewMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  const chosen = state.settings?.listLayout || 'table';
+  const items = [];
+  // The fixed views that are not mail lists (Scheduled, Snoozed, Today, …)
+  // have nothing to lay out, order or select — see applyScheduledChrome.
+  if (!state.listChromeOff) {
+    for (const [key, label, icon] of LIST_LAYOUTS) {
+      items.push({ label, icon, selected: chosen === key, onClick: () => setListLayout(key) });
+    }
+    items.push({ label: 'Unread first', icon: 'unread-first', checked: !!state.settings?.unreadFirst, onClick: toggleUnreadFirst });
+    if (state.currentAccount === 'all') items.push({ label: 'Show muted', icon: 'mute', checked: !!state.showMuted, onClick: toggleShowMuted });
+  }
+  items.push({ label: 'Refresh', icon: 'refresh', onClick: () => $('#btn-refresh').click() });
+  if (!state.listChromeOff) {
+    items.push({ label: 'Select messages', icon: 'select', checked: !!state.selectMode,
+      onClick: () => { if (requireAccount()) setSelectMode(!state.selectMode); } });
+  }
+  openCtxMenu(items, r.right - 288, r.bottom + 6, { title: 'View', subtitle: 'Applies to all folders', anchor });
 }
 
 /** Is anything folded open — the question the "collapse/expand everything"
@@ -1372,12 +1490,7 @@ function ensureSilenceHolidays() {
  * button is the only visible trace of a setting that also decides what every
  * unread badge counts, so it must never drift from the stored value. */
 function applyShowMuted() {
-  const on = !!state.settings?.showMuted;
-  state.showMuted = on;
-  const btn = $('#btn-show-muted');
-  if (!btn) return;
-  btn.classList.toggle('active', on);
-  btn.setAttribute('aria-pressed', String(on));
+  state.showMuted = !!state.settings?.showMuted;
 }
 
 function isQuietNow(sched) {
@@ -1606,11 +1719,6 @@ async function loadFolders() {
     state.folders = [];
     moveSel.innerHTML = '<option value="">Move to…</option>';
     moveSel.hidden = true;
-    // "Show muted" only means anything in the unified view (server/index.js's
-    // hideMuted filter is unified-only by design — a single account's own folder
-    // view always shows its own unread regardless of schedule).
-    const showMutedBtn = $('#btn-show-muted');
-    if (showMutedBtn) showMutedBtn.hidden = false;
     renderSmartRows();
     renderSavedSearches();
     // total unread badge per account is refreshed alongside
@@ -1642,8 +1750,6 @@ async function loadFolders() {
   refreshUnread();
   moveSel.innerHTML = '<option value="">Move to…</option>';
   moveSel.hidden = false;
-  const showMutedBtn = $('#btn-show-muted');
-  if (showMutedBtn) showMutedBtn.hidden = true;
   for (const f of state.folders) {
     // `system` is Hmelj's own machinery, not a mailbox (server/index.js sets
     // it — today just the Snoozed folder). Skipped before the move target is
@@ -3912,14 +4018,13 @@ function applyScheduledChrome(on) {
   // msg-list-header included for the same reason: its three columns are sort
   // buttons, and sorting a send queue by sender isn't a thing paintScheduled
   // knows how to do, so they would click and do nothing.
-  for (const id of ['btn-select-mode', 'btn-unread-only', 'btn-starred-only', 'btn-layout', 'msg-list-header']) {
+  // The filter chips go with them, and the View menu leaves out what does
+  // not apply (see showViewMenu, which reads listChromeOff).
+  state.listChromeOff = on;
+  for (const id of ['list-chips', 'msg-list-header']) {
     const el = $('#' + id);
     if (el) el.hidden = on;
   }
-  const muted = $('#btn-show-muted');
-  // Only the unified view ever shows this one, and loadFolders owns that
-  // decision — hide it here, never un-hide it.
-  if (muted && on) muted.hidden = true;
   // The move-to dropdown lives in the select toolbar, which is already
   // unreachable once select mode is off and its button is gone.
 }
@@ -4161,10 +4266,18 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0]
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
+
+/** What the server is asked for: the typed search plus the "With attachment"
+ *  chip, which is the search operator has:attachment rather than a filter of
+ *  its own — the server already answers it, in the cache and live. Kept out
+ *  of state.query so the search box keeps showing only what was typed. */
+function listQuery() {
+  return [state.query, state.attachOnly ? 'has:attachment' : ''].filter(Boolean).join(' ');
+}
 
 /**
  * Which mailboxes the view currently on screen covers, as {account, folder}
@@ -4258,9 +4371,9 @@ async function loadMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
     }
   } catch (e) {
     // api.js has already tried the offline cache for this exact request; an
@@ -4272,7 +4385,7 @@ async function loadMessages() {
     if (e?.offline) {
       const local = await Offline.buildList({
         scopes: offlineScopes(), page: state.page, pageSize: state.settings.messagesPerPage || 50,
-        q: state.query, unread: state.unreadOnly, flagged: state.starredOnly,
+        q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly,
       });
       if (local && seq === loadMessagesSeq) { clearTimeout(loadingTimer); data = local; }
     }
@@ -4465,9 +4578,9 @@ async function reconcileMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly });
     }
   } catch {
     return; // offline / logged out — next poll retries
@@ -4697,6 +4810,7 @@ function updateConnIndicator(online) {
   el.classList.toggle('ok', online);
   el.classList.toggle('offline', !online);
   if (!online) el.title = I18n.t('No connection to the Hmelj server');
+  paintListTitle();
 }
 
 /* The transitions themselves are driven by js/connection.js, which decides
@@ -4885,17 +4999,13 @@ const OFFLINE_DISABLED = [
  * what is on screen.
  */
 function applyOfflineMarkers(online) {
-  const btn = $('#btn-refresh');
-  if (btn) {
-    btn.classList.toggle('offline', !online);
-    // A refresh that was in flight when the connection went is over, however it
-    // ends: nothing will come back to clear this, and .spinning also disables
-    // pointer events (see the CSS), which would leave the marker unpressable.
-    if (!online) btn.classList.remove('spinning');
-    btn.textContent = online ? '⟳' : '⊘';
-    if (btn.dataset.onlineTitle === undefined) btn.dataset.onlineTitle = btn.title || '';
-    btn.title = online ? btn.dataset.onlineTitle : I18n.t('Offline — showing saved mail');
-  }
+  // The list's marker is the connection dot beside the title now (see
+  // updateConnIndicator); it only shows when something is wrong and says
+  // what when pressed. A refresh that was in flight when the connection went
+  // is over, however it ends: nothing will come back to stop its spinner.
+  if (!online) { manualRefreshInFlight = false; updateRefreshSpin(); }
+  const dot = $('#conn-status');
+  if (dot && !online) dot.setAttribute('aria-label', I18n.t('Offline — showing saved mail'));
   const chip = $('#mv-offline-chip');
   if (chip) chip.hidden = online;
 }
@@ -5536,7 +5646,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly, state.attachOnly].join('\u0000');
 }
 
 /**
@@ -5607,7 +5717,6 @@ function setSelectMode(on) {
   if (!on) { state.selected.clear(); state.selectAllList = null; }
   $('#msg-list-pane').classList.toggle('select-mode', on);
   $('#select-toolbar').hidden = !on;
-  $('#btn-select-mode').classList.toggle('active', on);
   updateSelectToolbar();
   renderList();
 }
@@ -5627,7 +5736,7 @@ function updateSelectToolbar() {
  *  on purpose — the list-wide selection spans every page. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
-    !!state.unreadOnly, !!state.starredOnly, !!state.showMuted]);
+    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted]);
 }
 
 /** Is there more of this list than the page on screen? */
@@ -5692,7 +5801,7 @@ async function selectedKeys() {
   try {
     for (let page = 1; page <= Math.ceil(total / pageSize); page++) {
       toast(I18n.t('Collecting messages… {n} of {total}').replace('{n}', Math.min(page * pageSize, total).toLocaleString()).replace('{total}', total.toLocaleString()), 4000);
-      const opts = { page, pageSize, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
+      const opts = { page, pageSize, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
       const data = state.currentAccount === 'all'
         ? await API.unified(state.currentFolder === '__SENT__' ? 'sent' : 'inbox', { ...opts, hideMuted: !state.showMuted })
         : await API.messages(state.currentFolder, opts);
@@ -6100,7 +6209,6 @@ function renderList() {
   const ul = $('#msg-list');
   ul.innerHTML = '';
   applyAccountColorStyle();
-  syncUnreadFirstButton();
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
   // These rows were assembled on this device out of saved message headers, not
@@ -6152,7 +6260,6 @@ function applyListLayout() {
   const chosen = state.settings.listLayout || 'table';
   const effective = (chosen === 'table' && isMobileViewport()) ? 'compact' : chosen;
   $('#msg-list-pane').dataset.layout = effective;
-  for (const btn of $$('#layout-menu button')) btn.classList.toggle('active', btn.dataset.layout === chosen);
 }
 matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) applyListLayout(); });
 
@@ -6176,7 +6283,9 @@ function groupHeadRow(group) {
  *  wherever the state changes without a click on the button itself (the
  *  sidebar rows, opening a saved search). */
 function syncFilterButtons() {
-  for (const [id, on] of [['btn-unread-only', state.unreadOnly], ['btn-starred-only', state.starredOnly]]) {
+  const none = !state.unreadOnly && !state.starredOnly && !state.attachOnly;
+  for (const [id, on] of [['btn-filter-all', none], ['btn-unread-only', state.unreadOnly],
+    ['btn-starred-only', state.starredOnly], ['btn-attach-only', state.attachOnly]]) {
     const btn = document.getElementById(id);
     if (!btn) continue;
     btn.classList.toggle('active', !!on);
@@ -6185,14 +6294,6 @@ function syncFilterButtons() {
   paintSidebarActive();
 }
 
-/** Mirrors settings.unreadFirst onto its toolbar button. */
-function syncUnreadFirstButton() {
-  const btn = $('#btn-unread-first');
-  if (!btn) return;
-  const on = !!state.settings?.unreadFirst;
-  btn.classList.toggle('active', on);
-  btn.setAttribute('aria-pressed', String(on));
-}
 
 /** Signature of {uid, seen, flagged, deleted} per message, order-sensitive —
  * used to detect "nothing actually changed" so a silent background refresh
@@ -8413,7 +8514,7 @@ function offerUndoSelection(results, doneText) {
 
 function bindToolbar() {
   bindMessageSwipe();
-  $('#btn-select-mode').addEventListener('click', () => { if (requireAccount()) setSelectMode(!state.selectMode); });
+  $('#btn-view').addEventListener('click', (e) => showViewMenu(e.currentTarget));
   $('#sel-exit').addEventListener('click', () => setSelectMode(false));
   // The count opens the selection menu (All / None / Read / Unread / starred).
   $('#select-count').addEventListener('click', (e) => showSelectMenu(e.currentTarget));
@@ -8452,58 +8553,30 @@ function bindToolbar() {
     // does, so the same undo works for it.
     offerUndoSelection((results || []).map((g) => ({ ...g, res: g.res && { ...g.res, destination: g.res.destination || target } })), 'Moved to ' + target);
   });
-  // Checked/unchecked icon buttons, not native checkboxes — toggling one flips
-  // .active (see .icon-btn.active in app.css) and aria-pressed together so the
-  // pressed-look and the accessible state never drift apart.
-  // Persisted, unlike the two filters below: it is a way of reading the list,
-  // not a narrowing of it.
-  $('#btn-unread-first').addEventListener('click', async () => {
-    try {
-      state.settings = await saveServerSettings({ unreadFirst: !state.settings.unreadFirst });
-    } catch (err) {
-      toast('Save failed: ' + err.message);
-      return;
-    }
-    syncUnreadFirstButton();
-    state.page = 1;
-    loadMessages();
-  });
-  $('#btn-unread-only').addEventListener('click', () => {
-    state.unreadOnly = !state.unreadOnly;
-    syncFilterButtons();
-    state.page = 1;
-    loadMessages();
-  });
-  // Not persisted (see state.starredOnly) — a filter that hides most of the mailbox
+  // The filter chips: one at a time, as in the design — "All" is none of
+  // them, and pressing the chip that is on goes back to All. Per tab, not
+  // stored (see state.starredOnly): a filter that hides most of the mailbox
   // shouldn't outlive the tab that asked for it.
-  $('#btn-starred-only').addEventListener('click', () => {
-    state.starredOnly = !state.starredOnly;
+  const setFilter = (which) => {
+    const was = { unread: state.unreadOnly, starred: state.starredOnly, attach: state.attachOnly }[which];
+    state.unreadOnly = which === 'unread' && !was;
+    state.starredOnly = which === 'starred' && !was;
+    state.attachOnly = which === 'attach' && !was;
     syncFilterButtons();
     state.page = 1;
     loadMessages();
+  };
+  $('#btn-filter-all').addEventListener('click', () => setFilter(null));
+  syncFilterButtons();
+  $('#btn-unread-only').addEventListener('click', () => setFilter('unread'));
+  $('#btn-starred-only').addEventListener('click', () => setFilter('starred'));
+  $('#btn-attach-only').addEventListener('click', () => setFilter('attach'));
+  // The dot only shows when something is wrong; pressed offline, it says what
+  // that means for what is on screen.
+  $('#conn-status').addEventListener('click', () => {
+    if (!Connection.isOnline()) explainOffline();
+    else toast($('#conn-status').title);
   });
-  $('#btn-show-muted').addEventListener('click', async (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.showMuted = pressed;
-    state.page = 1;
-    loadMessages();
-    // Persisted, not per-tab: the badges are summed server-side from this same
-    // preference (see server/unread.js), including for a device with no page
-    // open. refreshUnread() then repaints them with the new number — without it
-    // the list would change while every count sat at the old total.
-    try { await saveServerSettings({ showMuted: pressed }); } catch { /* offline — the list still filtered locally */ }
-    refreshUnread();
-  });
-  $('#btn-layout').addEventListener('click', (e) => { e.stopPropagation(); $('#layout-menu').classList.toggle('open'); });
-  $('#layout-menu').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-layout]'); if (!btn) return;
-    state.settings = await saveServerSettings({ listLayout: btn.dataset.layout });
-    applyListLayout();
-    $('#layout-menu').classList.remove('open');
-  });
-  document.addEventListener('click', (e) => { if (!e.target.closest('.layout-menu-wrap')) $('#layout-menu').classList.remove('open'); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#layout-menu').classList.remove('open'); });
   $('#btn-refresh').addEventListener('click', async () => {
     // Offline this button is the offline marker (see applyOfflineMarkers), and
     // pressing it asks a question rather than starting a sync there is no
@@ -8641,16 +8714,20 @@ function bindToolbar() {
   // visibility (list view only) is handled entirely in CSS, see app.css's
   // mobile media query.
   $('#btn-fab-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
-  // "Hmelj" brand row doubles as a manual reload — see the CSS comment on
-  // .sidebar-brand for why this matters specifically for a backgrounded/
-  // resumed WebView install. keydown covers this being a plain div with
-  // role="button" (not a real <button>, to match the existing div-based
-  // clickable-row convention already used for accounts/folders/messages),
-  // which needs its own Enter/Space handling for keyboard users.
+  // The logo on the rail doubles as a manual reload: a WebView-wrapped install
+  // left running in the background never gets a fresh page load on its own
+  // (resuming isn't relaunching), so the new-version check that runs on every
+  // load never fires until the app is killed. Pressing this is that reload.
   $('#btn-reload-app').addEventListener('click', () => location.reload());
-  $('#btn-reload-app').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); location.reload(); }
+  // The rail. Mail and Calendar are places; Contacts and Settings open the
+  // same dialogs the user menu does.
+  $('#rail-mail').addEventListener('click', () => {
+    if (inCalendar()) openFolder('INBOX');
+    else if (isMobileViewport()) setSidebarOpen(false);
   });
+  $('#rail-calendar').addEventListener('click', () => { if (!inCalendar()) openFolder(CALENDAR_FOLDER); else closeSidebarIfMobile(); });
+  $('#rail-contacts').addEventListener('click', () => { closeSidebarIfMobile(); Settings.open('contacts'); });
+  $('#rail-settings').addEventListener('click', () => { closeSidebarIfMobile(); Settings.open(); });
   $('#btn-settings').addEventListener('click', () => Settings.open());
   $('#btn-accounts-manage').addEventListener('click', () => Settings.open('accounts'));
   $('#btn-folders-manage').addEventListener('click', () => { if (requireAccount()) Settings.open('folders'); });
@@ -8839,7 +8916,13 @@ async function boot() {
     location.replace(/^https?:\/\//.test(out?.redirect || '') ? out.redirect : '/login.html');
   });
   applyUsername();
-  if (session.version) $('#brand-version').textContent = 'v' + session.version;
+  if (session.version) {
+    $('#brand-version').textContent = 'v' + session.version;
+    // The version used to sit next to the name in the sidebar; the rail has
+    // only the logo, so it rides on the logo's tooltip.
+    const logo = $('#btn-reload-app');
+    logo.title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
+  }
 
   state.settings = await API.settings();
   applyDeviceSettings();
@@ -8864,7 +8947,6 @@ async function boot() {
   applyReadingPane();
   applyColumnWidths();
   applyListLayout();
-  syncUnreadFirstButton();
   initColumnResizers();
   initListHeader();
   bindToolbar();
@@ -9112,8 +9194,15 @@ async function maybePromptNotifications() {
 /* ---------- resizable columns ---------- */
 function applyColumnWidths() {
   const s = state.settings;
-  document.documentElement.style.setProperty('--folder-col', (s.folderColWidth || 232) + 'px');
-  document.documentElement.style.setProperty('--list-col', (s.listColWidth || 420) + 'px');
+  // Defaults are the design's widths (folder column 272 + its padding, list
+  // card 416); a width the user dragged to is kept. The old defaults (232 and
+  // 420) count as "never dragged": saving ANY setting writes every default
+  // into the stored settings (store.saveSettings merges over them), so nearly
+  // everybody has those two numbers stored without ever having chosen them.
+  const folderCol = s.folderColWidth && s.folderColWidth !== 232 ? s.folderColWidth : 296;
+  const listCol = s.listColWidth && s.listColWidth !== 420 ? s.listColWidth : 416;
+  document.documentElement.style.setProperty('--folder-col', folderCol + 'px');
+  document.documentElement.style.setProperty('--list-col', listCol + 'px');
   document.documentElement.style.setProperty('--col-from', (s.listColFrom || 170) + 'px');
   document.documentElement.style.setProperty('--col-date', (s.listColDate || 92) + 'px');
 }
@@ -9129,7 +9218,9 @@ function makeColumnDragger() {
       el.setPointerCapture(e.pointerId);
       el.classList.add('dragging');
       const startX = e.clientX;
-      const startW = state.settings[settingKey] || parseInt(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || min;
+      // From what is on screen, not the stored setting: applyColumnWidths may
+      // be showing a default in place of a stored old default (see there).
+      const startW = parseInt(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || state.settings[settingKey] || min;
       const move = (ev) => {
         const w = Math.min(max, Math.max(min, startW + sign * (ev.clientX - startX)));
         state.settings[settingKey] = w;
@@ -9150,7 +9241,9 @@ function makeColumnDragger() {
 
 function initColumnResizers() {
   const drag = makeColumnDragger();
-  drag($('#resizer-sidebar'), '--folder-col', 160, 420, 'folderColWidth');
+  // 220 at the least: below that an account card's name and address no
+  // longer fit beside its avatar and count.
+  drag($('#resizer-sidebar'), '--folder-col', 220, 440, 'folderColWidth');
   drag($('#resizer-list'), '--list-col', 280, 720, 'listColWidth');
 }
 

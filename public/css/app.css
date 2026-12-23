@@ -392,21 +392,8 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
    fading rather than by looking disabled-forever. */
 body.is-offline .icon-btn[disabled] { opacity: .45; }
 
-/* Refresh, wearing its offline state. Not dimmed like the disabled controls
-   above, and deliberately: those are standing by, this one is the thing that
-   tells you why — it has to read as present. Still a real button, so it can
-   answer when pressed (see explainOffline). */
-#btn-refresh.offline {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-#btn-refresh.offline:hover { background: color-mix(in srgb, var(--danger) 18%, transparent); }
-/* .spinning brings `animation` and `pointer-events: none` with it. A refresh
-   caught in flight when the connection dropped would otherwise leave this
-   spinning as an ⊘ and — worse — untappable, which is the one thing it must
-   never be: pressing it is how anyone finds out what is going on. */
-#btn-refresh.offline { animation: none; pointer-events: auto; }
+/* Offline, the list's marker is the connection dot beside its title (see
+   "Redesign: frame" and app.js#applyOfflineMarkers): pressed, it explains. */
 
 /* The same marker on the one screen the toolbar cannot reach: a phone showing a
    message full-screen (see applyOfflineMarkers). Rides in the sticky back row,
@@ -492,22 +479,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
      pinned in place no matter how many folders an account has. */
 }
 .sidebar.collapsed { display: none; }
-/* Doubles as a manual "reload" button (see #btn-reload-app in app.js) — the
-   app already force-checks for a new service-worker version on every fresh
-   page load and auto-reloads once one takes over (see index.html's own
-   inline bootstrap script), but a WebView-wrapped install left running in
-   the background never gets a fresh load on its own (resuming isn't the
-   same as relaunching), so that check never re-fires until the app is
-   actually killed and reopened. Tapping this is the same fresh reload
-   without needing to do that. */
-.sidebar-brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px; flex: 0 0 auto; padding-top: calc(4px + var(--sat)); cursor: pointer; border-radius: 6px; }
-.sidebar-brand:hover { background: var(--hover); }
-.sidebar-brand .brand-icon { width: 22px; height: 22px; flex: 0 0 auto; }
-.sidebar-brand .brand-name { font-weight: 600; font-size: calc(15px * var(--ui-scale)); }
-.sidebar-brand .brand-version { font-size: calc(11px * var(--ui-scale)); color: var(--text-dim); margin-left: auto; }
-/* Compose + the account-reorder toggle share one row. The row (not the button)
-   is now the sidebar flex child, so .compose-btn no longer needs align-self —
-   it's the row that stays left-aligned and only as wide as its contents. */
 .sidebar-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .compose-btn {
   flex: 0 0 auto;
@@ -533,12 +504,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .folder-list .f-count { margin-left: auto; font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); }
 .folder-list li.active .f-count { color: var(--text); }
 .folder-list .f-icon { width: 18px; text-align: center; }
-.sidebar-footer { padding-bottom: calc(4px + var(--sab)); flex: 0 0 auto; }
-.user-menu-trigger {
-  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box;
-  padding: 8px; border-radius: 10px; text-align: left;
-}
-.user-menu-trigger:hover { background: var(--hover); }
 .user-avatar {
   width: 30px; height: 30px; border-radius: 50%; flex: 0 0 auto;
   background: var(--accent-soft); color: var(--text);
@@ -546,7 +511,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(13px * var(--ui-scale)); font-weight: 600;
 }
 .user-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--ui-scale)); }
-.user-menu-arrow { color: var(--text-dim); font-size: calc(11px * var(--ui-scale)); flex: 0 0 auto; }
 
 /* ---------- content ---------- */
 /* gap: 4px, not 12 — because #resizer-list sits BETWEEN the two panes and is
@@ -584,22 +548,15 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
      bare WebView doesn't compute env(safe-area-inset-*) itself either). */
   padding-top: calc(8px + var(--sat));
 }
-.list-toolbar {
-  display: flex; align-items: center; gap: 4px;
-  padding: 6px 10px; border-bottom: 1px solid var(--border);
-}
-.list-toolbar select { max-width: 130px; }
 .mini-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); cursor: pointer; }
 .pager { font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); display: inline-flex; gap: 4px; align-items: center; }
 .pager button { padding: 2px 8px; border-radius: 4px; }
 .pager button:hover { background: var(--hover); }
 .pager-total { padding: 0 2px; border-radius: 3px; text-decoration: underline dotted; text-underline-offset: 2px; }
 .pager-total:hover { background: var(--hover); color: var(--text); }
-#btn-select-mode.active { background: var(--accent-soft); color: var(--text); }
 
-/* Injected in place of .list-toolbar's normal contents while selecting —
-   see app.js#setSelectMode. Same row/height as .list-toolbar so nothing
-   jumps when it appears. */
+/* Shown in place of the list's title and filter chips while selecting —
+   see app.js#setSelectMode and "Redesign: frame". */
 .select-toolbar {
   display: flex; align-items: center; gap: 4px;
   padding: 6px 10px; border-bottom: 1px solid var(--border);
@@ -621,24 +578,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .select-all-banner[hidden] { display: none; }
 .select-all-banner .link-btn { font-weight: 600; }
 
-/* Layout button popover (Table/Small/Compact/Comfort/Wide) — same
-   class-toggle transition pattern as the bottom sheet/sidebar, just a
-   small anchored menu instead of a full overlay. */
-.layout-menu-wrap { position: relative; }
-.layout-menu {
-  position: absolute; top: 100%; left: 0; margin-top: 6px; z-index: 20;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: var(--shadow); padding: 4px; min-width: 140px;
-  opacity: 0; transform: translateY(-4px); pointer-events: none;
-  transition: opacity .12s ease, transform .12s ease;
-}
-.layout-menu.open { opacity: 1; transform: translateY(0); pointer-events: auto; }
-.layout-menu button {
-  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px;
-  border-radius: 6px; font-size: calc(13px * var(--ui-scale)); text-align: left; color: var(--text);
-}
-.layout-menu button:hover { background: var(--hover); }
-.layout-menu button.active { color: var(--accent); font-weight: 600; }
 
 /* overflow-x: a transformed box still contributes to its scroller's scrollable
    overflow, and `overflow-y: auto` alone makes `overflow-x: visible` compute to
@@ -2602,8 +2541,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   .search input { padding: 7px 0; }
   /* flex-wrap (not overflow-x:auto — that would clip the Layout popover,
      which is position:absolute inside this row) */
-  .list-toolbar, .select-toolbar { padding: 4px 8px; flex-wrap: wrap; row-gap: 2px; }
-  .list-toolbar .icon-btn, .select-toolbar .icon-btn { width: 30px; height: 30px; font-size: calc(14px * var(--ui-scale)); }
+  .select-toolbar { padding: 4px 8px; flex-wrap: wrap; row-gap: 2px; }
   .select-toolbar select#sel-move-target { max-width: 92px; font-size: calc(12px * var(--ui-scale)); }
   .pager { font-size: calc(11px * var(--ui-scale)); white-space: nowrap; }
 
@@ -3023,7 +2961,6 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
    still reaches code that a display:none never sees. */
 body.no-accounts #btn-compose,
 body.no-accounts #btn-fab-compose,
-body.no-accounts #btn-select-mode,
 body.no-accounts #btn-refresh,
 body.no-accounts .list-search-bar .search,
 body.no-accounts #lh-chip,
@@ -3078,11 +3015,8 @@ body.calendar-mode .fab-compose { display: none; }
 }
 body.calendar-mode .calendar-pane { display: flex; }
 
-/* The one row of #folder-list that survives having no mail account — a calendar
-   needs no mailbox, and hiding it there would leave a CalDAV-only user with no
-   way in. See app.js#loadFolders. */
-body.no-accounts #folder-list { display: block; }
-body.no-accounts #folder-list li:not([data-path="__CALENDAR__"]) { display: none; }
+/* With no mail account the calendar stays reachable from the rail (#rail-calendar)
+   — a calendar needs no mailbox, and a CalDAV-only user needs a way in. */
 
 /* ---- toolbar ---- */
 
@@ -3732,4 +3666,159 @@ body.no-accounts #folder-list li:not([data-path="__CALENDAR__"]) { display: none
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar .row-more { transition: none; }
+}
+
+/* ===== Redesign: frame ===== */
+/* Rail | folder column | list card | reading card, on the page background.
+   Measurements from the prototype (desktop.html): a 72px rail, the folder
+   column 272px plus its padding, a 416px list card and cards with an 18px
+   radius. The widths are only defaults — the resize handles keep working. */
+:root { --folder-col: 296px; --list-col: 416px; }
+.main { background: var(--bg); }
+
+/* --- rail --- */
+.rail {
+  width: 72px; flex: 0 0 72px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: calc(14px + var(--sat)) 0 calc(14px + var(--sab)); background: var(--rail); color: var(--rail-text);
+}
+.rail-logo { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 14px; margin-bottom: 10px; }
+.rail-logo img { width: 40px; height: 40px; }
+.rail-logo:hover { background: color-mix(in srgb, var(--rail-text) 12%, transparent); }
+.rail-areas { display: flex; flex-direction: column; gap: 6px; }
+.rail-spacer { flex: 1; }
+.rail-btn {
+  width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center;
+  color: var(--rail-text); font-size: calc(22px * var(--ui-scale));
+}
+.rail-btn:hover { background: color-mix(in srgb, var(--rail-text) 12%, transparent); }
+.rail-btn.active { background: var(--rail-on); color: var(--rail-on-text); }
+.rail-user { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; margin-top: 6px; }
+.rail-user .user-avatar {
+  width: 40px; height: 40px; background: var(--rail-on); color: var(--rail-on-text);
+  font-size: calc(15px * var(--ui-scale)); font-weight: 700;
+}
+/* The name is for assistive tech here; the avatar is the button's face. */
+.rail-user .user-menu-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.rail-logo:focus-visible, .rail-btn:focus-visible, .rail-user:focus-visible { outline: 2px solid var(--rail-on); outline-offset: 2px; }
+
+/* --- folder column --- */
+.sidebar { padding: 14px 10px 0 14px; gap: 14px; }
+.sidebar-actions { display: block; }
+.compose-btn {
+  width: calc(100% - 4px); height: 48px; border-radius: 14px; padding: 0 16px;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  background: var(--accent); color: var(--on-accent); box-shadow: none;
+  font-size: calc(15px * var(--ui-scale)); font-weight: 600;
+}
+.compose-btn .app-icon { font-size: calc(18px * var(--ui-scale)); }
+.compose-btn:hover { filter: brightness(1.08); box-shadow: none; }
+.compose-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sidebar-scroll { gap: 0; padding: 0 4px 16px 0; }
+/* The calendar's own list takes the column while the calendar is open; the
+   mail rows step aside (body.calendar-mode, set by calendar.js). */
+body.calendar-mode #folder-list, body.calendar-mode #accounts-head,
+body.calendar-mode #account-list, body.calendar-mode #saved-section { display: none; }
+
+/* --- the two cards --- */
+.content { padding: 14px 14px 14px 0; gap: 4px; }
+.msg-list-pane, .reading-pane, .calendar-pane { border-radius: 18px; background: var(--surface); }
+.calendar-pane { overflow: hidden; }
+.content.pane-right .msg-list-pane { flex: 0 0 var(--list-col); }
+/* Resize handles: there, but invisible until the pointer finds them. */
+.col-resizer { background: transparent; }
+.col-resizer:hover, .col-resizer:active, .col-resizer.dragging { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+
+/* --- list header --- */
+.list-head { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; flex: 0 0 auto; }
+.list-head .list-search-bar { padding: 0; border: 0; gap: 10px; }
+.list-head .list-search-bar > .icon-btn { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
+.list-head .search {
+  height: 42px; border-radius: 12px; padding: 0 4px 0 4px; gap: 2px; background: var(--surface-2);
+}
+.list-head .search #btn-search { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
+.list-head .search input { font-size: calc(15px * var(--ui-scale)); padding: 0; height: 100%; }
+.list-head .search:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.list-title-row { display: flex; align-items: center; gap: 10px; padding-left: 8px; min-width: 0; }
+.list-title {
+  margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 34px;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.list-sub { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.list-sub:empty { display: none; }
+.list-title-row .spacer { flex: 1; }
+.list-title-row #btn-view { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
+/* Spinner only while something is syncing; refreshing by hand is in View. */
+.list-title-row #btn-refresh { width: 28px; height: 28px; font-size: calc(15px * var(--ui-scale)); }
+.list-title-row #btn-refresh:not(.spinning) { display: none; }
+/* The connection dot: only when something is wrong. */
+.list-title-row .conn {
+  flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: none; border: 0; cursor: pointer;
+}
+.list-title-row .conn::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.list-title-row .conn.ok { display: none; }
+.list-title-row .conn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.list-chips { display: flex; gap: 6px; padding-left: 6px; overflow-x: auto; scrollbar-width: none; }
+.list-chips::-webkit-scrollbar { display: none; }
+.list-chips[hidden] { display: none; }
+.list-chip {
+  flex: 0 0 auto; height: 32px; padding: 0 14px; border-radius: 16px;
+  background: var(--surface-2); color: var(--text-dim);
+  font-size: calc(13px * var(--ui-scale)); font-weight: 500; white-space: nowrap;
+}
+.list-chip:hover { background: var(--hover); color: var(--text); }
+.list-chip.active { background: var(--accent); color: var(--on-accent); }
+.list-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Select mode: "N selected" and its actions take the title's and the chips'
+   place, at the same height so the list does not jump. */
+.list-head .select-toolbar {
+  min-height: 76px; padding: 0 4px 0 8px; gap: 4px; border: 0; background: none;
+}
+.list-head .select-toolbar[hidden] { display: none; }
+.msg-list-pane.select-mode .list-title-row, .msg-list-pane.select-mode .list-chips { display: none; }
+.list-head .select-count { font-size: calc(16px * var(--ui-scale)); font-weight: 700; padding: 6px 8px; border-radius: 10px; }
+.list-head .select-toolbar .icon-btn { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
+.list-head .select-toolbar select {
+  height: 36px; max-width: 140px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text); padding: 0 8px; font-size: calc(13px * var(--ui-scale));
+}
+
+/* Paging, quietly under the list; gone when there is only one page to show. */
+.list-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 4px 12px 8px; }
+.list-foot:has(#pager:empty) { display: none; }
+
+body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts #list-foot { display: none !important; }
+
+@media (max-width: 900px) {
+  /* The rail rides along with the drawer: both slide in from the left edge
+     and out together, so the areas, settings and the user menu are where the
+     sidebar footer used to put them. */
+  .rail {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 41; width: calc(64px + var(--sal)); padding-left: var(--sal);
+    transition: transform .18s ease;
+  }
+  .main:has(#sidebar.collapsed) .rail { transform: translateX(-100%); }
+  .rail-btn, .rail-logo, .rail-user { width: 48px; height: 48px; }
+  .rail-logo img { width: 36px; height: 36px; }
+  #sidebar { left: calc(64px + var(--sal)); width: min(296px, calc(100vw - 64px - var(--sal) - 24px)); padding: calc(12px + var(--sat)) 8px 0 12px; }
+  .main:has(#sidebar.collapsed) #sidebar { transform: translateX(calc(-100% - 64px - var(--sal))); }
+  .content { padding: 0; }
+  .msg-list-pane, .reading-pane, .calendar-pane { border-radius: 0; }
+  .list-head { padding: calc(8px + var(--sat)) 10px 6px; gap: 8px; }
+  .list-head .list-search-bar { padding: 0; }
+  .list-head .list-search-bar > .icon-btn, .list-head .search #btn-search, .list-title-row #btn-view,
+  .list-head .select-toolbar .icon-btn { width: 44px; height: 44px; }
+  .list-head .search { height: 44px; }
+  .list-title-row .conn { width: 44px; height: 44px; }
+  .list-chip { height: 36px; }
+  .list-head .select-toolbar { min-height: 0; flex-wrap: wrap; }
+  .list-head .select-toolbar select#sel-move-target { max-width: 110px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail { transition: none; }
 }

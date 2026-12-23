@@ -1749,7 +1749,18 @@
     "Folder menu": "Menu du dossier",
     "Collapse everything": "Tout replier",
     "Expand everything": "Tout déplier",
-    "Scheduled mail": "Programmés"
+    "Scheduled mail": "Programmés",
+    "With attachment": "Avec pièce jointe",
+    "View": "Affichage",
+    "Applies to all folders": "S’applique à tous les dossiers",
+    "{n} unread": "{n} non lus",
+    "With preview": "Avec aperçu",
+    "Compact preview": "Aperçu compact",
+    "Mail": "Courrier",
+    "Areas": "Espaces",
+    "User menu": "Menu utilisateur",
+    "Search mail": "Rechercher des e-mails",
+    "Filter": "Filtre"
   },
   "prefixes": [
     [

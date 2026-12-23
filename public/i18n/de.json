@@ -1749,7 +1749,18 @@
     "Folder menu": "Ordnermenü",
     "Collapse everything": "Alles einklappen",
     "Expand everything": "Alles ausklappen",
-    "Scheduled mail": "Geplant"
+    "Scheduled mail": "Geplant",
+    "With attachment": "Mit Anhang",
+    "View": "Ansicht",
+    "Applies to all folders": "Gilt für alle Ordner",
+    "{n} unread": "{n} ungelesen",
+    "With preview": "Mit Vorschau",
+    "Compact preview": "Kompakt mit Vorschau",
+    "Mail": "Mail",
+    "Areas": "Bereiche",
+    "User menu": "Benutzermenü",
+    "Search mail": "Mails durchsuchen",
+    "Filter": "Filter"
   },
   "prefixes": [
     [
