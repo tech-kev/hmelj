@@ -1742,7 +1742,21 @@
     "Insert in the text": "Insert in the text",
     "That is not a valid time": "That is not a valid time",
     "Instrument Sans": "Instrument Sans",
-    "System font": "System font"
+    "System font": "System font",
+    "Yesterday": "Yesterday",
+    "This week": "This week",
+    "Older": "Older",
+    "All done": "All done",
+    "No messages here right now.": "No messages here right now.",
+    "Nothing found": "Nothing found",
+    "No message matches this search.": "No message matches this search.",
+    "Previous page": "Previous page",
+    "Next page": "Next page",
+    "With preview": "With preview",
+    "Compact preview": "Compact preview",
+    "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.": "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.",
+    "No attachments yet": "No attachments yet",
+    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open."
   },
   "prefixes": [
     [

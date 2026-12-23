@@ -252,6 +252,25 @@ async function saveServerSettings(patch) {
   return result;
 }
 
+/**
+ * One-off moves to a new default that existing users should get too, run once
+ * per user and remembered in settings.uiRevision (server-side, so it happens on
+ * the first device that loads the new version and never again anywhere).
+ *
+ * 2 — the redesign: the list layout becomes 'preview'. Most people still have
+ * 'table' saved only because it was the old default, so it is switched once;
+ * whoever picks a classic layout again afterwards keeps it, because the
+ * revision is never lowered. A failed save just means trying again next load.
+ */
+const UI_REVISION = 2;
+async function migrateUiRevision() {
+  const rev = Number(state.settings?.uiRevision) || 0;
+  if (rev >= UI_REVISION) return;
+  const patch = { uiRevision: UI_REVISION };
+  if (rev < 2) patch.listLayout = 'preview';
+  try { await saveServerSettings(patch); } catch { /* offline — next time */ }
+}
+
 /* ---------- theme ---------- */
 // Adding a plain preset theme = one new entry here + its [data-theme="id"]
 // variable block in app.css — nothing else needs to change (the picker and
@@ -2205,7 +2224,7 @@ function draftMarkHtml(m) {
   const label = link.kind === 'forward'
     ? I18n.t('You have an unsent forward of this message')
     : I18n.t('You have an unsent reply to this message');
-  return `<span class="m-draftmark" title="${escAttr(label)}">✎</span>`;
+  return `<span class="m-draftmark" title="${escAttr(label)}">${iconHtml('compose')}</span>`;
 }
 
 function showMessageMenu(m, x, y) {
@@ -2359,7 +2378,8 @@ function paintFollowUps() {
   state.total = list.length;
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length && !upcoming.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing to follow up. Choose ⏰ when you send a message, and it appears here if nobody replies in time.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.', icon: 'bell' }));
     return;
   }
   ul.innerHTML = '';
@@ -2367,7 +2387,7 @@ function paintFollowUps() {
   // Still waiting: the reminders that have not come due, soonest first, so
   // one can be seen — and changed or cancelled — before it fires.
   if (upcoming.length) {
-    ul.insertAdjacentHTML('beforeend', `<li class="today-head">⏳ ${esc(I18n.t('Waiting for a reply'))} <span class="f-count">${upcoming.length}</span></li>`);
+    ul.insertAdjacentHTML('beforeend', `<li class="today-head">${iconHtml('snooze')} ${esc(I18n.t('Waiting for a reply'))} <span class="f-count">${upcoming.length}</span></li>`);
     for (const item of upcoming) ul.appendChild(followUpRow(item, { waiting: true }));
   }
 }
@@ -2380,18 +2400,17 @@ function waitedFor(sentAt) {
 
 function followUpRow(item, { waiting = false } = {}) {
   const li = document.createElement('li');
-  li.className = 'msg-row' + (waiting ? ' fu-waiting' : '');
+  li.className = 'msg-row mr mr-x' + (waiting ? ' fu-waiting' : '');
   li.dataset.key = item.id;
   const a = state.accounts.find((x) => x.id === item.accountId);
-  const chip = a
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>`
-    : '';
-  li.innerHTML = `
-    ${chip}<span class="m-from">${esc(I18n.t('To:'))} ${esc(item.to || '—')}</span>
-    <span class="m-subject" data-no-i18n>${esc(item.subject || '(no subject)')}</span>
-    <span class="m-date" title="${escAttr(fmtDate(waiting ? item.dueAt : item.sentAt, { long: true }))}">${esc(waiting
-      ? I18n.t('Reminds you {when}').replace('{when}', fmtDate(item.dueAt, { long: true }))
-      : waitedFor(item.sentAt))}</span>`;
+  li.innerHTML = specialRowHtml({
+    lead: avatarLead(item.to || '', item.to || ''),
+    title: `${esc(I18n.t('To:'))} ${esc(item.to || '—')}`,
+    time: esc(waiting ? I18n.t('Reminds you {when}').replace('{when}', fmtListTime(item.dueAt)) : waitedFor(item.sentAt)),
+    timeTitle: waiting ? fmtDate(item.dueAt, { long: true }) : fmtDate(item.sentAt, { long: true }),
+    sub: esc(item.subject || I18n.t('(no subject)')),
+    tag: activeAccounts().length > 1 ? acctTagHtml(a) : '',
+  });
   const menu = (x, y) => openCtxMenu(followUpMenuItems(item, { waiting }), x, y);
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
@@ -2467,7 +2486,7 @@ async function paintToday({ quiet = false } = {}) {
   const seq = ++todaySeq;
   state.total = 0;
   renderPager({ total: 0, page: 1, pageSize: 1 });
-  if (!quiet) ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Loading…'))}</li>`;
+  if (!quiet) ul.innerHTML = listLoadingHtml();
   const scroller = ul; // .msg-list is its own scroll container
   const keepScroll = quiet ? scroller?.scrollTop || 0 : 0;
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -2490,37 +2509,44 @@ async function paintToday({ quiet = false } = {}) {
   const head = d0.toLocaleDateString({ sl: 'sl-SI', de: 'de-DE', fr: 'fr-FR' }[I18n.lang()], { weekday: 'long', day: 'numeric', month: 'long' });
   ul.insertAdjacentHTML('beforeend', `<li class="today-title">${esc(head)}</li>`);
   const section = (icon, title, items, empty, row) => {
-    ul.insertAdjacentHTML('beforeend', `<li class="today-head">${icon} ${esc(I18n.t(title))}${items?.length ? ` <span class="f-count">${items.length}</span>` : ''}</li>`);
+    ul.insertAdjacentHTML('beforeend', `<li class="today-head">${iconHtml(icon)} ${esc(I18n.t(title))}${items?.length ? ` <span class="f-count">${items.length}</span>` : ''}</li>`);
     if (items == null) { ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t('Could not be loaded'))}</li>`); return; }
     if (!items.length) { ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t(empty))}</li>`); return; }
     for (const it of items) ul.appendChild(row(it));
   };
-  const line = (left, subject, right, onClick, title = '') => {
+  // One row in the preview row's shape (see specialRowHtml).
+  const line = (parts, onClick) => {
     const li = document.createElement('li');
-    li.className = 'msg-row today-row';
-    li.innerHTML = `<span class="m-from">${left}</span><span class="m-subject" data-no-i18n>${subject}</span><span class="m-date"${title ? ` title="${escAttr(title)}"` : ''}>${right}</span>`;
+    li.className = 'msg-row mr mr-x today-row';
+    li.innerHTML = specialRowHtml(parts);
     li.addEventListener('click', onClick);
     return li;
   };
-  const chip = (accountId) => {
-    const a = state.accounts.find((x) => x.id === accountId);
-    return a ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>` : '';
-  };
+  const tagOf = (accountId) => activeAccounts().length > 1 ? acctTagHtml(state.accounts.find((x) => x.id === accountId)) : '';
 
-  section('📅', 'Calendar', events?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line(
-    `<span class="today-dot" style="background:${escAttr(ev.color || 'var(--accent)')}"></span>${esc(ev.allDay ? I18n.t('All day') : `${timeOf(ev.start)}–${timeOf(ev.end)}`)}`,
-    esc(ev.summary || I18n.t('(no title)')) + (ev.location ? ` <span class="today-dim">· ${esc(ev.location)}</span>` : ''),
-    '', () => Calendar.showDay(ev.start)));
-  section('⏰', 'Follow up', due, 'No follow-ups due', (it) => line(
-    `${chip(it.accountId)}${esc(I18n.t('To:'))} ${esc(it.to || '—')}`, esc(it.subject || I18n.t('(no subject)')),
-    esc(waitedFor(it.sentAt)), () => openFollowUpMessage(it)));
-  section('🕰️', 'Coming back from snooze', back, 'Nothing snoozed until today', (it) => line(
-    `${chip(it.accountId)}${esc(it.fromName || it.fromAddr || '—')}`, esc(it.subject || I18n.t('(no subject)')),
-    esc(it.wakeAt < Date.now() ? I18n.t('Coming back…') : timeOf(it.wakeAt)), () => openFolder(SNOOZED_FOLDER)));
-  section('✉️', 'Unread since midnight', fresh, 'No new unread mail today', (m) => line(
-    `${chip(m.account?.id)}${esc(m.from?.name || m.from?.address || '—')}`, esc(m.subject || I18n.t('(no subject)')),
-    esc(timeOf(new Date(m.date).getTime())),
-    () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account })));
+  section('calendar', 'Calendar', events?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line({
+    lead: iconLead('calendar', ev.color || ''),
+    title: esc(ev.summary || I18n.t('(no title)')),
+    time: esc(ev.allDay ? I18n.t('All day') : `${timeOf(ev.start)}–${timeOf(ev.end)}`),
+    sub: ev.location ? `<span class="today-dim">${esc(ev.location)}</span>` : '',
+  }, () => Calendar.showDay(ev.start)));
+  section('bell', 'Follow up', due, 'No follow-ups due', (it) => line({
+    lead: avatarLead(it.to || '', it.to || ''),
+    title: `${esc(I18n.t('To:'))} ${esc(it.to || '—')}`, time: esc(waitedFor(it.sentAt)),
+    sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
+  }, () => openFollowUpMessage(it)));
+  section('snooze', 'Coming back from snooze', back, 'Nothing snoozed until today', (it) => line({
+    lead: avatarLead(it.fromName, it.fromAddr),
+    title: esc(it.fromName || it.fromAddr || '—'),
+    time: esc(it.wakeAt < Date.now() ? I18n.t('Coming back…') : timeOf(it.wakeAt)),
+    sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
+  }, () => openFolder(SNOOZED_FOLDER)));
+  section('mail', 'Unread since midnight', fresh, 'No new unread mail today', (m) => line({
+    lead: avatarLead(m.from?.name, m.from?.address),
+    title: esc(m.from?.name || m.from?.address || '—'), time: esc(timeOf(new Date(m.date).getTime())),
+    sub: esc(m.subject || I18n.t('(no subject)')),
+    snip: m.preview ? `<span data-no-i18n>${esc(m.preview)}</span>` : '', tag: tagOf(m.account?.id),
+  }, () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account })));
   if (quiet && scroller) scroller.scrollTop = keepScroll;
 }
 
@@ -2552,15 +2578,14 @@ function fmtBytes(n) {
   return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
+/** The icon (public/images/<name>.svg) a file type gets in the Attachments
+ *  view; few enough that the shape still says something at a glance. */
 function attachIcon(name = '') {
   const ext = String(name).toLowerCase().split('.').pop();
-  if (ext === 'pdf') return '📕';
-  if (/^(jpe?g|png|gif|webp|heic|heif|bmp|svg|tiff?)$/.test(ext)) return '🖼️';
-  if (/^(xlsx?|xlsm|ods|csv|numbers)$/.test(ext)) return '📊';
-  if (/^(pptx?|odp|key)$/.test(ext)) return '📽️';
-  if (/^(zip|rar|7z|gz|tgz|tar|bz2|xz)$/.test(ext)) return '🗜️';
-  if (ext === 'ics') return '📅';
-  return '📄';
+  if (/^(jpe?g|png|gif|webp|heic|heif|bmp|svg|tiff?)$/.test(ext)) return 'image';
+  if (/^(zip|rar|7z|gz|tgz|tar|bz2|xz)$/.test(ext)) return 'archive';
+  if (ext === 'ics') return 'calendar';
+  return 'file';
 }
 
 let attachSeq = 0;
@@ -2574,7 +2599,7 @@ async function paintAttachments({ quiet = false } = {}) {
   try {
     data = await API.attachments(who, { type: attachView.type, sort: attachView.sort, q: attachView.q, page: state.page });
   } catch (e) {
-    if (seq === attachSeq) ul.innerHTML = `<li style="padding:20px;color:var(--danger)">${esc(e.message)}</li>`;
+    if (seq === attachSeq) ul.innerHTML = listErrorHtml(e.message);
     return;
   }
   if (seq !== attachSeq || state.currentFolder !== ATTACH_FOLDER) return;
@@ -2614,25 +2639,32 @@ async function paintAttachments({ quiet = false } = {}) {
   $('.att-sort', bar).value = attachView.sort;
   while (bar.nextSibling) bar.nextSibling.remove();
   if (!data.items.length) {
-    ul.insertAdjacentHTML('beforeend', `<li class="msg-list-loading">${esc(I18n.t(attachView.q || attachView.type
-      ? 'No attachments match.'
-      : 'No attachments yet. They appear here as Hmelj downloads your mail — the newest messages of every synced folder, and anything you open.'))}</li>`);
+    ul.appendChild(listEmptyRow(attachView.q || attachView.type
+      ? { title: 'Nothing found', text: 'No attachments match.', icon: 'search' }
+      : { title: 'No attachments yet', icon: 'attachment',
+        text: 'They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.' }));
+    placePagerRow();
     return;
   }
   for (const it of data.items) ul.appendChild(attachmentRow(it));
   ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t('Covers the mail Hmelj has downloaded: the newest messages of every synced folder, and anything you have opened.'))}</li>`);
+  placePagerRow();
   if (quiet && scroller) scroller.scrollTop = keepScroll;
 }
 
 function attachmentRow(it) {
   const li = document.createElement('li');
-  li.className = 'msg-row att-row';
+  li.className = 'msg-row mr mr-x att-row';
   const a = state.accounts.find((x) => x.id === it.accountId);
-  const chip = a && state.currentAccount === 'all'
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>` : '';
-  li.innerHTML = `${chip}<span class="m-from" data-no-i18n>${attachIcon(it.filename)} ${esc(it.filename)}</span>
-    <span class="m-subject" data-no-i18n>${esc(it.from.name || it.from.address || '—')} <span class="today-dim">· ${esc(it.subject || I18n.t('(no subject)'))}</span></span>
-    <span class="m-date" title="${escAttr(it.date ? fmtDate(it.date, { long: true }) : '')}">${esc(fmtBytes(it.size))}${it.date ? ' · ' + esc(fmtDate(it.date)) : ''}</span>`;
+  li.innerHTML = specialRowHtml({
+    lead: iconLead(attachIcon(it.filename)),
+    title: esc(it.filename),
+    time: esc(it.date ? fmtListTime(new Date(it.date)) : ''),
+    timeTitle: it.date ? fmtDate(it.date, { long: true }) : '',
+    sub: `<span data-no-i18n>${esc(it.from.name || it.from.address || '—')}</span> <span class="today-dim" data-no-i18n>· ${esc(it.subject || I18n.t('(no subject)'))}</span>`,
+    snip: `<span>${esc(fmtBytes(it.size))}</span>`,
+    tag: a && state.currentAccount === 'all' ? acctTagHtml(a) : '',
+  });
   const url = API.attachmentUrl(it.folder, it.uid, it.index, it.accountId);
   const view = () => AttachmentViewer.open({ url, filename: it.filename, contentType: it.contentType || '' });
   const msg = () => openMessage({ uid: it.uid, folder: it.folder, account: { id: it.accountId }, seen: true, subject: it.subject });
@@ -2832,7 +2864,8 @@ function paintSnoozed() {
   state.total = list.length;
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing snoozed. Right-click a message to snooze it.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
     return;
   }
   ul.innerHTML = '';
@@ -2841,21 +2874,21 @@ function paintSnoozed() {
 
 function snoozedRow(item) {
   const li = document.createElement('li');
-  li.className = 'msg-row';
+  li.className = 'msg-row mr mr-x';
   li.dataset.key = item.id;
   // Overdue means the runner is working on it (or is about to). Only a repeated
-  // failure is worth colouring differently, which lastError is what shows.
+  // failure is worth colouring differently, which lastError shows.
   const late = item.wakeAt < Date.now() - 60e3;
   const when = late ? I18n.t('Coming back…') : fmtDate(item.wakeAt, { long: true });
   const a = state.accounts.find((x) => x.id === item.accountId);
-  const chip = a
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>`
-    : '';
-  li.innerHTML = `
-    ${chip}<span class="m-from">${esc(item.fromName || item.fromAddr || '—')}</span>
-    <span class="m-subject" data-no-i18n>${esc(item.subject || '(no subject)')}</span>
-    ${item.calendarUid ? `<span class="m-attach" title="${escAttr(I18n.t('Has a calendar reminder'))}">📅</span>` : ''}
-    <span class="m-date m-when${late ? ' late' : ''}" title="${escAttr(when)}">${esc(when)}</span>`;
+  li.innerHTML = specialRowHtml({
+    lead: avatarLead(item.fromName, item.fromAddr),
+    title: esc(item.fromName || item.fromAddr || '—'),
+    time: esc(late ? when : fmtListTime(item.wakeAt)), timeTitle: when, timeClass: 'm-when' + (late ? ' late' : ''),
+    sub: esc(item.subject || I18n.t('(no subject)')),
+    marks: item.calendarUid ? `<span class="mr-clip" title="${escAttr(I18n.t('Has a calendar reminder'))}">${iconHtml('calendar')}</span>` : '',
+    tag: activeAccounts().length > 1 ? acctTagHtml(a) : '',
+  });
   const menu = (x, y) => showSnoozedMenu(item, x, y);
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
@@ -2940,7 +2973,7 @@ function bindSwipe(li, m) {
   const COMMIT_FRACTION = 0.3;
   const commitAt = (width) => width * COMMIT_FRACTION;
   /** Put the row back the way buildRow() left it. */
-  const restore = () => { li.style.transition = ''; li.style.transform = ''; li.style.opacity = ''; li.style.position = ''; li.style.zIndex = ''; };
+  const restore = () => { li.style.transition = ''; li.style.transform = ''; li.style.opacity = ''; li.style.position = ''; li.style.zIndex = ''; li.classList.remove('swiping'); };
   let sx = 0, sy = 0, dragging = false, armed = null, bg = null, width = 0, offset = 0;
   // WHICH finger this row belongs to. e.touches[0] is the first touch on the
   // SCREEN, not the one on this row — so with two fingers on two rows, both
@@ -2973,6 +3006,9 @@ function bindSwipe(li, m) {
       bg.className = 'swipe-action-bg';
       Object.assign(bg.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
       document.body.appendChild(bg);
+      // The row gets a solid surface while it slides, so it reads as a card
+      // being pushed off the coloured action underneath (mobil-11).
+      li.classList.add('swiping');
       li.style.transition = 'none';
       li.style.position = 'relative';
       li.style.zIndex = '2';
@@ -2991,7 +3027,8 @@ function bindSwipe(li, m) {
     // out. Ignored on hardware/browsers without it (iOS has none).
     if (armed && !wasArmed) navigator.vibrate?.(12);
     bg.className = 'swipe-action-bg' + (action ? ` act-${action}` : '') + (armed ? ' armed' : '');
-    bg.textContent = action === 'delete' ? '🗑' : action === 'read' ? (m.seen ? '✉️' : '📧') : '';
+    const icon = action === 'delete' ? 'trash' : action === 'read' ? (rowUnread(m) ? 'mail-open' : 'mail') : '';
+    if (bg.dataset.icon !== icon) { bg.dataset.icon = icon; bg.innerHTML = icon ? iconHtml(icon) : ''; }
     // bg spans the row's full original width, but early in a drag only a
     // sliver of it is uncovered — a centered icon in a 300px+ wide row sat
     // far outside that sliver and wasn't visible until the swipe was nearly
@@ -3389,13 +3426,13 @@ function describeOutboxOp(op) {
   const n = p.uids?.length || 1;
   const many = (one, more) => (n === 1 ? I18n.t(one) : `${I18n.t(more)} (${n})`);
   switch (op.type) {
-    case 'send': return { icon: '✉️', title: I18n.t('Send message'), detail: p.payload?.subject || I18n.t('(no subject)') };
-    case 'draft': return { icon: '📝', title: I18n.t('Save draft'), detail: p.payload?.subject || I18n.t('(no subject)') };
-    case 'delete': return { icon: '🗑️', title: many('Delete message', 'Delete messages'), detail: p.folder };
-    case 'move': return { icon: '📁', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
-    case 'copy': return { icon: '📄', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
+    case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: p.payload?.subject || I18n.t('(no subject)') };
+    case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: p.payload?.subject || I18n.t('(no subject)') };
+    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: p.folder };
+    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
+    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
     case 'refile': return {
-      icon: p.box === 'junk' ? '🚫' : '🗄️',
+      icon: p.box === 'junk' ? 'spam' : 'archive',
       title: I18n.t(p.box === 'junk'
         ? (p.revert ? 'Not spam' : 'Mark as spam')
         : (p.revert ? 'Move out of Archive' : 'Move to Archive')),
@@ -3403,14 +3440,49 @@ function describeOutboxOp(op) {
     };
     case 'flags': {
       const has = (list, f) => (list || []).some((x) => String(x).toLowerCase() === f);
-      if (has(p.add, '\\seen')) return { icon: '📖', title: many('Mark as read', 'Mark as read'), detail: p.folder };
-      if (has(p.remove, '\\seen')) return { icon: '📩', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
-      if (has(p.add, '\\flagged')) return { icon: '★', title: many('Star', 'Star'), detail: p.folder };
-      if (has(p.remove, '\\flagged')) return { icon: '☆', title: many('Unstar', 'Unstar'), detail: p.folder };
-      return { icon: '🏷️', title: I18n.t('Change flags'), detail: p.folder };
+      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: p.folder };
+      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
+      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: p.folder };
+      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: p.folder };
+      return { icon: 'filter', title: I18n.t('Change flags'), detail: p.folder };
     }
-    default: return { icon: '•', title: op.type, detail: p.folder || '' };
+    default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }
+}
+
+/* ---------- rows of the special views (redesign) ----------
+ * Today, Attachments, Snoozed, Scheduled, Outbox and Follow up draw their own
+ * rows into #msg-list. They take the preview row's shape (.mr) whatever the
+ * list layout is set to: none of them is a mailbox the classic table columns
+ * (sender / subject / date, sortable) mean anything for. */
+
+/** A row's left-hand circle: initials in the sender's colour. */
+function avatarLead(name, address) {
+  return `<span class="mr-av" style="--av:${escAttr(avatarColor(address || name))}" aria-hidden="true"><span class="mr-ini" data-no-i18n>${esc(avatarInitials(name, address))}</span></span>`;
+}
+
+/** The same circle holding an icon, for rows that are not a person (a queued
+ *  action, a file, a calendar entry). `color` tints it, e.g. a calendar's own. */
+function iconLead(icon, color = '') {
+  return `<span class="mr-av mr-av-icon"${color ? ` style="--av-icon:${escAttr(color)}"` : ''} aria-hidden="true">${iconHtml(icon)}</span>`;
+}
+
+/** Account dot plus name — which mailbox a special row belongs to. */
+function acctTagHtml(a) {
+  if (!a) return '';
+  return `<span class="mr-tag" style="--acct:${escAttr(a.color || 'var(--accent)')}" title="${escAttr(a.label)}"><span class="mr-tag-dot" aria-hidden="true"></span><span class="mr-tag-name" data-no-i18n>${esc(a.label)}</span></span>`;
+}
+
+/** The markup of one special row. Every text argument is HTML, already
+ *  escaped by the caller. `translateTitle` lets the app's own words in the
+ *  first line ("Send message") through i18n; a sender's name must not be. */
+function specialRowHtml({ lead = '', title = '', translateTitle = false, time = '', timeTitle = '', timeClass = '', sub = '', marks = '', snip = '', tag = '' }) {
+  return `${lead}
+    <div class="mr-body">
+      <div class="mr-l1"><span class="mr-from"${translateTitle ? '' : ' data-no-i18n'}>${title}</span>${time ? `<span class="mr-time${timeClass ? ' ' + timeClass : ''}"${timeTitle ? ` title="${escAttr(timeTitle)}"` : ''}>${time}</span>` : ''}</div>
+      ${sub || marks ? `<div class="mr-l2"><span class="mr-sub" data-no-i18n>${sub}</span>${marks}</div>` : ''}
+      ${snip || tag ? `<div class="mr-l3"><span class="mr-snip">${snip}</span>${tag}</div>` : ''}
+    </div>`;
 }
 
 /** The Outbox view — the message list, showing the queue instead of mail.
@@ -3425,20 +3497,23 @@ function renderOutbox() {
   state.total = ops.length;
   renderPager({ total: ops.length, page: 1, pageSize: Math.max(ops.length, 1) });
   if (!ops.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing is waiting to be sent.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing is waiting to be sent.', icon: 'send' }));
     return;
   }
   ul.innerHTML = '';
   for (const op of ops) {
     const d = describeOutboxOp(op);
     const li = document.createElement('li');
-    li.className = 'msg-row outbox-row' + (op.state === 'failed' ? ' outbox-failed' : '');
+    li.className = 'msg-row mr mr-x outbox-row' + (op.state === 'failed' ? ' outbox-failed' : '');
     li.dataset.key = String(op.id);
-    li.innerHTML = `
-      <span class="m-from">${d.icon} ${esc(d.title)}</span>
-      <span class="m-subject" data-no-i18n>${esc(d.detail || '')}</span>
-      <span class="m-date" title="${escAttr(fmtDate(op.at, { long: true }))}">${esc(fmtDate(op.at))}</span>
-      ${op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : ''}`;
+    li.innerHTML = specialRowHtml({
+      lead: iconLead(d.icon),
+      title: esc(d.title), translateTitle: true,
+      time: esc(fmtListTime(op.at)), timeTitle: fmtDate(op.at, { long: true }),
+      sub: esc(d.detail || ''),
+      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : '',
+    });
     const menu = (x, y) => openCtxMenu(outboxMenuItems(op), x, y);
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
     li.addEventListener('click', (e) => menu(e.clientX, e.clientY));
@@ -3564,7 +3639,7 @@ async function renderScheduled(preloaded) {
   let list = preloaded;
   if (!list) {
     try { list = await API.scheduled(); }
-    catch (e) { ul.innerHTML = `<li style="padding:20px;color:var(--danger)">Error: ${esc(e.message)}</li>`; return; }
+    catch (e) { ul.innerHTML = listErrorHtml(e.message); return; }
   }
   adoptScheduledList(list);
   state.messages = [];
@@ -3582,7 +3657,8 @@ function paintScheduled() {
   state.total = list.length;
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing scheduled yet.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing scheduled yet.', icon: 'send' }));
     return;
   }
   ul.innerHTML = '';
@@ -3605,7 +3681,7 @@ function scheduledAccount(item) {
 
 function scheduledRow(item) {
   const li = document.createElement('li');
-  li.className = 'msg-row' + (state.openKey === item.id ? ' selected' : '');
+  li.className = 'msg-row mr mr-x' + (state.openKey === item.id ? ' selected' : '');
   li.dataset.key = item.id;
   // "Due in the past" means the runner is working on it (or is about to) — not
   // that anything is wrong, unless it has been failing, which lastError shows.
@@ -3614,20 +3690,17 @@ function scheduledRow(item) {
   const when = unresolved ? I18n.t('May have been sent')
     : late ? I18n.t('Sending…')
     : fmtDate(item.sendAt, { long: true });
-  // .m-date, not a column of its own: that is the cell all five list layouts
-  // already reserve for a time — the Date column in the table layout, the
-  // bottom-right corner of the card in the other four. .m-when only adds the
-  // status colouring on top.
-  const status = `<span class="m-date m-when${late || unresolved ? ' late' : ''}" title="${escAttr(when)}">${esc(when)}</span>`;
   const a = scheduledAccount(item);
-  const chip = a
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(I18n.t('Sends from') + ': ' + a.label)}">${esc(acctInitials(a.label))}</span>`
-    : '';
-  li.innerHTML = `
-    ${chip}<span class="m-from">${esc(I18n.t('To') + ': ' + (item.to || '—'))}</span>
-    <span class="m-subject">${esc(item.subject || '(no subject)')}</span>
-    ${item.attachmentCount ? '<span class="m-attach" title="Has attachment">📎</span>' : ''}
-    ${status}`;
+  // The account dot says which account the message will go out through — it
+  // is not a read/unread toggle (an unsent message has no read state).
+  li.innerHTML = specialRowHtml({
+    lead: avatarLead(item.to || '', item.to || ''),
+    title: esc(I18n.t('To') + ': ' + (item.to || '—')),
+    time: esc(when), timeTitle: when, timeClass: 'm-when' + (late || unresolved ? ' late' : ''),
+    sub: esc(item.subject || I18n.t('(no subject)')),
+    marks: item.attachmentCount ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : '',
+    tag: a ? acctTagHtml(a).replace('title="', `title="${escAttr(I18n.t('Sends from'))}: `) : '',
+  });
   if (item.lastError) li.title = `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`;
   // Same gesture split as a real message row (buildRow): open it on a plain
   // click, actions on right-click / long-press.
@@ -3869,7 +3942,7 @@ async function loadMessages() {
   // request has actually been in flight for a bit, and only if nothing newer
   // has superseded this call by then.
   const loadingTimer = setTimeout(() => {
-    if (seq === loadMessagesSeq) ul.innerHTML = '<li class="msg-list-loading">Loading…</li>';
+    if (seq === loadMessagesSeq) ul.innerHTML = listLoadingHtml();
   }, 150);
   if (state.currentFolder === SCHEDULED_FOLDER) {
     clearTimeout(loadingTimer);
@@ -3913,7 +3986,7 @@ async function loadMessages() {
     if (!data) {
       clearTimeout(loadingTimer);
       if (seq !== loadMessagesSeq) return; // superseded — a newer call already owns the view
-      ul.innerHTML = `<li style="padding:20px;color:var(--danger)">Error: ${esc(e.message)}</li>`;
+      ul.innerHTML = listErrorHtml(e.message);
       return;
     }
   }
@@ -5398,8 +5471,8 @@ function answerNoteHtml(listEntry, msg) {
  * subjects most in need of one. Leading the subject keeps it visible in all five
  * layouts and needs no layout rules at all. */
 function answerMarkHtml(m) {
-  if (m.forwarded) return `<span class="m-answered" title="${escAttr(I18n.t('Forwarded'))}">↪</span>`;
-  if (m.answered) return `<span class="m-answered" title="${escAttr(I18n.t('Replied to'))}">↩</span>`;
+  if (m.forwarded) return `<span class="m-answered" title="${escAttr(I18n.t('Forwarded'))}">${iconHtml('forward')}</span>`;
+  if (m.answered) return `<span class="m-answered" title="${escAttr(I18n.t('Replied to'))}">${iconHtml('reply')}</span>`;
   return '';
 }
 
@@ -5416,6 +5489,137 @@ function recipientsShort(names) {
   return names.slice(0, RECIPIENTS_SHOWN).join(', ') + ', …';
 }
 
+/* ---------- list rows: avatars, day groups, times (redesign) ---------- */
+
+/** The avatar palette. Fixed colours rather than theme variables on purpose:
+ *  a sender keeps the same colour in every theme, which is what makes it
+ *  recognisable at a glance — and white initials read on all seven. */
+const AVATAR_PALETTE = ['#3c6e8f', '#8a5a2b', '#4d7a3a', '#8a4a6b', '#5a5fa8', '#a0522d', '#2f7a72'];
+
+/** A stable colour for an address: the same sender is the same colour in the
+ *  list, in the reading pane and on every device, without storing anything. */
+function avatarColor(key) {
+  const s = String(key || '').toLowerCase();
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return AVATAR_PALETTE[h % AVATAR_PALETTE.length];
+}
+
+/** Up to two initials: first letters of the first two words of the name, or
+ *  of the address's local part when there is no name ("lena.berger@" → LB). */
+function avatarInitials(name, address) {
+  const src = String(name || '').trim() || String(address || '').split('@')[0];
+  const words = src.split(/[\s,._-]+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  if (!words.length) return '?';
+  return words.slice(0, 2).map((w) => [...w][0]).join('').toUpperCase();
+}
+
+/** The person a row is "about": the sender, or on an outgoing list the first
+ *  recipient — the avatar should show who the mail went to, not yourself. */
+function rowPerson(m, outgoing) {
+  const p = outgoing ? (m.to || [])[0] : m.from;
+  return { name: p?.name || '', address: p?.address || '' };
+}
+
+/** preview / preview-compact (the redesign's rows) versus the five classic
+ *  layouts. The two families draw different markup, so switching between them
+ *  repaints the list (see applyListLayout). */
+function isPreviewLayout() {
+  return String($('#msg-list-pane')?.dataset.layout || '').startsWith('preview');
+}
+
+/** Day headings ("Today", "Yesterday", "This week", "Older") only make sense
+ *  when the list IS in date order: sorted by sender they would repeat at random,
+ *  and with "Unread first" the list already has its own two headings. Only in
+ *  the preview layouts — the classic ones are dense on purpose.
+ *  settings.listGroupByDay (default on) is the switch for the View menu. */
+function dayGroupsActive() {
+  return isPreviewLayout() && state.settings?.listGroupByDay !== false &&
+    (state.settings?.sortBy || 'date') === 'date' && !unreadFirstActive();
+}
+
+/** Midnight at the start of the current week, honouring Settings › Week starts on. */
+function startOfWeek(now = new Date()) {
+  const d = new Date(now); d.setHours(0, 0, 0, 0);
+  const first = state.settings?.weekStart === 'sunday' ? 0 : 1;
+  d.setDate(d.getDate() - ((d.getDay() - first + 7) % 7));
+  return d;
+}
+
+/** Which day group a date falls in. Anything dated in the future (a clock
+ *  that is ahead) counts as today rather than getting a heading of its own. */
+function dayGroupOf(date) {
+  const t = new Date(date || 0).getTime();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  if (t >= today.getTime()) return 'today';
+  if (t >= today.getTime() - 864e5) return 'yesterday';
+  if (t >= startOfWeek().getTime()) return 'week';
+  return 'older';
+}
+const DAY_GROUP_LABEL = { today: 'Today', yesterday: 'Yesterday', week: 'This week', older: 'Older' };
+
+/** The locale the app's language implies, for the few things (weekday names)
+ *  the date settings do not spell out themselves. */
+function uiLocale() {
+  return { sl: 'sl-SI', de: 'de-DE', fr: 'fr-FR' }[I18n.lang()] || 'en-GB';
+}
+
+/**
+ * The time a preview row shows: the clock time for today (and for yesterday
+ * under its own heading), the weekday for the rest of this week, and a short
+ * date otherwise — in the order Settings › Date format asks for, with the year
+ * only when it is not this one. fmtDate keeps the long form for the tooltip.
+ */
+function fmtListTime(date) {
+  if (!date) return '';
+  const d = new Date(date);
+  const group = dayGroupOf(d);
+  if (group === 'today') return fmtDate(d);
+  // Under its own heading the clock time is enough; without headings (sorted
+  // by sender, say) a bare "17:20" would read as today.
+  if (group === 'yesterday') return dayGroupsActive() ? clockOf(d) : I18n.t('Yesterday');
+  if (group === 'week') return d.toLocaleDateString(uiLocale(), { weekday: 'short' }).replace(/\.$/, '');
+  const pad = (n) => String(n).padStart(2, '0');
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  switch (state.settings?.dateFormat) {
+    case 'MM/DD/YYYY': return sameYear ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())}` : `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`;
+    case 'YYYY-MM-DD': return sameYear ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    case 'D MMM YYYY': return `${d.getDate()} ${MONTHS.list[d.getMonth()]}${sameYear ? '' : ' ' + d.getFullYear()}`;
+    default: return sameYear ? `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.` : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+  }
+}
+
+/** Just the clock time of a date, in the chosen 12/24h format. */
+function clockOf(d) {
+  // fmtDate's long form always ends in the time ("… 17:20" or "… 5:20 PM").
+  return fmtDate(d, { long: true }).split(' ').slice(state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
+}
+
+/** The heading over one day group. Not a .msg-row: renderedRows(), the
+ *  keyboard cursor and Shift-range selection all walk .msg-row only. */
+function dayHeadRow(group) {
+  const li = document.createElement('li');
+  li.className = 'msg-day-head';
+  li.dataset.group = group;
+  li.setAttribute('role', 'presentation');
+  li.innerHTML = `<h2>${esc(I18n.t(DAY_GROUP_LABEL[group]))}</h2>`;
+  return li;
+}
+
+/** Everything a row DRAWS, as one string. patchList rebuilds a row whose
+ *  signature moved instead of patching individual bits of markup, which is
+ *  what kept going stale one forgotten field at a time. */
+function rowSig(m) {
+  return [m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
+    m.threadCount || 1, m.threadUnseen || 0, m.threadFlagged ? 1 : 0, m.subject || '', m.preview || '',
+    draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : ''].join('|');
+}
+
+/** One icon button on a row's hover strip. */
+function rowActBtn(act, icon, label) {
+  return `<button type="button" class="mr-act" data-act="${act}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}">${iconHtml(icon)}</button>`;
+}
+
 function buildRow(m) {
   const li = document.createElement('li');
   li.className = rowClassName(m);
@@ -5429,6 +5633,12 @@ function buildRow(m) {
     : (m.from?.name || m.from?.address || '(unknown)');
   // The whole list on hover, since the cell only ever shows the first few.
   const fromTitle = isOutgoing && toNames.length > RECIPIENTS_SHOWN ? toNames.join(', ') : '';
+  li.dataset.sig = rowSig(m);
+  if (isPreviewLayout()) {
+    fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle });
+    bindRowCommon(li, m);
+    return li;
+  }
   // The badge is drawn in a single-account view too now, not only in "All
   // inboxes" — it's a 20px tap target that toggles read/unread, which is worth
   // having everywhere, and it keeps rows aligned identically between the two
@@ -5448,7 +5658,7 @@ function buildRow(m) {
     ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
   li.innerHTML = `
     <label class="cb" title="Select"><input type="checkbox" ${state.selected.has(rowKey(m)) ? 'checked' : ''}></label>
-    <button class="m-star ${rowStarred(m) ? 'on' : ''}" title="Star">${rowStarred(m) ? '★' : '☆'}</button>
+    ${starBtnHtml(m)}
     ${chip}<span class="m-from"${fromTitle ? ` title="${escAttr(fromTitle)}"` : ''}>${esc(fromLabel)}</span>
     <!-- data-no-i18n: this span holds the user's MAIL, not the app's own words
          — a subject (or a shortened one, see below) that happened to match a
@@ -5460,24 +5670,8 @@ function buildRow(m) {
          (server/subjectRules.js), so hovering a shortened row still shows what
          the sender actually wrote. -->
     <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || m.subject || '')}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(m.subject)}</span>
-    ${m.hasAttachment ? '<span class="m-attach" title="Has attachment">📎</span>' : ''}
+    ${m.hasAttachment ? `<span class="m-attach" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
     <span class="m-date" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtDate(m.date))}</span>`;
-  li.querySelector('.m-star').addEventListener('click', async (e) => {
-    e.stopPropagation();
-    // A conversation row draws one star for the whole thread, so the click has
-    // to move the whole thread — otherwise unstarring a row it says is starred
-    // would leave it starred, because some OTHER message in it still is.
-    const on = !rowStarred(m);
-    try {
-      await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
-    } catch (err) {
-      toast('Could not star message: ' + err.message);
-      return;
-    }
-    m.flagged = on;
-    if (m.threadUids) m.threadFlagged = on;
-    renderList();
-  });
   // One tap on the account badge toggles read/unread — the fastest way to do
   // it on desktop (mirroring the mobile swipe gesture), and now available in
   // every view rather than only the unified one (see the `chip` var above).
@@ -5487,6 +5681,128 @@ function buildRow(m) {
     e.stopPropagation();
     quickToggleRead(m);
   });
+  bindRowCommon(li, m);
+  return li;
+}
+
+/** The star toggle, as an icon: outlined, or filled in --star when on. */
+function starBtnHtml(m) {
+  const on = rowStarred(m);
+  return `<button type="button" class="m-star ${on ? 'on' : ''}" title="${escAttr(I18n.t(on ? 'Unstar' : 'Star'))}" aria-label="${escAttr(I18n.t(on ? 'Unstar' : 'Star'))}" aria-pressed="${on}">${iconHtml(on ? 'star-filled' : 'star')}</button>`;
+}
+
+/** A row's star click — the whole conversation, see rowUids. */
+async function toggleRowStar(m) {
+  // A conversation row draws one star for the whole thread, so the click has
+  // to move the whole thread — otherwise unstarring a row it says is starred
+  // would leave it starred, because some OTHER message in it still is.
+  const on = !rowStarred(m);
+  try {
+    await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+  } catch (err) {
+    toast('Could not star message: ' + err.message);
+    return;
+  }
+  m.flagged = on;
+  if (m.threadUids) m.threadFlagged = on;
+  renderList();
+}
+
+/** Tick or untick one row (all of its conversation), entering select mode
+ *  first if it is not on — the avatar's click, and Ctrl+click. */
+function toggleRowPicked(li, m) {
+  state.selectAnchorKey = rowKey(m);
+  const keys = rowKeys(m);
+  if (!state.selectMode) {
+    // Before setSelectMode, which is what re-renders the list — so the row
+    // this started from comes back already ticked.
+    for (const k of keys) state.selected.add(k);
+    setSelectMode(true);
+    return;
+  }
+  if (state.selected.has(rowKey(m))) for (const k of keys) state.selected.delete(k);
+  else for (const k of keys) state.selected.add(k);
+  li.className = rowClassName(m);
+  const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(rowKey(m));
+  const av = li.querySelector('.mr-av');
+  if (av) av.setAttribute('aria-pressed', String(state.selected.has(rowKey(m))));
+  updateSelectToolbar();
+}
+
+/**
+ * The redesign's row (Settings › Layout "preview" and "preview-compact"):
+ * avatar, sender and time; subject with its marks; the plain-text preview and,
+ * in a view over several accounts, which account it came from. The hover
+ * strip replaces the time with the row's quickest actions.
+ */
+function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
+  const person = rowPerson(m, isOutgoing);
+  const chipAccount = rowAccount(m);
+  if (chipAccount?.color) li.style.setProperty('--acct', chipAccount.color);
+  // A view over several accounts says which one each row is from (decision 4);
+  // inside one account that is what the folder column already says.
+  const multi = state.currentAccount === 'all' || !!m.account?.id;
+  const acctStyle = state.settings?.accountColorStyle || 'chip';
+  const acctLabel = chipAccount ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
+  const tag = chipAccount && multi && acctStyle !== 'label'
+    ? `<span class="mr-tag" title="${escAttr(chipAccount.label)}"><span class="mr-tag-dot" aria-hidden="true"></span><span class="mr-tag-name" data-no-i18n>${esc(chipAccount.label)}</span></span>` : '';
+  const picked = state.selected.has(rowKey(m));
+  const who = person.name || person.address || fromLabel;
+  const archive = refileFor(m, 'archive');
+  const snooze = snoozeMenuItems(m, 0, 0)[0];
+  const unread = rowUnread(m);
+  const acts = [
+    archive && !archive.here ? rowActBtn('archive', 'archive', 'Move to Archive') : '',
+    rowActBtn('delete', 'trash', 'Delete'),
+    rowActBtn('read', unread ? 'mail-open' : 'mail', unread ? 'Mark as read' : 'Mark as unread'),
+    snooze ? rowActBtn('snooze', 'snooze', snooze.label === 'Un-snooze' ? 'Un-snooze' : 'Snooze') : '',
+    rowActBtn('more', 'chevron-down', 'More'),
+  ].join('');
+  const preview = String(m.preview || '').trim();
+  li.classList.add('mr');
+  li.innerHTML = `
+    <span class="mr-dot" aria-hidden="true"></span>
+    <button type="button" class="mr-av" style="--av:${escAttr(avatarColor(person.address || person.name))}" aria-pressed="${picked}"
+      title="${escAttr(I18n.t('Select'))}" aria-label="${escAttr(I18n.t('Select'))}"><span class="mr-ini" data-no-i18n>${esc(avatarInitials(person.name, person.address))}</span>${iconHtml('check', 'mr-check')}</button>
+    <div class="mr-body">
+      <div class="mr-l1">
+        <span class="mr-from" data-no-i18n${fromTitle ? ` title="${escAttr(fromTitle)}"` : ''}>${esc(isOutgoing ? fromLabel : who)}</span>
+        <span class="mr-time" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtListTime(m.date))}</span>
+        <span class="mr-acts">${acts}</span>
+      </div>
+      <div class="mr-l2">
+        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || m.subject || '')}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(m.subject || I18n.t('(no subject)'))}</span>
+        ${isThreadRow(m) ? `<span class="m-thread mr-stack" title="${escAttr(I18n.t('Messages in this conversation'))}">${m.threadCount}</span>` : ''}
+        ${m.hasAttachment ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
+        ${starBtnHtml(m)}
+        ${tag ? `<span class="mr-tag-inline">${tag}</span>` : ''}
+      </div>
+      ${preview ? `<div class="mr-l3"><span class="mr-snip" data-no-i18n>${esc(preview)}</span>${tag}</div>` : ''}
+    </div>`;
+  // The tag is drawn twice on purpose: on the preview line, and inline after
+  // the subject for preview-compact (which hides that line) or a row without
+  // any preview. app.css shows exactly one, so switching between the two
+  // preview layouts needs no repaint.
+  li.querySelector('.mr-av').addEventListener('click', (e) => { e.stopPropagation(); toggleRowPicked(li, m); });
+  li.querySelector('.mr-acts').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    e.stopPropagation();
+    const r = b.getBoundingClientRect();
+    switch (b.dataset.act) {
+      case 'archive': quickRefile(m, 'archive'); break;
+      case 'delete': quickDelete(m); break;
+      case 'read': quickToggleRead(m); break;
+      case 'snooze': snoozeMenuItems(m, r.left, r.bottom + 4)[0]?.onClick(); break;
+      case 'more': showMessageMenu(m, r.left, r.bottom + 4); break;
+    }
+  });
+}
+
+/** What every message row does, whichever layout drew it: open on click,
+ *  Shift/Ctrl selection, the star, the context menu, long press and swipe. */
+function bindRowCommon(li, m) {
+  li.querySelector('.m-star')?.addEventListener('click', (e) => { e.stopPropagation(); toggleRowStar(m); });
   // The checkbox is only ever visible (see CSS) while state.selectMode is
   // on, so a click on it always means "toggle this row's selection" — no
   // separate listener needed, it's covered by the row-level one below via
@@ -5527,24 +5843,13 @@ function buildRow(m) {
     // gesture's space is now free for (see .msg-list's user-select in app.css).
     // Desktop only: a touch screen has no modifier key, and a long press
     // already means something else on these rows.
-    if (multiSelectClick(e) && !state.selectMode && !isMobileViewport()) {
-      // Before setSelectMode, which is what re-renders the list — so the row
-      // this started from comes back already ticked. It does not clear the set
-      // when turning select mode ON, only off.
-      for (const k of rowKeys(m)) state.selected.add(k);
-      setSelectMode(true);
-      return;
-    }
-    if (state.selectMode) {
-      // Every message of the conversation goes in or out together — state.selected
-      // is a flat set of row keys and every batch action reads it as one
-      // (batchOp), so nothing downstream needs to know threads exist.
-      const keys = rowKeys(m);
-      if (state.selected.has(rowKey(m))) for (const k of keys) state.selected.delete(k);
-      else for (const k of keys) state.selected.add(k);
-      li.className = rowClassName(m);
-      const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(rowKey(m));
-      updateSelectToolbar();
+    //
+    // In select mode a click ticks the row instead. Every message of the
+    // conversation goes in or out together — state.selected is a flat set of
+    // row keys and every batch action reads it as one (batchOp), so nothing
+    // downstream needs to know threads exist. toggleRowPicked does both.
+    if ((multiSelectClick(e) && !state.selectMode && !isMobileViewport()) || state.selectMode) {
+      toggleRowPicked(li, m);
       return;
     }
     openMessage(m);
@@ -5620,7 +5925,7 @@ function rowClassName(m) {
   // also selected or open.
   const key = rowKey(m);
   const cursor = state.cursorKey != null && state.cursorKey === key ? ' cursor' : '';
-  return 'msg-row' + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
+  return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
     (state.selectMode && state.selected.has(key) ? ' picked' : '') + cursor;
 }
 
@@ -5715,7 +6020,7 @@ function searchScopeRow() {
     // The sweep is a live SEARCH per folder and can genuinely take seconds, so
     // say so where the results are rather than leaving the old ones sitting
     // there looking current.
-    $('#msg-list').innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Searching the server…'))}</li>`;
+    $('#msg-list').innerHTML = listLoadingHtml('Searching the server…');
     loadMessages();
   });
   return li;
@@ -5749,7 +6054,7 @@ function renderList() {
   if (state.listLocal) {
     const note = document.createElement('li');
     note.className = 'msg-list-note';
-    note.textContent = I18n.t('Offline — showing only mail saved on this device.');
+    note.innerHTML = `${iconHtml('offline')}<span>${esc(I18n.t('Offline — showing only mail saved on this device.'))}</span>`;
     ul.appendChild(note);
   }
   if (!state.messages.length) {
@@ -5757,26 +6062,59 @@ function renderList() {
     // Appended, not assigned: the offline note above it is part of the answer
     // — "nothing here" and "nothing here among what was saved" are different
     // sentences, and overwriting the list would leave only the first.
-    ul.insertAdjacentHTML('beforeend', '<li style="padding:28px;text-align:center;color:var(--text-dim)">No messages here. Enjoy the silence. 🌿</li>');
+    ul.appendChild(listEmptyRow());
     const emptyScopeRow = searchScopeRow();
     if (emptyScopeRow) ul.appendChild(emptyScopeRow); // "nothing found" is exactly when the wider search is worth offering
+    placePagerRow();
     updateSelectToolbar();
     return;
   }
   let group = null;
+  const byDay = dayGroupsActive();
   for (const m of sortMessages(state.messages)) {
     if (unreadFirstActive()) {
       const g = inUnreadGroup(m) ? 'unread' : 'read';
       if (g !== group) { ul.appendChild(groupHeadRow(g)); group = g; }
+    } else if (byDay) {
+      const g = dayGroupOf(m.date);
+      if (g !== group) { ul.appendChild(dayHeadRow(g)); group = g; }
     }
     ul.appendChild(buildRow(m));
   }
   const scopeRow = searchScopeRow();
   if (scopeRow) ul.appendChild(scopeRow);
+  placePagerRow();
   updateSelectToolbar();
+  listPainted = true;
   // The keyboard cursor is a class on a row and the list is rebuilt often —
   // shortcuts.js listens for this rather than renderList knowing about it.
   document.dispatchEvent(new CustomEvent('hmelj:list-rendered'));
+}
+
+/** "All done" — the empty list, with a check mark rather than a shrug. A
+ *  search that found nothing says that instead: "all done" would be a lie.
+ *  The special views (Snoozed, Scheduled, …) pass their own sentence. */
+function listEmptyRow({ title = null, text = null, icon = null } = {}) {
+  const searching = !!state.query;
+  const li = document.createElement('li');
+  li.className = 'list-empty';
+  const t = title ?? (text ? '' : (searching ? 'Nothing found' : 'All done'));
+  li.innerHTML = `${iconHtml(icon || (searching ? 'search' : 'check'), 'list-empty-icon')}
+    ${t ? `<div class="list-empty-title">${esc(I18n.t(t))}</div>` : ''}
+    <div class="list-empty-text">${esc(I18n.t(text || (searching ? 'No message matches this search.' : 'No messages here right now.')))}</div>`;
+  return li;
+}
+
+/** A list that could not be loaded: the reason, in the danger colour, where
+ *  the rows would be. */
+function listErrorHtml(message) {
+  return `<li class="list-error">${iconHtml('wifi-off')}<span>${esc('Error: ' + message)}</span></li>`;
+}
+
+/** The "Loading…" placeholder of the list, as one element so every view
+ *  shows the same thing while it waits. */
+function listLoadingHtml(text = 'Loading…') {
+  return `<li class="msg-list-loading"><span class="list-spinner" aria-hidden="true"></span><span>${esc(I18n.t(text))}</span></li>`;
 }
 
 /** Applies the chosen row-density layout (table/small/compact/comfort/wide)
@@ -5786,12 +6124,24 @@ function renderList() {
  * apply unconditionally before Layout became a user choice. Re-run on every
  * crossing of the mobile breakpoint (see the matchMedia listener below) so
  * resizing the window or rotating a device keeps this correct live. */
+const LIST_LAYOUTS = ['preview', 'preview-compact', 'table', 'small', 'compact', 'comfort', 'wide'];
 function applyListLayout() {
-  const chosen = state.settings.listLayout || 'table';
+  const saved = state.settings.listLayout;
+  const chosen = LIST_LAYOUTS.includes(saved) ? saved : 'preview';
   const effective = (chosen === 'table' && isMobileViewport()) ? 'compact' : chosen;
-  $('#msg-list-pane').dataset.layout = effective;
+  const pane = $('#msg-list-pane');
+  const before = pane.dataset.layout;
+  pane.dataset.layout = effective;
   for (const btn of $$('#layout-menu button')) btn.classList.toggle('active', btn.dataset.layout === chosen);
+  // The preview rows and the classic ones are different markup (buildRow), and
+  // so are their day headings — a switch between the two families has to
+  // repaint what is on screen. Not on the very first call (before anything was
+  // listed), which would paint an empty "All done" ahead of the real list.
+  const family = (l) => String(l || '').startsWith('preview');
+  if (before && listPainted && family(before) !== family(effective)) renderList();
 }
+/** Set once a list has been drawn at all — see applyListLayout. */
+let listPainted = false;
 matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) applyListLayout(); });
 
 /** Settings › accountColorStyle, as a data attribute app.css keys off. The
@@ -5836,71 +6186,101 @@ function messagesSignature(list) {
  * present are removed, and only genuinely new rows get freshly built.
  * Nothing here should be visible as a flash for an unaffected row. */
 function patchList() {
-  // The group headings are not keyed rows, so the in-place diff below cannot
-  // move them; with "Unread first" on, repaint instead (still only when the
-  // signature says something changed — see reconcileMessages).
+  // The unread-first headings carry a count and move with every read/unread
+  // change; repaint instead (still only when the signature says something
+  // changed — see reconcileMessages).
   if (unreadFirstActive()) { renderList(); return; }
   const ul = $('#msg-list');
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
   const sorted = sortMessages(state.messages);
-  if (!sorted.length) { renderList(); return; }
+  if (!sorted.length || !listPainted) { renderList(); return; }
   const existing = new Map($$('#msg-list > li[data-key]').map((li) => [li.dataset.key, li]));
+  // Day headings are keyed by their group, so a heading that stays on screen
+  // is the same element and is moved rather than rebuilt.
+  const heads = new Map($$('#msg-list > li.msg-day-head').map((li) => [li.dataset.group, li]));
+  const byDay = dayGroupsActive();
   const kept = new Set();
+  const keptHeads = new Set();
   let prev = null;
+  let group = null;
+  const place = (li) => {
+    const want = prev ? prev.nextSibling : ul.firstChild;
+    if (want !== li) ul.insertBefore(li, want);
+    prev = li;
+  };
+  // The offline note leads the list, whatever is reordered under it.
+  const note = $('.msg-list-note', ul);
+  if (note) place(note);
   for (const m of sorted) {
+    if (byDay) {
+      const g = dayGroupOf(m.date);
+      if (g !== group) {
+        group = g;
+        keptHeads.add(g);
+        place(heads.get(g) || dayHeadRow(g));
+      }
+    }
     const key = rowKey(m);
     kept.add(key);
     let li = existing.get(key);
-    if (li) {
+    if (li && li.dataset.sig === rowSig(m)) {
+      // Nothing it draws has changed — only the row states that live in its
+      // class (open, picked, keyboard cursor) can have moved.
       li.className = rowClassName(m);
       const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(key);
-      const star = li.querySelector('.m-star');
-      if (star) { star.classList.toggle('on', rowStarred(m)); star.textContent = rowStarred(m) ? '★' : '☆'; }
-      // A conversation that just gained a message keeps its row, so the count
-      // has to be patched in place — nothing else here would repaint it.
-      const chip = li.querySelector('.m-thread');
-      const wantChip = isThreadRow(m);
-      if (chip && wantChip) chip.textContent = m.threadCount;
-      else if (chip || wantChip) {
-        // Gained (or lost) its conversation badge — rebuild the row rather
-        // than splicing markup into the middle of the subject cell. It stays
-        // in place; the reposition below still owns where it ends up.
-        const fresh = buildRow(m);
-        li.replaceWith(fresh);
-        li = fresh;
-      }
-      // The reply/forward marker changes on rows that are already on screen —
-      // you reply to the message you're looking at — and nothing else here
-      // repaints it, so a patched row would keep showing no arrow until the
-      // next full renderList().
-      const mark = li.querySelector('.m-answered');
-      const wantMark = answerMarkHtml(m);
-      if (!wantMark) mark?.remove();
-      else if (mark) mark.outerHTML = wantMark;
-      else li.querySelector('.m-subject')?.insertAdjacentHTML('afterbegin', wantMark);
     } else {
-      li = buildRow(m);
+      // New, or something it draws changed (read, star, a reply, the count of
+      // a conversation that just grew): rebuild just this row, in place.
+      const fresh = buildRow(m);
+      if (li) li.replaceWith(fresh);
+      li = fresh;
     }
-    const wantPrevSibling = prev ? prev.nextSibling : ul.firstChild;
-    if (wantPrevSibling !== li) ul.insertBefore(li, wantPrevSibling);
-    prev = li;
+    place(li);
   }
   for (const [key, li] of existing) if (!kept.has(key)) li.remove();
-  // The search footer isn't keyed by a row key, so the diff above leaves it alone —
-  // but it has to stay LAST once rows have been reordered around it.
+  for (const [g, li] of heads) if (!keptHeads.has(g)) li.remove();
+  // The search footer and the pager aren't keyed rows, so the diff above
+  // leaves them alone — but they have to stay LAST once rows have moved.
   const scopeRow = $('.search-scope-row', ul);
   if (scopeRow) ul.appendChild(scopeRow);
-  // Same for the offline note at the other end: the insert anchor above is
-  // ul.firstChild, so a reordering pass would otherwise leave the caveat
-  // stranded halfway down the results it is a caveat about.
-  const note = $('.msg-list-note', ul);
-  if (note) ul.insertBefore(note, ul.firstChild);
+  $('.list-empty', ul)?.remove();
+  $('.msg-list-loading', ul)?.remove();
+  placePagerRow();
   updateSelectToolbar();
 }
 
+/* ---------- the pager, as a quiet line at the end of the list ----------
+ * Decision 7 of the redesign: paging stays, but out of the header. The #pager
+ * element itself is kept (and kept alive across the list's innerHTML resets by
+ * holding on to it here) and moved into a row of its own after the last
+ * message, so everything that fills it — renderPager — is unchanged. */
+let pagerNode = null;
+function pagerEl() {
+  if (!pagerNode) {
+    pagerNode = $('#pager') || Object.assign(document.createElement('div'), { id: 'pager', className: 'pager' });
+  }
+  return pagerNode;
+}
+
+/** Puts the pager row at the end of #msg-list (once), if there is anything to
+ *  page — a list that fits on one page needs no "1–12 of 12". */
+function placePagerRow() {
+  const ul = $('#msg-list');
+  const pager = pagerEl();
+  if (!ul) return;
+  let row = pager.parentElement?.classList.contains('list-pager-row') ? pager.parentElement : null;
+  if (!row) {
+    row = document.createElement('li');
+    row.className = 'list-pager-row';
+    row.appendChild(pager);
+  }
+  row.hidden = !pager.dataset.show;
+  if (ul.lastElementChild !== row) ul.appendChild(row);
+}
+
 function renderPager(data) {
-  const pager = $('#pager');
+  const pager = pagerEl();
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
   const from = data.total ? (data.page - 1) * data.pageSize + 1 : 0;
   const to = Math.min(data.total, data.page * data.pageSize);
@@ -5912,18 +6292,22 @@ function renderPager(data) {
   // target instead, popping the detail up on demand rather than always.
   const showInfo = data.realTotal != null && data.realTotal > data.total;
   const totalHtml = showInfo
-    ? `<button class="pager-total" id="pager-total" title="${escAttr(I18n.t('Cached messages'))}">${data.total}</button>`
+    ? `<button type="button" class="pager-total" id="pager-total" title="${escAttr(I18n.t('Cached messages'))}">${data.total}</button>`
     : `${data.total}`;
-  pager.innerHTML = `<span>${from}–${to} of ${totalHtml}</span>
-    <button ${data.page <= 1 ? 'disabled' : ''} id="pg-prev">‹</button>
-    <button ${data.page >= pages ? 'disabled' : ''} id="pg-next">›</button>`;
-  $('#pg-prev')?.addEventListener('click', () => { state.page--; loadMessages(); });
-  $('#pg-next')?.addEventListener('click', () => { state.page++; loadMessages(); });
-  $('#pager-total')?.addEventListener('click', () => {
+  pager.innerHTML = `<span class="pager-range">${from}–${to} ${esc(I18n.t('of'))} ${totalHtml}</span>
+    <button type="button" class="pager-btn" ${data.page <= 1 ? 'disabled' : ''} id="pg-prev" title="${escAttr(I18n.t('Previous page'))}" aria-label="${escAttr(I18n.t('Previous page'))}">${iconHtml('chevron-left')}</button>
+    <button type="button" class="pager-btn" ${data.page >= pages ? 'disabled' : ''} id="pg-next" title="${escAttr(I18n.t('Next page'))}" aria-label="${escAttr(I18n.t('Next page'))}">${iconHtml('chevron-right')}</button>`;
+  // Shown only when there is a second page to go to, or the real total behind
+  // the cached one to explain — otherwise the line would only repeat the count.
+  pager.dataset.show = pages > 1 || showInfo ? '1' : '';
+  $('#pg-prev', pager)?.addEventListener('click', () => { state.page--; loadMessages(); });
+  $('#pg-next', pager)?.addEventListener('click', () => { state.page++; loadMessages(); });
+  $('#pager-total', pager)?.addEventListener('click', () => {
     const msg = I18n.t('{cached} messages are cached locally for fast browsing. {total} total on the mail server.')
       .replace('{cached}', data.total.toLocaleString()).replace('{total}', data.realTotal.toLocaleString());
     Dialog.alert(msg, { title: I18n.t('Cached messages') });
   });
+  placePagerRow();
 }
 
 /* ---------- installed PWA: hardware/gesture back button ----------
@@ -8472,6 +8856,7 @@ async function boot() {
     state.settings = await saveServerSettings({ language: loginLang }).catch(() => state.settings);
   }
   localStorage.removeItem('hmelj-lang');
+  await migrateUiRevision();
   await I18n.init(state.settings.language);
   // Before applyUiFont() — migrateFontValue() (used there) needs to already
   // know the custom-font list to correctly keep a custom family selected

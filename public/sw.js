@@ -96,6 +96,27 @@ const SHELL = [
   // ever shows when the network is gone, so it can never be runtime-cached.
   '/images/wifi-off.svg',
   '/images/attachment.svg',
+  // The message list's rows and the reading pane (redesign): hover actions,
+  // the selected avatar, star, pager, empty and offline states, toolbar.
+  '/images/star-filled.svg',
+  '/images/check.svg',
+  '/images/archive.svg',
+  '/images/trash.svg',
+  '/images/mail-open.svg',
+  '/images/snooze.svg',
+  '/images/move.svg',
+  '/images/more.svg',
+  '/images/chevron-down.svg',
+  '/images/chevron-left.svg',
+  '/images/chevron-right.svg',
+  '/images/offline.svg',
+  '/images/search.svg',
+  '/images/file.svg',
+  '/images/image.svg',
+  '/images/compose.svg',
+  '/images/calendar.svg',
+  '/images/bell.svg',
+  '/images/send.svg',
   // The bundled UI font. Without it an offline start falls back to the OS
   // font for the whole session and the layout shifts once the network returns.
   '/fonts/instrument-sans-latin-wght-normal.woff2',

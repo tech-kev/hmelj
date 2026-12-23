@@ -912,6 +912,228 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 #msg-list-pane[data-layout="wide"] .msg-row .m-from,
 #msg-list-pane[data-layout="wide"] .msg-row .m-date { font-size: calc(12.5px * var(--ui-scale)); }
 
+/* ===== Redesign: message list (Etappe 4) =====================================
+   The "preview" and "preview-compact" rows (app.js#fillPreviewRow), the special
+   views that borrow their shape (specialRowHtml: Today, Attachments, Snoozed,
+   Follow up, Scheduled, Outbox; class .mr-x), day headings, the list's empty /
+   loading / error rows and the pager row at its end. The five classic layouts
+   keep their rules above; only their star and attachment marks changed to
+   icons. */
+
+/* The table header only belongs to the table. */
+#msg-list-pane[data-layout^="preview"] .msg-list-header { display: none; }
+
+/* Rounded rows need a little air on both sides of the column. */
+#msg-list-pane[data-layout^="preview"] .msg-list,
+.msg-list:has(> .mr) { padding: 0 6px calc(12px + var(--sab)); }
+
+#msg-list .msg-row.mr {
+  position: relative; display: flex; align-items: flex-start; gap: 12px;
+  padding: 12px 16px 12px 20px; border: 0; border-radius: 14px;
+  background: transparent; color: var(--text); font-weight: var(--ui-weight);
+}
+/* Hover as an overlay, so it sits on top of whatever background the row
+   already has (selected, picked, the account tint). */
+#msg-list .msg-row.mr:hover { box-shadow: none; background-image: linear-gradient(var(--hover), var(--hover)); }
+#msg-list .msg-row.mr.selected,
+#msg-list .msg-row.mr.picked { background-color: var(--accent-soft); }
+#msg-list .msg-row.mr.cursor { outline: 2px solid var(--accent); outline-offset: -2px; }
+#msg-list .msg-row.mr.deleted { opacity: .55; text-decoration: none; }
+#msg-list .msg-row.mr.deleted .mr-sub { text-decoration: line-through; }
+
+/* Unread: a dot at the left edge plus the heavier sender and subject. */
+.mr-dot {
+  position: absolute; left: 6px; top: 27px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--accent); display: none;
+}
+.msg-row.mr.unread .mr-dot { display: block; }
+
+/* The avatar is also the row's selection control (decision 4). */
+.mr-av {
+  position: relative; flex: 0 0 38px; width: 38px; height: 38px; border-radius: 50%;
+  display: grid; place-items: center; padding: 0;
+  background: var(--av, var(--accent)); color: #fff;
+  font-size: calc(14px * var(--ui-scale)); font-weight: 600; letter-spacing: .01em;
+}
+button.mr-av:hover { filter: brightness(1.08); }
+.mr-av .mr-check { display: none; font-size: calc(20px * var(--ui-scale)); }
+.msg-row.mr.picked .mr-av { background: var(--accent); color: var(--on-accent); }
+.msg-row.mr.picked .mr-av .mr-ini { display: none; }
+.msg-row.mr.picked .mr-av .mr-check { display: inline-block; }
+/* Icon leads for rows that are not a person: queue entries, events, files. */
+.mr-av.mr-av-icon { background: var(--accent-soft); color: var(--accent-ink); font-size: calc(19px * var(--ui-scale)); }
+.mr-av.mr-av-icon[style*="--av-icon"] { background: color-mix(in srgb, var(--av-icon) 22%, var(--surface)); color: var(--text); }
+
+.mr-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mr-l1, .mr-l2, .mr-l3 { display: flex; align-items: center; min-width: 0; }
+.mr-l1 { height: 20px; gap: 8px; }
+.mr-from {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: calc(15px * var(--ui-scale)); font-weight: max(500, var(--ui-weight));
+}
+.msg-row.mr.unread .mr-from { font-weight: 700; }
+.mr-time {
+  flex: 0 0 auto; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.mr-time.m-when { color: var(--accent); }
+.mr-time.m-when.late, .mr-time.late { color: var(--danger); }
+
+/* The hover strip takes the time's place (prototype .ac). Only where there is
+   a mouse: on touch the same actions live on swipe, long press and the menu. */
+.mr-acts { display: none; gap: 2px; margin: -8px -6px -8px 0; flex: 0 0 auto; }
+.mr-act {
+  width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
+  color: var(--text-dim); font-size: calc(17px * var(--ui-scale));
+}
+.mr-act:hover { background: var(--hover); color: var(--text); }
+.mr-act[data-act="delete"]:hover { color: var(--danger); }
+@media (hover: hover) and (min-width: 901px) {
+  .msg-row.mr:is(:hover, :focus-within) .mr-acts { display: flex; }
+  .msg-row.mr:is(:hover, :focus-within) .mr-l1:has(.mr-acts) .mr-time { display: none; }
+}
+
+.mr-l2 { gap: 6px; font-size: calc(14px * var(--ui-scale)); }
+.msg-row.mr .mr-sub {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: var(--ui-weight);
+}
+.msg-row.mr.unread .mr-sub { font-weight: 600; }
+.msg-row.mr .mr-sub .m-answered,
+.msg-row.mr .mr-sub .m-draftmark { color: var(--accent); margin-right: 5px; font-size: .95em; }
+/* Conversation size as a small stacked card (prototype .stk). */
+#msg-list .msg-row.mr .mr-stack {
+  flex: 0 0 auto; display: inline-block; min-width: 0; margin: 0 2px 0 0; padding: 0 6px;
+  font-size: calc(12px * var(--ui-scale)); font-weight: 600; line-height: 1.45;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-dim);
+  box-shadow: 2px 2px 0 var(--border);
+}
+.mr-clip { flex: 0 0 auto; display: inline-flex; color: var(--text-dim); font-size: calc(14px * var(--ui-scale)); }
+/* The star stays out of the way until it means something (or the row is
+   hovered, where it is the quickest way to set it). */
+#msg-list .msg-row.mr .m-star {
+  flex: 0 0 auto; width: 24px; height: 24px; margin: -3px -4px -3px 0; border-radius: 8px;
+  display: none; place-items: center; font-size: calc(15px * var(--ui-scale)); color: var(--text-dim);
+}
+#msg-list .msg-row.mr .m-star.on { display: grid; color: var(--star); }
+#msg-list .msg-row.mr .m-star:hover { background: var(--hover); color: var(--star); }
+@media (hover: hover) { #msg-list .msg-row.mr:hover .m-star { display: grid; } }
+
+.mr-l3 { gap: 8px; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+.mr-snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-tag {
+  flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px;
+  font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); white-space: nowrap;
+}
+.mr-tag-name { overflow: hidden; text-overflow: ellipsis; max-width: 10em; }
+.mr-tag-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--acct, var(--accent)); }
+/* fillPreviewRow draws the tag twice; exactly one shows. */
+.mr-tag-inline { display: none; flex: 0 0 auto; margin-left: 2px; }
+.mr-body:not(:has(.mr-l3)) .mr-tag-inline { display: inline-flex; }
+
+/* preview-compact (prototype .kompakt): no preview line, tighter rows. */
+#msg-list-pane[data-layout="preview-compact"] .msg-row.mr:not(.mr-x) { padding-block: 7px; }
+#msg-list-pane[data-layout="preview-compact"] .msg-row.mr:not(.mr-x) .mr-l3 { display: none; }
+#msg-list-pane[data-layout="preview-compact"] .msg-row.mr:not(.mr-x) .mr-tag-inline { display: inline-flex; }
+#msg-list-pane[data-layout="preview-compact"] .msg-row.mr:not(.mr-x) .mr-dot { top: 22px; }
+
+/* Account colour (settings.accountColorStyle) on the new rows: the dot+name
+   tag is "chip"; the others reuse --acct the way the classic rows do. */
+#msg-list-pane[data-acct-style="bar"] .msg-row.mr,
+#msg-list-pane[data-acct-style="bartint"] .msg-row.mr { box-shadow: inset 4px 0 0 var(--acct, transparent); }
+#msg-list-pane[data-acct-style="bar"] .msg-row.mr .mr-dot,
+#msg-list-pane[data-acct-style="bartint"] .msg-row.mr .mr-dot { left: 9px; }
+#msg-list-pane:is([data-acct-style="tint"], [data-acct-style="bartint"]) .msg-row.mr:not(.selected):not(.picked),
+#msg-list-pane:is([data-acct-style="tint"], [data-acct-style="bartint"]) .msg-row.mr.unread:not(.selected):not(.picked) {
+  background-color: color-mix(in srgb, var(--acct, transparent) var(--acct-mix), transparent);
+}
+#msg-list-pane[data-acct-style="label"] .msg-row.mr .m-acct-label { vertical-align: 1px; }
+
+/* Day headings and the two "Unread first" headings share one look. */
+#msg-list .msg-day-head,
+#msg-list-pane[data-layout^="preview"] #msg-list .msg-group-head { list-style: none; }
+#msg-list .msg-day-head h2 {
+  margin: 0; padding: 12px 14px 6px; font-size: calc(13px * var(--ui-scale));
+  font-weight: 600; color: var(--text-dim);
+}
+#msg-list-pane[data-layout^="preview"] #msg-list .msg-group-head {
+  padding: 12px 14px 6px; border: 0; text-transform: none; letter-spacing: 0;
+  font-size: calc(13px * var(--ui-scale));
+}
+
+/* Empty, loading, error. */
+#msg-list .list-empty {
+  list-style: none; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 72px 40px; text-align: center;
+}
+.list-empty-icon { font-size: calc(40px * var(--ui-scale)); color: var(--accent); margin-bottom: 8px; }
+.list-empty-title { font-size: calc(16px * var(--ui-scale)); font-weight: 600; color: var(--text); }
+.list-empty-text { font-size: calc(14px * var(--ui-scale)); color: var(--text-dim); max-width: 34ch; }
+#msg-list .msg-list-loading { gap: 10px; font-size: calc(14px * var(--ui-scale)); }
+.list-spinner {
+  width: 18px; height: 18px; border-radius: 50%; flex: 0 0 auto;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: hmelj-spin .8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .list-spinner { animation: none; border-top-color: var(--border); } }
+#msg-list .list-error {
+  list-style: none; display: flex; align-items: center; gap: 10px; margin: 16px 10px;
+  padding: 12px 16px; border-radius: 12px; background: var(--surface-2); color: var(--danger);
+  font-size: calc(14px * var(--ui-scale));
+}
+#msg-list .list-error .app-icon { font-size: calc(18px * var(--ui-scale)); }
+#msg-list .msg-list-note { display: flex; align-items: center; gap: 8px; }
+
+/* The pager, as a quiet row at the end of the list (decision 7). */
+#msg-list .list-pager-row { list-style: none; display: flex; justify-content: center; padding: 14px 10px 6px; }
+#msg-list .list-pager-row[hidden] { display: none; }
+.list-pager-row .pager { gap: 6px; font-size: calc(13px * var(--ui-scale)); }
+.list-pager-row .pager-range { padding: 0 6px; font-variant-numeric: tabular-nums; }
+.list-pager-row .pager .pager-btn {
+  width: 32px; height: 32px; padding: 0; border-radius: 10px; display: grid; place-items: center;
+  font-size: calc(17px * var(--ui-scale)); color: var(--text-dim);
+}
+.list-pager-row .pager .pager-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.list-pager-row .pager .pager-btn:disabled { opacity: .35; cursor: default; }
+
+/* Swipe (bindSwipe): the row slides as a card over a rounded coloured bed. */
+.swipe-action-bg { border-radius: 14px; }
+.swipe-action-bg.act-delete { color: var(--on-accent); }
+#msg-list .msg-row.swiping { background-color: var(--surface); box-shadow: var(--shadow); border-radius: 14px; }
+
+/* Special views in the new look. */
+#msg-list .msg-row.mr-x .mr-sub { color: var(--text); }
+#msg-list .msg-row.outbox-failed .mr-av-icon { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: var(--danger); }
+#msg-list .outbox-error { color: var(--danger); }
+
+/* Classic layouts: the star and the paperclip are icons now. */
+#msg-list .msg-row:not(.mr) .m-star { display: inline-grid; place-items: center; height: 22px; padding: 0; border-radius: 6px; }
+#msg-list .msg-row:not(.mr) .m-star.on { color: var(--star); }
+#msg-list .msg-row:not(.mr) .m-attach { display: inline-flex; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+#msg-list .msg-row:not(.mr) .m-answered,
+#msg-list .msg-row:not(.mr) .m-draftmark { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--accent); }
+
+/* Phone (mobil-01, mobil-11): bigger rows, room under the last one for the
+   floating compose button. */
+@media (max-width: 900px) {
+  #msg-list-pane[data-layout^="preview"] .msg-list,
+  .msg-list:has(> .mr) { padding: 4px 8px calc(96px + var(--sab)); }
+  #msg-list .msg-row.mr { padding: 11px 12px 11px 16px; border-radius: 16px; }
+  .mr-dot { left: 4px; top: 29px; }
+  .mr-av { flex-basis: 44px; width: 44px; height: 44px; font-size: calc(16px * var(--ui-scale)); }
+  .mr-l1 { height: 22px; }
+  .mr-from { font-size: calc(16px * var(--ui-scale)); }
+  .mr-l2 { font-size: calc(15px * var(--ui-scale)); }
+  .mr-l3 { font-size: calc(14px * var(--ui-scale)); }
+  .mr-tag { font-size: calc(13px * var(--ui-scale)); }
+  .mr-tag-dot { flex-basis: 8px; width: 8px; height: 8px; }
+  #msg-list .msg-day-head h2,
+  #msg-list-pane[data-layout^="preview"] #msg-list .msg-group-head { padding: 14px 12px 6px; font-size: calc(14px * var(--ui-scale)); }
+  .swipe-action-bg, #msg-list .msg-row.swiping { border-radius: 16px; }
+  #msg-list-pane[data-layout="preview-compact"] .msg-row.mr:not(.mr-x) .mr-dot { top: 25px; }
+  .list-pager-row .pager .pager-btn { width: 44px; height: 44px; }
+}
+
 /* ---------- find in message (Ctrl+F — js/messageFind.js) ---------- */
 /* position:fixed rather than absolute inside the reading pane: that pane is
    itself the scroll container, so an absolutely positioned child would scroll
@@ -3575,35 +3797,36 @@ body.no-accounts #folder-list li:not([data-path="__CALENDAR__"]) { display: none
   .cal-row-opts select { max-width: 100%; }
 }
 
-/* ---------- ☀ Today (app.js#paintToday) ----------
+/* ---------- Today (app.js#paintToday) ----------
    A list of sections drawn into the message list itself, so it sits where mail
-   does and scrolls the same way. Rows are ordinary .msg-row rows. */
+   does and scrolls the same way. Rows are the preview rows' shape (.mr-x);
+   the section headings match the list's day headings. */
 #msg-list .today-title {
-  list-style: none; padding: 14px 14px 4px; font-size: calc(17px * var(--ui-scale)); font-weight: 700;
+  list-style: none; padding: 16px 14px 2px; font-size: calc(20px * var(--ui-scale)); font-weight: 700;
 }
 #msg-list .today-head {
-  list-style: none; display: flex; align-items: center; gap: 6px;
-  padding: 14px 14px 6px; font-weight: 600; color: var(--text-dim);
-  font-size: calc(12.5px * var(--ui-scale)); text-transform: uppercase; letter-spacing: .03em;
-  border-bottom: 1px solid var(--border);
+  list-style: none; display: flex; align-items: center; gap: 8px;
+  padding: 16px 14px 6px; font-weight: 600; color: var(--text-dim);
+  font-size: calc(13px * var(--ui-scale));
 }
-#msg-list .today-empty { list-style: none; padding: 8px 14px; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
+#msg-list .today-head .app-icon { font-size: calc(15px * var(--ui-scale)); }
+#msg-list .today-empty { list-style: none; padding: 4px 14px 8px; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
 .today-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .today-dim { color: var(--text-dim); }
 
-/* ---------- 📎 Attachments (app.js#paintAttachments) ---------- */
+/* ---------- Attachments (app.js#paintAttachments) ---------- */
 #msg-list .att-bar {
-  list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
-  padding: 8px 12px; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 2;
+  list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  margin: 0 -6px; padding: 10px 14px; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 2;
   background: var(--surface);
 }
 .att-types { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
 .att-type {
   border: 1px solid var(--border); background: transparent; color: var(--text);
-  border-radius: 999px; padding: 3px 10px; font-size: calc(12px * var(--ui-scale)); cursor: pointer;
+  border-radius: 999px; padding: 4px 12px; font-size: calc(13px * var(--ui-scale)); cursor: pointer;
 }
 .att-type:hover { background: var(--hover); }
-.att-type.active { background: var(--accent-soft); border-color: var(--accent); }
+.att-type.active { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
 /* Sort and search travel together, to the right of the type chips on a wide
    screen. The search box gives way first: it shrinks to a minimum before the
    pair wraps under the chips. */

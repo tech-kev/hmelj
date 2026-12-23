@@ -206,7 +206,7 @@
 
     <!-- Content: list + reading pane -->
     <div class="content" id="content">
-      <section class="msg-list-pane" id="msg-list-pane" data-layout="table">
+      <section class="msg-list-pane" id="msg-list-pane" data-layout="preview">
         <div class="list-search-bar">
           <button class="icon-btn" id="btn-menu" title="Toggle sidebar">☰</button>
           <div class="search">
@@ -222,6 +222,8 @@
           <div class="layout-menu-wrap">
             <button class="icon-btn" id="btn-layout" title="Layout"><span class="app-icon" style="--icon:url(/images/layout.svg)" aria-hidden="true"></span></button>
             <div class="layout-menu" id="layout-menu">
+              <button data-layout="preview">▤ <span>With preview</span></button>
+              <button data-layout="preview-compact">▥ <span>Compact preview</span></button>
               <button data-layout="table">☰ <span>Table</span></button>
               <button data-layout="small">▁ <span>Small</span></button>
               <button data-layout="compact">▂ <span>Compact</span></button>

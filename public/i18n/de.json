@@ -1742,7 +1742,21 @@
     "Insert in the text": "In den Text einfügen",
     "That is not a valid time": "Das ist keine gültige Uhrzeit",
     "Instrument Sans": "Instrument Sans",
-    "System font": "Systemschrift"
+    "System font": "Systemschrift",
+    "Yesterday": "Gestern",
+    "This week": "Diese Woche",
+    "Older": "Älter",
+    "All done": "Alles erledigt",
+    "No messages here right now.": "Hier liegt gerade keine passende Nachricht.",
+    "Nothing found": "Nichts gefunden",
+    "No message matches this search.": "Keine Nachricht passt zu dieser Suche.",
+    "Previous page": "Vorherige Seite",
+    "Next page": "Nächste Seite",
+    "With preview": "Mit Vorschau",
+    "Compact preview": "Kompakte Vorschau",
+    "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.": "Nichts nachzufassen. Wähle beim Senden eine Erinnerung, dann erscheint die Nachricht hier, wenn niemand rechtzeitig antwortet.",
+    "No attachments yet": "Noch keine Anhänge",
+    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "Sie erscheinen hier, sobald Hmelj deine Mails lädt: die neuesten Nachrichten jedes synchronisierten Ordners und alles, was du öffnest."
   },
   "prefixes": [
     [
