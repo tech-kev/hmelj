@@ -47,9 +47,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Rotation recreates this one (the views keep their own state), so the
+             card picks up its width for the new size: values-w480dp/themes.xml. -->
         <activity
             android:name=".ServerSelectActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="keyboardHidden"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 

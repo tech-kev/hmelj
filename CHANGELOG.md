@@ -31,6 +31,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Android app: no white flash before a dark theme has loaded, and a hop cone instead of a white blob as the notification icon
 
+### Fixed: Android app: with the server unreachable, the app reloaded forever instead of showing the "no connection" page
+
 ### Android app: the "no connection" page and the e-ink switch are translated, and the first screen no longer calls Hmelj a "digital library" in six languages
 
 ### Unread first: lists unread mail above read mail, from the View menu above the list or Settings › General (#19)

@@ -1075,8 +1075,19 @@ class MainActivity : AppCompatActivity() {
                 // app's back and outside its own offline store. (The server
                 // also sends `Cache-Control: no-store` on /api for the same
                 // reason; this is the other half of that belt.)
-                view.settings.cacheMode = WebSettings.LOAD_DEFAULT
-                cacheFallbackTried = false
+                //
+                // Only once a real page is up, though: the WebView's own error
+                // page "finishes" too, right after onReceivedError started the
+                // retry. Resetting there took the retry's cache mode away and
+                // allowed the next one, so an unreachable server was reloaded
+                // forever and the offline page never came. An error page has a
+                // chrome-error: (or data:) location whatever url says here.
+                view.evaluateJavascript("/^https?:$/.test(location.protocol)") { real ->
+                    if (real == "true") {
+                        view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        cacheFallbackTried = false
+                    }
+                }
                 val immersive = shouldBeImmersive(url)
                 pendingPushTapData?.let { data ->
                     deliverPushTapToJs(data)
