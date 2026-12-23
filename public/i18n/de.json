@@ -1807,7 +1807,15 @@
     "Insert and options": "Einfügen und Optionen",
     "Floating window": "Schwebendes Fenster",
     "Full screen": "Vollbild",
-    "Reminder": "Erinnerung"
+    "Reminder": "Erinnerung",
+    "Switch folder": "Ordner wechseln",
+    "Find a setting": "Einstellung suchen",
+    "Nothing matches": "Nichts gefunden",
+    "App": "App",
+    "Reading and writing": "Lesen und Schreiben",
+    "Organisation": "Ordnung",
+    "Accounts and data": "Konten und Daten",
+    "Appearance": "Darstellung"
   },
   "prefixes": [
     [

@@ -92,6 +92,13 @@ const SHELL = [
   '/images/theme.svg',
   '/images/settings.svg',
   '/images/logout.svg',
+  // The phone's More page lists every settings page with its icon (app.js
+  // MORE_PAGES); the ones not already listed elsewhere in this shell.
+  '/images/key.svg',
+  '/images/globe.svg',
+  '/images/storage.svg',
+  '/images/subject-rules.svg',
+  '/images/reading.svg',
   // The icon column of the context menus, sheets and compose menus (app.js
   // openCtxMenu). A menu is opened offline as often as online — archiving,
   // moving and snoozing all queue — and a missing icon leaves a blank square.

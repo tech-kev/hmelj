@@ -1807,7 +1807,15 @@
     "Insert and options": "Vstavi in možnosti",
     "Floating window": "Plavajoče okno",
     "Full screen": "Celozaslonsko",
-    "Reminder": "Opomnik"
+    "Reminder": "Opomnik",
+    "Switch folder": "Zamenjaj mapo",
+    "Find a setting": "Poišči nastavitev",
+    "Nothing matches": "Ni zadetkov",
+    "App": "Aplikacija",
+    "Reading and writing": "Branje in pisanje",
+    "Organisation": "Urejanje",
+    "Accounts and data": "Računi in podatki",
+    "Appearance": "Videz"
   },
   "prefixes": [
     [

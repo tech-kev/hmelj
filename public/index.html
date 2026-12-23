@@ -195,6 +195,16 @@
     </nav>
     <!-- Folder column -->
     <nav class="sidebar" id="sidebar" aria-label="Folders">
+      <!-- Phone only: the folder column is a sheet from the bottom edge there
+           (mobil-02), and this is its head — grip, title and the fold-everything
+           switch as a labelled button. The grip and title also drag it shut. -->
+      <div class="sidebar-sheet-head" id="sidebar-sheet-head">
+        <span class="ctx-grip" aria-hidden="true"></span>
+        <div class="sidebar-sheet-row">
+          <h2 class="sidebar-sheet-title" id="sidebar-sheet-title">Folders</h2>
+          <button type="button" class="sheet-link-btn" id="btn-tree-toggle-sheet"></button>
+        </div>
+      </div>
       <div class="sidebar-actions">
         <button type="button" class="compose-btn" id="btn-compose"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span><span>New message</span></button>
       </div>
@@ -240,6 +250,9 @@
                when there is something to say. -->
           <div class="list-title-row" id="list-title-row">
             <h1 class="list-title" id="list-title" data-no-i18n></h1>
+            <!-- Phone only: the title opens the folders (mobil-01); this chevron
+                 is the real button for it, the title itself only forwards taps. -->
+            <button type="button" class="icon-btn list-title-chev" id="btn-title-folders" title="Switch folder" aria-label="Switch folder" aria-haspopup="dialog"><span class="app-icon" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span></button>
             <span class="list-sub" id="list-sub"></span>
             <button type="button" id="conn-status" class="conn" title="Connection status" aria-label="Connection status"></button>
             <button type="button" class="icon-btn list-spin" id="btn-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
@@ -341,13 +354,24 @@
       </section>
     </div>
   </div>
+  <!-- Phone only (≤900px): the app's areas along the bottom edge (mobil-01),
+       standing in for the rail. Mail is the list, Folders the folder sheet,
+       Calendar the calendar and More the user menu as a page (mobil-06).
+       Hidden while a message, the composer or Settings fill the screen, and
+       while the on-screen keyboard is up — see app.js#paintBottomNav. -->
+  <nav class="bottom-nav" id="bottom-nav" aria-label="Areas">
+    <button type="button" class="bottom-nav-btn" id="nav-mail"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail</span></button>
+    <button type="button" class="bottom-nav-btn" id="nav-folders" aria-haspopup="dialog" aria-expanded="false"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Folders</span></button>
+    <button type="button" class="bottom-nav-btn" id="nav-calendar"><span class="app-icon" style="--icon:url(/images/calendar.svg)" aria-hidden="true"></span><span>Calendar</span></button>
+    <button type="button" class="bottom-nav-btn" id="nav-more" aria-expanded="false"><span class="app-icon" style="--icon:url(/images/list.svg)" aria-hidden="true"></span><span>More</span></button>
+  </nav>
   <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
 
-  <!-- Mobile-only floating compose button — see the mobile media query in
-       app.css for exactly when it's hidden (viewing a message, Settings
-       open, Compose itself already open, or the sidebar drawer pulled out,
-       which already has its own Compose button visible). -->
-  <button class="fab-compose" id="btn-fab-compose" title="Compose">+</button>
+  <!-- Mobile-only floating compose button, above the bottom bar — see the
+       mobile media query in app.css for exactly when it's hidden (a message
+       open, Settings open, Compose itself already open, the folder sheet or
+       the More page up, or the on-screen keyboard showing). -->
+  <button class="fab-compose" id="btn-fab-compose" title="New message" aria-label="New message"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span></button>
 
   <!-- Compose window. Desktop: a 600px card docked bottom-right; enlarge and
        maximize grow it. Up to 900px it is the whole screen (open() forces
@@ -547,8 +571,12 @@
     </div>
   </div>
 
-  <!-- User menu: a popover beside the avatar on a desktop, a sheet from the
-       bottom edge on a phone — the same look as every openCtxMenu menu. -->
+  <!-- User menu: a popover beside the avatar on a desktop. On a phone it is the
+       More page (mobil-06) above the bottom bar: the profile head with Log out
+       in its corner, a field that narrows the page down, the menu's own tools
+       and then every Settings page, grouped as in Settings. The entries marked
+       .more-dup step aside there, because the Settings groups below carry the
+       same destinations (and click these very buttons — app.js#buildMorePage). -->
   <div class="sheet-backdrop" id="user-menu-backdrop">
     <div class="bottom-sheet" id="user-menu-sheet" role="menu" aria-labelledby="user-menu-username">
       <span class="ctx-grip" aria-hidden="true"></span>
@@ -559,10 +587,14 @@
           <div class="user-menu-sub" id="user-menu-sub"></div>
         </div>
       </div>
+      <label class="more-search" id="more-search-wrap">
+        <span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span>
+        <input type="search" id="more-search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off">
+      </label>
       <div class="sheet-sec">
-        <button class="sheet-item" id="btn-accounts-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
-        <button class="sheet-item" id="btn-folders-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
-        <button class="sheet-item" id="btn-contacts" role="menuitem"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span><span>Contacts</span></button>
+        <button class="sheet-item more-dup" id="btn-accounts-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
+        <button class="sheet-item more-dup" id="btn-folders-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
+        <button class="sheet-item more-dup" id="btn-contacts" role="menuitem"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span><span>Contacts</span></button>
       </div>
       <div class="sheet-sec">
         <button class="sheet-item" id="btn-run-filters" role="menuitem"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span><span>Run filters</span></button>
@@ -570,11 +602,17 @@
       </div>
       <div class="sheet-sec">
         <button class="sheet-item" id="btn-theme" role="menuitem" aria-haspopup="dialog"><span class="app-icon" style="--icon:url(/images/theme.svg)" aria-hidden="true"></span><span>Theme</span><span class="sheet-hint" id="user-menu-theme"></span><span class="app-icon sheet-more" style="--icon:url(/images/chevron-right.svg)" aria-hidden="true"></span></button>
-        <button class="sheet-item" id="btn-settings" role="menuitem"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
+        <button class="sheet-item more-dup" id="btn-settings" role="menuitem"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
+        <!-- Phone only: the rail's logo reloads the app, but there is no rail
+             on a phone, and an installed app has no browser reload either. -->
+        <button class="sheet-item more-only" id="btn-more-reload" role="menuitem"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span><span>Reload</span></button>
       </div>
-      <div class="sheet-sec">
-        <button class="sheet-item danger" id="btn-logout" role="menuitem"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
+      <div class="sheet-sec sheet-sec-logout">
+        <button class="sheet-item danger" id="btn-logout" role="menuitem" aria-label="Log out"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
       </div>
+      <!-- Phone only: every Settings page, filled by app.js#buildMorePage. -->
+      <div class="more-settings" id="more-settings"></div>
+      <p class="more-empty" id="more-empty" hidden>Nothing matches</p>
       <div class="user-menu-version" id="user-menu-version" data-no-i18n></div>
     </div>
   </div>
