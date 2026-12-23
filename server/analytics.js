@@ -475,6 +475,17 @@ function buildWhere(uKey, accountId, filter = {}) {
   for (const t of include) { where.push(anyField); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
   for (const t of exclude) { where.push(`NOT ${anyField}`); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
   if (filter.from) { where.push('from_addr = ?'); params.push(String(filter.from).toLowerCase()); }
+  // Several senders at once (Subscriptions → tick rows → delete). An empty or
+  // malformed list must fail loudly rather than be skipped: skipping it would
+  // leave a filter with no restriction at all, i.e. "every indexed message".
+  if (filter.fromAny !== undefined) {
+    const list = Array.isArray(filter.fromAny)
+      ? [...new Set(filter.fromAny.map((a) => String(a ?? '').trim().toLowerCase()).filter(Boolean))]
+      : [];
+    if (!list.length) throw new Error('No senders selected');
+    where.push(`from_addr IN (${list.map(() => '?').join(',')})`);
+    params.push(...list);
+  }
   if (filter.folder) { where.push('folder = ?'); params.push(filter.folder); }
   if (filter.minSize) { where.push('size >= ?'); params.push(Number(filter.minSize)); }
   if (filter.olderThanDays) { where.push('date > 0 AND date < ?'); params.push(Date.now() - Number(filter.olderThanDays) * 86400e3); }

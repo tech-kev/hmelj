@@ -2162,7 +2162,9 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   padding: 8px 12px;
 }
 .an-sub-row + .an-sub-row { border-top: 1px solid var(--border); }
-.an-sub-who { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-sub-who { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.an-sub-check { margin: 0 8px 0 0; vertical-align: middle; cursor: pointer; }
+.an-sub-row.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .an-sub-name { font-weight: 600; }
 .an-sub-addr { color: var(--text-dim); margin-left: 8px; font-size: calc(12px * var(--ui-scale)); }
 .an-sub-meta {
@@ -2176,7 +2178,8 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 /* A phone has no room for name and address side by side: stack them, each
    trimmed on its own so the address is never the part that disappears. */
 @media (max-width: 600px) {
-  .an-sub-who { white-space: normal; }
+  .an-sub-who { white-space: normal; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .an-sub-check { grid-row: 1 / span 2; }
   .an-sub-name, .an-sub-addr { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .an-sub-addr { margin-left: 0; }
   .an-sortbar.an-sortbar-always { max-width: none; }

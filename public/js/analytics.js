@@ -37,6 +37,10 @@ const Analytics = (() => {
   // so a re-sort or an unsubscribe repaints without a round trip; dropped when
   // the account changes or the index is rescanned or cleared.
   let subsData = null;
+  // Senders ticked in the Subscriptions tab, by address. Deleting them goes
+  // through the filter path (fromAny), so the server re-resolves every message
+  // of those senders at delete time and the confirmation shows its own count.
+  const subsPicked = new Set();
   // Which way a column should sort the FIRST time it's clicked: biggest/newest
   // first for quantities, A-Z for names. Clicking the active column flips it.
   const ASC_FIRST = new Set(['sender', 'subject', 'folder', 'name']);
@@ -230,6 +234,7 @@ const Analytics = (() => {
     // A reload follows a finished scan, a cleared index or an account switch —
     // each of which changes who the bulk senders are.
     subsData = null;
+    subsPicked.clear();
     try {
       summaryData = await API.anSummary(accountId);
     } catch (e) {
@@ -290,6 +295,32 @@ const Analytics = (() => {
     latest: (r) => r.lastDate || 0,
   };
 
+  /** Selection + delete control for the Subscriptions list, above and below it
+   * like the tables' delete bars. Senders rather than messages are what is
+   * ticked here, so it has its own button and count. */
+  function subsBarHtml(pos, total) {
+    return `<div class="an-deletebar an-deletebar-${pos}">
+      <button class="send-btn danger an-sub-del${pos === 'top' ? ' an-del-compact' : ''}" disabled>${esc(I18n.t('Delete all their mail…'))}</button>
+      <span class="an-sub-sel-text an-sel-text"></span>
+      <label class="mini-toggle" title="${escAttr(I18n.t('Select every sender in this list'))}">
+        <input type="checkbox" class="an-sub-all"> ${esc(I18n.t('Select all'))} (${fmtNum(total)})</label>
+      ${pos === 'bottom' ? '<span class="spacer"></span>' : ''}
+    </div>`;
+  }
+
+  function updateSubsSel() {
+    const n = subsPicked.size;
+    const total = subsData?.rows.length || 0;
+    body().querySelectorAll('.an-sub-sel-text').forEach((t) => {
+      t.textContent = n ? `${fmtNum(n)} ${I18n.t('senders selected')}` : I18n.t('Nothing selected');
+    });
+    body().querySelectorAll('.an-sub-del').forEach((b) => { b.disabled = !n; });
+    body().querySelectorAll('.an-sub-all').forEach((box) => {
+      box.checked = total > 0 && n === total;
+      box.indeterminate = n > 0 && n < total;
+    });
+  }
+
   async function renderSubscriptions() {
     if (!summaryData.messages) { body().innerHTML = needsScan(); return; }
     if (!subsData || subsData.accountId !== accountId) {
@@ -317,10 +348,13 @@ const Analytics = (() => {
     body().innerHTML = `
       <p class="set-hint">${esc(I18n.t('Everyone who mails you in bulk. "Per month" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.'))}</p>
       ${sortBar('subs', [['messages', I18n.t('Messages')], ['perMonth', I18n.t('Per month')], ['read', I18n.t('Read')], ['latest', I18n.t('Latest')], ['sender', I18n.t('Sender')]]).replace('an-sortbar', 'an-sortbar an-sortbar-always')}
-      <div class="an-sub-list">${rows.map((r) => `<div class="an-sub-row" data-i="${subsData.rows.indexOf(r)}">
-        <div class="an-sub-who" title="${escAttr(r.name ? `${r.name} <${r.address}>` : r.address)}">
+      ${subsBarHtml('top', rows.length)}
+      <div class="an-sub-list">${rows.map((r) => `<div class="an-sub-row${subsPicked.has(r.address) ? ' picked' : ''}" data-i="${subsData.rows.indexOf(r)}">
+        <label class="an-sub-who" title="${escAttr(r.name ? `${r.name} <${r.address}>` : r.address)}">
+          <input type="checkbox" class="an-sub-check" ${subsPicked.has(r.address) ? 'checked' : ''}
+            aria-label="${escAttr(I18n.t('Select') + ' ' + (r.name || r.address))}">
           <span class="an-sub-name">${esc(r.name || r.address)}</span>${r.name ? `<span class="an-sub-addr">${esc(r.address)}</span>` : ''}
-        </div>
+        </label>
         <div class="an-sub-meta">
           <span>${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
           <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString() : '0'}</b></span>
@@ -334,10 +368,34 @@ const Analytics = (() => {
           ${canArchive ? `<button class="btn-sm an-icon-btn an-autoarch" title="${escAttr(I18n.t('Auto-archive'))}" aria-label="${escAttr(I18n.t('Auto-archive'))}">🗄</button>` : ''}
           <button class="btn-sm an-icon-btn an-sub-clean" title="${escAttr(I18n.t('Clean up →'))}" aria-label="${escAttr(I18n.t('Clean up →'))}">🧹</button>
         </div>
-      </div>`).join('')}</div>`;
+      </div>`).join('')}</div>
+      ${subsBarHtml('bottom', rows.length)}`;
 
     wireSort(renderSubscriptions);
     const rowOf = (el) => subsData.rows[Number(el.closest('.an-sub-row').dataset.i)];
+
+    body().querySelectorAll('.an-sub-check').forEach((c) => c.addEventListener('change', () => {
+      const r = rowOf(c);
+      if (c.checked) subsPicked.add(r.address); else subsPicked.delete(r.address);
+      c.closest('.an-sub-row').classList.toggle('picked', c.checked);
+      updateSubsSel();
+    }));
+    body().querySelectorAll('.an-sub-all').forEach((box) => box.addEventListener('change', () => {
+      subsPicked.clear();
+      if (box.checked) subsData.rows.forEach((r) => subsPicked.add(r.address));
+      body().querySelectorAll('.an-sub-check').forEach((c) => {
+        c.checked = box.checked;
+        c.closest('.an-sub-row').classList.toggle('picked', box.checked);
+      });
+      updateSubsSel();
+    }));
+    body().querySelectorAll('.an-sub-del').forEach((b) => b.addEventListener('click', () => {
+      if (!subsPicked.size) return;
+      // Every message from these senders, not only their newsletters: the
+      // point is to be rid of them. The dry run's count says exactly how many.
+      confirmDelete({ filter: { fromAny: [...subsPicked] } }, '.an-sub-del', I18n.t('Delete all their mail…'));
+    }));
+    updateSubsSel();
 
     body().querySelectorAll('.an-unsub').forEach((b) => b.addEventListener('click', async () => {
       const r = rowOf(b);
@@ -639,7 +697,8 @@ const Analytics = (() => {
       else picked.delete(k);
       updateSelText();
     }));
-    body().querySelectorAll('.an-del-btn').forEach((b) => b.addEventListener('click', confirmDelete));
+    body().querySelectorAll('.an-del-btn').forEach((b) => b.addEventListener('click', () => confirmDelete(
+      allMatching ? { filter: allMatching.filter } : { selection: [...picked.values()] })));
     // Select/deselect every row on the page. Only touches this page's rows, so
     // ticks made on other pages survive — the selection is keyed by folder+uid,
     // not by position.
@@ -688,10 +747,7 @@ const Analytics = (() => {
    * the user confirms those numbers. Nothing here trusts this page's own idea
    * of how much is about to disappear.
    */
-  async function confirmDelete() {
-    const req = allMatching
-      ? { filter: allMatching.filter }
-      : { selection: [...picked.values()] };
+  async function confirmDelete(req, btnSel = '.an-del-btn', idleLabel = I18n.t('Delete selected…')) {
     let plan;
     try {
       plan = await API.anDelete(accountId, { ...req, dryRun: true });
@@ -711,7 +767,7 @@ const Analytics = (() => {
       { title: I18n.t('Confirm mass delete'), okLabel: I18n.t('Delete'), danger: true });
     if (!ok) return;
 
-    const btns = [...body().querySelectorAll('.an-del-btn')];
+    const btns = [...body().querySelectorAll(btnSel)];
     btns.forEach((b) => { b.disabled = true; b.textContent = I18n.t('Deleting…'); });
     try {
       const result = await API.anDelete(accountId, req);
@@ -725,7 +781,8 @@ const Analytics = (() => {
     } catch (e) {
       toast('Delete failed: ' + e.message, 6000);
     } finally {
-      btns.forEach((b) => { b.disabled = false; b.textContent = I18n.t('Delete selected…'); });
+      // Still on screen only if the delete failed (success re-renders the tab).
+      btns.forEach((b) => { if (b.isConnected) { b.disabled = false; b.textContent = idleLabel; } });
     }
   }
 
