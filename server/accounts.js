@@ -933,8 +933,9 @@ function escHtml(s) {
 }
 
 /** Starting signature for a brand-new account's default identity. */
+/** Just the name: the composer puts the "-- " line above it (compose.js). */
 function defaultSignature(name) {
-  return name ? `-- <br>${escHtml(name)}` : '';
+  return name ? escHtml(name) : '';
 }
 
 export function deleteAccount(accountId) {

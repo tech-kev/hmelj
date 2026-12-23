@@ -201,21 +201,20 @@ const Shortcuts = (() => {
     snoozeRow(m, r.left + 40, r.bottom);
   }
 
-  /* Reply/forward need the FETCHED message (body, headers, attachments), not
-   * the list row, which carries only the envelope. From the list that means
-   * opening it first — the same thing a person would do by hand, and it leaves
-   * the message on screen behind the composer where they expect it. */
-  async function withOpenMessage(fn) {
+  /* Reply/forward open the message first — the same thing a person would do by
+   * hand, and it leaves the message on screen behind the composer where they
+   * expect it. replyFromRow then finds the fetched message by the row's full
+   * key: a uid alone is not unique across accounts, and in a conversation the
+   * pane holds several messages. */
+  async function answerFromCursor(mode) {
     const m = current();
     if (!m) return;
-    const full = state.openMessage && String(state.openMessage.uid) === String(m.uid)
-      ? state.openMessage
-      : await openMessage(m).then(() => state.openMessage).catch(() => null);
-    if (full) fn(full);
+    if (state.openKey !== rowKey(m) && state.settings.readingPane !== 'window') await openMessage(m);
+    await replyFromRow(m, mode);
   }
 
-  const replyFromCursor = (all) => withOpenMessage((full) => Compose.reply(full, all));
-  const forwardFromCursor = () => withOpenMessage((full) => Compose.forward(full, full.__folder || state.currentFolder));
+  const replyFromCursor = (all) => answerFromCursor(all ? 'all' : 'reply');
+  const forwardFromCursor = () => answerFromCursor('forward');
 
   /* ---------- the help overlay ----------
    * A shortcut nobody is told about might as well not exist, and this is the
@@ -267,6 +266,9 @@ const Shortcuts = (() => {
     if (!fromFrame && desc === 'enter' && document.activeElement?.closest?.(PRESSABLE)) return false;
     const binding = BINDINGS.find((b) => b.keys.includes(desc));
     if (!binding) return false;
+    // The calendar's own keys (`a` is its agenda) must not act on the mail list
+    // behind it as well. What needs no message works there too.
+    if (inCalendar() && !['c', '?', 'shift+/', 'u'].includes(desc)) return false;
     // Ctrl+<letter> combinations that we DO claim have to be taken from the
     // browser explicitly; the single letters would otherwise do nothing anyway.
     e.preventDefault?.();

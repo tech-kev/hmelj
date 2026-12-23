@@ -549,7 +549,10 @@ const Compose = (() => {
     // signature when quoting on reply, and lightly de-emphasize text after
     // it. Per-identity opt-out (defaults on, so existing identities from
     // before this setting existed keep behaving exactly as they already did).
-    const delimiter = id.signatureDelimiter !== false ? '-- <br>' : '';
+    // Not a second one when the signature starts with its own, as the ones
+    // Hmelj used to create for a new account do.
+    const ownDelimiter = /^(?:\s|<(?:div|p|span)\b[^>]*>)*--(?:\s|&nbsp;)*(?:<br|<\/(?:div|p|span)>)/i.test(body);
+    const delimiter = id.signatureDelimiter !== false && !ownDelimiter ? '-- <br>' : '';
     // One wrapping div (not bare <br><br> + a sibling .signature div) so
     // applySignatureForIdentity can remove the whole thing — spacing and
     // all — as a single node when switching identities.

@@ -2411,6 +2411,13 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     }
     where += ` AND NOT (${mutedClauses.join(' OR ')})`;
   }
+  // Snoozed mail is out of sight until it comes back — the same rule the unread
+  // count follows (scope.js#isUnreadScope). A search or the starred filter
+  // still finds it: there it was asked for.
+  if (box !== 'sent' && !q && !flaggedOnly) {
+    const snoozeClauses = accounts.filter((a) => a.snoozeFolder).map((a) => { params.push(a.id, a.snoozeFolder); return '(account_id=? AND folder=?)'; });
+    if (snoozeClauses.length) where += ` AND NOT (${snoozeClauses.join(' OR ')})`;
+  }
   if (unreadOnly) where += ' AND seen=0';
   // "Starred only" (the toolbar's ★ — see public/js/app.js's #btn-starred-only).
   // Nothing else narrows the folder set: in the unified view starred means every

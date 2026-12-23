@@ -61,6 +61,14 @@ function makeCtx({ messages, openUid = null, activeTag = 'BODY', open = {} } = {
     quickRefile: (m, box) => calls.refile.push([m.uid, box]),
     refileFor: (m, box) => (box === 'archive' ? { folder: 'INBOX' } : null),
     openMessage: async (m) => { calls.opened.push(m.uid); state.openMessage = { ...m, __folder: 'INBOX' }; },
+    // Answers a ROW, by its full key (app.js): shortcuts.js must hand the row
+    // over rather than match state.openMessage itself — see the uid block below.
+    replyFromRow: async (m, mode) => {
+      calls.answered = key(m);
+      if (mode === 'forward') calls.forward = m.uid;
+      else calls.reply = { uid: m.uid, all: mode === 'all' };
+    },
+    inCalendar: () => state.currentFolder === '__CALENDAR__',
     navCollapseOneLevel: () => { calls.back++; },
     snoozeRow: (m) => calls.snooze.push(m.uid),
     Compose: {
@@ -103,6 +111,37 @@ console.log('the bug that shipped: acting on a message');
   fire({ key: 'u', ctrlKey: true });
   ok(calls.toggleRead.includes(1), 'Ctrl+U marks it unread');
   ok(!calls.error, 'and nothing threw — a swallowed throw is what hid this the first time', calls.error);
+}
+
+console.log('\nthe same uid in two accounts');
+{
+  // A uid is unique inside one folder of one account only. The open message is
+  // account a's; the cursor is on account b's, with the same number.
+  const rows = [{ uid: 7, account: { id: 'a' }, subject: 'a' }, { uid: 7, account: { id: 'b' }, subject: 'b' }];
+  const { calls, fire, state } = makeCtx({ messages: rows, open: { uid: 7, subject: 'a' } });
+  state.openKey = key(rows[0]);
+  state.cursorKey = key(rows[1]);
+  fire({ key: 'r' });
+  await new Promise((done) => setTimeout(done, 0));
+  ok(calls.opened.length === 1, 'r opens the message under the cursor');
+  ok(calls.answered === key(rows[1]), 'and answers that one, not its namesake', calls.answered);
+}
+
+console.log('\nthe calendar and focused buttons keep their own keys');
+{
+  const { calls, fire, state, ctx } = makeCtx({ messages: MSGS, openUid: 1, open: { uid: 1 } });
+  state.currentFolder = '__CALENDAR__';
+  ok(!fire({ key: 'a' }) && calls.reply === null, 'a is the agenda there, not Reply to all');
+  ok(!fire({ key: 'delete' }) && !calls.del.length, 'and Del does not reach the mail behind it');
+  fire({ key: 'c' });
+  ok(calls.compose === 1, 'c still composes');
+  state.currentFolder = 'INBOX';
+  let blurred = 0;
+  const button = { tagName: 'BUTTON', blur: () => { blurred++; }, closest: () => button };
+  ctx.document.activeElement = button;
+  ok(!fire({ key: 'Enter' }) && !calls.opened.length, 'Enter on a focused button is left to the button');
+  fire({ key: 'j' });
+  ok(blurred === 1, 'and moving the cursor takes the focus off it');
 }
 
 console.log('\nCtrl+Q / Ctrl+U name a direction rather than toggling');

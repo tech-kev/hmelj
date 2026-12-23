@@ -90,6 +90,23 @@ agree('starred only', (c) => unified(c, { flaggedOnly: true }));
 agree('a search', (c) => unified(c, { q: 'racun' }));
 agree('an unread search', (c) => unified(c, { q: 'racun', unreadOnly: true }));
 
+console.log('\nsnoozed mail stays out of it until it comes back');
+{
+  const acc = { ...ACC, snoozeFolder: 'Snoozed' };
+  const q = (accounts, opts) => cache.queryUnified(UK, accounts, { box: 'inbox', pageSize: 50, ...opts });
+  const before = q([acc], {}).total;
+  cache.upsertMessages(UK, ACC.id, 'Snoozed', null, [{
+    uid: 901, subject: 'zimska prtljaga', from: [{ name: 'Snooze', address: 's@x.example' }], to: [], cc: [],
+    date: new Date('2026-01-02T10:00:00Z'), seen: false, flagged: true, answered: false, messageId: '<snoozed-901@x.example>',
+  }]);
+  ok(q([acc], {}).total === before, 'not in the list');
+  ok(!q([acc], { unreadOnly: true }).messages.some((m) => m.folder === 'Snoozed'), 'nor among the unread');
+  ok(!q([acc], { threaded: true }).messages.some((m) => m.folder === 'Snoozed'), 'nor as a conversation');
+  ok(q([acc], { q: 'prtljaga' }).total === 1, 'but a search finds it');
+  ok(q([acc], { flaggedOnly: true }).messages.some((m) => m.folder === 'Snoozed'), 'and so does the starred filter');
+  ok(q([ACC], {}).total === before + 1, 'and without a snooze folder nothing is left out');
+}
+
 console.log('\nnothing to count');
 ok(cache.queryUnified(UK, [], { box: 'inbox', countOnly: true }).total === 0, 'no accounts is 0, not a crash');
 ok(cache.queryFolder(UK, ACC.id, 'Nowhere', { countOnly: true }).total === 0, 'an unknown folder is 0');

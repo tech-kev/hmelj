@@ -29,6 +29,12 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Unread first: lists unread mail above read mail, from the View menu above the list or Settings › General (#19)
 
+### Fixed: Reply from the list or by key could address the sender of the message opened before, in a conversation or while the new one was still loading
+
+### Fixed: snoozed mail stayed in All inboxes; it is out of the list until it comes back, and search still finds it
+
+### Fixed: a new account's default signature had two "--" lines, and `a` in the calendar also opened a reply
+
 ### Compose window: a third size that fills almost the whole window, on the same button (desktop)
 
 ### Pasting or dropping an image into a message asks whether to insert it in the text or attach it
