@@ -8876,7 +8876,7 @@ function mountReadingChrome(view, row, subject) {
   const reply = document.createElement('div');
   reply.className = 'mv-replybar mv-chrome';
   reply.innerHTML = `<button type="button" class="mv-reply-btn" data-act="reply">${iconHtml('reply')}<span class="mv-reply-long"></span><span class="mv-reply-short">${esc(I18n.t('Reply'))}</span></button>
-    <button type="button" class="mv-forward-btn" data-act="forward">${iconHtml('forward')}<span>${esc(I18n.t('Forward'))}</span></button>
+    <button type="button" class="mv-forward-btn" data-act="forward" title="${escAttr(I18n.t('Forward'))}" aria-label="${escAttr(I18n.t('Forward'))}">${iconHtml('forward')}<span>${esc(I18n.t('Forward'))}</span></button>
     <span class="mv-replybar-icons">${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('snooze', 'snooze', 'Snooze')}</span>`;
   view.prepend(title);
   view.prepend(bar);

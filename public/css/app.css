@@ -892,7 +892,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   position: relative; flex: 0 0 38px; width: 38px; height: 38px; border-radius: 50%;
   display: grid; place-items: center; padding: 0;
   background: var(--av, var(--accent)); color: #fff;
-  font-size: calc(14px * var(--ui-scale)); font-weight: 600; letter-spacing: .01em;
+  /* Capped: the circle does not grow with the UI font, so neither may "SM". */
+  font-size: min(calc(14px * var(--ui-scale)), 17px); font-weight: 600; letter-spacing: .01em;
 }
 button.mr-av:hover { filter: brightness(1.08); }
 .mr-av .mr-check { display: none; font-size: calc(20px * var(--ui-scale)); }
@@ -3348,7 +3349,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 }
 
 /* ---------- resizable columns ---------- */
-:root { --folder-col: 232px; --list-col: 420px; }
 .sidebar { width: var(--folder-col); }
 .content.pane-right .msg-list-pane { flex: 0 0 var(--list-col); max-width: none; }
 .col-resizer {
@@ -4286,15 +4286,15 @@ body.calendar-mode .calendar-pane { display: flex; }
 .acct-stack.shut::before { left: 7px; right: 7px; bottom: -5px; height: 20px; border-radius: 12px; background: var(--surface); }
 .acct-stack.shut::after { left: 15px; right: 15px; bottom: -9px; height: 16px; border-radius: 10px; background: var(--surface-2); clip-path: inset(11px 0 0 0); }
 .acct-card { position: relative; z-index: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 4px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: 44px; padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
-  flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
+  flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
   background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px;
 }
 .acct-avatar {
   width: 28px; height: 28px; flex: 0 0 auto; border-radius: 9px; display: grid; place-items: center;
-  background: var(--acct, var(--accent)); color: #fff; font-weight: 700; font-size: calc(13px * var(--ui-scale));
+  background: var(--acct, var(--accent)); color: #fff; font-weight: 700; font-size: min(calc(13px * var(--ui-scale)), 17px);
 }
 .acct-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .acct-name, .acct-mail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4406,6 +4406,25 @@ body.calendar-mode #account-list, body.calendar-mode #saved-section { display: n
 .msg-list-pane, .reading-pane, .calendar-pane { border-radius: 18px; background: var(--surface); }
 .calendar-pane { overflow: hidden; }
 .content.pane-right .msg-list-pane { flex: 0 0 var(--list-col); }
+/* Small laptops and tablets in landscape: the three columns' defaults add up to
+   more than the window, and the reading card used to pay for all of it — its
+   toolbar ran out of the card. Here the outer two give way first; the widths
+   the user dragged come back untouched on a wider window. */
+@media (min-width: 901px) and (max-width: 1240px) {
+  .sidebar { width: min(var(--folder-col), 23vw); }
+  .content.pane-right .msg-list-pane { flex-basis: min(var(--list-col), 33vw); }
+  .content.pane-right .mv-toolbar { padding: 12px 8px; gap: 0; }
+  .content.pane-right .mv-tb-btn { width: 36px; }
+  .content.pane-right #message-view > .mv-title,
+  .content.pane-right #message-view > .mv-card,
+  .content.pane-right #message-view > .mv-stub { width: calc(100% - 40px); }
+  .content.pane-right #message-view > .mv-title { font-size: calc(21px * var(--ui-scale)); }
+  .content.pane-right .mv-sender { flex-wrap: wrap; }
+  .content.pane-right .mv-sender-side { flex: 1 0 100%; justify-content: flex-end; margin: -8px 0 0; }
+  .content.pane-right .mv-replybar { padding: 12px 20px 16px; }
+  .content.pane-right .mv-forward-btn { width: 48px; padding: 0; justify-content: center; }
+  .content.pane-right .mv-forward-btn > span:not(.app-icon) { display: none; }
+}
 /* Resize handles: there, but invisible until the pointer finds them. */
 .col-resizer { background: transparent; }
 .col-resizer:hover, .col-resizer:active, .col-resizer.dragging { background: color-mix(in srgb, var(--accent) 25%, transparent); }
@@ -4423,7 +4442,7 @@ body.calendar-mode #account-list, body.calendar-mode #saved-section { display: n
 
 .list-title-row { display: flex; align-items: center; gap: 10px; padding-left: 8px; min-width: 0; }
 .list-title {
-  margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 34px;
+  margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: calc(34px * max(1, var(--ui-scale)));
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .list-sub { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -4463,10 +4482,6 @@ body.calendar-mode #account-list, body.calendar-mode #saved-section { display: n
 .msg-list-pane.select-mode .list-title-row, .msg-list-pane.select-mode .list-chips { display: none; }
 .list-head .select-count { font-size: calc(16px * var(--ui-scale)); font-weight: 700; padding: 6px 8px; border-radius: 10px; }
 .list-head .select-toolbar .icon-btn { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
-.list-head .select-toolbar select {
-  height: 36px; max-width: 140px; border-radius: 10px; border: 1px solid var(--border);
-  background: var(--surface-2); color: var(--text); padding: 0 8px; font-size: calc(13px * var(--ui-scale));
-}
 
 /* Paging, quietly under the list; gone when there is only one page to show. */
 .list-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 4px 12px 8px; }
