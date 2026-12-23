@@ -319,7 +319,13 @@ the next refresh.
 
 To try it without a real mail server, `npm run mock` starts a local IMAP (`:1143`) and SMTP
 (`:1025`) pair with sample messages; in the wizard use `127.0.0.1`, user `testuser`, password
-`testpass`, TLS off, "allow self-signed" on.
+`testpass`, TLS off, "allow self-signed" on. `MOCK_MAILBOX=privat npm run mock` serves a
+realistic mailbox instead (nested folders, attachments, a conversation, newsletters).
+
+For UI work, `npm run mock:ui -- --port 4580` does all of that in one go: three such mock
+mailboxes, a throw-away Hmelj on that port with its own temporary data directory, a user
+`demo` / `demo-passwort` and the three mailboxes already attached and synced. Ctrl-C stops it
+and deletes the data directory.
 
 **The icon is generated, not drawn.** `public/icons/icon.svg` (the app icon, on its blue
 tile), `public/icons/icon-mark.svg` (the same artwork transparent, used as a logo on the

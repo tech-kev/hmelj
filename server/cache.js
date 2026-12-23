@@ -126,6 +126,18 @@ CREATE TABLE IF NOT EXISTS messages (
   -- why a filetype search reports the accounts it could not cover instead of
   -- quietly leaving them out.
   attachment_names TEXT,
+  -- A short plain-text snippet of the body (server/notifyText.js#previewText),
+  -- for the preview line under the subject in the message list. Derived from
+  -- message_content when a body is cached — never fetched for its own sake —
+  -- and deliberately kept on THIS row rather than read from message_content at
+  -- list time: bodies age out of that table (contentCacheLimit), the snippet
+  -- should not, and a list query must not parse a body per row.
+  --
+  -- NULL means "not worked out yet" (the envelope is cached, its body is not,
+  -- or the row predates the column); '' means "worked out, nothing to show"
+  -- (an attachment-only mail). backfillPreviews() keys off exactly that.
+  -- Added after this table shipped — see addColumn() below.
+  preview TEXT,
   PRIMARY KEY (user_key, account_id, folder, uid)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_date ON messages (user_key, date DESC);
@@ -269,6 +281,9 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (user_key, a
 // query against it is a LIKE with a leading wildcard, which an index cannot serve
 // anyway, and the rows are already narrowed by account and folder first.
 addColumn('messages', 'attachment_names', 'TEXT');
+// List preview snippet — see the column's comment in the schema. No index: the
+// backfill walks message_content (the small table) and probes this one by key.
+addColumn('messages', 'preview', 'TEXT');
 // When this row's body was written into message_fts — NULL means "not indexed
 // yet", which is both the initial state and what saveMessageContent() resets it
 // to whenever the content changes. That makes "what still needs indexing?" a
@@ -326,14 +341,22 @@ export function uidOut(u) {
   return /^\d+$/.test(s) ? Number(s) : s;
 }
 
+// Envelope listings carry no body, so almost every upsert arrives without a
+// preview — and a folder is re-upserted wholesale on every full rescan. Taking
+// excluded.preview as-is would wipe each snippet the next time its folder was
+// listed, and with the body long gone from message_content it could never be
+// rebuilt. So an upsert may SET a preview but never clear one.
+const KEEP_PREVIEW = "COALESCE(NULLIF(excluded.preview, ''), messages.preview)";
+
 const upsertStmt = db.prepare(`
-  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names)
-  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames)
+  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names, preview)
+  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames, @preview)
   ON CONFLICT (user_key, account_id, folder, uid) DO UPDATE SET
     subject=excluded.subject, from_name=excluded.from_name, from_addr=excluded.from_addr, to_json=excluded.to_json,
     date=excluded.date, size=excluded.size, seen=excluded.seen, flagged=excluded.flagged, answered=excluded.answered, forwarded=excluded.forwarded,
     deleted=excluded.deleted, draft=excluded.draft, has_attachment=excluded.has_attachment, special_use=excluded.special_use,
-    message_id=excluded.message_id, thread_id=excluded.thread_id, attachment_names=excluded.attachment_names
+    message_id=excluded.message_id, thread_id=excluded.thread_id, attachment_names=excluded.attachment_names,
+    preview=${KEEP_PREVIEW}
 `);
 
 /**
@@ -349,12 +372,13 @@ const upsertStmt = db.prepare(`
  * See sync.js#pollFolder's `preserveFlags`.
  */
 const upsertKeepFlagsStmt = db.prepare(`
-  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names)
-  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames)
+  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names, preview)
+  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames, @preview)
   ON CONFLICT (user_key, account_id, folder, uid) DO UPDATE SET
     subject=excluded.subject, from_name=excluded.from_name, from_addr=excluded.from_addr, to_json=excluded.to_json,
     date=excluded.date, size=excluded.size, has_attachment=excluded.has_attachment, special_use=excluded.special_use,
-    message_id=excluded.message_id, thread_id=excluded.thread_id, attachment_names=excluded.attachment_names
+    message_id=excluded.message_id, thread_id=excluded.thread_id, attachment_names=excluded.attachment_names,
+    preview=${KEEP_PREVIEW}
 `);
 
 // ---------- search-box word index (see suggestWord() below) ----------
@@ -466,6 +490,9 @@ export function upsertMessages(userKey, accountId, folder, specialUse, messages,
         // that cannot supply them at all. The difference is what lets a search
         // say which accounts it could not cover.
         attachmentNames: m.attachmentNames ?? null,
+        // No protocol client supplies this today; accepted so one that gets a
+        // snippet for free with its envelope can pass it straight through.
+        preview: typeof m.preview === 'string' && m.preview ? m.preview : null,
       });
       // Only for genuinely new-to-cache messages — not on every re-upsert
       // of an already-cached row (sync.js's periodic full rescan re-fetches
@@ -1021,8 +1048,16 @@ export function getMessageContent(userKey, accountId, folder, uid) {
  *  Returns the row's rowid, which is also its message_fts rowid (see that table's
  *  comment) — indexMessageContent() below needs it and this is the one moment it
  *  is free. `indexed_at` is reset on every write: the body just changed, so
- *  whatever is in the index for it is now stale. */
-export function saveMessageContent(userKey, accountId, folder, uid, msg, size) {
+ *  whatever is in the index for it is now stale.
+ *
+ *  `preview` is the list snippet the caller derived from `msg` (cache.js stores
+ *  JSON and does not know which fields are prose — server/contentCache.js does).
+ *  Written onto the envelope row here because this is the one place every body
+ *  enters the cache. Taken even for an over-the-cap message: the snippet lives
+ *  on the envelope row, so it does not depend on the body being kept. No
+ *  envelope row yet (a message opened in a folder that is not synced) is fine —
+ *  the UPDATE matches nothing and backfillPreviews() picks it up later. */
+export function saveMessageContent(userKey, accountId, folder, uid, msg, size, preview = null) {
   if (msg) {
     try { indexAttachments(userKey, accountId, folder, uid, msg.attachments); } catch { /* the page is a convenience — never fail a cache write for it */ }
   }
@@ -1033,7 +1068,105 @@ export function saveMessageContent(userKey, accountId, folder, uid, msg, size) {
       content_json=excluded.content_json, size=excluded.size, cached_at=excluded.cached_at, indexed_at=NULL
     RETURNING rowid
   `).get(userKey, accountId, folder, uidKey(uid), msg == null ? null : JSON.stringify(msg), size, Date.now());
+  if (typeof preview === 'string') {
+    try { setPreviewStmt.run(preview, userKey, accountId, folder, uidKey(uid)); } catch { /* a list nicety — never fail a cache write for it */ }
+  }
   return row?.rowid ?? null;
+}
+
+const setPreviewStmt = db.prepare('UPDATE messages SET preview=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
+
+/** How many rows one backfill tick handles, and how long it then yields. Each
+ *  row is a JSON extract in SQLite plus an HTML-to-text pass in JS, and
+ *  better-sqlite3 is synchronous, so a tick has to stay short enough that a
+ *  request arriving meanwhile is not noticeably held up. */
+const PREVIEW_BACKFILL_CHUNK = 200;
+const PREVIEW_BACKFILL_PAUSE_MS = 250;
+/** A full pass after boot, then again now and then: a body can be cached BEFORE
+ *  its envelope row exists (opened in a folder the poller had not listed yet),
+ *  and then nothing else would ever fill that row's snippet. */
+const PREVIEW_BACKFILL_EVERY_MS = 60 * 60e3;
+/** Neither part is worth handing over whole: previewText() only ever looks at
+ *  the first 20k characters of what it is given, and an HTML newsletter can be
+ *  megabytes. Generous for the HTML because its first stretch is often nothing
+ *  but <head> and <style>. */
+const PREVIEW_TEXT_MAX = 20000;
+const PREVIEW_HTML_MAX = 256 * 1024;
+
+/**
+ * Fills `messages.preview` for rows whose body is already in message_content
+ * but whose snippet was never worked out — everything cached before the column
+ * existed, plus the body-before-envelope gap described above.
+ *
+ * Only ever reads what is already on disk: the whole point is that the list can
+ * show a snippet without anything being fetched from a mail server for it. A
+ * message whose body is not cached simply keeps NULL until it is opened or
+ * proactively cached, and the client leaves the line out.
+ *
+ * Walks message_content by rowid (the small, bounded table — contentCacheLimit
+ * per folder) and probes messages by primary key. A slice per tick with a pause
+ * in between, timers unref'd, so it never holds the process open and never
+ * stalls a request for long; a restart part-way through just starts over, which
+ * costs nothing because finished rows no longer match.
+ *
+ * `makePreview({text, html})` is passed in for the same reason saveMessageContent
+ * takes a finished string: turning a body into a snippet is contentCache.js's
+ * business. Returns a handle whose stop() ends the loop (tests use it).
+ */
+export function backfillPreviews(makePreview, { startDelayMs = 20e3, chunk = PREVIEW_BACKFILL_CHUNK, pauseMs = PREVIEW_BACKFILL_PAUSE_MS, everyMs = PREVIEW_BACKFILL_EVERY_MS, onPassDone = null } = {}) {
+  // json_valid() first: one corrupt row would otherwise make json_extract throw
+  // and take the whole slice down with it, every pass, forever. json_type() so a
+  // part mailparser stored as `false` (no HTML) does not come back as the text "0".
+  const step = db.prepare(`
+    SELECT mc.rowid AS r, m.rowid AS mr,
+      CASE WHEN json_valid(mc.content_json) AND json_type(mc.content_json, '$.text') = 'text'
+        THEN substr(json_extract(mc.content_json, '$.text'), 1, ${PREVIEW_TEXT_MAX}) END AS text,
+      CASE WHEN json_valid(mc.content_json) AND json_type(mc.content_json, '$.html') = 'text'
+        THEN substr(json_extract(mc.content_json, '$.html'), 1, ${PREVIEW_HTML_MAX}) END AS html
+    FROM message_content mc
+    JOIN messages m ON m.user_key=mc.user_key AND m.account_id=mc.account_id AND m.folder=mc.folder AND m.uid=mc.uid
+    WHERE mc.rowid > ? AND mc.content_json IS NOT NULL AND m.preview IS NULL
+    ORDER BY mc.rowid LIMIT ?`);
+  // `preview IS NULL` again: the write path may have filled it between the read
+  // and this write, with a snippet made from the very same body.
+  const write = db.prepare('UPDATE messages SET preview=? WHERE rowid=? AND preview IS NULL');
+  let timer = null;
+  let stopped = false;
+  let after = 0;
+  let filled = 0;
+  const schedule = (fn, ms) => {
+    if (stopped) return;
+    timer = setTimeout(fn, ms);
+    timer.unref?.();
+  };
+  const tick = () => {
+    if (stopped) return;
+    let rows;
+    try { rows = step.all(after, chunk); }
+    catch (e) { clog.warn('Preview backfill stopped:', e.message); return; }
+    if (!rows.length) {
+      if (filled) clog.info(`Preview backfill: filled ${filled} list preview(s) from cached bodies`);
+      onPassDone?.(filled);
+      after = 0;
+      filled = 0;
+      schedule(tick, everyMs);
+      return;
+    }
+    const out = rows.map((r) => {
+      let p = '';
+      // One odd body is not worth stopping for; '' marks it done so it is not
+      // retried on every pass.
+      try { p = String(makePreview({ text: r.text, html: r.html }) || ''); } catch { p = ''; }
+      return [p, r.mr];
+    });
+    try {
+      db.transaction(() => { for (const [p, mr] of out) filled += write.run(p, mr).changes; })();
+    } catch (e) { clog.warn('Preview backfill stopped:', e.message); return; }
+    after = rows[rows.length - 1].r;
+    schedule(tick, pauseMs);
+  };
+  schedule(tick, startDelayMs);
+  return { stop() { stopped = true; if (timer) clearTimeout(timer); } };
 }
 
 /** Drops one message's cached content — for a write that made it stale on its
@@ -2071,6 +2204,9 @@ function rowToMessage(r) {
     size: r.size,
     seen: !!r.seen, flagged: !!r.flagged, answered: !!r.answered, forwarded: !!r.forwarded, deleted: !!r.deleted, draft: !!r.draft,
     hasAttachment: !!r.has_attachment,
+    // '' when nothing is known yet (body never cached) — the client drops the
+    // line rather than leaving a gap. See the column's comment in the schema.
+    preview: r.preview || '',
     // Always present, not just for a subtree read: with subtreeDelimiter (or a
     // conversation spanning Sent) the rows genuinely span folders and the
     // client has no other way to know which one a message came from (it

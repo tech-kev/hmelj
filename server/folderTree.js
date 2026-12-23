@@ -18,39 +18,51 @@ function isTopLevelByConvention(f) {
 }
 
 /**
- * Depth-first tree order, not a flat sort, over a DISPLAY hierarchy that's
- * deliberately independent of whatever the server's real parent/path
- * structure says.
+ * Depth-first tree order over the DISPLAY hierarchy.
  *
- * Different servers disagree wildly on where they physically put things:
- * some self-hosted IMAP servers nest Sent/Drafts/Trash literally under
- * INBOX (an "INBOX." namespace convention), others keep them as top-level
- * siblings; Exchange and Gmail both file custom/rule-based folders as
- * siblings of INBOX rather than real children of it, even though
- * conceptually a rule that sorts mail out of the inbox is still "part of"
- * inbox organization. Letting the sidebar's shape vary by provider read as
- * arbitrary and inconsistent, so every folder's *display* parent is
- * normalized here before the tree is walked: INBOX itself, and whichever of
- * Sent/Drafts/Trash/Junk/Archive the server tags via specialUse, always sit
- * at the top level; every other folder — regardless of how deep its real
- * path nesting actually goes — is shown nested exactly one level under
- * INBOX. This does flatten a genuinely multi-level custom hierarchy (a real
- * "Work/ProjectA/Subtask" three deep on the server shows as a single flat
- * child of INBOX, not nested three levels) — a deliberate simplification
- * for a predictable, provider-independent shape over preserving arbitrary
- * real depth.
+ * INBOX and the special-use folders (Sent, Drafts, Trash, Junk, Archive) always
+ * sit at the top level, wherever a server physically keeps them — providers
+ * disagree about that, and a sidebar whose shape depends on the provider reads
+ * as arbitrary. Everything else keeps its REAL nesting, to any depth.
  *
- * This overwrites each folder's `parent` field on the objects passed in
- * (not just a local computation) so indentation client-side can key off it
- * directly — `path` itself is left untouched, since that's what the rest of
- * the app (API calls, sync scope, cache keys) needs to match the server's
- * real structure; only where a folder is drawn in the sidebar changes.
+ * A folder's display parent is, in this order:
+ *   1. its real parent, when that folder is in the list
+ *   2. the nearest ancestor in the list, found by shortening the path — a
+ *      \\Noselect container is filtered out before it gets here
+ *   3. INBOX, for a custom folder that is top-level on the server (Exchange and
+ *      Gmail file rule-based folders as siblings of INBOX)
+ *
+ * This overwrites `parent` on the objects passed in, so indentation can key off
+ * it; `path` is left alone — it is what API calls and cache keys match on.
  */
 export function sortFolderTree(folders) {
   const inboxPath = folders.find((f) => f.path.toUpperCase() === 'INBOX')?.path ?? null;
+  const known = new Map(folders.map((f) => [f.path, f]));
+
+  const realParent = (f) => {
+    if (f.parent && f.parent !== f.path && known.has(f.parent)) return f.parent;
+    if (f.delimiter) {
+      const parts = f.path.split(f.delimiter);
+      while (parts.length > 1) {
+        parts.pop();
+        const p = parts.join(f.delimiter);
+        if (known.has(p)) return p;
+      }
+    }
+    return inboxPath;
+  };
+  // Resolved for every folder BEFORE any is written back: realParent() reads
+  // `parent`, and a half-rewritten list would answer differently by order.
+  const resolved = new Map(folders.map((f) => [f.path, isTopLevelByConvention(f) ? null : realParent(f)]));
+  // A cycle would make the walk below skip those folders entirely.
   for (const f of folders) {
-    f.parent = isTopLevelByConvention(f) ? null : inboxPath;
+    const seen = new Set([f.path]);
+    for (let p = resolved.get(f.path); p; p = resolved.get(p)) {
+      if (seen.has(p)) { resolved.set(f.path, f.path === inboxPath ? null : inboxPath); break; }
+      seen.add(p);
+    }
   }
+  for (const f of folders) f.parent = resolved.get(f.path);
 
   const paths = new Set(folders.map((f) => f.path));
   const byParent = new Map();
