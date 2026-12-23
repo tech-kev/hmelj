@@ -2,9 +2,9 @@
 //
 // For an instance that already has a single sign-on: Authentik, Keycloak,
 // Authelia, Zitadel, Pocket ID, … The login page gets a "Sign in with SSO"
-// button; the identity provider (IdP) checks the person, and Hmelj maps the
-// result onto one of its own users by name. Off unless OIDC_ISSUER is set
-// (server/config.js#readOidc).
+// button; the identity provider (IdP) checks the person, and Hmelj finds the
+// Hmelj user that identity was linked to. Off unless OIDC_ISSUER is set and
+// OIDC_ENABLED is not false (server/config.js#readOidc).
 //
 // ── The flow ────────────────────────────────────────────────────────────────
 // Plain authorization code flow with PKCE, state and nonce, endpoints found
@@ -12,6 +12,13 @@
 //
 //   GET /auth/oidc/start     → 302 to the IdP, `state` also set as a cookie
 //   GET /auth/oidc/callback  → code redeemed server-side → Hmelj session → /
+//
+// Linking an existing user (Settings › Login) is the same flow, started by
+// POST /api/oidc/link instead — under /api, so it needs a session and gets the
+// same CSRF protection as every other state-changing route there (a SameSite
+// session cookie on a JSON POST). The flow remembers WHICH user started it,
+// and the callback only links when the browser arriving there is still signed
+// in as that user.
 //
 // The state cookie is what ties the callback to the browser that started the
 // sign-in. Without it, someone could start a sign-in, finish it as THEMSELVES
@@ -35,20 +42,29 @@
 // made for the mail-account sign-ins.
 //
 // ── Users ───────────────────────────────────────────────────────────────────
-// The claim named by OIDC_USERNAME_CLAIM (preferred_username unless set) is
-// the Hmelj username. An existing user of that name — local, mailbox or SSO —
-// is signed in as is; an unknown one only gets a user when OIDC_AUTO_SIGNUP is
-// on (or the instance has no user at all yet, the same "first user can always
-// register" rule /api/signup has — otherwise a fresh OIDC_ONLY instance could
-// never be entered). So whoever controls a username at the IdP controls the
-// Hmelj user of that name, admins included: only point this at an IdP you
-// trust as much as Hmelj's own user list.
+// A sign-in finds its Hmelj user by the identity linked to it — the issuer
+// plus the ID token's `sub` (session.js#findUserByOidc) — and by nothing else.
+// Not by name or e-mail: those can be changed at the IdP, and matching on them
+// let anyone who renamed themselves there to an existing Hmelj name become
+// that user, admins included.
+//
+// An identity gets linked in one of two ways:
+//   - an existing user links it in Settings › Login (after signing in the
+//     usual way), or
+//   - OIDC_AUTO_SIGNUP makes a new user for an identity nobody has linked —
+//     also always on an instance with no user at all yet, the "first user can
+//     always register" rule /api/signup has, or a fresh OIDC_ONLY instance
+//     could never be entered. OIDC_USERNAME_CLAIM only NAMES that new user. A
+//     name already taken is refused rather than linked or varied: linking would
+//     be the takeover above all over again, and a made-up "alice2" would drop
+//     the real alice into an empty account while hers sits unused. The message
+//     tells them to sign in with their password and link it instead.
 //
 // A disabled Hmelj user stays locked out; the IdP has no say over that.
 import crypto from 'crypto';
 import { config } from './config.js';
 import { log } from './log.js';
-import { findUser, hasAnyUser, createSsoUser, promoteToAdmin } from './session.js';
+import { hasAnyUser, createSsoUser, promoteToAdmin, findUserByOidc, linkOidc, isSsoUser } from './session.js';
 import { publicBaseFrom } from './oauth.js';
 
 const olog = log.scope('oidc');
@@ -75,6 +91,11 @@ function configProblem(c) {
 }
 
 const problem = configProblem(config.oidc);
+if (config.oidcSwitch === false && process.env.OIDC_ISSUER) {
+  olog.info('OIDC_ENABLED=false — sign-in with OpenID Connect is off.');
+} else if (config.oidcSwitch === true && !config.oidc) {
+  olog.warn('OIDC_ENABLED=true but OIDC_ISSUER is not set — sign-in with OpenID Connect stays off.');
+}
 if (problem) {
   olog.error(`${problem} — sign-in with OpenID Connect stays off.`);
   // OIDC_ONLY without a working OIDC would lock everybody out, the admin
@@ -89,6 +110,12 @@ export const enabled = () => !!config.oidc && !problem;
 
 /** OIDC_ONLY: /api/login, /api/login/totp and /api/signup refuse. */
 export const passwordLoginDisabled = () => enabled() && !!config.oidc.only;
+
+/** May this user drop their link? Not if it is their only way in: an SSO-made
+ *  user has no password, and with OIDC_ONLY nobody's password works. */
+export function canUnlink(user) {
+  return !!user?.oidc && !passwordLoginDisabled() && !isSsoUser(user);
+}
 
 /** What the logged-out login page needs to know (via /api/session). */
 export function publicInfo() {
@@ -186,14 +213,15 @@ function sameString(a, b) {
 }
 
 /** The IdP URL to send the browser to. `state` also goes into a cookie (see
- *  stateCookie) — the caller sets both. */
-export async function startLogin({ redirectUri, remember = true }) {
+ *  stateCookie) — the caller sets both. `linkUserId`: this is Settings'
+ *  "Link with SSO" for that (signed-in) user, not a sign-in. */
+export async function startLogin({ redirectUri, remember = true, linkUserId = null }) {
   const meta = await metadata();
   sweepFlows();
   const state = random();
   const nonce = random();
   const codeVerifier = random();
-  flows.set(state, { nonce, codeVerifier, redirectUri, remember: !!remember, createdAt: Date.now() });
+  flows.set(state, { nonce, codeVerifier, redirectUri, remember: !!remember, linkUserId, createdAt: Date.now() });
 
   const url = new URL(meta.authorization_endpoint);
   url.searchParams.set('response_type', 'code');
@@ -321,55 +349,87 @@ function groupsOf(claims) {
   return typeof g === 'string' ? g.split(/[\s,]+/).filter(Boolean) : [];
 }
 
-/** The Hmelj user these claims belong to, made if allowed. */
-function userFor(claims) {
+/** Promote only, never demote — the same rule as IMAP_LOGIN_ADMINS: leaving a
+ *  group at the IdP is not a reason to take away an admin Hmelj gave out. */
+function applyAdminGroup(user, claims) {
   const c = config.oidc;
+  if (!c.adminGroup || user.isAdmin || !groupsOf(claims).includes(c.adminGroup)) return user;
+  promoteToAdmin(user.id);
+  olog.info(`${user.username} is an admin now (member of ${c.adminGroup})`);
+  return findUserByOidc(user.oidc.iss, user.oidc.sub);
+}
+
+/** The Hmelj user linked to this identity, or a new one if allowed. */
+function userFor(claims, iss) {
+  const c = config.oidc;
+  const linked = findUserByOidc(iss, claims.sub);
+  if (linked) {
+    if (linked.disabled) return fail('disabled', `"${linked.username}" is disabled in Hmelj`);
+    return { ok: true, user: applyAdminGroup(linked, claims) };
+  }
+  if (!c.autoSignup && hasAnyUser()) {
+    return fail('not_linked', `No Hmelj user is linked to sub ${claims.sub} and OIDC_AUTO_SIGNUP is off — the user can link it in Settings › Login`);
+  }
+  // A new user. The claim only names them; it never finds anybody.
   const raw = claims[c.usernameClaim];
   if (typeof raw !== 'string' || !raw.trim()) {
-    return fail('failed', `The IdP sent no "${c.usernameClaim}" claim (it sent: ${Object.keys(claims).join(', ')}). Set OIDC_USERNAME_CLAIM, or add the scope that carries it to OIDC_SCOPES`);
+    return fail('failed', `The IdP sent no "${c.usernameClaim}" claim to name a new user by (it sent: ${Object.keys(claims).join(', ')}). Set OIDC_USERNAME_CLAIM, or add the scope that carries it to OIDC_SCOPES`);
   }
-  // Anyone who can type an unverified address into their IdP profile could
-  // otherwise sign in as the Hmelj user of that address.
+  // Not a security boundary any more (the name finds nobody), but an
+  // unverified address is still a poor name to hand out.
   if (c.usernameClaim === 'email' && claims.email_verified === false) {
     return fail('failed', `The e-mail address ${raw} is not verified at the IdP`);
   }
   const username = raw.trim();
   const inAdminGroup = !!c.adminGroup && groupsOf(claims).includes(c.adminGroup);
-
-  let user = findUser(username);
-  if (!user) {
-    if (!c.autoSignup && hasAnyUser()) {
-      return fail('unknown_user', `There is no Hmelj user "${username.toLowerCase()}" and OIDC_AUTO_SIGNUP is off`);
-    }
-    try {
-      user = createSsoUser(username, { admin: inAdminGroup });
-    } catch (e) {
-      return fail('failed', `Could not create the user "${username}": ${e.message}`);
-    }
-    olog.info(`New user ${user.username} from OpenID Connect${user.isAdmin ? ' (admin)' : ''}`);
+  let user;
+  try {
+    user = createSsoUser(username, { admin: inAdminGroup, oidc: { iss, sub: claims.sub } });
+  } catch (e) {
+    if (e.code === 'name_taken') return fail('name_taken', `A Hmelj user "${username.toLowerCase()}" already exists and is not linked to sub ${claims.sub} — refused rather than taken over`);
+    return fail('failed', `Could not create the user "${username}": ${e.message}`);
   }
-  if (user.disabled) return fail('disabled', `"${user.username}" is disabled in Hmelj`);
-  // Promote only, never demote — the same rule as IMAP_LOGIN_ADMINS: leaving a
-  // group at the IdP is not a reason to take away an admin Hmelj gave out.
-  if (inAdminGroup && !user.isAdmin) {
-    promoteToAdmin(user.id);
-    user = findUser(username);
-    olog.info(`${user.username} is an admin now (member of ${c.adminGroup})`);
-  }
+  olog.info(`New user ${user.username} from OpenID Connect${user.isAdmin ? ' (admin)' : ''}`);
   return { ok: true, user };
 }
 
+/** Settings' "Link with SSO": attach the identity to the user who started it. */
+function linkFor(claims, iss, f, sessionUserId) {
+  // The state cookie already ties the callback to this browser; this also
+  // ties it to the ACCOUNT — a browser that was signed out, or signed in as
+  // somebody else, in the meantime links nothing.
+  if (sessionUserId !== f.linkUserId) return fail('link_session', 'The browser finishing the link is not signed in as the user who started it');
+  try {
+    linkOidc(f.linkUserId, { iss, sub: claims.sub });
+  } catch (e) {
+    return fail(e.code === 'link_taken' ? 'link_taken' : 'failed', `Cannot link sub ${claims.sub}: ${e.message}`);
+  }
+  olog.info(`Linked sub ${claims.sub} to user ${f.linkUserId}`);
+  return { ok: true, linked: true };
+}
+
 /**
- * The whole callback: `{ ok: true, user, remember }` or `{ ok: false, error }`
- * with one of the codes public/login.html knows — state, denied, idp,
- * unavailable, failed, unknown_user, disabled. Never throws.
+ * The whole callback. A sign-in: `{ ok: true, user, remember }`. A link
+ * (Settings): `{ ok: true, linked: true }`. Otherwise `{ ok: false, error,
+ * link }` with one of the codes public/login.html and app.js know — state,
+ * denied, idp, unavailable, failed, not_linked, name_taken, disabled,
+ * link_taken, link_session. `link` says which page the answer belongs on.
+ * Never throws.
  */
-export async function completeLogin({ query, cookieState }) {
+export async function completeLogin({ query, cookieState, sessionUserId = null }) {
   const state = String(query.state || '');
   const f = state ? flows.get(state) : null;
   // Single use, whatever happens next: a replayed callback finds nothing.
   if (f) flows.delete(state);
-  if (!f || Date.now() - f.createdAt > FLOW_TTL_MS) return fail('state', 'Unknown, expired or already used state');
+  // Without a flow there is no telling sign-in from link; a browser that is
+  // signed in was most likely linking, and the login page would only bounce
+  // it on to the app and lose the message.
+  if (!f || Date.now() - f.createdAt > FLOW_TTL_MS) return { ...fail('state', 'Unknown, expired or already used state'), link: !!sessionUserId };
+  const r = await finish(f, state, query, cookieState, sessionUserId);
+  return r.ok ? r : { ...r, link: !!f.linkUserId };
+}
+
+async function finish(f, state, query, cookieState, sessionUserId) {
   if (!cookieState || !sameString(cookieState, state)) return fail('state', 'The state does not belong to this browser (no or another state cookie)');
 
   if (query.error) {
@@ -387,7 +447,8 @@ export async function completeLogin({ query, cookieState }) {
   } catch (e) {
     return fail('failed', e.message);
   }
-  const r = userFor(claims);
+  if (f.linkUserId) return linkFor(claims, meta.issuer, f, sessionUserId);
+  const r = userFor(claims, meta.issuer);
   if (r.ok) olog.info(`Signed in: ${r.user.username} (sub ${claims.sub})`);
   return r.ok ? { ...r, remember: f.remember } : r;
 }

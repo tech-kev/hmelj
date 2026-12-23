@@ -160,18 +160,28 @@ export function createMailboxUser(email, { admin = false } = {}) {
  * OIDC_AUTO_SIGNUP). No local password, for the same reason a mailbox user
  * has none: the identity provider is the only thing that says yes. The name
  * keeps the case the provider sent as displayUsername, like createUser does.
+ *
+ * Unlike createMailboxUser this REFUSES a name that is taken instead of
+ * handing back that user: the name here is only a label the provider
+ * suggested, and the user it belongs to is somebody else unless they linked
+ * this identity themselves (linkOidc).
  */
-export function createSsoUser(username, { admin = false } = {}) {
+export function createSsoUser(username, { admin = false, oidc } = {}) {
   const trimmed = String(username).trim();
   const norm = trimmed.toLowerCase();
   if (!/^[^\s]{2,}$/.test(norm)) throw new Error('Invalid username');
-  return createPasswordlessUser(norm, trimmed, { admin, auth: 'oidc' });
+  if (!oidc?.iss || !oidc?.sub) throw new Error('No identity to link');
+  if (findUser(norm)) throw Object.assign(new Error('User already exists'), { code: 'name_taken' });
+  if (findUserByOidc(oidc.iss, oidc.sub)) throw new Error('This identity is already linked to a user');
+  return createPasswordlessUser(norm, trimmed, {
+    admin, auth: 'oidc', oidc: { iss: oidc.iss, sub: oidc.sub, linkedAt: new Date().toISOString() },
+  });
 }
 
 /** The shared half of the two above: random salt and hash, so no password
  *  typed into the local check can ever match. Returns an existing user of
  *  that name untouched rather than making a second one. */
-function createPasswordlessUser(norm, displayUsername, { admin, auth }) {
+function createPasswordlessUser(norm, displayUsername, { admin, auth, oidc }) {
   const users = loadUsers();
   const existing = users.find((u) => u.username === norm);
   if (existing) return existing;
@@ -180,7 +190,7 @@ function createPasswordlessUser(norm, displayUsername, { admin, auth }) {
     id: crypto.randomUUID(), username: norm, displayUsername,
     salt, hash: scryptHash(crypto.randomBytes(32).toString('hex'), salt),
     createdAt: new Date().toISOString(), isAdmin: users.length === 0 || !!admin, disabled: false,
-    auth,
+    auth, ...(oidc ? { oidc } : {}),
   };
   clearLeftovers(norm);
   users.push(user);
@@ -203,6 +213,43 @@ export const isMailboxUser = (u) => u?.auth === 'imap';
 /** Made by an OpenID Connect sign-in. A local user who merely ALSO signs in
  *  that way keeps auth unset — and keeps their password. */
 export const isSsoUser = (u) => u?.auth === 'oidc';
+
+/* ---------- the link to an identity provider (server/oidc.js) ----------
+ *
+ * `oidc: { iss, sub, linkedAt }` on the user. An SSO sign-in finds its user
+ * through this and nothing else — never by name or address. Those are
+ * attributes a provider lets people (or its admins) change, and matching on
+ * them meant that renaming yourself at the IdP to somebody else's Hmelj name
+ * made you that somebody. `sub` is the provider's permanent id for a person;
+ * `iss` belongs to the key because a `sub` is only unique within one provider,
+ * so switching OIDC_ISSUER must not let a stranger's id match.
+ */
+export function findUserByOidc(iss, sub) {
+  if (!iss || !sub) return null;
+  return loadUsers().find((u) => u.oidc?.iss === iss && u.oidc?.sub === sub) || null;
+}
+
+/** Attach an identity to a user. Refused if another user already has it. */
+export function linkOidc(userId, { iss, sub }) {
+  const users = loadUsers();
+  const target = users.find((u) => u.id === userId);
+  if (!target) throw new Error('User not found');
+  const holder = users.find((u) => u.oidc?.iss === iss && u.oidc?.sub === sub);
+  if (holder && holder.id !== userId) {
+    throw Object.assign(new Error('That identity is already linked to another Hmelj user'), { code: 'link_taken' });
+  }
+  target.oidc = { iss, sub, linkedAt: new Date().toISOString() };
+  saveUsers(users);
+}
+
+/** Detach it. The caller decides whether the user still has a way in. */
+export function unlinkOidc(userId) {
+  const users = loadUsers();
+  const target = users.find((u) => u.id === userId);
+  if (!target) throw new Error('User not found');
+  delete target.oidc;
+  saveUsers(users);
+}
 
 export function verifyUser(username, password) {
   const u = findUser(username);
@@ -266,9 +313,6 @@ export function renameUser(userId, newUsername) {
   const target = users.find((u) => u.id === userId);
   if (!target) throw new Error('User not found');
   if (isMailboxUser(target)) throw Object.assign(new Error('Your username is your e-mail address and cannot be changed'), { status: 400 });
-  // The name IS the link to the identity provider (OIDC_USERNAME_CLAIM): a
-  // renamed SSO user would come back as a stranger at the next sign-in.
-  if (isSsoUser(target)) throw Object.assign(new Error('Your username comes from your identity provider and cannot be changed here'), { status: 400 });
   if (target.username === norm) {
     if (target.displayUsername !== trimmed) { target.displayUsername = trimmed; saveUsers(users); }
     return { oldKey: userKey(target.username), newKey: userKey(norm), unchanged: true };
@@ -412,6 +456,7 @@ export function listUsers() {
     id: u.id, username: u.username, displayUsername: u.displayUsername || u.username, createdAt: u.createdAt,
     isAdmin: !!u.isAdmin, disabled: !!u.disabled,
     auth: u.auth === 'imap' || u.auth === 'oidc' ? u.auth : 'local',
+    oidcLinked: !!u.oidc,
   }));
 }
 

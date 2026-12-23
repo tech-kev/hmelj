@@ -29,7 +29,7 @@ import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, assertFrom
 import {
   requireAuth, createSession, destroySession, sessionFromRequest,
   setSessionCookie, clearSessionCookie, parseCookies, COOKIE_NAME,
-  createUser, verifyUser, hasAnyUser, findUser, isMailboxUser, isSsoUser,
+  createUser, verifyUser, hasAnyUser, findUser, isMailboxUser, isSsoUser, unlinkOidc,
   loginAllowed, loginFailed, loginSucceeded,
   secondFactorAllowed, secondFactorFailed, secondFactorSucceeded,
   isAdminUser, listUsers, setUserDisabled, deleteUser, getAllowSignup, setAllowSignup,
@@ -544,6 +544,10 @@ app.get('/api/session', (req, res) => {
         // 'oidc' for a user made by an OpenID Connect sign-in — no password,
         // username or second factor of Hmelj's own either (server/oidc.js).
         authMode: authModeOf(findUser(s.username)),
+        // Settings › Login's single sign-on card: shown only when OIDC is on.
+        oidc: oidc.enabled()
+          ? { linked: !!findUser(s.username)?.oidc, canUnlink: oidc.canUnlink(findUser(s.username)) }
+          : null,
         // '' when VAPID isn't configured server-side — the client feature-detects
         // on this to know push notifications aren't available at all right now,
         // same as it already does for `'PushManager' in window`.
@@ -588,7 +592,17 @@ app.get('/auth/oidc/start', wrap(async (req, res) => {
 app.get('/auth/oidc/callback', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!oidc.enabled()) return res.redirect(302, '/login.html');
-  const result = await oidc.completeLogin({ query: req.query, cookieState: parseCookies(req)[oidc.STATE_COOKIE] });
+  const result = await oidc.completeLogin({
+    query: req.query,
+    cookieState: parseCookies(req)[oidc.STATE_COOKIE],
+    sessionUserId: sessionFromRequest(req)?.userId || null,
+  });
+  // Settings' "Link with SSO" (POST /api/oidc/link below) ends back in
+  // Settings › Login, which app.js opens and reports from ?oidc_link=.
+  if (result.linked || result.link) {
+    res.setHeader('Set-Cookie', oidc.clearStateCookie());
+    return res.redirect(302, `/?settings=security&oidc_link=${encodeURIComponent(result.ok ? 'ok' : result.error)}`);
+  }
   if (!result.ok) {
     res.setHeader('Set-Cookie', oidc.clearStateCookie());
     return res.redirect(302, `/login.html?oidc_error=${encodeURIComponent(result.error)}`);
@@ -809,6 +823,36 @@ app.post('/api/totp/recovery-codes', wrap(async (req, res) => {
   const codes = generateRecoveryCodes();
   resetRecoveryCodes(userId, codes);
   res.json({ ok: true, recoveryCodes: codes });
+}));
+
+/* ---------- linking single sign-on (server/oidc.js) ----------
+ *
+ * Under /api like the TOTP routes above, and protected the same way: a valid
+ * session is required (requireAuth), and the session cookie is SameSite, so a
+ * JSON POST from another site never carries it. The answer is the IdP URL the
+ * page then navigates to; the callback attaches the identity to THIS user —
+ * and only if the browser arriving there is still signed in as them.
+ */
+app.post('/api/oidc/link', wrap(async (req, res) => {
+  if (!oidc.enabled()) return res.status(404).json({ error: 'Single sign-on is not enabled' });
+  try {
+    const { url, state } = await oidc.startLogin({ redirectUri: oidc.redirectUriFrom(req), linkUserId: currentUser().userId });
+    res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
+    res.json({ url });
+  } catch (e) {
+    log.scope('oidc').warn(`Cannot start linking: ${e.message}`);
+    res.status(502).json({ error: 'The identity provider cannot be reached right now — try again later' });
+  }
+}));
+
+app.delete('/api/oidc/link', wrap(async (req, res) => {
+  const user = findUser(currentUser().username);
+  // Never the last way in: an SSO-made user has no password, and with
+  // OIDC_ONLY nobody can use theirs.
+  if (!oidc.canUnlink(user)) return res.status(400).json({ error: 'This account has no other way to sign in, so single sign-on cannot be unlinked' });
+  unlinkOidc(user.id);
+  log.scope('oidc').info(`Unlinked single sign-on from ${user.username}`);
+  res.json({ ok: true });
 }));
 
 app.post('/api/account/username', wrap(async (req, res) => {

@@ -47,11 +47,23 @@ function readTrustProxy(raw) {
 const imapLogin = readImapLogin();
 
 /**
- * Sign in with OpenID Connect (server/oidc.js) — off unless OIDC_ISSUER is set.
- * Whether the values make sense (a client ID, an https issuer) is checked in
- * oidc.js, which can log about it; this only reads them.
+ * OIDC_ENABLED: unset → null (on exactly when OIDC_ISSUER is set), otherwise
+ * the switch itself. `false` keeps a complete configuration in the env file
+ * without using it; `true` with nothing usable is warned about in oidc.js.
+ */
+function readOidcSwitch() {
+  const raw = process.env.OIDC_ENABLED;
+  return raw === undefined || String(raw).trim() === '' ? null : bool(raw);
+}
+
+/**
+ * Sign in with OpenID Connect (server/oidc.js) — off unless OIDC_ISSUER is set
+ * and OIDC_ENABLED is not false. Whether the values make sense (a client ID,
+ * an https issuer) is checked in oidc.js, which can log about it; this only
+ * reads them.
  */
 function readOidc() {
+  if (readOidcSwitch() === false) return null;
   const issuer = String(process.env.OIDC_ISSUER || '').trim();
   if (!issuer) return null;
   const list = (v) => String(v || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
@@ -108,6 +120,7 @@ export const config = {
   allowSignup: bool(process.env.ALLOW_SIGNUP, true),
   imapLogin,
   oidc: readOidc(),
+  oidcSwitch: readOidcSwitch(),
   allowedMailHosts: readAllowedMailHosts(),
   // How often the background poller checks each mail account for new
   // messages (ms). Keep >= 30s to stay a good IMAP citizen.

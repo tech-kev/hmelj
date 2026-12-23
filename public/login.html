@@ -321,7 +321,8 @@
     idp: 'The identity provider reported an error — try again or ask your administrator',
     unavailable: 'The identity provider cannot be reached right now — try again later',
     failed: 'Single sign-on failed — the server log has the details',
-    unknown_user: 'There is no Hmelj account for this user — ask an administrator to create one',
+    not_linked: 'This sign-in is not linked to a Hmelj account yet. Sign in with your password and link it under Settings › Login.',
+    name_taken: 'A Hmelj user with this name already exists. If it is yours, sign in with your password and link single sign-on under Settings › Login.',
     disabled: 'This account is disabled',
   };
   const oidcError = new URLSearchParams(location.search).get('oidc_error');

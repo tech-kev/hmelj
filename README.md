@@ -197,11 +197,12 @@ All configuration is environment variables; every one is optional.
 | `HMELJ_SECRET` | auto-generated | Key encrypting stored mailbox credentials. Unset, Hmelj writes `DATA_DIR/secret.key` instead. **Back it up.** |
 | `ALLOW_SIGNUP` | `true` | Whether new users may register. The first user always can |
 | `IMAP_LOGIN_HOST` (+ `_PORT`, `_SECURE`, `SMTP_LOGIN_*`, `IMAP_LOGIN_TLS_VERIFY`, `IMAP_LOGIN_USERNAME`, `IMAP_LOGIN_ADMINS`) | — | Sign in with mailbox credentials against this IMAP server; users and accounts are created on first sign-in. See `.env.example` |
+| `OIDC_ENABLED` | unset | Unset: OIDC is on when issuer and client ID are set. `false` turns it off anyway; `true` without them only logs a warning |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` | — | Sign in with OpenID Connect. Both are needed; see [Single sign-on](#single-sign-on-with-openid-connect) |
 | `OIDC_CLIENT_SECRET` | — | Only for a confidential client. A public client signs in with PKCE alone |
 | `OIDC_SCOPES` | `openid profile email` | Scopes asked for; `openid` is always added |
-| `OIDC_USERNAME_CLAIM` | `preferred_username` | The claim that is the Hmelj username (`email` works too, and must then be verified at the IdP) |
-| `OIDC_AUTO_SIGNUP` | `false` | `true` creates a Hmelj user on a first sign-in. Off, only existing users may sign in (the very first user of an empty instance always can) |
+| `OIDC_USERNAME_CLAIM` | `preferred_username` | Only names a user created by `OIDC_AUTO_SIGNUP` (`email` works too, and must then be verified at the IdP). It never matches an existing user |
+| `OIDC_AUTO_SIGNUP` | `false` | `true` creates a Hmelj user for an identity no user has linked. Off, existing users link SSO in Settings › Login first (the very first user of an empty instance always gets in) |
 | `OIDC_ONLY` | `false` | `true` turns password sign-in and sign-up off; the SSO button is the only way in. Ignored while the OIDC settings are broken, so nobody is locked out |
 | `OIDC_ADMIN_GROUP` / `OIDC_GROUPS_CLAIM` | — / `groups` | Members of this group become Hmelj admins at sign-in (promoted only, never demoted) |
 | `OIDC_BUTTON_LABEL` | `Sign in with SSO` (translated) | Text of the login button, e.g. `Sign in with Authentik` |
@@ -246,11 +247,17 @@ things, and getting that wrong is the most common way for this to fail:
 
 Any OpenID Connect provider works — Authentik, Keycloak, Authelia, Zitadel, Pocket ID, … Hmelj uses
 the authorization code flow with PKCE and finds everything else through the issuer's discovery
-document. Users are matched **by name**: the `preferred_username` claim (or `OIDC_USERNAME_CLAIM`)
-is the Hmelj username, so an existing user `alice` signs in as herself and keeps her password.
-A user Hmelj does not know is turned away unless `OIDC_AUTO_SIGNUP=true`. Whoever controls a
-username at the identity provider controls the Hmelj user of that name, admins included — only
-connect a provider you trust as much as Hmelj's own user list. A user disabled in Hmelj stays out.
+document.
+
+A sign-in finds its Hmelj user by the **linked identity** — the provider's issuer plus its
+permanent user id, the `sub` claim — never by name or e-mail, which can be changed at the provider.
+An existing user signs in with their password once and clicks **Link with SSO** in
+**Settings › Login**; from then on the SSO button signs them in, even if they are renamed at the
+provider. They keep their password and can unlink again (unless SSO is their only way in). An
+identity nobody has linked is turned away with a hint to do exactly that — or, with
+`OIDC_AUTO_SIGNUP=true`, gets a new Hmelj user named after `preferred_username`
+(`OIDC_USERNAME_CLAIM`). If that name is already taken, the sign-in is refused rather than linked
+to the existing user or given a made-up name. A user disabled in Hmelj stays out.
 
 Signing in through the provider skips Hmelj's own two-step verification: MFA is the provider's
 job then. CalDAV/CardDAV clients keep using app passwords.

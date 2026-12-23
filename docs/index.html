@@ -850,11 +850,15 @@ ALLOW_SIGNUP=false</pre></div>
   secret) or a confidential one (set <code>OIDC_CLIENT_SECRET</code>).
 </p>
 <ul>
-<li><strong>Users are matched by name.</strong> The <code>preferred_username</code> claim (or
-<code>OIDC_USERNAME_CLAIM</code>) is the Hmelj username, so an existing user signs in as
-themselves and keeps their password. An unknown name is turned away unless
-<code>OIDC_AUTO_SIGNUP=true</code>; the very first user of an empty instance always gets in, as
-admin. Whoever controls a username at the provider controls that Hmelj user — admins included.</li>
+<li><strong>Users are matched by the linked identity</strong> — the provider's issuer plus its
+permanent user id (<code>sub</code>), never by name or e-mail. An existing user signs in with
+their password once and clicks <strong>Link with SSO</strong> in <strong>Settings → Login</strong>;
+after that SSO signs them in, even if they are renamed at the provider. They can unlink again,
+unless SSO is their only way in.</li>
+<li><strong>Identities nobody linked</strong> are turned away with a hint to link the account —
+or, with <code>OIDC_AUTO_SIGNUP=true</code>, get a new user named after
+<code>preferred_username</code> (<code>OIDC_USERNAME_CLAIM</code>). A name that is already taken
+is refused, not linked. The very first user of an empty instance always gets in, as admin.</li>
 <li><strong>Disabled stays disabled</strong>, whatever the provider says.</li>
 <li><strong>Two-step verification</strong> is the provider's job: signing in this way skips
 Hmelj's own code. App passwords for calendar and contacts clients work as before.</li>
@@ -3923,11 +3927,12 @@ and its <strong>Search inside messages</strong> switch with its live index size.
 <tr><td><code>IMAP_LOGIN_TLS_VERIFY</code></td><td><code>true</code></td><td><code>false</code> accepts a self-signed certificate.</td></tr>
 <tr><td><code>IMAP_LOGIN_USERNAME</code></td><td><code>email</code></td><td><code>local</code> sends only the part before the <code>@</code> as the login name.</td></tr>
 <tr><td><code>IMAP_LOGIN_ADMINS</code></td><td>—</td><td>Comma-separated addresses that become admins when they sign in.</td></tr>
+<tr><td><code>OIDC_ENABLED</code></td><td>unset</td><td>Unset: on when issuer and client ID are set. <code>false</code> turns OIDC off anyway; <code>true</code> without them logs a warning and stays off.</td></tr>
 <tr><td><code>OIDC_ISSUER</code> / <code>OIDC_CLIENT_ID</code></td><td>—</td><td>Turn on <a data-section="first-run" data-scroll="first-oidc" href="#first-oidc">single sign-on with OpenID Connect</a>. Both are needed, and the issuer must be <code>https://</code>.</td></tr>
 <tr><td><code>OIDC_CLIENT_SECRET</code></td><td>—</td><td>Only for a confidential client.</td></tr>
 <tr><td><code>OIDC_SCOPES</code></td><td><code>openid profile email</code></td><td>Scopes asked for; <code>openid</code> is always added.</td></tr>
-<tr><td><code>OIDC_USERNAME_CLAIM</code></td><td><code>preferred_username</code></td><td>The claim that is the Hmelj username. <code>email</code> works too, and must then be verified at the provider.</td></tr>
-<tr><td><code>OIDC_AUTO_SIGNUP</code></td><td><code>false</code></td><td><code>true</code> creates unknown users on their first sign-in.</td></tr>
+<tr><td><code>OIDC_USERNAME_CLAIM</code></td><td><code>preferred_username</code></td><td>Names a user created by <code>OIDC_AUTO_SIGNUP</code>; never matches an existing one. <code>email</code> works too, and must then be verified at the provider.</td></tr>
+<tr><td><code>OIDC_AUTO_SIGNUP</code></td><td><code>false</code></td><td><code>true</code> creates a user for an identity nobody has linked.</td></tr>
 <tr><td><code>OIDC_ONLY</code></td><td><code>false</code></td><td><code>true</code> turns password sign-in and sign-up off.</td></tr>
 <tr><td><code>OIDC_ADMIN_GROUP</code> / <code>OIDC_GROUPS_CLAIM</code></td><td>— / <code>groups</code></td><td>Members of this group become admins when they sign in (never demoted).</td></tr>
 <tr><td><code>OIDC_BUTTON_LABEL</code></td><td>Sign in with SSO</td><td>Text of the login button.</td></tr>

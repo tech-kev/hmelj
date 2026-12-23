@@ -3911,23 +3911,71 @@ const Settings = (() => {
     });
   }
 
+  /** Settings › Login's single sign-on card. Linking is a navigation to the
+   *  identity provider and back (POST /api/oidc/link hands out the URL); the
+   *  result arrives as ?oidc_link= on the way back, see app.js. */
+  function renderSsoCard() {
+    const card = document.getElementById('sso-card');
+    const sso = state.session?.oidc;
+    if (!card || !sso) return;
+    card.innerHTML = `
+      <div class="row" style="margin-bottom:8px"><b>${esc(I18n.t('Single sign-on'))}</b></div>
+      <p class="set-hint" style="grid-column:auto;margin:0 0 10px">${esc(I18n.t(sso.linked
+        ? 'Linked — you can sign in with your identity provider.'
+        : 'Not linked. Link your identity provider account to sign in with single sign-on.'))}</p>
+      <p>${sso.linked
+        ? (sso.canUnlink ? `<button class="btn-sm" id="sso-unlink">${esc(I18n.t('Unlink'))}</button>` : '')
+        : `<button class="btn-sm" id="sso-link">${esc(I18n.t('Link with SSO'))}</button>`}
+        <span class="set-hint" id="sso-status" style="margin:0"></span></p>`;
+    card.querySelector('#sso-link')?.addEventListener('click', async () => {
+      try {
+        const { url } = await API.post('/api/oidc/link', {});
+        location.assign(url);
+      } catch (e) { card.querySelector('#sso-status').textContent = e.message; }
+    });
+    card.querySelector('#sso-unlink')?.addEventListener('click', async () => {
+      if (!await Dialog.confirm(I18n.t('Unlink single sign-on? You will then sign in with your password only.'),
+        { title: I18n.t('Single sign-on'), okLabel: I18n.t('Unlink'), danger: true })) return;
+      try {
+        await API.del('/api/oidc/link');
+        state.session.oidc = { ...sso, linked: false, canUnlink: false };
+        renderSsoCard();
+      } catch (e) { card.querySelector('#sso-status').textContent = e.message; }
+    });
+  }
+
   function renderSecurity() {
     // A user who signs in with their mailbox password (server/imapLogin.js) has
     // no password or username of Hmelj's own: both are the mailbox's. Said
     // once, instead of two forms the server would only refuse.
     const mailboxUser = state.session?.authMode === 'imap';
-    // Made by single sign-on (server/oidc.js): no password, username or second
-    // factor here at all — the identity provider has all three. App passwords
-    // stay, since a CalDAV/CardDAV client cannot do single sign-on.
+    // Made by single sign-on (server/oidc.js): no password or second factor
+    // here at all — the identity provider has both. The username is only a
+    // label (the link is the IdP's subject id), so it can still be changed.
+    // App passwords stay, since a CalDAV/CardDAV client cannot do SSO.
     const ssoUser = state.session?.authMode === 'oidc';
-    body().innerHTML = ssoUser ? `
+    const usernameCard = `
       <div class="card">
+        <div class="row" style="margin-bottom:8px"><b>${I18n.t('Change username')}</b></div>
+        <p class="set-hint" style="grid-column:auto;margin:0 0 10px">${I18n.t("Changing your username signs you out on every device — you'll need to log back in with the new one.")}</p>
+        <div class="set-grid">
+          ${field('New username', `<input id="sec-newuser" autocomplete="username" value="${escAttr(state.username)}">`)}
+        </div>
+        <p><button class="btn-sm" id="sec-user-save">${I18n.t('Change username')}</button> <span class="set-hint" id="sec-user-status" style="margin:0"></span></p>
+      </div>`;
+    // Linking single sign-on (server/oidc.js) — only when the server has it on.
+    const ssoCard = state.session?.oidc ? '<div class="card" style="margin-top:14px" id="sso-card"></div>' : '';
+    body().innerHTML = ssoUser ? `
+      <div class="card" style="margin-bottom:14px">
         <p class="set-hint" style="grid-column:auto;margin:0">${esc(I18n.t('You sign in with single sign-on. Your password and two-step verification are managed by your identity provider.'))}</p>
       </div>
+      ${usernameCard}
+      ${ssoCard}
       <div class="card" style="margin-top:14px" id="ap-card"></div>` : mailboxUser ? `
       <div class="card">
         <p class="set-hint" style="grid-column:auto;margin:0">${esc(I18n.t('You sign in with your e-mail address and mailbox password. To change the password, change it on the mail server — the next sign-in here updates Hmelj to match.'))}</p>
       </div>
+      ${ssoCard}
       <div class="card" style="margin-top:14px" id="totp-card"></div>
       <div class="card" style="margin-top:14px" id="ap-card"></div>` : `
       <div class="card" style="margin-bottom:14px">
@@ -3939,26 +3987,22 @@ const Settings = (() => {
         </div>
         <p><button class="btn-sm" id="sec-pass-save">${I18n.t('Change password')}</button> <span class="set-hint" id="sec-pass-status" style="margin:0"></span></p>
       </div>
-      <div class="card">
-        <div class="row" style="margin-bottom:8px"><b>${I18n.t('Change username')}</b></div>
-        <p class="set-hint" style="grid-column:auto;margin:0 0 10px">${I18n.t("Changing your username signs you out on every device — you'll need to log back in with the new one.")}</p>
-        <div class="set-grid">
-          ${field('New username', `<input id="sec-newuser" autocomplete="username" value="${escAttr(state.username)}">`)}
-        </div>
-        <p><button class="btn-sm" id="sec-user-save">${I18n.t('Change username')}</button> <span class="set-hint" id="sec-user-status" style="margin:0"></span></p>
-      </div>
+      ${usernameCard}
+      ${ssoCard}
       <div class="card" style="margin-top:14px" id="totp-card"></div>
       <div class="card" style="margin-top:14px" id="ap-card"></div>`;
 
+    renderSsoCard();
     renderTotpCard();
     if (totpState === null) {
       API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch(() => {});
     }
     renderAppPasswords();
     if (apList === null) loadAppPasswords().then(renderAppPasswords);
-    if (mailboxUser || ssoUser) return; // none of the forms below are on screen
+    if (mailboxUser) return; // none of the forms below are on screen
 
-    document.getElementById('sec-pass-save').addEventListener('click', async () => {
+    // An SSO-made user has the username card but no password one.
+    document.getElementById('sec-pass-save')?.addEventListener('click', async () => {
       const cur = document.getElementById('sec-curpass').value;
       const n1 = document.getElementById('sec-newpass').value;
       const n2 = document.getElementById('sec-newpass2').value;
@@ -5319,7 +5363,7 @@ const Settings = (() => {
         <b>${esc(u.displayUsername || u.username)}</b>
         ${u.isAdmin ? '<span class="set-hint" style="margin:0">admin</span>' : ''}
         ${u.auth === 'imap' ? `<span class="set-hint" style="margin:0">${esc(I18n.t('mailbox sign-in'))}</span>` : ''}
-        ${u.auth === 'oidc' ? `<span class="set-hint" style="margin:0">${esc(I18n.t('single sign-on'))}</span>` : ''}
+        ${u.oidcLinked ? `<span class="set-hint" style="margin:0">${esc(I18n.t('single sign-on'))}</span>` : ''}
         ${u.disabled ? '<span class="set-hint" style="margin:0;color:var(--danger)">disabled</span>' : ''}
         <span class="spacer"></span>
         <button class="link-btn au-toggle">${u.disabled ? 'Enable' : 'Disable'}</button>
