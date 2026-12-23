@@ -70,7 +70,7 @@ const API = {
    *  waits for a quiet moment rather than competing with it (see offline.js). */
   lastUserRequestAt: 0,
 
-  async _req(method, url, body, { background = false, timeoutMs = 0 } = {}) {
+  async _req(method, url, body, { background = false, timeoutMs = 0, keepalive = false } = {}) {
     if (!background) API.lastUserRequestAt = Date.now();
     // A background request that hangs holds one of the browser's handful of
     // connections to this host — and the SSE stream is already holding another.
@@ -85,6 +85,7 @@ const API = {
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: body ? JSON.stringify(body) : undefined,
         signal: ctl?.signal,
+        keepalive, // outlives the page: the last write as it is being left
       });
     } catch (e) {
       // Our own timeout, not the network's answer: it says the server is slow,
@@ -284,7 +285,7 @@ const API = {
   },
   clearUserLog: () => API.del('/api/log'),
   settings: () => API.get('/api/settings'),
-  saveSettings: (s) => API.put('/api/settings', s),
+  saveSettings: (s, opts) => API._req('PUT', '/api/settings', s, opts),
   identities: () => API.get('/api/identities'),
   saveIdentities: (l) => API.put('/api/identities', l),
   contacts: () => API.get('/api/contacts'),

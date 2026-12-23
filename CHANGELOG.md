@@ -25,6 +25,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Phone: a bottom bar with Mail, Folders, Calendar and More, menus as sheets from below, and Back closes one level at a time
 
+### Calendar: month, week, day and agenda in the new look, with as many weeks as the month needs and today's date as the way back to it
+
 ### Unread first: lists unread mail above read mail, from the View menu above the list or Settings › General (#19)
 
 ### Compose window: a third size that fills almost the whole window, on the same button (desktop)

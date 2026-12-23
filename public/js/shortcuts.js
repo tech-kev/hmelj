@@ -107,6 +107,10 @@ const Shortcuts = (() => {
     if (!m) return;
     state.cursorKey = rowKey(m);
     paintCursor();
+    // The keyboard is on the list now. A button that kept the focus from an
+    // earlier click (a folder, say) would otherwise take the Enter meant for
+    // this row — see handle().
+    document.activeElement?.closest?.(PRESSABLE)?.blur();
     // `nearest` rather than `center`: scrolling a row that is already visible
     // into the middle of the pane makes every keypress lurch the list.
     elFor(rowKey(m))?.scrollIntoView({ block: 'nearest' });
@@ -248,6 +252,9 @@ const Shortcuts = (() => {
     return (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey && k.length > 1 ? 'shift+' : '') + k;
   }
 
+  /** What Enter presses by itself when it has the focus. */
+  const PRESSABLE = 'button, a[href], summary, [role="button"]';
+
   function handle(e, { fromFrame = false } = {}) {
     // Alt is a menu accelerator on every platform; Meta belongs to the OS.
     if (e.altKey || e.metaKey) return false;
@@ -256,6 +263,8 @@ const Shortcuts = (() => {
     // (calendar.js), and the pseudo-folders hold nothing these can act on.
     if (typeof state === 'undefined' || !state.settings) return false;
     const desc = describe(e);
+    // Enter on a focused button is that button's, not "open the message".
+    if (!fromFrame && desc === 'enter' && document.activeElement?.closest?.(PRESSABLE)) return false;
     const binding = BINDINGS.find((b) => b.keys.includes(desc));
     if (!binding) return false;
     // Ctrl+<letter> combinations that we DO claim have to be taken from the

@@ -147,7 +147,8 @@ function toast(msg, ms = 2600, onTap = null, actionLabel = '') {
   t.appendChild(label);
   const withAction = !!(onTap && actionLabel);
   if (withAction) {
-    const action = document.createElement('span');
+    const action = document.createElement('button');
+    action.type = 'button';
     action.className = 'toast-action';
     action.textContent = actionLabel;
     t.appendChild(action);
@@ -925,7 +926,12 @@ function foldersOf(accountId) {
 function ensureFolders(accountId, { maxAge = Infinity } = {}) {
   const at = folderLoadedAt.get(accountId);
   if (folderCache.has(accountId) && at && Date.now() - at < maxAge) return Promise.resolve(folderCache.get(accountId));
-  if (folderLoads.has(accountId)) return folderLoads.get(accountId);
+  if (folderLoads.has(accountId)) {
+    // "Now" (after a rename or delete) must not settle for a request that may
+    // have been answered before it.
+    if (!maxAge) return folderLoads.get(accountId).then(() => ensureFolders(accountId, { maxAge }));
+    return folderLoads.get(accountId);
+  }
   const p = API.folders(accountId)
     .then((list) => {
       folderCache.set(accountId, list);
@@ -1062,8 +1068,13 @@ function renderSmartRows() {
   // The calendar is on the rail, reachable with no mailbox at all.
   if (hasNoAccounts()) return;
   const single = singleAccount();
-  ul.appendChild(smartRow('inbox', single ? 'inbox' : 'all-inboxes', single ? 'Inbox' : 'All inboxes',
-    () => openSmartInbox(false), { count: unreadTotal() }));
+  const inbox = smartRow('inbox', single ? 'inbox' : 'all-inboxes', single ? 'Inbox' : 'All inboxes',
+    () => openSmartInbox(false), { count: unreadTotal() });
+  // "Mark all as read" for every account, or for the only one.
+  const inboxMenu = (x, y) => showAccountMenu(single ? activeAccounts()[0].id : 'all', x, y);
+  inbox.addEventListener('contextmenu', (e) => { e.preventDefault(); inboxMenu(e.clientX, e.clientY); });
+  bindLongPress(inbox, inboxMenu);
+  ul.appendChild(inbox);
   ul.appendChild(smartRow('starred', 'star', 'Starred', () => openSmartInbox(true)));
   appendSnoozedRow(ul);
   appendScheduledRow(ul);
@@ -1222,6 +1233,9 @@ function folderRow(a, n, depth) {
  *  through switchAccount with the folder as its target, so the click loads one
  *  list rather than that account's Inbox first and then the folder. */
 async function openAccountFolder(accountId, path) {
+  // "Starred" is a destination in the sidebar, so leaving it for a folder
+  // leaves its filter behind too — or the folder would look all but empty.
+  if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
 }
@@ -1444,6 +1458,10 @@ async function toggleGroupByDay() {
  *  "all" there would mean something the server has no single call for. */
 function markListReadAction() {
   if (state.query || !state.currentFolder || state.currentFolder.startsWith('__')) return null;
+  // Starred and With attachment show a part of the mail; the server calls below
+  // would mark everything else as well, and there is no undo. (Unread only is
+  // fine: the read ones are already read.)
+  if (state.starredOnly || state.attachOnly) return null;
   if (state.currentAccount === 'all') {
     if (state.currentFolder !== 'INBOX') return null;
     return () => markAllReadOptimistic(() => true, () => API.markAllAccountsRead());
@@ -1774,6 +1792,9 @@ async function switchAccount(id, target = 'INBOX') {
   state.page = 1;
   renderAccounts();
   await loadFolders();
+  // Something else was opened while the folders loaded: `target` is a path of
+  // THIS account and must not be opened in that one.
+  if (state.currentAccount !== id || state.currentFolder !== target) return;
   await openFolder(target);
 }
 
@@ -2404,8 +2425,7 @@ function muteMenuPage(accountId, path) {
       setFolderMute(accountId, path, nextLocalTime(hh, mm));
     },
   });
-  const name = (state.folders || []).find((f) => f.path === path)?.name || path;
-  return { title: 'Mute', subtitle: name, items };
+  return { title: 'Mute', subtitle: splitFolderPath(path, accountId).leaf, items };
 }
 
 /** The same page as a menu of its own, for a caller that has no folder menu
@@ -2789,6 +2809,7 @@ async function quickToggleRead(m) {
   if (m.threadUids) m.threadUnseen = seen ? 0 : m.threadCount;
   adjustUnreadCounts(m, (seen ? -1 : 1) * changing);
   renderList();
+  syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
   try {
     await op;
     // True up against the server now that the write is confirmed — catches drift
@@ -2801,6 +2822,7 @@ async function quickToggleRead(m) {
     if (m.threadUids) m.threadUnseen = prevUnseen;
     adjustUnreadCounts(m, (seen ? 1 : -1) * changing);
     renderList();
+    syncReadingChrome();
     toast('Could not update message: ' + e.message);
   }
 }
@@ -3269,6 +3291,7 @@ async function quickToggleStar(m) {
   m.flagged = on;
   if (m.threadUids) m.threadFlagged = on;
   renderList();
+  syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
 }
 
 /** Add to calendar from a list row: the row has no body, so fetch it first. */
@@ -4370,6 +4393,7 @@ async function openSavedSearch(s) {
   state.searchScopeUsed = null;
   state.unreadOnly = !!s.unreadOnly;
   state.starredOnly = !!s.flaggedOnly;
+  state.attachOnly = false; // part of the query when it was saved (listQuery)
   syncFilterButtons();
   state.page = 1;
   const input = $('#search-input');
@@ -4409,7 +4433,7 @@ async function saveCurrentSearch() {
   const entry = {
     id: String(Date.now()),
     name: name.trim(),
-    query: state.query,
+    query: listQuery(),
     // Where it is being asked right now, so reopening it asks the same
     // question rather than a differently-scoped one that happens to share text.
     accountId: state.currentAccount === 'all' ? null : state.currentAccount,
@@ -4777,6 +4801,10 @@ async function openScheduledPreview(item) {
   }
   view.classList.add('mv-placeholder');
   view.innerHTML = `<p style="color:var(--text-dim)">${esc(I18n.t('Loading message…'))}</p>`;
+  // The phone's star and ⋯ belong to the message that was here; the queue has
+  // its own ⋯ (renderScheduledPreview).
+  view.__row = null;
+  syncReadingChrome();
   let data;
   try { data = await API.scheduledItem(item.id); }
   catch (e) {
@@ -4827,7 +4855,7 @@ function renderScheduledPreview(view, data, item) {
   // needs a message on a server: the toolbar holds only the queue's ⋯.
   view.__row = null;
   view.innerHTML = `
-    <div class="mv-toolbar mv-chrome" role="toolbar" aria-label="${escAttr(I18n.t('Message actions'))}">
+    <div class="mv-toolbar mv-toolbar-queue mv-chrome" role="toolbar" aria-label="${escAttr(I18n.t('Message actions'))}">
       <span class="mv-tb-gap"></span>
       <button type="button" class="mv-tb-btn" id="mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
     </div>
@@ -6152,7 +6180,11 @@ async function openMessageDeepLink(accountId, folder, uid) {
  * — no shared-state mutation, so no risk of racing a concurrent account switch. */
 function withMsgCtx(m, fn) {
   const folder = m.folder || state.currentFolder;
-  return fn(folder, m.account?.id);
+  // A row of a single account's list does not carry its account. Naming it here
+  // rather than leaving it to API.account matters to whoever keeps the pair: an
+  // Undo pressed after switching accounts would otherwise send this account's
+  // uids to the other one.
+  return fn(folder, m.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : undefined));
 }
 
 /** The same resolution as a plain pair, for callers that hold onto it rather
@@ -6770,6 +6802,7 @@ async function toggleRowStar(m) {
   m.flagged = on;
   if (m.threadUids) m.threadFlagged = on;
   renderList();
+  syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
 }
 
 /** Tick or untick one row (all of its conversation), entering select mode
@@ -7900,7 +7933,7 @@ function bindMessageSwipe() {
   view.addEventListener('touchstart', (e) => {
     g = null;
     if (!isMobileViewport() || e.touches.length !== 1) return;
-    if (!e.target.closest('.mv-header-card')) return;
+    if (!e.target.closest('.mv-header-card, .mv-title')) return;
     if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const t = e.touches[0];
     if (t.clientX < EDGE || t.clientX > innerWidth - EDGE) return;
@@ -7962,6 +7995,10 @@ async function openMessage(m, { stepped = false } = {}) {
   if (!stepped) navPush(); // hardware back closes this message instead of exiting — see the block above closeMessage()
   clearMarkReadTimers(); // whatever was open is being replaced — it no longer counts as "read for long enough"
   state.openKey = rowKey(m);
+  // The message being left must not answer for this one: replyFromRow takes
+  // state.openMessage when openKey is the row's, and until the new message has
+  // loaded (or for good, in a conversation) that would be the previous sender.
+  state.openMessage = null;
   // Unread first: hold this row in the unread half while it is being read.
   stickyOpen = unreadFirstActive() && rowUnread(m) ? { key: state.openKey, view: listView() } : null;
   renderList();
@@ -7985,8 +8022,10 @@ async function openMessage(m, { stepped = false } = {}) {
   // the top-left corner of an otherwise empty pane reads as a rendering glitch.
   // Dropped again the moment renderMessage() puts real content here.
   view.classList.add('mv-placeholder');
+  view.__row = null; // the phone's star and menu must not act on the message being left
   MessageFind.close(); // searching the message that was here, not the one arriving
   view.innerHTML = `<p class="mv-loading"><span class="list-spinner" aria-hidden="true"></span><span>${esc(I18n.t('Loading message…'))}</span></p>`;
+  syncReadingChrome();
   // A conversation row opens as the whole conversation. Anything that isn't one
   // — a live (uncached) listing, a notification deep link, conversation view
   // simply being off — carries no thread count and falls straight through.
@@ -8484,7 +8523,7 @@ function authBanner(msg) {
     // is what answers this banner, and addAddressToContacts removes it on the
     // spot rather than leaving a warning up that is no longer true.
     out += `<div class="mv-banner mv-banner-danger mv-banner-spoof" data-addr="${escAttr(from.address || '')}">${iconHtml('alert', 'mv-banner-icon')}<span><b>${esc(I18n.t('The sender\'s name does not match their address.'))}</b>
-      ${esc(I18n.t('You know this name as {addr} — this message came from somewhere else.').replace('{addr}', impersonated))}</span>
+      ${esc(I18n.t('You know this name as {addr} — this message came from somewhere else.').replace('{addr}', () => impersonated))}</span>
       <button class="link-btn mv-trust-sender">${esc(I18n.t('This sender is fine'))}</button></div>`;
   }
   return out;
@@ -8887,8 +8926,8 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   // hover and in each chip's menu.
   const recipients = (msg.to || []).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
   const toLine = esc(I18n.t('{from} to {to}'))
-    .replace('{from}', from.address ? addrChip(from, { show: 'address' }) : '')
-    .replace('{to}', recipients)
+    // In one pass, through a function: a name may contain "$&" or "{to}".
+    .replace(/\{(from|to)\}/g, (_, k) => (k === 'to' ? recipients : from.address ? addrChip(from, { show: 'address' }) : ''))
     + (msg.cc.length ? ` · ${esc(I18n.t('Cc'))}: ${msg.cc.map((p) => addrChip(p, { show: 'name' })).join(', ')}` : '');
   const person = { name: from.name || '', address: from.address || '' };
 
@@ -8897,12 +8936,16 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   // messages of a conversation, which always start collapsed no matter what.
   // Collapsed is the sender line alone: who and when, the two things you scan
   // a stack of messages for.
-  const startCollapsed = collapsed === null ? !!state.settings.messageHeaderCollapsed : collapsed;
+  // A phone opens with sender and time only and remembers its own position on
+  // the device, so it neither follows nor changes what the desktop shows.
+  const phone = isMobileViewport();
+  const startCollapsed = collapsed !== null ? collapsed
+    : phone ? localStorage.getItem('hmelj-phone-details') !== '1' : !!state.settings.messageHeaderCollapsed;
 
   const card = document.createElement('article');
   card.className = 'mv-card';
   card.innerHTML = `
-    <div class="mv-header-card${startCollapsed ? ' mv-head-collapsed' : ''}">
+    <div class="mv-header-card${startCollapsed ? ' mv-head-collapsed' : ''}${phone && collapsed === null ? ' mv-head-brief' : ''}">
       <div class="mv-sender">
         <span class="mv-avatar" style="--av:${escAttr(avatarColor(person.address || person.name))}" aria-hidden="true">${esc(avatarInitials(person.name, person.address))}</span>
         <div class="mv-sender-main">
@@ -8976,8 +9019,8 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     const btn = e.currentTarget;
     const info = msg.headers.listUnsubscribe;
     const prompt = info.method === 'open'
-      ? I18n.t('Open the unsubscribe page at {x}?').replace('{x}', info.label)
-      : I18n.t('Send an unsubscribe request to {x}?').replace('{x}', info.label);
+      ? I18n.t('Open the unsubscribe page at {x}?').replace('{x}', () => info.label)
+      : I18n.t('Send an unsubscribe request to {x}?').replace('{x}', () => info.label);
     if (!await Dialog.confirm(prompt, { title: I18n.t('Unsubscribe'), okLabel: I18n.t('Unsubscribe') })) return;
     // An ordinary link is opened HERE, not by the server: it is a page for a
     // person to finish, and opening it inside the click keeps a pop-up blocker
@@ -9037,7 +9080,8 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     btn.title = I18n.t(on ? 'Show details' : 'Hide details');
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-expanded', on ? 'false' : 'true');
-    if (remember && !!state.settings.messageHeaderCollapsed !== on) {
+    if (remember && phone) localStorage.setItem('hmelj-phone-details', on ? '0' : '1');
+    else if (remember && !!state.settings.messageHeaderCollapsed !== on) {
       state.settings.messageHeaderCollapsed = on;
       // Fire-and-forget: this is a remembered position, not something to block
       // the click on, and a failed save just means the next message opens the
@@ -9217,7 +9261,7 @@ async function readingAct(act, anchor) {
     case 'delete': if (row) { await quickDelete(row); closeIfGone(); } break;
     case 'read': if (row) quickToggleRead(row); break;
     case 'snooze': if (row) openSnoozeMenu(row, r.left, r.bottom + 4); break;
-    case 'move': if (card) showMoveDialog(card.__msg, card.__listEntry); break;
+    case 'move': if (card) showMoveDialog(card.__msg, card.__listEntry, { x: r.left, y: r.bottom + 4 }); break;
     case 'star': if (row) toggleRowStar(row); break;
     case 'more': if (card) openCardMenu(card, r.right - 220, r.bottom + 4, { everything: isMobileViewport() }); break;
     case 'reply': if (card) Compose.reply(card.__msg, false); break;
@@ -9261,7 +9305,7 @@ function syncReadingChrome() {
     const from = card?.__msg?.from?.[0] || {};
     const first = String(from.name || from.address || '').trim().split(/[\s@]/)[0];
     const long = $('.mv-reply-long', reply);
-    if (long) long.textContent = I18n.t('Write a reply to {name}').replace('{name}', first);
+    if (long) long.textContent = I18n.t('Write a reply to {name}').replace('{name}', () => first);
   }
 }
 
@@ -9765,11 +9809,11 @@ async function moveRowTo(m, target) {
 
 /** "Move" from the reading pane's ⋯ menu: the same tree, opened where that
  *  menu was. Was a dialog with a <select> of bare paths. */
-async function showMoveDialog(msg, listEntry) {
+async function showMoveDialog(msg, listEntry, point = null) {
   let page;
   try { page = await moveMenuPage(listEntry || { uid: msg.uid, folder: msg.__folder, account: msg.__account ? { id: msg.__account } : null }); }
   catch (e) { toast('Cannot load folders: ' + e.message); return; }
-  const at = ctxMenuLastPoint || { x: innerWidth / 2 - 144, y: 120 };
+  const at = point || ctxMenuLastPoint || { x: innerWidth / 2 - 144, y: 120 };
   openCtxMenu(page.items, at.x, at.y, { title: page.title, subtitle: page.subtitle, search: page.search });
 }
 

@@ -5981,6 +5981,8 @@ const Settings = (() => {
   const LIST_KEYS = ['timeFormat', 'dateFormat', 'accountColorStyle', 'unreadFirst', 'conversationView',
     'conversationExpandAll', 'messagesPerPage', 'showDeleted', 'listLayout', 'swipeGestures', 'swipeSwapDirection'];
   let pending = {};
+  let inFlight = {};                      // being written right now: what the server is about to hold
+  let writing = Promise.resolve(true);    // writes go one after another, in the order they were made
   let pendingTimer = null;
   let statusTimer = null;
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -5992,9 +5994,10 @@ const Settings = (() => {
     const vals = collectCurrentTab();
     if (!vals) return;
     const device = {};
+    const saved = { ...state.settings, ...inFlight };
     let queued = false;
     for (const [k, v] of Object.entries(vals)) {
-      if (same(v, state.settings[k]) && !(k in pending)) continue;
+      if (same(v, saved[k]) && !(k in pending)) continue;
       if (DEVICE_SETTINGS_KEYS.includes(k)) device[k] = v;
       else { pending[k] = v; queued = true; }
     }
@@ -6018,31 +6021,53 @@ const Settings = (() => {
     pendingTimer = null;
     const patch = pending;
     pending = {};
-    const keys = Object.keys(patch);
-    if (!keys.length) return true;
-    const before = { ...state.settings };
+    if (!Object.keys(patch).length) return writing;
+    Object.assign(inFlight, patch);
     paintStatus('saving');
-    try {
-      await saveServerSettings(patch);
-    } catch (e) {
+    writing = writing.then(() => writePatch(patch));
+    return writing;
+  }
+
+  async function writePatch(patch) {
+    const keys = Object.keys(patch);
+    const before = { ...state.settings };
+    let error = null;
+    try { await saveServerSettings(patch); } catch (e) { error = e; }
+    for (const k of keys) if (same(inFlight[k], patch[k])) delete inFlight[k];
+    // Changed again meanwhile: that newer value has its own write coming, and
+    // neither this one's answer nor its failure may take it off the page.
+    const settled = keys.filter((k) => !(k in pending) && !(k in inFlight));
+    // Asked BEFORE the draft is corrected — it reads the page's fields into it.
+    const onPage = isOpen() && pageOwns(settled);
+    if (error) {
       // Put the page back to what is really saved, so what it shows is true.
-      for (const k of keys) draft[k] = before[k];
-      if (isOpen() && pageOwns(keys)) rerenderKeepScroll();
+      for (const k of settled) draft[k] = before[k];
+      if (onPage) rerenderKeepScroll();
       paintStatus('error');
-      toast(I18n.t('Could not save that') + ': ' + e.message, 6000);
+      toast(I18n.t('Could not save that') + ': ' + error.message, 6000);
       return false;
     }
     // The server may have normalised a value (clamped a number, say): adopt
     // its answer, and redraw the page if it is showing that field.
     let adjusted = false;
-    for (const k of keys) {
+    for (const k of settled) {
       if (!same(state.settings[k], patch[k])) { draft[k] = state.settings[k]; adjusted = true; }
     }
-    if (adjusted && isOpen() && pageOwns(keys)) rerenderKeepScroll();
+    if (adjusted && onPage) rerenderKeepScroll();
     applySideEffects(keys);
     paintStatus('saved');
     return true;
   }
+
+  // Reloaded or closed inside the debounce: the change was made and shown, so
+  // it is still sent, by a request that outlives the page.
+  window.addEventListener('pagehide', () => {
+    if (isOpen()) commitFields();
+    clearTimeout(pendingTimer);
+    const last = { ...inFlight, ...pending };
+    if (Object.keys(last).length) API.saveSettings(last, { keepalive: true }).catch(() => {});
+    pending = {};
+  });
 
   function pageOwns(keys) {
     const vals = AUTOSAVE_TABS.has(tab) ? collectCurrentTab() : null;
@@ -6062,8 +6087,13 @@ const Settings = (() => {
       // The catalogue is loaded once per page, so a new language means a
       // reload. Settings reopens on the same page afterwards (see init) —
       // the change was made from here, so that is where the user is looking.
-      try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
-      location.reload();
+      // An editor with unsaved work is asked about first, as on closing;
+      // dismissing the question keeps the page, and the new language waits.
+      settleEditors().then((ok) => {
+        if (!ok) return;
+        try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
+        location.reload();
+      });
       return;
     }
     if (has('weekStart')) Calendar.refresh();
@@ -6077,7 +6107,6 @@ const Settings = (() => {
     // font has to be pushed into it explicitly (see app.js#refreshOpenMessageFonts).
     if (has('messageFont', 'messageFontSize', 'messageFontOverride')) refreshOpenMessageFonts();
     if (has('listLayout')) applyListLayout();
-    if (has('unreadFirst')) syncUnreadFirstButton();
     if (has('accountColorStyle')) applyAccountColorStyle();
     if (has(...LIST_KEYS)) loadMessages();
   }
@@ -6814,7 +6843,8 @@ const Settings = (() => {
     identities: () => JSON.stringify(identities),
     templates: () => JSON.stringify(templates),
     saved: () => JSON.stringify(savedSearches),
-    contacts: () => JSON.stringify([contacts.filter((c) => !c.synced), contactGroups]),
+    // A row added and left blank is nothing to save, and is not asked about.
+    contacts: () => JSON.stringify([contacts.filter((c) => !c.synced && (c.name || c.email)), contactGroups]),
   };
   function notePristine() {
     if (!(tab in editorKey) || tab in pristine) return;
@@ -6927,7 +6957,10 @@ const Settings = (() => {
 
   /** The editors holding unsaved work right now, by tab. */
   function dirtyEditors() {
-    collectCurrentTab();
+    // Only looking, as in markEditorDirty: "Cancel" on the question leaves the
+    // page as it is, so a contact still without an address must stay in the draft.
+    draftingOnly = true;
+    try { collectCurrentTab(); } finally { draftingOnly = false; }
     const out = Object.keys(editorKey).filter(editorDirty);
     if (filtersDirty()) out.push('filters');
     if (subjectDirty()) out.push('subject');
@@ -7028,22 +7061,27 @@ const Settings = (() => {
   function close() {
     if (AUTOSAVE_TABS.has(tab)) commitFields();
     flushAutosave();
+    if (!dirtyEditors().length) { hide(); return; }
+    settleEditors().then((ok) => { if (ok) hide(); });
+  }
+
+  /** Asks about editors with unsaved work, saves them if wanted. False when the
+   *  question was dismissed or a save failed: the caller stays where it is. */
+  async function settleEditors() {
     const dirty = dirtyEditors();
-    if (!dirty.length) { hide(); return; }
+    if (!dirty.length) return true;
     const names = dirty.map((n) => I18n.t(tabMeta(n).label)).join(', ');
-    Dialog.choose(`${I18n.t('These pages have changes that are not saved yet')}: ${names}`, {
+    const choice = await Dialog.choose(`${I18n.t('These pages have changes that are not saved yet')}: ${names}`, {
       title: I18n.t('Unsaved changes'),
       buttons: [
         { label: I18n.t('Discard'), value: 'discard', danger: true },
         { label: I18n.t('Save'), value: 'save', primary: true },
       ],
-    }).then(async (choice) => {
-      if (!choice) return;
-      // A failed save has already said why; staying open keeps the edits on
-      // screen to retry rather than throwing them away.
-      if (choice === 'save' && !await saveEditors(dirty)) return;
-      hide();
     });
+    if (!choice) return false;
+    // A failed save has already said why; staying open keeps the edits on
+    // screen to retry rather than throwing them away.
+    return choice !== 'save' || saveEditors(dirty);
   }
 
   function hide() {
@@ -7059,7 +7097,7 @@ const Settings = (() => {
 
   /** One "back" press inside an open Settings, for app.js's
    * navCollapseOneLevel and the Escape key: an open search is cleared, the
-   * Filters tab's editor collapses to its own list, and on a phone a page goes
+   * Filters tab's editor and the account form go back to their list, and on a phone a page goes
    * back to the list of pages — so back does what the ← button does instead
    * of closing the whole dialog from two levels deep. False when there's no
    * inner level to leave, and the caller closes Settings itself. */
@@ -7070,6 +7108,9 @@ const Settings = (() => {
       leaveFilterEditor();
       return true;
     }
+    // The account form, back to the list of accounts.
+    const wizardBack = tab === 'accounts' && accountsView === 'wizard' && document.getElementById('w-back');
+    if (wizardBack) { wizardBack.click(); return true; }
     if (narrow() && pageShown) { backToList(); return true; }
     if (searchQuery()) { clearSearch(); document.getElementById('settings-search')?.focus(); return true; }
     return false;

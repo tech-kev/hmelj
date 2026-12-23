@@ -1047,6 +1047,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* Classic layouts: the star and the paperclip are icons now. */
 #msg-list .msg-row:not(.mr) .m-star { display: inline-grid; place-items: center; height: 22px; padding: 0; border-radius: 6px; }
 #msg-list .msg-row:not(.mr) .m-star.on { color: var(--star); }
+#msg-list-pane[data-layout="small"] #msg-list .msg-row .m-star { display: none; }
 #msg-list .msg-row:not(.mr) .m-attach { display: inline-flex; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
 #msg-list .msg-row:not(.mr) .m-answered,
 #msg-list .msg-row:not(.mr) .m-draftmark { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--accent); }
@@ -1556,7 +1557,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* Phone (mobil-04): the top row replaces the toolbar; the reply bar becomes
    the green Reply button plus archive, delete and snooze. */
 @media (max-width: 900px) {
-  #message-view > .mv-toolbar { display: none; }
+  #message-view > .mv-toolbar:not(.mv-toolbar-queue) { display: none; }
   #message-view > .mv-title,
   #message-view > .mv-card,
   #message-view > .mv-stub { width: calc(100% - 40px); }
@@ -1565,7 +1566,11 @@ button.mr-av:hover { filter: brightness(1.08); }
   .mv-stub-btn { height: 52px; font-size: calc(15px * var(--ui-scale)); }
   .mv-sender { gap: 12px; }
   #message-view .mv-header-card { margin-bottom: 20px; }
-  #message-view .mv-to-line { display: none; }
+  /* Collapsed is how a phone opens a message (sender and time, mobil-04); the
+     folder and "you replied" stay, only the recipients wait for the chevron. */
+  #message-view .mv-to-line { white-space: normal; }
+  #message-view .mv-head-brief.mv-head-collapsed .mv-meta-chips,
+  #message-view .mv-head-brief.mv-head-collapsed .mv-answered { display: flex; }
   #message-view .mv-date-under { display: block; font-size: calc(14px * var(--ui-scale)); }
   #message-view .mv-sender-side .mv-date { display: none; }
   .mv-header-icons .icon-btn { width: 44px; height: 44px; font-size: calc(20px * var(--ui-scale)); }
