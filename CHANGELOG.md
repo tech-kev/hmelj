@@ -7,7 +7,7 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
-## Unreleased
+## 1.4.0 — 2026-12-24
 
 ### New look for the whole app: a rail on the left, the folder column, the list and the message as cards, new colours for light, dark, sepia and midnight, one set of line icons and Instrument Sans as the bundled app font (the system font stays available in Settings › Appearance)
 
@@ -26,6 +26,14 @@ set when the release is tagged — entries are never given one in advance.
 ### Phone: a bottom bar with Mail, Folders, Calendar and More, menus as sheets from below, and Back closes one level at a time
 
 ### Calendar: month, week, day and agenda in the new look, with as many weeks as the month needs and today's date as the way back to it
+
+### Android app 1.1.0: the server screen and the "no connection" page follow the new look, in light and dark, with the app's own font
+
+### Android app: no white flash before a dark theme has loaded, and a hop cone instead of a white blob as the notification icon
+
+### Fixed: Android app: with the server unreachable, the app reloaded forever instead of showing the "no connection" page
+
+### Android app: the "no connection" page and the e-ink switch are translated, and the first screen no longer calls Hmelj a "digital library" in six languages
 
 ### Unread first: lists unread mail above read mail, from the View menu above the list or Settings › General (#19)
 

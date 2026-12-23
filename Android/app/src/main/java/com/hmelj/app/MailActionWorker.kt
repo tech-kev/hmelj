@@ -7,6 +7,7 @@ import android.net.Uri
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
@@ -148,7 +149,8 @@ class MailActionWorker(context: Context, params: WorkerParameters) : Worker(cont
         val text = applicationContext.getString(R.string.notification_action_snooze_failed)
         val id = "fail-snooze/${inputData.getString(KEY_CALENDAR)}/${inputData.getString(KEY_UID)}".hashCode()
         val notification = NotificationCompat.Builder(applicationContext, MailNotifications.CHANNEL_CALENDAR)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(applicationContext, R.color.notification_accent))
             .setContentTitle(applicationContext.getString(R.string.app_name))
             .setContentText(text)
             .setAutoCancel(true)
@@ -197,7 +199,8 @@ class MailActionWorker(context: Context, params: WorkerParameters) : Worker(cont
             else R.string.notification_action_delete_failed
         )
         val notification = NotificationCompat.Builder(applicationContext, MailNotifications.CHANNEL_MAIL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(applicationContext, R.color.notification_accent))
             .setContentTitle(applicationContext.getString(R.string.app_name))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

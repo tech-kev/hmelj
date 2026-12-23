@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White knob of the switch, 20dp inside a 26dp box so it keeps clear of the
+     track's edge. White on every theme, with a thin edge, as in the web app.
+     A layer-list and not an <inset>: SwitchCompat takes an inset drawable's
+     margin for optical bounds and moves the whole switch by it. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="3dp"
+        android:left="3dp"
+        android:right="3dp"
+        android:top="3dp">
+        <shape android:shape="oval">
+            <solid android:color="#ffffff" />
+            <stroke android:width="1dp" android:color="#22000000" />
+            <size android:width="20dp" android:height="20dp" />
+        </shape>
+    </item>
+</layer-list>

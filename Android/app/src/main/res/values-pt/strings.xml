@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="server_select_subtitle">A sua biblioteca digital</string>
+    <string name="server_select_subtitle">Ligue a aplicação ao seu servidor Hmelj</string>
     <string name="server_select_label">URL do servidor</string>
     <string name="dialog_hint">https://seu-servidor.com</string>
     <string name="dialog_ok">Conectar</string>
     <string name="dialog_cancel">Cancelar</string>
     <string name="error_invalid_url">Por favor, insira um URL válido começando com http:// ou https://</string>
+    <string name="eink_mode_label">Modo e-ink</string>
+    <string name="eink_mode_hint">Preto e branco, para ecrãs de papel eletrónico</string>
     <string name="file_chooser_unavailable">Nenhuma aplicação disponível para escolher ficheiros</string>
     <string name="attachment_downloading">A transferir…</string>
     <string name="attachment_open_with">Abrir com</string>

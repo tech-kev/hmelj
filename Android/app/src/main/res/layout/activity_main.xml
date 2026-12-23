@@ -3,6 +3,7 @@
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/color_bg"
     android:orientation="vertical">
     <!-- Background shows through the WebView's top/left/right safe-area margin (see
          setupNativeSafeAreaPadding() in MainActivity.kt) — set to match the web app's

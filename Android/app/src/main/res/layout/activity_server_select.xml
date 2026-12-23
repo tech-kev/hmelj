@@ -1,140 +1,183 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- "Enter your server URL". Drawn after the web app's sign-in card
+     (public/login.html), which is the very next thing a new user sees. The
+     system-bar and keyboard insets are added to the ScrollView's padding in
+     ServerSelectActivity. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/server_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/color_bg"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
+        android:clipToPadding="false"
+        android:gravity="center"
         android:orientation="vertical"
-        android:padding="24dp"
-        android:paddingTop="64dp"
-        android:paddingBottom="64dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="24dp">
 
-        <!-- Logo block -->
         <LinearLayout
-            android:layout_width="wrap_content"
+            style="@style/ServerCard"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:orientation="horizontal"
-            android:layout_marginBottom="8dp">
+            android:background="@drawable/bg_card"
+            android:elevation="6dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="28dp"
+            android:paddingTop="32dp"
+            android:paddingBottom="28dp">
 
+            <!-- The launcher foreground is the mark on a transparent ground with
+                 the adaptive icon's safe-zone margin around it, hence the larger
+                 box: the drawing itself comes out at the login card's 64dp. -->
             <ImageView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:src="@mipmap/ic_launcher"
-                android:contentDescription="@null" />
+                android:layout_width="104dp"
+                android:layout_height="104dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="-20dp"
+                android:layout_marginBottom="-24dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_launcher_foreground" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:fontFamily="@font/instrument_sans_semibold"
+                android:gravity="center"
+                android:letterSpacing="-0.01"
                 android:text="@string/brand_name"
-                android:textSize="28sp"
-                android:textStyle="bold"
-                android:textColor="@color/color_accent"
-                android:letterSpacing="0.05"
-                android:layout_marginStart="10dp" />
-        </LinearLayout>
+                android:textColor="@color/color_text"
+                android:textSize="22sp" />
 
-        <TextView
-            android:id="@+id/tv_subtitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/server_select_subtitle"
-            android:textColor="@color/color_text_muted"
-            android:textSize="14sp"
-            android:layout_marginBottom="32dp" />
-
-        <!-- Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:maxWidth="400dp"
-            android:orientation="vertical"
-            android:background="@drawable/bg_card"
-            android:padding="24dp">
+            <TextView
+                android:id="@+id/tv_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="24dp"
+                android:gravity="center"
+                android:text="@string/server_select_subtitle"
+                android:textColor="@color/color_text_muted"
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/tv_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:labelFor="@id/et_url"
                 android:text="@string/server_select_label"
-                android:textColor="@color/color_text"
-                android:textSize="14sp"
-                android:layout_marginBottom="6dp" />
+                android:textColor="@color/color_text_muted"
+                android:textSize="13sp" />
 
             <EditText
                 android:id="@+id/et_url"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="@drawable/bg_input"
+                android:fontFamily="@font/instrument_sans"
                 android:hint="@string/dialog_hint"
-                android:inputType="textUri"
                 android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:minHeight="48dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="12dp"
                 android:singleLine="true"
                 android:textColor="@color/color_text"
                 android:textColorHint="@color/color_text_muted"
-                android:background="@drawable/bg_input"
-                android:padding="12dp"
-                android:layout_marginBottom="16dp" />
-
-            <Button
-                android:id="@+id/btn_connect"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/dialog_ok"
-                android:textColor="#ffffff"
-                android:backgroundTint="@color/color_accent"
-                android:padding="14dp"
-                android:stateListAnimator="@null" />
-
-            <Button
-                android:id="@+id/btn_cancel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/dialog_cancel"
-                android:textColor="@color/color_text_muted"
-                android:backgroundTint="@android:color/transparent"
-                android:padding="14dp"
-                android:layout_marginTop="4dp"
-                android:stateListAnimator="@null"
-                android:visibility="gone" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginTop="16dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/eink_mode_label"
-                    android:textColor="@color/color_text"
-                    android:textSize="14sp" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/sw_eink"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-
-            </LinearLayout>
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_error"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text=""
-                android:textColor="@color/color_accent"
+                android:layout_marginTop="8dp"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="@color/color_danger"
                 android:textSize="13sp"
-                android:visibility="gone"
-                android:layout_marginTop="10dp" />
+                android:visibility="gone" />
 
+            <Button
+                android:id="@+id/btn_connect"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/bg_button_primary"
+                android:fontFamily="@font/instrument_sans_medium"
+                android:stateListAnimator="@null"
+                android:text="@string/dialog_ok"
+                android:textAllCaps="false"
+                android:textColor="@color/color_on_accent"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btn_cancel"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_button_secondary"
+                android:fontFamily="@font/instrument_sans_medium"
+                android:stateListAnimator="@null"
+                android:text="@string/dialog_cancel"
+                android:textAllCaps="false"
+                android:textColor="@color/color_accent_ink"
+                android:textSize="15sp"
+                android:visibility="gone" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="8dp"
+                android:background="@color/color_border" />
+
+            <LinearLayout
+                android:id="@+id/row_eink"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="56dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/eink_mode_label"
+                        android:textColor="@color/color_text"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/eink_mode_hint"
+                        android:textColor="@color/color_text_muted"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/sw_eink"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="12dp"
+                    android:contentDescription="@string/eink_mode_label"
+                    android:background="@null"
+                    android:thumb="@drawable/switch_thumb"
+                    app:switchMinWidth="44dp"
+                    app:switchPadding="0dp"
+                    app:track="@drawable/switch_track" />
+
+            </LinearLayout>
         </LinearLayout>
-
     </LinearLayout>
 </ScrollView>

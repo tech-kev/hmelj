@@ -1,7 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Follows system light/dark preference; hides the action bar -->
+    <!-- Follows the system's light/dark preference; hides the action bar. Colours
+         are the web app's (see colors.xml), so the launch window, the server
+         screen and the page behind them are one surface. -->
     <style name="Theme.Hmelj" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowBackground">@color/color_bg</item>
+        <item name="colorPrimary">@color/color_accent</item>
+        <item name="colorPrimaryDark">@color/color_bg</item>
+        <item name="colorAccent">@color/color_accent</item>
+        <item name="android:textColorHighlight">@color/color_accent_soft</item>
+        <item name="android:fontFamily">@font/instrument_sans</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
+    </style>
+
+    <!-- The server card: full width on a phone, the login card's 400dp from
+         480dp up (values-w480dp). A LinearLayout ignores maxWidth. -->
+    <style name="ServerCard">
+        <item name="android:layout_width">match_parent</item>
     </style>
 </resources>

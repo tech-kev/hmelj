@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 
 /**
  * Notification channels and the launcher-icon unread badge, in ONE place so
@@ -167,7 +168,8 @@ object MailNotifications {
         if (!nm.areNotificationsEnabled()) return
         createChannels(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_BADGE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(context.getString(R.string.unread_badge_text, count))
             .setNumber(count)

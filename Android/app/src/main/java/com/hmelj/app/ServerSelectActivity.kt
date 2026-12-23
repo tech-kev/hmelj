@@ -12,10 +12,17 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
 
 class ServerSelectActivity : AppCompatActivity() {
 
@@ -26,7 +33,11 @@ class ServerSelectActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge to edge on every version, not just where targetSdk 35 forces it
+        // (Android 15+): there the card would otherwise sit under the bars.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_server_select)
+        applySystemBars()
 
         // Back is disabled — use Connect to confirm or the Cancel button to dismiss.
         // An always-enabled callback that does nothing consumes the back gesture.
@@ -44,6 +55,8 @@ class ServerSelectActivity : AppCompatActivity() {
         swEink.isChecked = prefs.getBoolean("eink_mode", false)
         applyEinkFilter(swEink.isChecked)
         swEink.setOnCheckedChangeListener { _, isChecked -> applyEinkFilter(isChecked) }
+        // The whole row switches, not only the knob.
+        findViewById<android.view.View>(R.id.row_eink).setOnClickListener { swEink.toggle() }
 
         val cancellable = intent.getBooleanExtra("cancellable", false)
         if (cancellable) {
@@ -70,10 +83,17 @@ class ServerSelectActivity : AppCompatActivity() {
             } else {
                 tvError.text = getString(R.string.error_invalid_url)
                 tvError.visibility = android.view.View.VISIBLE
+                etUrl.isActivated = true // red outline, see bg_input.xml
             }
         }
 
         btnConnect.setOnClickListener { tryConnect() }
+
+        // The complaint goes away as soon as the text it was about changes.
+        etUrl.doAfterTextChanged {
+            tvError.visibility = android.view.View.GONE
+            etUrl.isActivated = false
+        }
 
         // Allow submitting with the virtual keyboard "Go" action
         etUrl.setOnEditorActionListener { _, actionId, _ ->
@@ -85,6 +105,25 @@ class ServerSelectActivity : AppCompatActivity() {
             if (event.action == KeyEvent.ACTION_UP && keyCode == KeyEvent.KEYCODE_ENTER) {
                 tryConnect(); true
             } else false
+        }
+    }
+
+    /** Bar icons that contrast with the background, and the bars' and keyboard's
+     *  space added to the scrolling content. */
+    private fun applySystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            val light = resources.getBoolean(R.bool.light_system_bars)
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById<ScrollView>(R.id.server_root)) { view, insets ->
+            val area = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.updatePadding(left = area.left, top = area.top, right = area.right, bottom = area.bottom)
+            insets
         }
     }
 
