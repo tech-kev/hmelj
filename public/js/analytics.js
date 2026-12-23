@@ -387,8 +387,8 @@ const Analytics = (() => {
           ${r.unsubscribedAt
             ? `<span class="set-hint" style="margin:0">✓ ${esc(I18n.t('Unsubscribed'))} ${fmtWhen(r.unsubscribedAt)}</span>`
             : (r.folder && r.uid != null ? `<button class="btn-sm an-unsub">${esc(I18n.t('Unsubscribe'))}</button>` : '')}
-          ${canArchive ? `<button class="btn-sm an-icon-btn an-autoarch" title="${escAttr(I18n.t('Auto-archive'))}" aria-label="${escAttr(I18n.t('Auto-archive'))}">🗄</button>` : ''}
-          <button class="btn-sm an-icon-btn an-sub-clean" title="${escAttr(I18n.t('Clean up →'))}" aria-label="${escAttr(I18n.t('Clean up →'))}">🧹</button>
+          ${canArchive ? `<button class="btn-sm an-icon-btn an-autoarch" title="${escAttr(I18n.t('Auto-archive'))}" aria-label="${escAttr(I18n.t('Auto-archive'))}">${iconHtml('archive')}</button>` : ''}
+          <button class="btn-sm an-icon-btn an-sub-clean" title="${escAttr(I18n.t('Clean up →'))}" aria-label="${escAttr(I18n.t('Clean up →'))}">${iconHtml('eraser')}</button>
         </div>
       </div>`).join('')}</div>
       ${subsBarHtml('bottom', rows.length)}`;

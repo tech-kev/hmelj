@@ -145,12 +145,16 @@ const Settings = (() => {
    * Used both by the nav buttons themselves and by in-tab shortcuts (the
    * Accounts tab's "Identities"/"Folders" buttons, and the "← Back to
    * Accounts" links on those two tabs). */
+  let fromAccounts = false;
   function switchTab(name) {
     collectCurrentTab();
     // A field typed into and left without blurring must not be lost by the
     // switch: commit it now, and write whatever is still waiting.
     if (AUTOSAVE_TABS.has(tab)) commitFields();
     flushAutosave();
+    // Folders and Identities offer the way back only to whom the Accounts page
+    // sent there; from the navigation there is nothing to go back to.
+    if (name !== tab) fromAccounts = tab === 'accounts' && ['folders', 'identities'].includes(name);
     tab = name;
     rememberTab();
     const activeBtn = paintActiveTab();
@@ -544,7 +548,7 @@ const Settings = (() => {
       ${trustedSenders.length
         ? trustedSenders.map((a) => `<div class="row" style="gap:8px;align-items:center">
             <span class="grow">${esc(a)}</span>
-            <button class="link-btn ts-del" data-addr="${escAttr(a)}" title="${escAttr(I18n.t('Warn about this sender’s name again'))}">✕</button>
+            <button class="link-btn ts-del" data-addr="${escAttr(a)}" title="${escAttr(I18n.t('Warn about this sender’s name again'))}">${iconHtml('close')}</button>
           </div>`).join('')
         : `<div class="set-hint" style="margin:0">${esc(I18n.t('None yet.'))}</div>`}`;
     host.querySelectorAll('.ts-del').forEach((b) => b.addEventListener('click', async () => {
@@ -824,11 +828,11 @@ const Settings = (() => {
     // just this viewer's own access, not the account itself — the owner
     // never sees this button, only ac-del).
     const isOwner = !a.shared;
-    const sharedBadge = a.shared ? `<span class="set-hint" style="margin:0">🔗 ${I18n.t('Shared by')} ${esc(a.ownerUsername)}</span>` : '';
+    const sharedBadge = a.shared ? `<span class="set-hint" style="margin:0">${iconHtml('link')} ${I18n.t('Shared by')} ${esc(a.ownerUsername)}</span>` : '';
     const grantees = isOwner && (a.sharedWith || []).length
       ? `<div class="row" style="flex-wrap:wrap;gap:6px 4px;">
           <span class="set-hint" style="margin:0">${I18n.t('Shared with')}:</span>
-          ${a.sharedWith.map((s) => `<span class="attach-chip">${esc(s.username)} <button data-uid="${escAttr(s.userId || s.id)}" class="ac-unshare" title="${I18n.t('Remove access')}">✕</button></span>`).join('')}
+          ${a.sharedWith.map((s) => `<span class="attach-chip">${esc(s.username)} <button data-uid="${escAttr(s.userId || s.id)}" class="ac-unshare" title="${I18n.t('Remove access')}">${iconHtml('close')}</button></span>`).join('')}
         </div>`
       : '';
     // A signed-in account's stored credential expires and can be revoked from
@@ -838,9 +842,9 @@ const Settings = (() => {
     const providerName = { microsoft: 'Microsoft', google: 'Google' };
     const oauthBadge = signIn
       ? (signIn.needsReauth
-        ? `<div class="row"><span class="set-hint wiz-status err" style="margin:0">⚠️ ${I18n.t('Sign-in expired — this account cannot fetch mail until you sign in again.')}</span>
+        ? `<div class="row"><span class="set-hint wiz-status err" style="margin:0">${iconHtml('warning')} ${I18n.t('Sign-in expired — this account cannot fetch mail until you sign in again.')}</span>
              <span class="spacer"></span><button class="btn-sm ac-reauth">${I18n.t('Sign in again')}</button></div>`
-        : `<div class="row"><span class="set-hint" style="margin:0">🔑 ${I18n.t('Signed in with')} ${esc(providerName[signIn.provider] || signIn.provider)}${signIn.signedInAs ? ' · ' + esc(signIn.signedInAs) : ''}</span></div>`)
+        : `<div class="row"><span class="set-hint" style="margin:0">${iconHtml('key')} ${I18n.t('Signed in with')} ${esc(providerName[signIn.provider] || signIn.provider)}${signIn.signedInAs ? ' · ' + esc(signIn.signedInAs) : ''}</span></div>`)
       : '';
     // A password IMAP account that COULD sign in instead, because it already
     // points at a provider Hmelj can sign in to (today: Gmail). The switch
@@ -852,7 +856,7 @@ const Settings = (() => {
         && new RegExp(p.attachHostPattern, 'i').test(a.imap?.host || ''))
       : null;
     const switchRow = switchable
-      ? `<div class="row"><span class="set-hint" style="margin:0">🔑 ${I18n.t('Signs in with a stored app password.')}</span>
+      ? `<div class="row"><span class="set-hint" style="margin:0">${iconHtml('key')} ${I18n.t('Signs in with a stored app password.')}</span>
            <span class="spacer"></span><button class="btn-sm ac-switch-oauth" data-provider="${escAttr(switchable.id)}">${I18n.t('Switch to signing in')}</button></div>`
       : '';
     return `<div class="card${a.disabled ? ' ac-disabled' : ''}" data-acct="${a.id}">
@@ -1009,7 +1013,7 @@ const Settings = (() => {
     }
     const full = searchIndexInfo && searchIndexInfo.maxMb > 0 && searchIndexInfo.bytes > searchIndexInfo.maxMb * 1024 * 1024;
     return `<div class="row">
-      <span class="set-hint" style="margin:0">🔍 ${I18n.t('Search inside messages')}${esc(detail)}</span>
+      <span class="set-hint" style="margin:0">${iconHtml('search')} ${I18n.t('Search inside messages')}${esc(detail)}</span>
       ${full && on ? `<span class="set-hint wiz-status err" style="margin:0">${I18n.t('Size limit reached — pausing until older mail ages out')}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn-sm ac-index">${on ? I18n.t('Turn off') : I18n.t('Turn on')}</button>
@@ -1863,7 +1867,7 @@ const Settings = (() => {
           <input type="radio" name="id-sigdef-${i}" id="id-sigdef-${i}-${j}" ${isDefault ? 'checked' : ''}>
           <span>${esc(I18n.t('Default'))}</span>
         </label>
-        <button type="button" class="link-btn sig-del" data-i="${i}" data-j="${j}" style="color:var(--danger)">✕</button>
+        <button type="button" class="link-btn sig-del" data-i="${i}" data-j="${j}" style="color:var(--danger)" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
       </div>
       ${richEditor(`id-sig-${i}-${j}`, html)}
     </div>`;
@@ -1887,7 +1891,7 @@ const Settings = (() => {
    */
   function richEditor(key, html) {
     const extras = '<span class="tb-sep"></span>'
-      + `<button type="button" class="sig-img" title="${escAttr(I18n.t('Insert image'))}" tabindex="-1">🖼</button>`
+      + `<button type="button" class="sig-img" title="${escAttr(I18n.t('Insert image'))}" tabindex="-1">${iconHtml('image')}</button>`
       + `<button type="button" class="sig-source" title="${escAttr(I18n.t('View HTML source'))}" tabindex="-1">&lt;/&gt;</button>`;
     return `<div class="sig-editor">
       <div class="editor-toolbar sig-toolbar"><div class="tb-scroll">${Compose.richToolbarHtml({ extras })}</div></div>
@@ -1933,8 +1937,8 @@ const Settings = (() => {
         <div class="grow"><label>E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
         <div class="grow"><label>Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
         <div><label>Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
-        <button class="icon-btn small id-expand-toggle" data-i="${i}" title="${expanded ? I18n.t('Collapse') : I18n.t('Expand')}">${expanded ? '▲' : '▼'}</button>
-        <button class="icon-btn small" data-del-id="${i}" title="${I18n.t('Remove identity')}" style="color:var(--danger)">🗑</button>
+        <button class="icon-btn small id-expand-toggle" data-i="${i}" title="${expanded ? I18n.t('Collapse') : I18n.t('Expand')}">${iconHtml(expanded ? 'chevron-up' : 'chevron-down')}</button>
+        <button class="icon-btn small" data-del-id="${i}" title="${I18n.t('Remove identity')}" style="color:var(--danger)">${iconHtml('trash')}</button>
       </div>
       ${expanded ? `
       <div class="row">
@@ -2032,7 +2036,7 @@ const Settings = (() => {
     });
     const orphans = withIndex.filter((x) => !state.accounts.some((a) => a.id === x.id.accountId));
 
-    body().innerHTML = `<p><button class="link-btn" id="id-back-to-accounts">← ${I18n.t('Back to accounts')}</button></p>
+    body().innerHTML = `${fromAccounts ? `<p><button class="link-btn" id="id-back-to-accounts">← ${I18n.t('Back to accounts')}</button></p>` : ''}
       <div id="id-list">
       ${groups.map((g) => `
         <div class="id-group" id="idgrp-${g.account.id}">
@@ -2052,7 +2056,7 @@ const Settings = (() => {
       ${editorFooter('id-save', 'Save identities')}`;
     document.getElementById('id-save').addEventListener('click', (e) => saveIdentitiesNow(e.currentTarget));
 
-    document.getElementById('id-back-to-accounts').addEventListener('click', () => switchTab('accounts'));
+    document.getElementById('id-back-to-accounts')?.addEventListener('click', () => switchTab('accounts'));
     document.getElementById('id-add').addEventListener('click', () => {
       collectIdentities();
       identities.push({ id: uid(), name: '', email: '', organization: '', replyTo: '', signatures: [], defaultSignatureId: null, signatureOn: 'new-reply', signatureDelimiter: true, accountId: allAccounts()[0]?.id, default: identities.length === 0 });
@@ -2072,8 +2076,12 @@ const Settings = (() => {
     body().querySelectorAll('.id-expand-toggle').forEach((b) => b.addEventListener('click', () => {
       collectIdentities();
       const i = +b.dataset.i;
+      const clean = !editorDirty('identities');
       expandedIdentities.has(i) ? expandedIdentities.delete(i) : expandedIdentities.add(i);
       renderIdentities();
+      // Opening one reads its hidden fields for the first time, which fills in
+      // defaults and tidies the signature's HTML. Looking is not an edit.
+      if (clean) { collectIdentities(); markClean('identities'); markEditorDirty(); }
     }));
 
     // Both of these re-render the whole tab, so both collect first or every
@@ -2670,7 +2678,7 @@ const Settings = (() => {
       ${sel('', RULE_FIELDS, r.field).replace('<select', '<select class="fr-field"')}
       ${sel('', RULE_OPS, r.op).replace('<select', '<select class="fr-op"')}
       <input class="fr-value grow" value="${escAttr(r.value)}" placeholder="value">
-      <button class="link-btn fr-del">✕</button>
+      <button class="link-btn fr-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
 
@@ -2680,7 +2688,7 @@ const Settings = (() => {
     return `<div class="action-row">
       ${sel('', ACTION_TYPES, a.type).replace('<select', '<select class="fa-type"')}
       ${needsFolder ? folderOptions(a.value, accountId) : needsText ? `<input class="fa-value grow" value="${escAttr(a.value || '')}" placeholder="${a.type === 'redirect' ? 'address@example.com' : 'reply text'}">` : ''}
-      <button class="link-btn fa-del">✕</button>
+      <button class="link-btn fa-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
 
@@ -2904,7 +2912,7 @@ const Settings = (() => {
     const moveTitle = filtering ? I18n.t('Clear the search to reorder rules') : null;
     return `<div class="card sr-row${open ? ' expanded' : ''}" data-sid="${escAttr(r.id)}">
       <div class="row sr-head">
-        <button class="sr-toggle" aria-expanded="${open}" title="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${open ? '▾' : '▸'}</button>
+        <button class="sr-toggle" aria-expanded="${open}" title="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>
         <b class="sr-title" data-no-i18n>${esc(r.name || I18n.t('Untitled rule'))}</b>
         <span class="set-hint sr-summary" data-no-i18n>${esc(subjectRuleSummary(r))}</span>
         ${r.enabled !== false ? '' : `<span class="set-hint sr-off" style="margin:0">${I18n.t('Disabled')}</span>`}
@@ -3171,7 +3179,7 @@ const Settings = (() => {
     if (on) subjectExpanded.add(id); else subjectExpanded.delete(id);
     card.classList.toggle('expanded', on);
     const btn = card.querySelector('.sr-toggle');
-    btn.textContent = on ? '▾' : '▸';
+    btn.innerHTML = iconHtml(on ? 'chevron-down' : 'chevron-right');
     btn.setAttribute('aria-expanded', String(on));
     btn.title = I18n.t(on ? 'Collapse' : 'Expand');
     const all = document.getElementById('sr-expand-all');
@@ -3399,12 +3407,12 @@ const Settings = (() => {
     const isOwner = !foldersAccount()?.shared;
 
     body().innerHTML = `
-      <p><button class="link-btn" id="fo-back-to-accounts">← ${I18n.t('Back to accounts')}</button></p>
+      ${fromAccounts ? `<p><button class="link-btn" id="fo-back-to-accounts">← ${I18n.t('Back to accounts')}</button></p>` : ''}
       <div class="card" style="margin-bottom:14px"><div class="row">
         <label style="margin-right:8px">Account</label>
         ${sel('fo-account', allAccounts().map((a) => [a.id, a.label]), foldersAccountId)}
         <span class="spacer"></span>
-        <button class="icon-btn small" id="fo-reload" title="${I18n.t('Refresh')}">⟳</button>
+        <button class="icon-btn small" id="fo-reload" title="${I18n.t('Refresh')}">${iconHtml('refresh')}</button>
       </div></div>
       ${isOwner ? `<div class="card" style="margin-bottom:14px">
         <div class="row" style="margin-bottom:8px"><b>${I18n.t('Special folders')}</b></div>
@@ -3435,19 +3443,19 @@ const Settings = (() => {
               path, and messages waiting in it would have nowhere to come back
               from. The sidebar shows the 🕰️ Snoozed view instead, which also
               says when each message is due. */ ''}
-        ${f.system ? `<span class="set-hint" style="margin:0" title="${escAttr(I18n.t('Snoozed messages wait here until they are due. Open the Snoozed view in the sidebar to see them.'))}">🕰️ ${I18n.t('Used by Snooze')}</span>` : ''}
+        ${f.system ? `<span class="set-hint" style="margin:0" title="${escAttr(I18n.t('Snoozed messages wait here until they are due. Open the Snoozed view in the sidebar to see them.'))}">${iconHtml('snooze')} ${I18n.t('Used by Snooze')}</span>` : ''}
         <span class="spacer"></span>
         <label class="mini-toggle" title="${f.system ? escAttr(I18n.t('Hmelj manages this folder')) : (!isOwner && f.hiddenByOwner ? escAttr(I18n.t("Hidden by this account's owner")) : '')}">
           <input type="checkbox" class="fo-show" data-path="${escAttr(f.path)}" ${f.hidden || f.system ? '' : 'checked'} ${f.system || (!isOwner && f.hiddenByOwner) ? 'disabled' : ''}> ${I18n.t('Show in sidebar')}
         </label>
-        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" title="${I18n.t('Rename')}">✏️</button>
-        <button class="icon-btn small fo-empty" data-path="${escAttr(f.path)}" title="${I18n.t('Empty')}">🧺</button>
-        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" title="${I18n.t('Delete')}" style="color:var(--danger)">🗑</button>` : ''}
+        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" title="${I18n.t('Rename')}">${iconHtml('compose')}</button>
+        <button class="icon-btn small fo-empty" data-path="${escAttr(f.path)}" title="${I18n.t('Empty')}">${iconHtml('trash')}</button>
+        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" title="${I18n.t('Delete')}" style="color:var(--danger)">${iconHtml('close')}</button>` : ''}
       </div></div>`).join('')}
       </div>
       ${isOwner ? `<p><button class="link-btn" id="fo-add">+ Create folder</button></p>` : ''}`;
 
-    document.getElementById('fo-back-to-accounts').addEventListener('click', () => switchTab('accounts'));
+    document.getElementById('fo-back-to-accounts')?.addEventListener('click', () => switchTab('accounts'));
     document.getElementById('fo-account').addEventListener('change', (e) => {
       foldersAccountId = e.target.value;
       renderFolders();
@@ -3703,7 +3711,7 @@ const Settings = (() => {
             return `<div class="card"><div class="row">
               <span>${esc(f.path)}</span>
               <span class="spacer"></span>
-              ${mutedUntil ? `<span class="set-hint" style="margin:0 10px 0 0">🔕 ${I18n.t('muted until')} ${esc(fmtDate(mutedUntil))}</span>
+              ${mutedUntil ? `<span class="set-hint" style="margin:0 10px 0 0">${iconHtml('bell-off')} ${I18n.t('muted until')} ${esc(fmtDate(mutedUntil))}</span>
               <button class="link-btn sch-folder-unmute" data-path="${escAttr(f.path)}">${I18n.t('Unmute')}</button>` : ''}
               <span class="set-hint" style="margin:0 10px 0 0">${stateLabel}</span>
               <button class="link-btn sch-folder-edit" data-path="${escAttr(f.path)}">${I18n.t('Edit…')}</button>
@@ -3729,7 +3737,7 @@ const Settings = (() => {
                 ? `<input type="checkbox" class="sch-hol-custom-workfree" data-id="${escAttr(h.id)}" ${h.workFree ? 'checked' : ''}> ${I18n.t('Work-free')}`
                 : `<input type="checkbox" class="sch-hol-workfree" data-date="${escAttr(h.date)}" ${h.workFree ? 'checked' : ''}> ${I18n.t('Work-free')}`}
             </label>
-            ${h.custom ? `<button class="icon-btn small sch-hol-delete" data-id="${escAttr(h.id)}" title="${I18n.t('Delete')}">🗑</button>` : ''}
+            ${h.custom ? `<button class="icon-btn small sch-hol-delete" data-id="${escAttr(h.id)}" title="${I18n.t('Delete')}">${iconHtml('trash')}</button>` : ''}
           </div></div>`).join('')}
         </div>
         <div class="card" style="margin-top:10px">
@@ -3901,7 +3909,7 @@ const Settings = (() => {
           <span class="set-hint" style="margin:0">${p.lastUsedAt
             ? `${esc(I18n.t('last used'))}: ${esc(fmtDate(p.lastUsedAt, { long: true }))}`
             : esc(I18n.t('never used'))}</span>
-          <button type="button" class="link-btn danger ap-del" data-id="${escAttr(p.id)}">✕</button>
+          <button type="button" class="link-btn danger ap-del" data-id="${escAttr(p.id)}" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
         </div></div>`).join('')}</div>`}`;
 
     document.getElementById('ap-add').addEventListener('click', addAppPassword);
@@ -4110,7 +4118,7 @@ const Settings = (() => {
         // preposition in a date) and Slovenian does not use one word for all of
         // them. It also reads as a sentence with the date after it, which "On —
         // 27.09.2026" did not.
-        ? `<p class="set-hint" style="margin:0 0 10px">✅ ${esc(I18n.t('Turned on'))}${totpState.enabledAt ? ` ${esc(fmtDate(totpState.enabledAt, { long: true }))}` : ''}
+        ? `<p class="set-hint" style="margin:0 0 10px">${iconHtml('check')} ${esc(I18n.t('Turned on'))}${totpState.enabledAt ? ` ${esc(fmtDate(totpState.enabledAt, { long: true }))}` : ''}
              · ${esc(I18n.t('{n} recovery codes left').replace('{n}', totpState.recoveryLeft))}</p>
            <p><button class="btn-sm" id="totp-codes">${esc(I18n.t('New recovery codes'))}</button>
               <button class="btn-sm danger" id="totp-off">${esc(I18n.t('Turn off'))}</button></p>`
@@ -4501,11 +4509,11 @@ const Settings = (() => {
       <div class="set-hint">${esc(I18n.t('A group is a name for several addresses. Type its name in To, Cc or Bcc and pick it — Hmelj puts the people in when the message is sent.'))}</div>
       ${contactGroups.length ? `<div class="card-list" style="margin-top:8px">${contactGroups.map((g) => `
         <div class="card" data-group="${escAttr(g.id)}"><div class="row">
-          <span class="f-icon">${GROUP_MARK}</span>
+          <span class="f-icon">${iconHtml('contacts')}</span>
           <input class="cg-name grow" value="${escAttr(g.name)}" placeholder="${escAttr(I18n.t('Group name'))}">
           <button type="button" class="link-btn cg-members">${esc(peopleLabel(g.members.length))}</button>
-          <button type="button" class="link-btn cg-write" title="${escAttr(I18n.t('New message'))}">✉</button>
-          <button type="button" class="link-btn cg-del">✕</button>
+          <button type="button" class="link-btn cg-write" title="${escAttr(I18n.t('New message'))}">${iconHtml('mail')}</button>
+          <button type="button" class="link-btn cg-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
         </div></div>`).join('')}</div>`
         : `<p class="set-hint" style="margin-top:8px">${esc(I18n.t('No groups yet.'))}</p>`}`;
 
@@ -4567,7 +4575,7 @@ const Settings = (() => {
     const rowsHtml = () => (members.length
       ? members.map((m) => `<div class="row" data-member="${escAttr(m)}" style="gap:8px">
           <span class="grow">${esc(memberLabel(m))}</span>
-          <button type="button" class="link-btn cg-drop">✕</button>
+          <button type="button" class="link-btn cg-drop" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
         </div>`).join('')
       : `<p class="set-hint">${esc(I18n.t('Nobody in this group yet.'))}</p>`);
     // Contacts not already in, matched the same way the tab's own search box
@@ -4763,7 +4771,7 @@ const Settings = (() => {
             <span class="spacer"></span>
             <button type="button" class="link-btn ct-src-sync" data-src="${escAttr(src.id)}" ${ctSyncing.has(src.id) ? 'disabled' : ''}>${esc(ctSyncing.has(src.id) ? I18n.t('Syncing…') : I18n.t('Sync now'))}</button>
             <button type="button" class="link-btn ct-src-edit" data-src="${escAttr(src.id)}">${esc(I18n.t('Edit'))}</button>
-            <button type="button" class="link-btn danger ct-src-del" data-src="${escAttr(src.id)}">✕</button>
+            <button type="button" class="link-btn danger ct-src-del" data-src="${escAttr(src.id)}" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
           </div>
           <div class="row" style="margin-top:4px">${ctSourceStatus(src)}</div>
           ${(src.books || []).length ? `<div style="margin-top:6px">${src.books.map((b) => `
@@ -4935,15 +4943,15 @@ const Settings = (() => {
         <input type="checkbox" class="ct-pick" data-id="${escAttr(c.id)}" ${ctSelected.has(c.id) ? 'checked' : ''}>
         <input class="ct-name grow" value="${escAttr(c.name)}" placeholder="Name">
         <input class="ct-email grow" value="${escAttr(c.email)}" placeholder="email@example.com">
-        <button class="link-btn ct-del" data-id="${escAttr(c.id)}" title="${escAttr(ctQuickDelete ? I18n.t('Delete (no confirmation)') : I18n.t('Delete this contact?'))}">✕</button>
+        <button class="link-btn ct-del" data-id="${escAttr(c.id)}" title="${escAttr(ctQuickDelete ? I18n.t('Delete (no confirmation)') : I18n.t('Delete this contact?'))}">${iconHtml('close')}</button>
       </div></div>`;
     }
     const ro = c.readOnly ? 'disabled' : '';
     return `<div class="card" data-id="${escAttr(c.id)}" data-synced="1"><div class="row">
-      <span class="ct-sync-mark" title="${escAttr(`${c.sourceLabel} · ${c.bookName}`)}">☁</span>
+      <span class="ct-sync-mark" title="${escAttr(`${c.sourceLabel} · ${c.bookName}`)}">${iconHtml('cloud')}</span>
       <input class="ct-name grow" value="${escAttr(c.name)}" placeholder="Name" ${ro}>
       <input class="ct-email grow" value="${escAttr(c.email)}" placeholder="email@example.com" ${ro}>
-      ${c.readOnly ? '' : `<button class="link-btn ct-del-synced" data-id="${escAttr(c.id)}">✕</button>`}
+      ${c.readOnly ? '' : `<button class="link-btn ct-del-synced" data-id="${escAttr(c.id)}" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>`}
     </div></div>`;
   }
 
@@ -5719,7 +5727,7 @@ const Settings = (() => {
   function fontStyleSlot(f, style, label) {
     const url = f.styles[style];
     return url
-      ? `<span class="attach-chip">${I18n.t(label)} <button type="button" class="fnt-del-style" data-style="${style}" title="${I18n.t('Remove')}">✕</button></span>`
+      ? `<span class="attach-chip">${I18n.t(label)} <button type="button" class="fnt-del-style" data-style="${style}" title="${I18n.t('Remove')}">${iconHtml('close')}</button></span>`
       : `<label class="link-btn fnt-add-style">+ ${I18n.t(label)}<input type="file" accept=".ttf,.otf,.woff,.woff2" class="fnt-file-input" data-style="${style}" hidden></label>`;
   }
   function fontFamilyRow(f) {
@@ -6109,7 +6117,7 @@ const Settings = (() => {
     move: 'Moving messages', delete: 'Deleting messages', folder: 'Folders',
     account: 'Accounts', message: 'Messages', general: 'Other',
   };
-  const LOG_LEVEL_ICON = { error: '⛔', warn: '⚠️', info: 'ℹ️' };
+  const LOG_LEVEL_ICON = { error: 'alert', warn: 'warning', info: 'list' };
 
   /** Compact for the row, full for the expanded detail — a phone row has no
    *  space for a date, and "3 min ago" is the useful form anyway while the
@@ -6130,7 +6138,7 @@ const Settings = (() => {
     const when = new Date(e.at);
     return `<div class="log-row ${open ? 'open' : ''}" data-log="${e.id}">
       <button class="log-head" aria-expanded="${open}">
-        <span class="log-level log-${esc(e.level)}" title="${escAttr(I18n.t(e.level))}">${LOG_LEVEL_ICON[e.level] || '•'}</span>
+        <span class="log-level log-${esc(e.level)}" title="${escAttr(I18n.t(e.level))}">${LOG_LEVEL_ICON[e.level] ? iconHtml(LOG_LEVEL_ICON[e.level]) : '•'}</span>
         <span class="log-main">
           <span class="log-msg">${esc(e.message)}</span>
           <span class="log-sub">${esc(cat)}${e.accountLabel ? ' · ' + esc(e.accountLabel) : ''}</span>
@@ -6299,7 +6307,7 @@ const Settings = (() => {
             ${calKinds[src.kind]?.canCreate ? `<button type="button" class="link-btn cal-src-new" data-src="${escAttr(src.id)}">${esc(I18n.t('New calendar'))}</button>` : ''}
             <button type="button" class="link-btn cal-src-sync" data-src="${escAttr(src.id)}" ${calSyncing.has(src.id) ? 'disabled' : ''}>${esc(calSyncing.has(src.id) ? I18n.t('Syncing…') : I18n.t('Sync now'))}</button>
             <button type="button" class="link-btn cal-src-edit" data-src="${escAttr(src.id)}">${esc(I18n.t('Edit'))}</button>
-            <button type="button" class="link-btn danger cal-src-del" data-src="${escAttr(src.id)}">✕</button>
+            <button type="button" class="link-btn danger cal-src-del" data-src="${escAttr(src.id)}" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
           </div>
           <div class="row" style="margin-top:4px">${err
             ? `<span class="set-hint" style="margin:0;color:var(--danger)">${esc(err)}</span>`
@@ -6565,7 +6573,7 @@ const Settings = (() => {
           <span class="set-hint" style="margin:0">${esc(p.writable ? I18n.t('read and write') : I18n.t('read-only'))}</span>
           <span class="spacer"></span>
           <button type="button" class="link-btn dav-edit" data-id="${escAttr(p.id)}">${esc(I18n.t('Edit'))}</button>
-          <button type="button" class="link-btn danger dav-del" data-id="${escAttr(p.id)}">✕</button>
+          <button type="button" class="link-btn danger dav-del" data-id="${escAttr(p.id)}" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
         </div>
         ${p.sources.some((sx) => sx.detail === 'busy') ? `<div class="set-hint" style="margin-top:2px">${
           esc(I18n.t('Some sources show only that the time is taken, with no details.'))}</div>` : ''}
@@ -6999,6 +7007,7 @@ const Settings = (() => {
     pristine = {};
     pending = {};
     tab = startTab || lastTab();
+    fromAccounts = false;
     rememberTab();
     // On a phone a plain "Settings" opens on the list of pages; a caller that
     // names a page (the user menu's Mail accounts, Folders, Contacts) goes

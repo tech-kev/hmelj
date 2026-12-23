@@ -1634,7 +1634,7 @@ const Compose = (() => {
         ? `<span class="cs-name">${esc(o.name)}</span><span class="cs-addr">&lt;${esc(o.email)}&gt;</span>`
         : `<span class="cs-name">${esc(o.label)}</span>`;
       b.innerHTML = armed
-        ? `🗑 ${esc(I18n.t('Remove from contacts?'))} <span class="cs-hint">${esc(I18n.t('press Del again'))}</span>`
+        ? `${iconHtml('trash')} ${esc(I18n.t('Remove from contacts?'))} <span class="cs-hint">${esc(I18n.t('press Del again'))}</span>`
         : parts + (o.own ? ` <span class="cs-own">${esc(I18n.t('you'))}</span>` : '');
     });
   }

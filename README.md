@@ -45,7 +45,7 @@ Mailbox passwords are encrypted at rest with AES-256-GCM. Nothing phones home.
 | **Formatting** | **Signatures** | |
 | ![Formatting](docs/screenshots/compose-toolbar.png) | ![Signatures](docs/screenshots/signatures.png) | |
 
-> Every screenshot above is a blank placeholder for now — see
+> Taken from the built-in demo (`node scripts/dev-mock-ui.mjs`) — no real mailbox is shown. See
 > [`docs/screenshots/README.md`](docs/screenshots/README.md) for what each one should show.
 
 ### Mobile

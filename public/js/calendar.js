@@ -690,7 +690,7 @@ const Calendar = (() => {
     const swatches = EVENT_COLORS.map((c) => `<button type="button" class="ce-swatch${c === current ? ' on' : ''}"
       data-color="${escAttr(c)}" style="--c:${escAttr(c || 'transparent')}"
       title="${escAttr(c ? c : I18n.t('Same as the calendar'))}"
-      aria-label="${escAttr(c ? c : I18n.t('Same as the calendar'))}">${c ? '' : '✕'}</button>`).join('');
+      aria-label="${escAttr(c ? c : I18n.t('Same as the calendar'))}">${c ? '' : iconHtml('close')}</button>`).join('');
     // Wrapped, because the whole row is hidden and shown as the CALENDAR
     // dropdown moves (bindRepeatPicker) — Microsoft and Exchange calendars
     // cannot store a per-event colour, and offering the strip for one is how a

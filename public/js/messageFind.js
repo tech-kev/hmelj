@@ -155,9 +155,9 @@ const MessageFind = (() => {
       <input type="text" class="find-input" autocomplete="off" spellcheck="false"
              placeholder="${t('Search in message')}" aria-label="${t('Search in message')}">
       <span class="find-count" aria-live="polite"></span>
-      <button type="button" class="find-nav" data-dir="-1" title="${t('Previous')}" aria-label="${t('Previous')}">↑</button>
-      <button type="button" class="find-nav" data-dir="1" title="${t('Next')}" aria-label="${t('Next')}">↓</button>
-      <button type="button" class="find-close" title="${t('Close')}" aria-label="${t('Close')}">✕</button>`;
+      <button type="button" class="find-nav" data-dir="-1" title="${t('Previous')}" aria-label="${t('Previous')}"><span class="app-icon" style="--icon:url(/images/chevron-up.svg)" aria-hidden="true"></span></button>
+      <button type="button" class="find-nav" data-dir="1" title="${t('Next')}" aria-label="${t('Next')}"><span class="app-icon" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span></button>
+      <button type="button" class="find-close" title="${t('Close')}" aria-label="${t('Close')}"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>`;
     el.addEventListener('keydown', onKeydown);
     el.querySelector('.find-input').addEventListener('input', () => {
       // Debounced: every keystroke re-walks the whole body, and a long

@@ -651,7 +651,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   .kb-help tbody { display: block; }
   .kb-help tr { display: flex; gap: 8px; break-inside: avoid; align-items: baseline; }
   .kb-help td { padding: 3px 0; }
-  .kb-help .kb-keys { flex: 0 0 auto; min-width: 74px; }
+  .kb-help .kb-keys { flex: 0 0 auto; width: auto; min-width: 74px; }
 }
 .kb-help kbd {
   display: inline-block; padding: 1px 6px; border-radius: 4px;
@@ -2233,7 +2233,8 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   padding: 10px 12px; color: var(--text); background: transparent;
 }
 .log-head:hover { background: var(--hover); }
-.log-level { flex: 0 0 auto; line-height: 1.4; }
+.log-level { flex: 0 0 auto; line-height: 1.4; color: var(--text-dim); }
+.log-level.log-error, .log-level.log-warn { color: var(--danger); }
 /* min-width:0 is what lets the ellipsis below actually happen — a flex child
    defaults to min-width:auto and refuses to shrink below its content. */
 .log-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -4617,6 +4618,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
    screen, the navigation as a list of grouped cards, then a page with Back
    (.set-show-page). Everything is scoped to #settings-modal so the Mailbox
    analytics dialog, which shares .modal, keeps its own look. */
+#settings-modal .card + .set-hint, #settings-modal .card-list + .set-hint { margin-top: 10px; }
 :root, [data-theme] {
   /* The switch's knob stays white on every theme, as in the prototype. */
   --switch-knob: #fff;

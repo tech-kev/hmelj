@@ -1,11 +1,11 @@
 # Screenshots
 
-Every file here is a blank placeholder written by `node scripts/gen-placeholder.mjs`.
-Replace them with real captures one at a time — the generator leaves existing files
-alone unless you pass `--force`.
+The captures the main README embeds are real: the demo from `node scripts/dev-mock-ui.mjs`,
+English interface, 1359×869 for the desktop and 424×760 for the phone. The remaining files are
+blank placeholders written by `node scripts/gen-placeholder.mjs` — replace them one at a time;
+the generator leaves existing files alone unless you pass `--force`.
 
-Desktop shots are 1600×900, phone shots 720×1480. Nothing depends on the exact size;
-the documentation site scales them, and these are just what the placeholders are.
+Nothing depends on the exact size; the documentation site scales them.
 
 | File | What it should show |
 |---|---|
@@ -20,9 +20,9 @@ the documentation site scales them, and these are just what the placeholders are
 | `attachments.png` | The attachment preview overlay showing an image or PDF |
 | `analytics.png` | Mailbox analytics — the Overview tab |
 | `contacts.png` | Settings › Contacts, with the address book and suggestions |
-| `contact-groups.png` | Settings › Contacts, the Groups card — a group named, with its member editor open over the address book |
-| `compose-group.png` | The composer with a group offered in the recipient dropdown, and the `👥 Name` token already in To |
-| `saved-search-unread.png` | The sidebar with unread counts on the 🔎 saved-search rows, beside the folder counts |
+| `contact-groups.png` | Settings › Contacts, the Groups card |
+| `compose-group.png` | The composer with a group offered in the recipient dropdown |
+| `saved-search-unread.png` | The sidebar with unread counts on the saved-search rows, beside the account counts |
 | `calendar-month.png` | The calendar month view, with each calendar in its own colour |
 | `calendar-week.png` | The week view — the time grid, with an event spanning two columns |
 | `calendar-event.png` | The event form, with the repeat and reminder pickers visible |
@@ -41,6 +41,6 @@ the documentation site scales them, and these are just what the placeholders are
 | `mobile/list.png` | The message list on a phone |
 | `mobile/message.png` | A message open on a phone |
 | `mobile/compose.png` | The composer on a phone |
-| `mobile/menu.png` | The bottom-sheet user menu on a phone |
+| `mobile/menu.png` | The folder sheet on a phone |
 | `android/server-select.png` | The Android app's "enter your server URL" first-run screen |
 | `android/notification.png` | A new-mail push notification with its Mark as read / Delete buttons |

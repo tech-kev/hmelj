@@ -366,7 +366,7 @@ const AttachmentViewer = (() => {
 
   function errorHtml(filename, message) {
     return `<div class="attach-viewer-status">
-      <div class="attach-viewer-fallback-icon">📎</div>
+      <div class="attach-viewer-fallback-icon"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></div>
       <p class="attach-viewer-status-name">${esc(filename || '')}</p>
       <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(message) : ''}</p>
       <div class="attach-viewer-status-actions">
@@ -398,7 +398,7 @@ const AttachmentViewer = (() => {
     } else if (kind === 'docx' || kind === 'sheet' || kind === 'text') {
       renderOffice(body, entry.blob, kind, filename, url, contentType);
     } else {
-      body.innerHTML = `<div class="attach-viewer-fallback"><div class="attach-viewer-fallback-icon">📎</div><p>${esc(filename)}</p></div>`;
+      body.innerHTML = `<div class="attach-viewer-fallback"><div class="attach-viewer-fallback-icon"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></div><p>${esc(filename)}</p></div>`;
     }
   }
 
@@ -1074,7 +1074,7 @@ const AttachmentViewer = (() => {
         <button class="icon-btn" id="av-openwith" title="${attr(t('Open with another app'))}" hidden>${icon('open-with')}</button>
         <button class="icon-btn" id="av-share" title="Share" hidden>⇧</button>
         <button class="icon-btn" id="av-download" title="Download">${icon('download')}</button>
-        <button class="icon-btn" id="av-close" title="Close">✕</button>
+        <button class="icon-btn" id="av-close" title="Close" aria-label="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
       </div>
       <div class="attach-viewer-body"></div>`;
     document.body.appendChild(overlay);
