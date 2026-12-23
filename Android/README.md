@@ -28,13 +28,26 @@ app/src/main/java/com/hmelj/app/
     NotificationActionReceiver.kt    "Mark as read" / "Delete" buttons on a notification
     MailActionWorker.kt              performs those actions against the server, with retry
     PushTokenWorker.kt               uploads a rotated FCM token, surviving process death
-app/src/main/res/                    icons, colours, layouts, strings (en, sl, de, es, fr, it, pt)
+app/src/main/res/                    icons, colours, fonts, layouts, strings (en, sl, de, es, fr, it, pt)
+app/src/main/assets/offline.html     the "no connection" page, with its own translations
 ```
 
 There is exactly one build variant pair — `debug` and `release`. This project used to be
 a white-label template with product flavors; it isn't any more, and the CI workflows
 depend on that (`assembleRelease` writing to `app/build/outputs/apk/release/`, with no
 flavor segment in the path).
+
+### Look
+
+Almost everything on screen is the web app, so a new design arrives with the server. What the
+shell draws itself — `activity_server_select.xml`, `offline.html`, the launch window — repeats
+the web app's sign-in card. Its colours are the light and dark tokens of `public/css/app.css`,
+copied into `res/values/colors.xml`, `res/values-night/colors.xml` and the top of
+`offline.html`: change them together. `res/font/` holds Instrument Sans as static TTF cuts,
+because Android cannot read the WOFF2 files in `public/fonts/`.
+
+`ic_notification.xml` is the one-colour hop cone for notifications (Android keeps only the
+alpha channel of a small icon). The launcher icon still comes from `scripts/gen-icon.py`.
 
 ## Building
 

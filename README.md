@@ -295,7 +295,9 @@ so the app relays through Firebase Cloud Messaging instead. It also adds notific
 buttons, a launcher unread badge, OAuth sign-in in a real browser tab, and attachment hand-off
 to other apps.
 
-Download the APK from [Releases](https://github.com/thehijacker/hmelj/releases).
+Download the APK from [Releases](https://github.com/tech-kev/hmelj/releases). It is signed with this
+fork's own key, so it does not install over the APK of
+[thehijacker/hmelj](https://github.com/thehijacker/hmelj/releases): uninstall that one first.
 Google Play distribution is planned but not live yet.
 
 📖 **[Android app →](https://thehijacker.github.io/hmelj/#android)** ·
