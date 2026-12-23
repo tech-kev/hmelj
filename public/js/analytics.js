@@ -221,6 +221,27 @@ const Analytics = (() => {
   function resetSelection() {
     picked.clear();
     allMatching = null;
+    rangeAnchor = null;
+  }
+
+  /* Shift-click range selection, as in Gmail: tick one box, shift-click
+   * another, and every box between them (in on-screen order) takes the state
+   * the clicked one just got. The anchor is the last box clicked, stored by
+   * its key rather than its position so a re-render doesn't move it. */
+  let rangeAnchor = null;
+  // Read off the mousedown, because a click on a <label> reaches its checkbox
+  // as a synthetic click whose shiftKey is not dependable across browsers.
+  let shiftDown = false;
+  /** The boxes a click on `c` should set: just `c`, or the whole range back to
+   * the anchor when shift was held. Also moves the anchor to `c`. */
+  function rangeOf(boxes, c, keyOf) {
+    const shift = shiftDown;
+    shiftDown = false;
+    const from = rangeAnchor == null ? -1 : boxes.findIndex((b) => keyOf(b) === rangeAnchor);
+    const to = boxes.indexOf(c);
+    rangeAnchor = keyOf(c);
+    if (!shift || from < 0 || to < 0) return [c];
+    return boxes.slice(Math.min(from, to), Math.max(from, to) + 1).filter((b) => !b.disabled);
   }
 
   function resetPaging() {
@@ -235,6 +256,7 @@ const Analytics = (() => {
     // each of which changes who the bulk senders are.
     subsData = null;
     subsPicked.clear();
+    rangeAnchor = null;
     try {
       summaryData = await API.anSummary(accountId);
     } catch (e) {
@@ -374,10 +396,13 @@ const Analytics = (() => {
     wireSort(renderSubscriptions);
     const rowOf = (el) => subsData.rows[Number(el.closest('.an-sub-row').dataset.i)];
 
-    body().querySelectorAll('.an-sub-check').forEach((c) => c.addEventListener('change', () => {
-      const r = rowOf(c);
-      if (c.checked) subsPicked.add(r.address); else subsPicked.delete(r.address);
-      c.closest('.an-sub-row').classList.toggle('picked', c.checked);
+    const subBoxes = [...body().querySelectorAll('.an-sub-check')];
+    subBoxes.forEach((c) => c.addEventListener('change', () => {
+      for (const b of rangeOf(subBoxes, c, (x) => rowOf(x).address)) {
+        b.checked = c.checked;
+        if (c.checked) subsPicked.add(rowOf(b).address); else subsPicked.delete(rowOf(b).address);
+        b.closest('.an-sub-row').classList.toggle('picked', c.checked);
+      }
       updateSubsSel();
     }));
     body().querySelectorAll('.an-sub-all').forEach((box) => box.addEventListener('change', () => {
@@ -691,10 +716,13 @@ const Analytics = (() => {
   }
 
   function wireRows(sel = null) {
-    body().querySelectorAll('.an-row-check').forEach((c) => c.addEventListener('change', () => {
-      const k = c.dataset.key;
-      if (c.checked) picked.set(k, { folder: c.dataset.folder, uid: c.dataset.uid });
-      else picked.delete(k);
+    const rowBoxes = [...body().querySelectorAll('.an-row-check')];
+    rowBoxes.forEach((c) => c.addEventListener('change', () => {
+      for (const b of rangeOf(rowBoxes, c, (x) => x.dataset.key)) {
+        b.checked = c.checked;
+        if (c.checked) picked.set(b.dataset.key, { folder: b.dataset.folder, uid: b.dataset.uid });
+        else picked.delete(b.dataset.key);
+      }
       updateSelText();
     }));
     body().querySelectorAll('.an-del-btn').forEach((b) => b.addEventListener('click', () => confirmDelete(
@@ -803,6 +831,13 @@ const Analytics = (() => {
 
   function init() {
     document.getElementById('btn-an-close').addEventListener('click', close);
+    // Once, on the container that outlives every re-render (see rangeOf).
+    // preventDefault on a shift-mousedown over a checkbox or sender name keeps
+    // the browser from selecting the text in between; the click still happens.
+    body().addEventListener('mousedown', (e) => {
+      shiftDown = e.shiftKey;
+      if (e.shiftKey && e.target.closest('.an-sub-who, .an-row-check')) e.preventDefault();
+    });
     document.getElementById('an-account').addEventListener('change', async (e) => {
       accountId = e.target.value;
       lastQuery = null;
