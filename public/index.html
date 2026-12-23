@@ -242,7 +242,7 @@
           <button class="icon-btn" id="sel-read" title="Mark read"><span class="app-icon" style="--icon:url(/images/read.svg)" aria-hidden="true"></span></button>
           <button class="icon-btn" id="sel-unread" title="Mark unread"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
           <button class="icon-btn" id="sel-delete" title="Delete"><span class="app-icon" style="--icon:url(/images/delete.svg)" aria-hidden="true"></span></button>
-          <select id="sel-move-target" title="Move selected to…"><option value="">Move to…</option></select>
+          <button class="icon-btn" id="sel-move-target" title="Move selected to…" aria-label="Move selected to…" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/move.svg)" aria-hidden="true"></span></button>
           <button class="icon-btn" id="sel-exit" title="Exit selection"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
         </div>
         <div class="select-all-banner" id="select-all-banner" hidden></div>
@@ -501,26 +501,39 @@
     </div>
   </div>
 
-  <!-- User menu (bottom sheet) -->
+  <!-- User menu: a popover beside the avatar on a desktop, a sheet from the
+       bottom edge on a phone — the same look as every openCtxMenu menu. -->
   <div class="sheet-backdrop" id="user-menu-backdrop">
-    <div class="bottom-sheet" id="user-menu-sheet">
+    <div class="bottom-sheet" id="user-menu-sheet" role="menu" aria-labelledby="user-menu-username">
+      <span class="ctx-grip" aria-hidden="true"></span>
       <div class="bottom-sheet-header">
-        <span class="user-avatar" id="user-menu-avatar-lg"></span>
-        <span id="user-menu-username"></span>
+        <span class="user-avatar" id="user-menu-avatar-lg" aria-hidden="true"></span>
+        <div class="user-menu-who">
+          <div id="user-menu-username" data-no-i18n></div>
+          <div class="user-menu-sub" id="user-menu-sub"></div>
+        </div>
       </div>
-      <button class="sheet-item" id="btn-accounts-manage"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
-      <button class="sheet-item" id="btn-folders-manage"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
-      <button class="sheet-item" id="btn-contacts"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span><span>Contacts</span></button>
-      <button class="sheet-item" id="btn-run-filters"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span><span>Run filters</span></button>
-      <button class="sheet-item" id="btn-analytics"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span><span>Mailbox analytics</span></button>
-      <div class="sheet-divider"></div>
-      <button class="sheet-item" id="btn-theme"><span class="app-icon" style="--icon:url(/images/theme.svg)" aria-hidden="true"></span><span>Theme</span></button>
-      <button class="sheet-item" id="btn-settings"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
-      <button class="sheet-item danger" id="btn-logout"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
+      <div class="sheet-sec">
+        <button class="sheet-item" id="btn-accounts-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
+        <button class="sheet-item" id="btn-folders-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
+        <button class="sheet-item" id="btn-contacts" role="menuitem"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span><span>Contacts</span></button>
+      </div>
+      <div class="sheet-sec">
+        <button class="sheet-item" id="btn-run-filters" role="menuitem"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span><span>Run filters</span></button>
+        <button class="sheet-item" id="btn-analytics" role="menuitem"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span><span>Mailbox analytics</span></button>
+      </div>
+      <div class="sheet-sec">
+        <button class="sheet-item" id="btn-theme" role="menuitem" aria-haspopup="dialog"><span class="app-icon" style="--icon:url(/images/theme.svg)" aria-hidden="true"></span><span>Theme</span><span class="sheet-hint" id="user-menu-theme"></span><span class="app-icon sheet-more" style="--icon:url(/images/chevron-right.svg)" aria-hidden="true"></span></button>
+        <button class="sheet-item" id="btn-settings" role="menuitem"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
+      </div>
+      <div class="sheet-sec">
+        <button class="sheet-item danger" id="btn-logout" role="menuitem"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
+      </div>
+      <div class="user-menu-version" id="user-menu-version" data-no-i18n></div>
     </div>
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </div>
 
 <!-- Boot-time offline screen. #app stays hidden until a session is confirmed, so

@@ -667,11 +667,13 @@ const Compose = (() => {
   function showTemplateMenu(x, y) {
     if (!templates.length) return;
     openCtxMenu(templates.map((t) => ({
-      // The user's own words: not run through I18n. openCtxMenu translates its
-      // labels, and a template called "Ponudba" must not be looked up.
+      // The user's own words: `plain` keeps openCtxMenu from looking them up
+      // (a template called "Ponudba" must not be translated) and escapes them.
+      icon: 'file',
       label: t.name,
+      plain: true,
       onClick: () => insertTemplate(t),
-    })), x, y);
+    })), x, y, { title: 'Insert a template' });
   }
 
   /**
@@ -690,18 +692,24 @@ const Compose = (() => {
       applySignatureForIdentity(id, composeContext, { sigId, force: true });
       dirty = true;
     };
+    // The active one is the selected entry, not a ✓ typed into its label.
+    // Did the user say "no signature"? Then that is the selected one.
+    const none = chosenSignatureId === NO_SIGNATURE;
     openCtxMenu([
       ...list.map((s) => ({
         // The user's own words — not run through I18n, same as the template
-        // menu: a signature called "Kratki" must not be looked up.
-        // esc: openCtxMenu injects its labels as HTML (it runs them through
-        // I18n.t), so escaping belongs here rather than there — the same rule
-        // showContactRowMenu's own comment states for a contact's name.
-        label: `${active?.id === s.id ? '✓ ' : '  '}${esc(s.name)}`,
+        // menu: a signature called "Kratki" must not be looked up. `plain`
+        // also escapes it, the same rule showContactRowMenu follows for a
+        // contact's name.
+        icon: 'signature',
+        label: s.name,
+        plain: true,
+        selected: !none && active?.id === s.id,
         onClick: () => pick(s.id),
       })),
-      { label: chosenSignatureId === NO_SIGNATURE ? '✓ None' : '  None', onClick: () => pick(NO_SIGNATURE) },
-    ], x, y);
+      { divider: true },
+      { icon: 'close', label: 'None', selected: none, onClick: () => pick(NO_SIGNATURE) },
+    ], x, y, { title: 'Signature' });
   }
 
   function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '' } = {}) {
@@ -1556,18 +1564,20 @@ const Compose = (() => {
     // so the menu is not silently dead.
     if (opt.contact.synced) {
       openCtxMenu([{
-        label: `☁ ${esc(I18n.t('Synced from'))} ${esc(opt.contact.sourceLabel || I18n.t('another server'))} — ${esc(I18n.t('remove it in Settings'))}`,
+        icon: 'cloud',
+        label: `${esc(I18n.t('Synced from'))} ${esc(opt.contact.sourceLabel || I18n.t('another server'))} — ${esc(I18n.t('remove it in Settings'))}`,
         disabled: true,
-      }], x, y);
+      }], x, y, { title: who, subtitle: opt.contact.email || '' });
       return;
     }
     // openCtxMenu injects its labels as HTML (it runs them through I18n.t), and
     // a contact's name is somebody else's text — escape here, not there.
     openCtxMenu([{
-      label: `🗑 ${esc(I18n.t('Remove from contacts'))} — ${esc(who)}`,
+      icon: 'trash',
+      label: esc(I18n.t('Remove from contacts')),
       danger: true,
       onClick: () => removeContact(i),
-    }], x, y);
+    }], x, y, { title: who, subtitle: opt.contact.email && opt.contact.email !== who ? opt.contact.email : '' });
   }
 
   /** Keyboard control of the dropdown, bound per To/Cc/Bcc field. Every key
@@ -2214,15 +2224,17 @@ const Compose = (() => {
     const r = btn.getBoundingClientRect();
     const sigs = signaturesOf(currentIdentity());
     const items = [
-      { label: '❝ Quote', onClick: () => formatBlockStyled('blockquote', QUOTE_STYLE) },
-      { label: '⟨⟩ Code block', onClick: () => formatBlockStyled('pre', CODE_STYLE) },
-      { label: '⇥ Increase indent', onClick: () => exec('indent') },
-      { label: '⇤ Decrease indent', onClick: () => exec('outdent') },
-      { label: '⬅ Align left', onClick: () => exec('justifyLeft') },
-      { label: '↔ Align centre', onClick: () => exec('justifyCenter') },
-      { label: '➡ Align right', onClick: () => exec('justifyRight') },
-      { label: '─ Horizontal line', onClick: () => exec('insertHorizontalRule') },
-      { label: '⌫ᴬ Clear formatting', onClick: () => exec('removeFormat') },
+      { icon: 'quote', label: 'Quote', onClick: () => formatBlockStyled('blockquote', QUOTE_STYLE) },
+      { icon: 'code', label: 'Code block', onClick: () => formatBlockStyled('pre', CODE_STYLE) },
+      { divider: true },
+      { icon: 'indent', label: 'Increase indent', onClick: () => exec('indent') },
+      { icon: 'outdent', label: 'Decrease indent', onClick: () => exec('outdent') },
+      { icon: 'align-left', label: 'Align left', onClick: () => exec('justifyLeft') },
+      { icon: 'align-center', label: 'Align centre', onClick: () => exec('justifyCenter') },
+      { icon: 'align-right', label: 'Align right', onClick: () => exec('justifyRight') },
+      { divider: true },
+      { icon: 'minus', label: 'Horizontal line', onClick: () => exec('insertHorizontalRule') },
+      { icon: 'eraser', label: 'Clear formatting', onClick: () => exec('removeFormat') },
     ];
     // Both of these hide themselves when they have nothing to offer, the same
     // rule the template button already followed when it lived on the toolbar:
@@ -2230,11 +2242,12 @@ const Compose = (() => {
     // Only inside a real message. A template inserted into a template, or a
     // signature chosen for one, are both answers to questions Settings is not
     // asking — see wireRichEditor's `menu` option.
-    if (menu === 'full') {
-      if (templates.length) items.push({ label: '📋 Insert a template', onClick: () => showTemplateMenu(r.left, r.bottom + 4) });
-      if (sigs.length > 1) items.push({ label: '✒ Signature', onClick: () => showSignatureMenu(r.left, r.bottom + 4) });
+    if (menu === 'full' && (templates.length || sigs.length > 1)) {
+      items.push({ divider: true });
+      if (templates.length) items.push({ icon: 'file', label: 'Insert a template', onClick: () => showTemplateMenu(r.left, r.bottom + 4) });
+      if (sigs.length > 1) items.push({ icon: 'signature', label: 'Signature', onClick: () => showSignatureMenu(r.left, r.bottom + 4) });
     }
-    openCtxMenu(items, r.left, r.bottom + 4);
+    openCtxMenu(items, r.left, r.bottom + 4, { anchor: btn, title: 'More formatting' });
   }
 
   /** Matches for whatever's currently being typed in `inputEl` — a
@@ -2804,56 +2817,84 @@ const Compose = (() => {
     }
   }
 
-  function pickSendTime(x, y, { current = null, mode = 'send' } = {}) {
+  /**
+   * The presets and "Pick date & time…" as a menu page — what pickSendTime
+   * shows, and what the message menu opens as its Snooze page. `choose(at)` is
+   * called with the picked timestamp, or with null when the date dialog was
+   * cancelled or given something that is not a date.
+   *
+   * `current`, when rescheduling, heads the page and, more importantly, seeds
+   * the date picker. Without it the picker opened on tomorrow 08:00 — a
+   * suggestion, presented as if it were the message's current setting, in the
+   * one place the user came to read that setting off the screen.
+   */
+  function sendTimePage({ current = null, mode = 'send' } = {}, choose) {
     const snoozing = mode === 'snooze';
+    const presets = snoozing
+      ? [
+        // Only offered while it is still meaningfully "later today" — at
+        // 22:00 a preset three hours out is tomorrow, and would read as one
+        // option quietly meaning something else.
+        ...(new Date().getHours() < 19 ? [{ label: 'Later today', at: Date.now() + 3 * 3600e3 }] : []),
+        { label: 'Tomorrow morning', at: nextLocalAt(8, 0, 1) },
+        { label: 'This weekend', at: nextWeekday(6, 8, 0) },
+        { label: 'Next week', at: nextMonday(8, 0) },
+      ]
+      : [
+        { label: 'Tomorrow morning', at: nextLocalAt(8, 0, 1) },
+        { label: 'Tomorrow afternoon', at: nextLocalAt(13, 0, 1) },
+        { label: 'Monday morning', at: nextMonday(8, 0) },
+      ];
+    const items = presets.map(({ label, at }) => ({
+      icon: 'snooze',
+      label,
+      // The time itself, at the right edge — the label says which kind of
+      // "later", the hint says when that actually is.
+      hint: fmtWhenShort(at),
+      onClick: () => choose(at),
+    }));
+    items.push({ divider: true });
+    items.push({
+      icon: 'calendar',
+      label: 'Pick date & time…',
+      onClick: async () => {
+        const value = await Dialog.form(
+          I18n.t(snoozing ? 'Snooze until' : 'Send later'),
+          `<label class="dialog-label">${I18n.t(snoozing ? 'Bring this message back at' : 'Send this message at')}</label>
+           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
+           <div class="set-hint">${I18n.t(snoozing
+             ? 'If your server is not running then, the message comes back as soon as it is.'
+             : 'Your server has to be running then — if it is not, the message goes out as soon as it is back.')}</div>`,
+          { okLabel: I18n.t(snoozing ? 'Snooze' : 'Schedule'), getValue: (r) => TimeField.readDateTime('pick-at', r) ?? 'empty' },
+        );
+        // NaN is falsy, so the bad-input case is checked BEFORE the
+        // cancelled one — otherwise "29:99" closed the picker without a word.
+        if (Number.isNaN(value)) { toast(I18n.t('That is not a valid date')); return choose(null); }
+        if (!value || value === 'empty') return choose(null); // cancelled, or the picker left empty
+        const at = value;
+        if (!Number.isFinite(at)) { toast(I18n.t('That is not a valid date')); return choose(null); }
+        choose(at);
+      },
+    });
+    return {
+      title: snoozing ? 'Snooze' : 'Send later',
+      // The time already set used to be a greyed-out first entry; it is what
+      // the head is for.
+      subtitle: current
+        ? `${I18n.t(snoozing ? 'Comes back' : 'Due')}: ${fmtDate(current, { long: true })}`
+        : (snoozing ? 'Comes back at the chosen time' : 'Goes out at the chosen time'),
+      items,
+    };
+  }
+
+  function pickSendTime(x, y, { current = null, mode = 'send' } = {}) {
     return new Promise((resolve) => {
       let answered = false;
       const done = (v) => { if (!answered) { answered = true; resolve(v); } };
-      const items = [];
-      if (current) items.push({ label: `🕗 ${I18n.t(snoozing ? 'Comes back' : 'Due')}: ${fmtDate(current, { long: true })}`, disabled: true });
-      const presets = snoozing
-        ? [
-          // Only offered while it is still meaningfully "later today" — at
-          // 22:00 a preset three hours out is tomorrow, and would read as one
-          // option quietly meaning something else.
-          ...(new Date().getHours() < 19 ? [{ label: 'Later today', at: Date.now() + 3 * 3600e3 }] : []),
-          { label: 'Tomorrow morning', at: nextLocalAt(8, 0, 1) },
-          { label: 'This weekend', at: nextWeekday(6, 8, 0) },
-          { label: 'Next week', at: nextMonday(8, 0) },
-        ]
-        : [
-          { label: 'Tomorrow morning', at: nextLocalAt(8, 0, 1) },
-          { label: 'Tomorrow afternoon', at: nextLocalAt(13, 0, 1) },
-          { label: 'Monday morning', at: nextMonday(8, 0) },
-        ];
-      items.push(...presets.map(({ label, at }) => ({
-        label: `${I18n.t(label)} — ${fmtDate(at, { long: true })}`,
-        onClick: () => done(at),
-      })));
-      items.push({
-        label: 'Pick date & time…',
-        onClick: async () => {
-          const value = await Dialog.form(
-            I18n.t(snoozing ? 'Snooze until' : 'Send later'),
-            `<label class="dialog-label">${I18n.t(snoozing ? 'Bring this message back at' : 'Send this message at')}</label>
-             <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
-             <div class="set-hint">${I18n.t(snoozing
-               ? 'If your server is not running then, the message comes back as soon as it is.'
-               : 'Your server has to be running then — if it is not, the message goes out as soon as it is back.')}</div>`,
-            { okLabel: I18n.t(snoozing ? 'Snooze' : 'Schedule'), getValue: (r) => TimeField.readDateTime('pick-at', r) ?? 'empty' },
-          );
-          // NaN is falsy, so the bad-input case is checked BEFORE the
-          // cancelled one — otherwise "29:99" closed the picker without a word.
-          if (Number.isNaN(value)) { toast(I18n.t('That is not a valid date')); return done(null); }
-          if (!value || value === 'empty') return done(null); // cancelled, or the picker left empty
-          const at = value;
-          if (!Number.isFinite(at)) { toast(I18n.t('That is not a valid date')); return done(null); }
-          done(at);
-        },
-      });
+      const page = sendTimePage({ current, mode }, done);
       // Dismissing the menu without choosing has to resolve too, or an awaiting
       // caller hangs forever holding a disabled button.
-      openCtxMenu(items, x, y, { onClose: () => done(null) });
+      openCtxMenu(page.items, x, y, { title: page.title, subtitle: page.subtitle, onClose: () => done(null) });
     });
   }
 
@@ -3061,22 +3102,27 @@ const Compose = (() => {
     document.getElementById('c-priority').addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       const current = e.currentTarget.value;
+      const icons = { high: 'arrow-up', normal: 'minus', low: 'arrow-down' };
       openCtxMenu(PRIORITIES.map((p) => ({
-        label: `${p.glyph}  ${I18n.t(p.label)}${p.value === current ? '  ✓' : ''}`,
+        icon: icons[p.value],
+        label: p.label,
+        selected: p.value === current,
         onClick: () => { setPriority(p.value); dirty = true; },
-      })), r.left, r.bottom + 4);
+      })), r.left, r.bottom + 4, { anchor: e.currentTarget, title: 'Priority' });
     });
 
     document.getElementById('c-followup').addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       openCtxMenu([
-        { label: I18n.t('Remind me if nobody replies'), disabled: true },
         ...FOLLOW_UP_CHOICES.map(([d, label]) => ({
-          label: `${I18n.t(label)}${d === followUpDays ? '  ✓' : ''}`,
+          icon: 'bell',
+          label: I18n.t(label),
+          selected: d === followUpDays,
           onClick: () => { setFollowUp(d); dirty = true; },
         })),
-        { label: `${I18n.t('No reminder')}${followUpDays ? '' : '  ✓'}`, onClick: () => { setFollowUp(0); dirty = true; } },
-      ], r.left, r.bottom + 4);
+        { divider: true },
+        { icon: 'bell-off', label: I18n.t('No reminder'), selected: !followUpDays, onClick: () => { setFollowUp(0); dirty = true; } },
+      ], r.left, r.bottom + 4, { anchor: e.currentTarget, title: 'Follow up', subtitle: 'Remind me if nobody replies' });
     });
 
     document.getElementById('btn-send-later').addEventListener('click', (e) => {
@@ -3148,7 +3194,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, reopen, reply, forward, editDraft, setIdentities, setTemplates, requestClose, isOpen, pickSendTime,
+  return { init, open, reopen, reply, forward, editDraft, setIdentities, setTemplates, requestClose, isOpen, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see

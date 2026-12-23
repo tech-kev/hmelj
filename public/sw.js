@@ -92,6 +92,14 @@ const SHELL = [
   '/images/theme.svg',
   '/images/settings.svg',
   '/images/logout.svg',
+  // The icon column of the context menus, sheets and compose menus (app.js
+  // openCtxMenu). A menu is opened offline as often as online — archiving,
+  // moving and snoozing all queue — and a missing icon leaves a blank square.
+  ...['align-center', 'align-left', 'align-right', 'archive', 'arrow-down', 'arrow-up', 'bell', 'bell-off',
+    'calendar', 'check', 'chevron-left', 'chevron-right', 'cloud', 'code', 'compose', 'copy', 'eraser',
+    'external', 'eye', 'file', 'folder-plus', 'inbox', 'indent', 'mail-open', 'minus', 'move', 'outdent',
+    'plus', 'quote', 'send', 'shield', 'signature', 'snooze', 'spam', 'trash', 'user', 'user-plus', 'warning',
+  ].map((n) => `/images/${n}.svg`),
   // Offline banners on index, login and message pages: the one icon that only
   // ever shows when the network is gone, so it can never be runtime-cached.
   '/images/wifi-off.svg',

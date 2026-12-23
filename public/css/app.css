@@ -2108,35 +2108,149 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   .attach-viewer-progress-fill.attach-viewer-progress-idle { animation: none; width: 100%; opacity: .45; }
 }
 
-/* Invisible — just a click-catcher (see openCtxMenu in app.js) — unlike
-   .sheet-backdrop/.modal-backdrop, which dim the background behind an actual
-   full-screen sheet/dialog. */
+/* ===== Redesign: menus (openCtxMenu, user menu, toast) =====
+   One look for every menu in the app: a 288px popover on a desktop, a sheet
+   from the bottom edge up to 900px. Sizes are the prototype's (menu.*, .mi,
+   .sec in prototyp/desktop.html and mobil.html). */
+:root, [data-theme] {
+  --scrim: rgba(12, 22, 14, .5);
+  /* The toast pill: the rail's colour taken darker, its text the rail's own
+     text pushed towards white — so a theme with its own rail (purple, red, …)
+     gets a pill that belongs to it, and every one keeps its contrast. */
+  --toast-bg: color-mix(in srgb, var(--rail) 75%, #000);
+  --toast-text: color-mix(in srgb, var(--rail-text) 35%, #fff);
+}
+/* Invisible on a desktop — just a click-catcher (see openCtxMenu in app.js).
+   Under a sheet it dims the page the way the prototype does, since a sheet
+   covers most of the screen and has to read as being on top of it. */
 .ctx-menu-backdrop { position: fixed; inset: 0; z-index: 249; background: transparent; }
+.ctx-menu-backdrop.ctx-menu-scrim { background: var(--scrim); }
 .ctx-menu {
-  position: fixed; z-index: 250; background: var(--surface); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: var(--shadow); padding: 4px; min-width: 160px;
+  position: fixed; z-index: 250; width: 288px;
+  max-width: calc(100vw - var(--sal) - var(--sar) - 16px);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-pop);
+  font-size: calc(14px * var(--ui-scale)); line-height: 1.4;
   /* The reading pane's ⋯ menu has a dozen entries, and a phone held in
      landscape is ~360px tall — it ran off the bottom of the screen with its
-     last items simply unreachable. openCtxMenu also sets max-height inline
-     from the space actually left below/above the tap; this is the floor under
-     that, and what makes the menu scroll rather than overflow.
-     100lvh (the LARGE viewport) as the second declaration: an iOS standalone
-     PWA reports 100vh as the screen minus the status bar, the same reason #app
-     above is written twice. */
+     last items simply unreachable. openCtxMenu clamps the position into the
+     safe area; this is what makes a menu taller than that scroll rather than
+     overflow. 100lvh (the LARGE viewport) as the second declaration: an iOS
+     standalone PWA reports 100vh as the screen minus the status bar, the same
+     reason #app above is written twice. */
   max-height: calc(100vh - var(--sat) - var(--sab) - 16px);
   max-height: calc(100lvh - var(--sat) - var(--sab) - 16px);
   overflow-y: auto; overscroll-behavior: contain;
 }
-.ctx-menu button {
-  display: block; width: 100%; text-align: left; padding: 8px 12px; border-radius: 5px; color: var(--text);
+.ctx-menu.loading { cursor: progress; }
+.ctx-menu.loading .ctx-item.has-sub { opacity: .6; }
+/* Head and search field stay put while a long list (a folder tree) scrolls
+   under them. */
+.ctx-top { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.ctx-grip { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--text-dim); opacity: .5; margin: 10px auto 4px; }
+.ctx-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px 8px; border-bottom: 1px solid var(--border); }
+.ctx-head-text { flex: 1; min-width: 0; }
+.ctx-title, .ctx-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-title { font-weight: 600; }
+.ctx-sub { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+.ctx-back {
+  width: 30px; height: 30px; margin-left: -6px; flex: none; border-radius: 10px;
+  display: grid; place-items: center; color: var(--text-dim); font-size: calc(17px * var(--ui-scale));
 }
-.ctx-menu button:hover { background: var(--hover); }
-.ctx-menu button.danger { color: var(--danger); }
+.ctx-back:hover { background: var(--hover); }
+.ctx-search { padding: 8px 8px 0; }
+.ctx-search-input {
+  width: 100%; height: 38px; box-sizing: border-box; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text);
+  font: inherit; font-size: calc(14px * var(--ui-scale));
+}
+/* Up to four big targets for what is done most, above the list. */
+.ctx-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 8px 6px 2px; }
+.ctx-quick-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  padding: 9px 0; border-radius: 9px; color: var(--text); min-width: 0;
+  font-size: calc(12px * var(--ui-scale)); font-weight: 500; text-align: center;
+}
+.ctx-quick-btn > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-quick-btn .app-icon { font-size: calc(20px * var(--ui-scale)); }
+.ctx-quick-btn:hover { background: var(--hover); }
+.ctx-quick-btn.danger { color: var(--danger); }
+.ctx-sec { padding: 6px; }
+.ctx-sec.ln { border-top: 1px solid var(--border); }
+.ctx-heading { padding: 8px 10px 4px; font-size: calc(12px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
+.ctx-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 38px; box-sizing: border-box;
+  /* --indent: a folder's depth in the Move tree, 18px a level like the sidebar. */
+  padding: 8px 10px 8px calc(10px + var(--indent, 0) * 18px);
+  border-radius: 9px; color: var(--text); text-align: left; font: inherit;
+}
+.ctx-item:hover { background: var(--hover); }
+.ctx-item .ctx-ic { font-size: calc(17px * var(--ui-scale)); width: 1em; height: 1em; flex: none; }
+/* Wraps rather than cuts off: some entries are explanations ("attempt 2:
+   connection refused") and a label that ends in "…" says nothing. */
+.ctx-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ctx-hint { flex: none; font-size: calc(13px * var(--ui-scale)); opacity: .72; font-weight: 400; white-space: nowrap; }
+.ctx-more { flex: none; font-size: calc(14px * var(--ui-scale)); opacity: .6; }
+.ctx-item.danger { color: var(--danger); }
+.ctx-item.sel { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 /* A non-action row: it explains why the action that would sit here isn't offered
    (openCtxMenu's `disabled` item). Reads as text, not as a greyed-out button that
    might come back to life — no hover, no pointer. */
-.ctx-menu button.ctx-note { color: var(--text-dim); cursor: default; }
-.ctx-menu button.ctx-note:hover { background: none; }
+.ctx-item.ctx-note { color: var(--text-dim); cursor: default; }
+.ctx-item.ctx-note:hover { background: none; }
+.ctx-item.ctx-note.sel { background: var(--accent-soft); }
+.ctx-menu :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ctx-menu:focus, #user-menu-sheet:focus { outline: none; }
+/* proofread.js builds its own menu with the same classes (see its openMenu),
+   plain buttons without the parts above. */
+.ctx-menu.pf-menu { width: auto; min-width: 180px; padding: 6px; }
+.ctx-menu.pf-menu > button { display: block; width: 100%; min-height: 38px; text-align: left; padding: 8px 10px; border-radius: 9px; color: var(--text); }
+.ctx-menu.pf-menu > button:hover { background: var(--hover); }
+
+/* The same menu as a sheet: full width at the bottom, bigger rows, the
+   tiles as cards. Safe-area insets on the sheet itself, since it is the thing
+   touching the screen's edges. */
+.ctx-menu.ctx-sheet {
+  left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none;
+  border: 0; border-radius: 26px 26px 0 0;
+  max-height: calc(100% - var(--sat) - 48px);
+  padding: 0 calc(8px + var(--sar)) calc(20px + var(--sab)) calc(8px + var(--sal));
+  font-size: calc(15px * var(--ui-scale));
+  animation: ctx-sheet-in .2s ease-out;
+}
+@keyframes ctx-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+.ctx-sheet .ctx-head { gap: 4px; padding: 6px 12px 12px; border-bottom: 0; }
+.ctx-sheet .ctx-title { font-weight: 700; font-size: calc(18px * var(--ui-scale)); }
+.ctx-sheet .ctx-sub { font-size: calc(15px * var(--ui-scale)); }
+.ctx-sheet .ctx-back { width: 44px; height: 44px; margin-left: -10px; font-size: calc(22px * var(--ui-scale)); }
+.ctx-sheet .ctx-search { padding: 0 8px 6px; }
+.ctx-sheet .ctx-search-input { height: 48px; border-radius: 14px; padding: 0 16px; font-size: calc(16px * var(--ui-scale)); }
+.ctx-sheet .ctx-quick { gap: 8px; padding: 0 8px 10px; }
+.ctx-sheet .ctx-quick-btn { background: var(--surface-2); border-radius: 16px; height: 76px; padding: 0; gap: 6px; font-size: calc(13px * var(--ui-scale)); font-weight: 600; }
+.ctx-sheet .ctx-quick-btn .app-icon { font-size: calc(24px * var(--ui-scale)); }
+.ctx-sheet .ctx-item { min-height: 50px; gap: 14px; padding: 10px 12px 10px calc(12px + var(--indent, 0) * 18px); border-radius: 12px; font-size: calc(16px * var(--ui-scale)); }
+.ctx-sheet .ctx-item .ctx-ic { font-size: calc(21px * var(--ui-scale)); }
+.ctx-sheet .ctx-hint { font-size: calc(14px * var(--ui-scale)); }
+.ctx-sheet .ctx-more { font-size: calc(17px * var(--ui-scale)); }
+@media (prefers-reduced-motion: reduce) { .ctx-menu.ctx-sheet { animation: none; } }
+
+/* Dialog.* and the theme picker in the same family as the menus: the same
+   card radius, line and lifted shadow, a dimmed page behind, fields and
+   buttons with the menus' rounding. Only the look — dialog.js and
+   showThemePicker are unchanged. */
+.dialog-backdrop { background: var(--scrim); }
+.modal.dialog { border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-pop); padding: 20px 22px 18px; }
+.dialog .dialog-title { font-size: calc(17px * var(--ui-scale)); font-weight: 600; }
+.dialog .dialog-input, .dialog textarea, .dialog select,
+.dialog input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+  border-radius: 10px; background: var(--surface-2); min-height: 38px;
+}
+.dialog-buttons .link-btn, .dialog-buttons .send-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; font-weight: 600; }
+.dialog-buttons .link-btn { color: var(--accent-ink); }
+.dialog-buttons .link-btn.danger { color: var(--danger); }
+@media (max-width: 900px) {
+  .dialog-buttons .link-btn, .dialog-buttons .send-btn { min-height: 44px; }
+}
 
 /* Compose's To/Cc/Bcc contact suggestions — a hand-built dropdown (see
    updateContactSuggestions in compose.js), not a native <input list>
@@ -2306,71 +2420,117 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .swipe-action-bg { opacity: .55; transition: opacity .12s ease, font-size .12s ease; }
 .swipe-action-bg.armed { opacity: 1; font-size: calc(27px * var(--ui-scale)); }
 
+/* Toast: a dark pill at the bottom, the action (Undo) in the rail's lime
+   (--toast-bg/--toast-text, see the menus section). */
 .toast {
-  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
-  background: #323232; color: #fff; padding: 10px 20px; border-radius: 8px; z-index: 200;
-  box-shadow: var(--shadow);
-  max-width: min(90vw, 420px); text-align: center;
+  position: fixed; left: 50%; bottom: calc(28px + var(--sab)); transform: translateX(-50%);
+  z-index: 200; box-sizing: border-box;
+  background: var(--toast-bg); color: var(--toast-text);
+  border-radius: 14px; box-shadow: var(--shadow-pop);
+  min-height: 48px; padding: 6px 18px; max-width: min(calc(100vw - 32px), 560px);
   display: flex; align-items: center; justify-content: center; gap: 16px;
+  font-size: calc(15px * var(--ui-scale)); line-height: 1.35; text-align: left;
 }
+.toast.has-action { padding-right: 8px; }
 /* Even lines instead of a long first line and a two-word orphan — a wrapped
    toast is read at a glance or not at all. Ignored where unsupported. */
 .toast-msg { text-wrap: balance; }
-/* The named action ("UNDO") a toast can carry — its own affordance, so the
+/* The named action ("Undo") a toast can carry — its own affordance, so the
    message beside it stays plain text. */
-.toast-action { color: #7cb0ff; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+.toast-action {
+  color: var(--rail-on); font-weight: 600; white-space: nowrap;
+  min-height: 36px; padding: 0 12px; border-radius: 9px; display: inline-flex; align-items: center;
+}
+.toast.has-action:hover .toast-action { background: color-mix(in srgb, currentColor 12%, transparent); }
 /* Only set when the toast carries an action (toast(msg, ms, onTap)) — an
    ordinary status toast stays non-interactive. Underlining the whole message
    is the affordance ONLY when there's no action chip to carry it. */
 .toast.tappable { cursor: pointer; }
 .toast.tappable:not(.has-action) { text-decoration: underline; text-underline-offset: 3px; }
-
-/* ---------- user menu (bottom sheet) ----------
- * Same show/hide technique as the mobile sidebar overlay: always in the DOM,
- * toggled via a class (not [hidden]) so transform/opacity can transition
- * instead of popping. Anchored bottom-left near the sidebar on desktop
- * (it's "attached to" the user row that opened it, not a full-width mobile
- * sheet); becomes a real full-width bottom sheet under the mobile breakpoint. */
-.sheet-backdrop {
-  position: fixed; inset: 0; z-index: 150; background: rgba(0,0,0,0);
-  display: flex; align-items: flex-end; pointer-events: none;
-  transition: background .18s ease;
-  /* The sheet is anchored to this box's left edge, and on mobile has no margin
-     of its own — so the side insets belong here, or a landscape phone puts the
-     menu under its camera cutout. The dim itself still covers the whole screen
-     (background is on this element, padding does not clip it). */
-  padding-left: var(--sal); padding-right: var(--sar);
+@media (max-width: 900px) {
+  /* Full width between 16px margins, above the bottom bar's reach. */
+  .toast { left: calc(16px + var(--sal)); right: calc(16px + var(--sar)); transform: none; max-width: none; justify-content: space-between; border-radius: 16px; min-height: 52px; }
+  .toast-action { min-height: 44px; }
 }
-.sheet-backdrop.open { background: rgba(0,0,0,.4); pointer-events: auto; }
-.bottom-sheet {
-  width: 100%; max-width: 280px; margin: 0 0 8px 8px;
-  background: var(--surface); border-radius: 14px; box-shadow: var(--shadow);
-  padding: 6px 0; transform: translateY(calc(100% + 16px)); transition: transform .18s ease;
+
+/* ---------- user menu ----------
+ * Always in the DOM, toggled via a class (not [hidden]) so it can fade/slide
+ * instead of popping. On a desktop it is a popover beside the button that
+ * opened it (openUserMenu places it); under 900px a sheet from the bottom
+ * edge, like every openCtxMenu menu there. visibility:hidden while closed so
+ * its buttons are out of the tab order too, not merely off-screen. */
+.sheet-backdrop {
+  position: fixed; inset: 0; z-index: 150; background: transparent;
+  pointer-events: none; transition: background .18s ease;
+}
+.sheet-backdrop.open { pointer-events: auto; }
+#user-menu-sheet {
+  position: fixed; left: 8px; bottom: 8px; width: 288px; box-sizing: border-box;
+  max-width: calc(100vw - var(--sal) - var(--sar) - 16px);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-pop);
+  font-size: calc(14px * var(--ui-scale)); line-height: 1.4;
   /* Nine rows plus a header, against a landscape phone's ~360px of height:
      the last items (Settings, Log out) were off the bottom with no way to
-     reach them, since this sheet is anchored to the bottom and grows upward.
-     Scrolls instead. Same 100lvh reasoning as .ctx-menu above. */
+     reach them. Scrolls instead. Same 100lvh reasoning as .ctx-menu. */
   max-height: calc(100vh - var(--sat) - 16px);
   max-height: calc(100lvh - var(--sat) - 16px);
   overflow-y: auto; overscroll-behavior: contain;
-  /* It sits ON the bottom edge, so it carries the nav-bar inset itself rather
-     than getting it from a scroll container further out. */
-  padding-bottom: calc(6px + var(--sab));
+  opacity: 0; visibility: hidden; transform: translateY(6px);
+  transition: opacity .15s ease, transform .15s ease, visibility 0s linear .15s;
 }
-.sheet-backdrop.open .bottom-sheet { transform: translateY(0); }
-.bottom-sheet-header {
-  display: flex; align-items: center; gap: 10px; padding: 8px 14px 12px;
-  border-bottom: 1px solid var(--border); margin-bottom: 6px;
+.sheet-backdrop.open #user-menu-sheet { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+#user-menu-sheet .ctx-grip { display: none; }
+#user-menu-sheet .bottom-sheet-header { display: flex; align-items: center; gap: 12px; padding: 10px 14px 8px; border-bottom: 1px solid var(--border); }
+/* The avatar is the phone's profile head (mobil-06); beside the rail's own
+   avatar on a desktop it would only repeat it. */
+#user-menu-avatar-lg { display: none; }
+.user-menu-who { flex: 1; min-width: 0; }
+#user-menu-username { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu-sub { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-sec { padding: 6px; }
+.sheet-sec + .sheet-sec { border-top: 1px solid var(--border); }
+.sheet-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 38px; box-sizing: border-box;
+  padding: 0 10px; border-radius: 9px; text-align: left; color: var(--text); font: inherit;
 }
-#user-menu-username { font-size: calc(13.5px * var(--ui-scale)); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; font-size: calc(14px * var(--ui-scale)); text-align: left; }
-/* A shade larger than the label beside it — an icon set at the text's own size
-   reads as a mark rather than a button. The emoji these replaced were drawn
-   oversized by the font, which is the proportion the row was built around. */
-.sheet-item .app-icon, .sheet-item .app-icon-img { font-size: 1.3em; flex: 0 0 auto; }
+.sheet-item .app-icon { font-size: calc(17px * var(--ui-scale)); flex: none; }
+.sheet-item > span:nth-child(2) { flex: 1; min-width: 0; }
 .sheet-item:hover { background: var(--hover); }
 .sheet-item.danger { color: var(--danger); }
-.sheet-divider { height: 1px; background: var(--border); margin: 6px 0; }
+.sheet-item:disabled { color: var(--text-dim); cursor: default; }
+.sheet-item:disabled:hover { background: none; }
+.sheet-hint { flex: none; font-size: calc(13px * var(--ui-scale)); opacity: .72; white-space: nowrap; }
+.sheet-item .sheet-more { font-size: calc(14px * var(--ui-scale)); opacity: .6; }
+.user-menu-version { padding: 0 16px 10px; font-size: calc(11px * var(--ui-scale)); color: var(--text-dim); }
+.user-menu-version:empty { display: none; }
+#user-menu-sheet :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 900px) {
+  .sheet-backdrop.open { background: var(--scrim); }
+  #user-menu-sheet {
+    left: 0; right: 0; bottom: 0; width: auto; max-width: none;
+    border: 0; border-radius: 26px 26px 0 0;
+    max-height: calc(100% - var(--sat) - 48px);
+    padding: 0 calc(8px + var(--sar)) calc(12px + var(--sab)) calc(8px + var(--sal));
+    font-size: calc(15px * var(--ui-scale));
+    transform: translateY(100%);
+    transition: transform .2s ease-out, visibility 0s linear .2s;
+    opacity: 1;
+  }
+  #user-menu-sheet .ctx-grip { display: block; }
+  #user-menu-sheet .bottom-sheet-header { padding: 8px 12px 14px; border-bottom: 0; gap: 14px; }
+  #user-menu-avatar-lg {
+    display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
+    background: var(--rail); color: var(--rail-on); font-size: calc(22px * var(--ui-scale)); font-weight: 700;
+  }
+  #user-menu-username { font-size: calc(20px * var(--ui-scale)); font-weight: 700; }
+  .user-menu-sub { font-size: calc(15px * var(--ui-scale)); }
+  .sheet-item { min-height: 50px; gap: 14px; padding: 0 12px; border-radius: 12px; font-size: calc(16px * var(--ui-scale)); }
+  .sheet-item .app-icon { font-size: calc(21px * var(--ui-scale)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #user-menu-sheet, .sheet-backdrop { transition: none; }
+}
 
 /* ---------- responsive ---------- */
 .sidebar-backdrop { display: none; }
@@ -2417,12 +2577,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   .col-resizer { display: none; }        /* drag-resize is a desktop affordance */
   .col-resize { display: none; }
   .wiz-grid { grid-template-columns: 1fr; }
-  /* User menu on mobile: same width as the sidebar itself (#sidebar's own
-     `width: min(280px, 84vw)` above) — it opens FROM the sidebar's own
-     footer, so a sheet wider than the menu that triggered it looked
-     mismatched/wrong. Still bottom-anchored (unlike desktop's bottom-left-
-     near-the-trigger placement), just not stretched to the full screen. */
-  .bottom-sheet { width: min(280px, 84vw); max-width: none; margin: 0; border-radius: 16px 16px 0 0; }
 
   /* ---- list vs. full-screen message: only one pane at a time ---- */
   .content { padding: 0; gap: 0; }
