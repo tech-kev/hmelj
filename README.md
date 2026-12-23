@@ -20,7 +20,7 @@ Hmelj is a **universal, multi-account webmail client** you run yourself. Sign in
 account created on its own login page, then attach any number of mailboxes — a home IMAP
 server, Gmail, GMX, a Microsoft 365 work account, an on-premises Exchange server — through an
 in-app wizard. Read them one at a time, or all together in a unified **All inboxes** view
-where every message carries a coloured chip of its source account.
+where every message carries the colour and name of its source account.
 
 One Node.js process, **no build step**, everything in one directory on your own server.
 Mailbox passwords are encrypted at rest with AES-256-GCM. Nothing phones home.
@@ -136,7 +136,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **☀ Today** — one page with today's events, follow-ups that came due, snoozed mail coming back and the unread mail since midnight
 - **📎 Attachments** — every attachment of the mail Hmelj has downloaded, by type (PDF, documents, spreadsheets, images…), sortable and searchable as you type, opening in the same viewer as the reading pane
 - **Add to calendar** from any message — the event editor opens with the date and time the message mentions (English and Slovenian), its people as attendees, and a note of where it came from
-- **Select mode** (Ctrl+click a row, Shift+click for a whole run, or select by read/unread/star, a page or the whole list), swipe gestures, right-click menus, undo on destructive actions — including deleting or moving a whole selection
+- **Select mode** (click the avatar, Ctrl+click a row, Shift+click for a whole run, or select by read/unread/star, a page or the whole list), swipe gestures, right-click menus, undo on destructive actions — including deleting or moving a whole selection
 - **Attachments** — preview overlay for images/PDF/audio/video and Word/Excel documents, or *Download all* as one zip
 - **Search** with Gmail-style syntax — `from:`, `-word`, `"phrase"`, `is:starred`, `has:attachment` and `filetype:pdf` — cached-first with a one-click *Search everywhere*
 - **Search inside messages** — an optional local full-text index, per account, that answers `body:` in milliseconds; accented and unaccented spellings match each other
@@ -146,7 +146,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Mailbox analytics** — where the quota went, who sends the most, what is safe to delete (and it counts Gmail labels honestly)
 - **Subscriptions** — every newsletter sender in one list, with how often they write and how much of it you read; unsubscribe, auto-archive or clear out what has piled up, per row
 - **Subject rules** — shorten machine-generated subjects in the list and in notifications, without touching what is on the server
-- **Folders** — full tree, hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
+- **Folders** — one stack per account with the full tree to any depth, hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
 - **Archive by date** — *Archive before…* on any folder asks for a date, tells you how many messages that is, and then moves them. Or set **auto-archive** per account and mail older than N days leaves the Inbox once a day on its own, logged each time. Mail that arrived *on* the date you pick stays
 
 ### Calendar & contacts

@@ -9,7 +9,23 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
-### Unread first: lists unread mail above read mail, from the button above the list or Settings › General (#19)
+### New look for the whole app: a rail on the left, the folder column, the list and the message as cards, new colours for light, dark, sepia and midnight, one set of line icons and Instrument Sans as the bundled app font (the system font stays available in Settings › Appearance)
+
+### Folder column: every account is a stack that folds, folders nest to any depth, a folded folder shows the unread sum inside it, and what is open is remembered per device. The account order moved into the account's own menu
+
+### Message list: a layout with avatars, a preview line and day headings is the new default, for existing users as well (once). The five older layouts are under View › Classic layouts
+
+### List header: filter chips for unread, starred and with attachment; unread first, show muted, refresh and select messages moved into the View menu
+
+### Menus have titles, icons, subpages and a folder search; Move to shows the folder tree, and a folder can be moved under another one from its own menu
+
+### Settings: grouped and searchable, a new Appearance page, and simple settings save as soon as they change. Pages with their own editor keep a Save button
+
+### Compose window: priority, read receipt and follow-up reminder are behind +, the formatting bar behind Format, and Ctrl+Enter sends
+
+### Phone: a bottom bar with Mail, Folders, Calendar and More, menus as sheets from below, and Back closes one level at a time
+
+### Unread first: lists unread mail above read mail, from the View menu above the list or Settings › General (#19)
 
 ### Compose window: a third size that fills almost the whole window, on the same button (desktop)
 
