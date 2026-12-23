@@ -355,9 +355,16 @@ export function topSenders(uKey, accountId, { sort = 'bytes', dir = 'desc', limi
  * (see largest() below for what one of those cost: fifteen seconds, with the
  * whole process blocked behind it):
  *
- *   1. the figures, over the DEDUPED set, so a count here is the same count the
- *      Senders tab shows for the same address;
- *   2. where each sender's NEWEST message is, from the raw rows — exactly one
+ *   1. the figures, over the DEDUPED set and over ALL of the sender's mail, so
+ *      a count here is the same count the Senders tab shows for the same
+ *      address. Bulk mail only decides WHO is listed (HAVING), not what is
+ *      counted: the row's actions ("Delete all their mail", "Clean up") act on
+ *      every message from the sender, and a shop's newsletters and its order
+ *      or shipping notices (which usually carry no List-Unsubscribe) share one
+ *      address. Counting only the newsletters made a row claim e.g. 1,020
+ *      messages, newest January 2024 and 0 per month for a sender whose 1,630
+ *      messages ran up to last week — and then delete all 1,630;
+ *   2. where each sender's NEWEST BULK message is, from the raw rows — exactly one
  *      MAX() aggregate, so SQLite takes the bare folder/uid columns from the row
  *      that produced it. That message is what Unsubscribe acts on: its
  *      List-Unsubscribe is the sender's current one.
@@ -372,10 +379,11 @@ export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
   // CASE sits in the SELECT list ahead of DEDUPED's own two placeholders.
   const figures = db.prepare(`
     SELECT from_addr, MIN(from_name) AS from_name, COUNT(*) AS messages,
+           SUM(bulk) AS bulkMessages,
            SUM(CASE WHEN date >= ? THEN 1 ELSE 0 END) AS recent,
            MAX(date) AS lastDate, SUM(seen) AS seen, COALESCE(SUM(size), 0) AS bytes
-      FROM (${DEDUPED}) WHERE bulk = 1 AND from_addr <> ''
-     GROUP BY from_addr`).all(since, uKey, accountId);
+      FROM (${DEDUPED}) WHERE from_addr <> ''
+     GROUP BY from_addr HAVING SUM(bulk) > 0`).all(since, uKey, accountId);
 
   const newest = new Map(db.prepare(`
     SELECT from_addr, MAX(date) AS d, folder, uid
@@ -390,6 +398,9 @@ export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
       address: f.from_addr,
       name: f.from_name || '',
       messages: f.messages,
+      // How many of `messages` carried List-Unsubscribe — what put the sender
+      // on this list, shown as a detail rather than as the count.
+      bulkMessages: f.bulkMessages,
       // Ninety days to a month: a newsletter's cadence, not its lifetime total,
       // is what decides whether it is worth keeping.
       perMonth: Math.round((f.recent / 3) * 10) / 10,
@@ -453,27 +464,40 @@ export function largest(uKey, accountId, { sort = 'size', dir = 'desc', limit = 
  * your receipts. Terms match subject, sender address or sender display name —
  * that's what makes `+aliexpress` work regardless of which of those carries
  * the brand.
+ *
+ * `from:address` (and `-from:address`) is the exception: it matches the sender
+ * address EXACTLY. It's what "Clean up →" in Senders and Subscriptions loads,
+ * so the search shows the same messages that row counted — a bare address as
+ * a substring term would also catch other addresses containing it and any
+ * subject quoting it. Several `from:` terms mean "any of these senders".
  */
 export function parseTerms(q) {
   const include = [];
   const exclude = [];
+  const from = [];
+  const notFrom = [];
   const re = /([+-]?)(?:"([^"]*)"|(\S+))/g;
   let m;
   while ((m = re.exec(q || '')) !== null) {
     const term = (m[2] ?? m[3] ?? '').trim().toLowerCase();
     if (!term) continue;
+    // Unquoted only: a quoted "from:x" stays a literal phrase.
+    const addr = m[3] !== undefined && /^from:(.+)$/.exec(term)?.[1];
+    if (addr) { (m[1] === '-' ? notFrom : from).push(addr); continue; }
     (m[1] === '-' ? exclude : include).push(term);
   }
-  return { include, exclude };
+  return { include, exclude, from, notFrom };
 }
 
 function buildWhere(uKey, accountId, filter = {}) {
-  const { include, exclude } = parseTerms(filter.q || '');
+  const { include, exclude, from, notFrom } = parseTerms(filter.q || '');
   const where = ['user_key=?', 'account_id=?'];
   const params = [uKey, accountId];
   const anyField = '(LOWER(subject) LIKE ? OR from_addr LIKE ? OR LOWER(from_name) LIKE ?)';
   for (const t of include) { where.push(anyField); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
   for (const t of exclude) { where.push(`NOT ${anyField}`); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
+  if (from.length) { where.push(`from_addr IN (${from.map(() => '?').join(',')})`); params.push(...from); }
+  if (notFrom.length) { where.push(`from_addr NOT IN (${notFrom.map(() => '?').join(',')})`); params.push(...notFrom); }
   if (filter.from) { where.push('from_addr = ?'); params.push(String(filter.from).toLowerCase()); }
   // Several senders at once (Subscriptions → tick rows → delete). An empty or
   // malformed list must fail loudly rather than be skipped: skipping it would
