@@ -83,6 +83,9 @@ const state = {
   // The last two are the same rule, and the server does the widening (see
   // /api/messages/:folder) — a folder path here is just the root to search from.
   starredOnly: false,
+  // The "With attachment" chip — sent as has:attachment (see listQuery). Per
+  // tab, like the two above.
+  attachOnly: false,
   // "Show muted" toggle in the All-inbox toolbar. Confirmed polarity (asked directly,
   // not guessed): UNCHECKED (this default) means filtering IS active — unread mail from
   // whatever the notification scheduler (server/schedule.js, Settings' Scheduler tab)
@@ -90,7 +93,7 @@ const state = {
   // regardless of schedule. This still matches "by default all is always displayed" for
   // anyone who's never touched the Scheduler tab, since filtering an empty mute-set
   // hides nothing either way — see loadMessages() (sends the INVERSE as the server's
-  // `hideMuted` param) and the #btn-show-muted wiring below.
+  // `hideMuted` param) and the View menu's "Show muted" (showViewMenu).
   //
   // The toggle also decides whether muted mail is COUNTED: every unread badge
   // (per account, "All inboxes", tab title, favicon, PWA/Android launcher) sums
@@ -640,10 +643,12 @@ function fmtDate(d, { long = false } = {}) {
 }
 
 /* ---------- folders ---------- */
-const FOLDER_ICONS = { '\\Inbox': '📥', '\\Drafts': '📝', '\\Sent': '📤', '\\Junk': '🚫', '\\Trash': '🗑', '\\Archive': '📦' };
+// Names of SVGs in public/images (see iconHtml), not glyphs: the sidebar draws
+// them as masks so they follow the theme and the selected row's colour.
+const FOLDER_ICONS = { '\\Inbox': 'inbox', '\\Drafts': 'compose', '\\Sent': 'send', '\\Junk': 'spam', '\\Trash': 'trash', '\\Archive': 'archive' };
 function folderIcon(f) {
-  if (f.path.toUpperCase() === 'INBOX') return '📥';
-  return FOLDER_ICONS[f.specialUse] || '📁';
+  if (f.path.toUpperCase() === 'INBOX') return 'inbox';
+  return FOLDER_ICONS[f.specialUse] || 'folder';
 }
 
 /** The sidebar's account order, from settings.accountOrder (server-side, so
@@ -680,13 +685,11 @@ function allAccounts() {
   return orderedAccounts(state.accounts);
 }
 
-/* ---------- account reordering (the ↕ button next to Compose) ----------
- * Edit mode swaps every account row's unread badge for up/down arrows and
- * suspends navigation (a click that both reorders and switches account is
- * nobody's idea of a good time). The new order is only PUT to the server when
- * edit mode is switched back off, and only if something actually moved. */
-let accountEditMode = false;
-let accountOrderBeforeEdit = null;
+/* ---------- account reordering ----------
+ * "Move up" / "Move down" in each account's menu (showAccountMenu). This used
+ * to be a separate edit mode behind a ↕ button next to Compose; with the
+ * accounts drawn as stacks that each carry their own menu button, one step per
+ * choice is easier to find than a mode, and it saves at once. */
 
 /** The full order to save, given `activeIds` — the ids of the rows actually on
  * screen, in the order they're now shown.
@@ -716,13 +719,10 @@ function mergedAccountOrder(activeIds) {
   return out;
 }
 
-/** The order as it stands right now — what gets compared against, and saved, by
- * setAccountEditMode. */
-function currentAccountOrder() {
-  return mergedAccountOrder(activeAccounts().map((a) => a.id));
-}
-
-function moveAccount(id, delta) {
+/** Moves one account a step up (-1) or down (+1) among the visible ones and
+ *  saves the new order straight away. Optimistic: the sidebar moves first, and
+ *  goes back if the server refuses. */
+async function moveAccount(id, delta) {
   // Works purely on the visible rows; mergedAccountOrder folds the result back
   // into the full order, disabled accounts included.
   const ids = activeAccounts().map((a) => a.id);
@@ -730,27 +730,30 @@ function moveAccount(id, delta) {
   const j = i + delta;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  state.settings.accountOrder = mergedAccountOrder(ids);
+  const before = state.settings.accountOrder;
+  const next = mergedAccountOrder(ids);
+  state.settings.accountOrder = next;
   renderAccounts();
-}
-
-async function setAccountEditMode(on) {
-  accountEditMode = on;
-  $('#btn-accounts-edit')?.classList.toggle('active', on);
-  if (on) {
-    accountOrderBeforeEdit = currentAccountOrder().join('\n');
-    renderAccounts();
-    return;
-  }
-  const ids = currentAccountOrder();
-  renderAccounts();
-  if (ids.join('\n') === accountOrderBeforeEdit) return; // nothing moved — don't write
   try {
-    await saveServerSettings({ accountOrder: ids });
-    toast('Order saved');
+    await saveServerSettings({ accountOrder: next });
   } catch (e) {
+    state.settings.accountOrder = before;
+    renderAccounts();
     toast('Could not save order: ' + e.message, 5000);
   }
+}
+
+/** The two reorder entries for an account's menu, in the shared menu format
+ *  (see openCtxMenu). Disabled at the ends rather than left out, so the menu
+ *  keeps its shape and says why nothing moves. */
+function accountOrderMenuItems(accountId) {
+  const ids = activeAccounts().map((a) => a.id);
+  const i = ids.indexOf(accountId);
+  if (i < 0 || ids.length < 2) return [];
+  return [
+    { label: 'Move up', icon: 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
+    { label: 'Move down', icon: 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
+  ];
 }
 
 /* ---------- no mailbox yet ---------- */
@@ -827,57 +830,635 @@ function renderNoAccountState() {
   $('#empty-add-account', ul)?.addEventListener('click', () => addFirstAccount());
 }
 
-function renderAccounts() {
-  const ul = $('#account-list');
+/* ---------- sidebar: fixed views, account stacks, folder tree ----------
+ * Three parts, top to bottom:
+ *   #folder-list   the fixed views — All inboxes, Starred, Snoozed, Scheduled,
+ *                  then Today, All sent, Attachments, Follow up, Outbox
+ *                  (renderSmartRows). The pseudo-folder rows keep their
+ *                  data-path, which is how their own badge painters find them.
+ *   #account-list  one stack per account: a card with the account's avatar,
+ *                  name and address and, opened, its folders as a tree drawn
+ *                  to any depth from f.parent (server/folderTree.js).
+ *   #saved-list    the saved searches, in a section that folds away.
+ *
+ * Only the CURRENT account's folders are state.folders, which is what the rest
+ * of the app reads (move targets, folder names, protected-folder checks). Every
+ * other account's tree comes from folderCache, fetched the first time its stack
+ * is opened and refreshed at the same moments state.folders is.
+ *
+ * renderAccounts() runs on every count change, so it only rebuilds when the
+ * SHAPE of the sidebar changed (sidebarShape); otherwise it patches numbers in
+ * place, which keeps the scroll position, a hover and an open menu where they
+ * were.
+ */
+const SIDEBAR_OPEN_KEY = 'hmelj-sidebar-open';
+const SAVED_OPEN_KEY = '\u0000saved';
+let sidebarOpenState = null;
+const folderCache = new Map();    // accountId -> folder list, as /api/folders returns it
+const folderLoads = new Map();    // accountId -> the request in flight
+const folderLoadedAt = new Map(); // accountId -> ms; throttles the background refreshes
+let sidebarShapeSig = '';
+
+/** What is folded open, per device: { key: 1 | 0 }. A missing key means "the
+ *  default" (see isStackOpen / isFolderOpen). localStorage can throw (private
+ *  mode, a full quota); the tree then still works, it just forgets on reload. */
+function openMap() {
+  if (!sidebarOpenState) {
+    try { sidebarOpenState = JSON.parse(localStorage.getItem(SIDEBAR_OPEN_KEY) || '{}'); } catch { sidebarOpenState = null; }
+    if (!sidebarOpenState || typeof sidebarOpenState !== 'object' || Array.isArray(sidebarOpenState)) sidebarOpenState = {};
+  }
+  return sidebarOpenState;
+}
+function setOpenFlags(entries) {
+  const m = openMap();
+  for (const [k, v] of entries) m[k] = v ? 1 : 0;
+  try { localStorage.setItem(SIDEBAR_OPEN_KEY, JSON.stringify(m)); } catch { /* see openMap */ }
+}
+/** Account id, or account id plus folder path, joined by a character no
+ *  folder path contains. */
+const treeKey = (accountId, path) => (path == null ? String(accountId) : `${accountId}\u001f${path}`);
+const singleAccount = () => activeAccounts().length === 1;
+
+/** A stack nobody has folded yet: the first account is open, the rest are
+ *  shut, which is what a first start looks like in the design. With only one
+ *  account there is nothing to stack, so it is always open. */
+function isStackOpen(a) {
+  if (singleAccount()) return true;
+  const v = openMap()[treeKey(a.id)];
+  return v === undefined ? activeAccounts()[0]?.id === a.id : !!v;
+}
+/** A folder nobody has folded yet: INBOX open (its subfolders are where most
+ *  people file mail), everything else shut. */
+function isFolderOpen(accountId, f) {
+  const v = openMap()[treeKey(accountId, f.path)];
+  return v === undefined ? f.path.toUpperCase() === 'INBOX' : !!v;
+}
+
+function foldersOf(accountId) {
+  if (accountId === state.currentAccount && state.folders?.length) return state.folders;
+  return folderCache.get(accountId) || null;
+}
+
+/** One account's folder list into folderCache — from the cache when it is
+ *  younger than `maxAge`, otherwise asked for. A failure leaves whatever was
+ *  there before (or an empty list, so an unreachable account cannot keep the
+ *  sidebar asking in a loop). */
+function ensureFolders(accountId, { maxAge = Infinity } = {}) {
+  const at = folderLoadedAt.get(accountId);
+  if (folderCache.has(accountId) && at && Date.now() - at < maxAge) return Promise.resolve(folderCache.get(accountId));
+  if (folderLoads.has(accountId)) return folderLoads.get(accountId);
+  const p = API.folders(accountId)
+    .then((list) => {
+      folderCache.set(accountId, list);
+      if (accountId === state.currentAccount) state.folders = list;
+      return list;
+    })
+    .catch(() => {
+      if (!folderCache.has(accountId)) folderCache.set(accountId, []);
+      return folderCache.get(accountId);
+    })
+    .finally(() => { folderLoadedAt.set(accountId, Date.now()); folderLoads.delete(accountId); });
+  folderLoads.set(accountId, p);
+  return p;
+}
+
+/** Re-reads the folder lists of the OTHER accounts whose stacks are open, so
+ *  their numbers move with everything else. Throttled: loadFolders() runs
+ *  after nearly every action, and these are a request per account. */
+function refreshOpenStacks(maxAge = 20e3) {
+  const want = activeAccounts().filter((a) => a.id !== state.currentAccount && isStackOpen(a));
+  if (!want.length) return;
+  Promise.all(want.map((a) => ensureFolders(a.id, { maxAge }))).then(() => renderAccounts());
+}
+
+/**
+ * The folders a sidebar shows, as a tree: { roots, byPath }, each node
+ * { f, kids, parent }.
+ *
+ * Hidden folders and Hmelj's own (`system`, today the Snoozed folder) are not
+ * drawn — but they must not take their children with them, so a visible folder
+ * whose parent is not drawn hangs from the nearest ancestor that is. The list
+ * arrives in depth-first order (folderTree.js#sortFolderTree), so pushing in
+ * list order keeps every level sorted the way the server sorted it.
+ */
+function buildFolderTree(list) {
+  const byPath = new Map();
+  for (const f of list || []) if (!f.system && !f.hidden) byPath.set(f.path, { f, kids: [], parent: null });
+  const all = new Map((list || []).map((f) => [f.path, f]));
+  const roots = [];
+  for (const f of list || []) {
+    const node = byPath.get(f.path);
+    if (!node) continue;
+    let p = f.parent;
+    // Bounded, in case a server ever reports a cycle the server-side sort
+    // missed — a loop here would hang the page.
+    for (let hops = 0; p && !byPath.has(p) && hops < 64; hops++) p = all.get(p)?.parent ?? null;
+    const parent = p && p !== f.path ? byPath.get(p) : null;
+    if (parent) { node.parent = parent; parent.kids.push(node); } else roots.push(node);
+  }
+  return { roots, byPath };
+}
+
+const subtreeUnseen = (n) => n.kids.reduce((sum, k) => sum + subtreeUnseen(k), n.f.unseen || 0);
+
+/** The number a folder row shows. Open, or without subfolders: its own. Folded
+ *  with subfolders: its own plus everything under it, marked as a roll-up when
+ *  that adds anything — otherwise unread mail three levels down would be
+ *  invisible until somebody went looking. */
+function folderCountFor(accountId, n) {
+  const own = n.f.unseen || 0;
+  if (!n.kids.length || isFolderOpen(accountId, n.f)) return { n: own, roll: false };
+  const sum = subtreeUnseen(n);
+  return { n: sum, roll: sum > own };
+}
+
+/** Puts `n` into a row's `.f-count`, adding or removing the pill as needed —
+ *  a number change never touches anything else in the row. */
+function setCount(el, n, { roll = false } = {}) {
+  if (!el) return;
+  let span = el.querySelector(':scope > .f-count');
+  if (!n) { span?.remove(); return; }
+  if (!span) {
+    span = document.createElement('span');
+    span.className = 'f-count';
+    el.insertBefore(span, el.querySelector(':scope > .row-more, :scope > .acct-chev, :scope > .saved-chev'));
+  }
+  if (span.textContent !== String(n)) span.textContent = n;
+  span.classList.toggle('roll', !!roll);
+}
+
+/** Display name of a folder: the server's own, except INBOX, which every
+ *  provider calls something different and which reads better in the user's
+ *  language. */
+const folderLabel = (f) => (f.path.toUpperCase() === 'INBOX' ? I18n.t('Inbox') : f.name);
+
+/** One row of the fixed views at the top. */
+function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
+  const li = document.createElement('li');
+  li.className = 'tree-row smart-row';
+  li.dataset.smart = key;
+  if (path) li.dataset.path = path;
+  li.innerHTML = `<button type="button" class="tree-main">${iconHtml(icon, 'f-icon')}<span class="tree-name">${esc(I18n.t(label))}</span></button>`;
+  $('.tree-main', li).addEventListener('click', onClick);
+  setCount(li, count);
+  return li;
+}
+
+/** The fixed rows' order, top to bottom (decision 9 of the design brief).
+ *  Rows that come and go (Follow up, Outbox) are inserted at their place by
+ *  this rather than appended, so a reminder coming due mid-session doesn't
+ *  land at the bottom. */
+const SMART_ORDER = ['inbox', 'starred', 'snoozed', 'scheduled', 'today', 'sent', 'attachments', 'followup', 'outbox', 'calendar'];
+function placeSmartRow(ul, li) {
+  const rank = SMART_ORDER.indexOf(li.dataset.smart);
+  const before = [...ul.children].find((x) => SMART_ORDER.indexOf(x.dataset.smart) > rank);
+  ul.insertBefore(li, before || null);
+  paintSidebarActive();
+}
+
+/** All inboxes (or, with one account, its Inbox), optionally narrowed to the
+ *  starred messages — the sidebar's "Starred" is the list's own starred filter
+ *  (state.starredOnly) over All inboxes, the same view the old ★ toolbar
+ *  button gave there. */
+async function openSmartInbox(starred) {
+  if (!requireAccount()) return;
+  state.starredOnly = starred;
+  if (starred) state.unreadOnly = false;
+  syncFilterButtons();
+  const target = singleAccount() ? activeAccounts()[0].id : 'all';
+  if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
+  else await openFolder('INBOX');
+}
+
+async function openUnifiedSent() {
+  if (!requireAccount()) return;
+  if (state.currentAccount !== 'all') await switchAccount('all', '__SENT__');
+  else await openFolder('__SENT__');
+}
+
+function renderSmartRows() {
+  const ul = $('#folder-list');
+  if (!ul) return;
   ul.innerHTML = '';
-  ul.classList.toggle('reordering', accountEditMode);
-  const active = activeAccounts();
-  if (active.length > 1) {
-    const totalUnseen = unreadTotal();
-    const li = document.createElement('li');
-    li.className = 'account-row' + (state.currentAccount === 'all' ? ' active' : '');
-    li.innerHTML = `<span class="acct-dot all">◉</span><span>All inboxes</span>` +
-      (totalUnseen ? `<span class="f-count">${totalUnseen}</span>` : '');
-    if (!accountEditMode) {
-      li.addEventListener('click', () => switchAccount('all'));
-      li.addEventListener('contextmenu', (e) => { e.preventDefault(); showAccountMenu('all', e.clientX, e.clientY); });
-      bindLongPress(li, (x, y) => showAccountMenu('all', x, y));
-    }
-    ul.appendChild(li);
+  // The calendar is on the rail, reachable with no mailbox at all.
+  if (hasNoAccounts()) return;
+  const single = singleAccount();
+  ul.appendChild(smartRow('inbox', single ? 'inbox' : 'all-inboxes', single ? 'Inbox' : 'All inboxes',
+    () => openSmartInbox(false), { count: unreadTotal() }));
+  ul.appendChild(smartRow('starred', 'star', 'Starred', () => openSmartInbox(true)));
+  appendSnoozedRow(ul);
+  appendScheduledRow(ul);
+  appendTodayRow(ul);
+  // The unified Sent view only exists with more than one account; with one,
+  // that account's own Sent folder is right there in its tree.
+  if (activeAccounts().length > 1) ul.appendChild(smartRow('sent', 'send', 'All sent', openUnifiedSent));
+  appendAttachmentsRow(ul);
+  appendFollowUpRow(ul);
+  appendOutboxRow(ul);
+  paintSidebarActive();
+}
+
+/** Everything that decides what the account stacks LOOK like, apart from the
+ *  numbers. Equal to the last one drawn = only numbers changed. */
+function sidebarShape() {
+  const parts = [state.currentAccount, singleAccount() ? 1 : 0, I18n.lang()];
+  for (const a of activeAccounts()) {
+    parts.push('#', a.id, a.label, a.email, a.color, a.shared ? a.ownerUsername : '',
+      (a.sharedWith || []).map((s) => s.username).join(','));
+    if (!isStackOpen(a)) { parts.push('-'); continue; }
+    const list = foldersOf(a.id);
+    if (!list) { parts.push('?'); continue; }
+    const walk = (n) => {
+      const open = n.kids.length && isFolderOpen(a.id, n.f);
+      parts.push(n.f.path, n.f.name, n.f.specialUse || '', n.kids.length ? (open ? 'o' : 'c') : 'l');
+      if (open) n.kids.forEach(walk);
+    };
+    buildFolderTree(list).roots.forEach(walk);
   }
-  for (const a of active) {
-    const li = document.createElement('li');
-    li.className = 'account-row' + (state.currentAccount === a.id ? ' active' : '');
-    li.dataset.acct = a.id;
-    li.innerHTML = `<span class="acct-dot" style="background:${escAttr(a.color)}"></span>` +
-      `<span class="acct-label" title="${escAttr(a.shared ? I18n.t('Shared by') + ' ' + a.ownerUsername : a.email)}">${esc(a.label)}</span>` +
-      (a.shared ? `<span title="${escAttr(I18n.t('Shared by') + ' ' + a.ownerUsername)}">🔗</span>` : '') +
-      // The other direction: an account of YOURS that other people can see.
-      // 🔗 above means "someone shared this with me"; 👥 means "I've shared
-      // this out", with the grantees in the tooltip. Only ever set on an
-      // account you own — accounts.js#listSharedInAccounts deliberately drops
-      // sharedWith for a grantee, since the full list is the owner's business.
-      (!a.shared && a.sharedWith?.length
-        ? `<span class="acct-shared" title="${escAttr(I18n.t('Shared with') + ': ' + a.sharedWith.map((s) => s.username).join(', '))}">👥</span>`
-        : '') +
-      (accountEditMode
-        ? `<span class="acct-move-wrap">` +
-          `<button class="acct-move" data-dir="up" title="${escAttr(I18n.t('Move up'))}">▲</button>` +
-          `<button class="acct-move" data-dir="down" title="${escAttr(I18n.t('Move down'))}">▼</button></span>`
-        : (a.unseen ? `<span class="f-count">${a.unseen}</span>` : ''));
-    if (accountEditMode) {
-      for (const b of $$('.acct-move', li)) {
-        b.addEventListener('click', (e) => { e.stopPropagation(); moveAccount(a.id, b.dataset.dir === 'up' ? -1 : 1); });
-      }
-    } else {
-      li.addEventListener('click', () => switchAccount(a.id));
-      li.addEventListener('contextmenu', (e) => { e.preventDefault(); showAccountMenu(a.id, e.clientX, e.clientY); });
-      bindLongPress(li, (x, y) => showAccountMenu(a.id, x, y));
+  return parts.join('\u0000');
+}
+
+function renderAccounts() {
+  const host = $('#account-list');
+  if (!host) return;
+  $('#accounts-head')?.toggleAttribute('hidden', hasNoAccounts());
+  const shape = sidebarShape();
+  if (shape !== sidebarShapeSig) {
+    sidebarShapeSig = shape;
+    const scroller = host.closest('.sidebar-scroll');
+    const keep = scroller?.scrollTop || 0;
+    buildAccountStacks(host);
+    if (scroller) scroller.scrollTop = keep;
+    // A stack is open whose folders were never fetched (first time opened, or
+    // remembered open from an earlier visit): fetch, then draw again.
+    for (const a of activeAccounts()) {
+      if (isStackOpen(a) && !foldersOf(a.id)) ensureFolders(a.id).then(() => renderAccounts());
     }
-    ul.appendChild(li);
   }
+  paintSidebarCounts();
+  paintSidebarActive();
+  paintTreeToggle();
   updateSilenceMarkers();
   updateUnreadIndicator();
+}
+
+function buildAccountStacks(host) {
+  host.innerHTML = '';
+  const single = singleAccount();
+  for (const a of activeAccounts()) {
+    const open = isStackOpen(a);
+    const sec = document.createElement('section');
+    sec.className = 'acct-stack ' + (open ? 'open' : 'shut');
+    sec.dataset.acctStack = a.id;
+    const nameId = 'acct-name-' + a.id;
+    sec.setAttribute('aria-labelledby', nameId);
+    const shareTip = a.shared ? `${I18n.t('Shared by')} ${a.ownerUsername}` : '';
+    // 🔗 used to say "someone shared this with me", 👥 "I share this with
+    // others" (grantees in the tooltip; accounts.js#listSharedInAccounts only
+    // sends sharedWith to the owner). Same two meanings, as icons.
+    const markers = (a.shared ? `<span class="acct-shared" title="${escAttr(shareTip)}">${iconHtml('link')}</span>` : '')
+      + (!a.shared && a.sharedWith?.length
+        ? `<span class="acct-shared" title="${escAttr(I18n.t('Shared with') + ': ' + a.sharedWith.map((s) => s.username).join(', '))}">${iconHtml('contacts')}</span>`
+        : '');
+    const card = document.createElement('div');
+    card.className = 'acct-card';
+    const head = document.createElement('div');
+    head.className = 'acct-head';
+    head.dataset.acct = a.id;
+    head.innerHTML = `<button type="button" class="acct-toggle"${single ? '' : ` aria-expanded="${open}"`} title="${escAttr(shareTip || a.email || '')}">`
+      + `<span class="acct-avatar" style="--acct:${escAttr(a.color || '')}" aria-hidden="true" data-no-i18n>${esc(([...(a.label || '?')][0] || '?').toUpperCase())}</span>`
+      + `<span class="acct-text"><span class="acct-name" id="${escAttr(nameId)}" data-no-i18n>${esc(a.label)}</span>`
+      + `<span class="acct-mail" data-no-i18n>${esc(a.email || '')}</span></span></button>`
+      + markers
+      + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Account menu'))}" title="${escAttr(I18n.t('Account menu'))}">${iconHtml('more')}</button>`
+      + (single ? '' : `<span class="acct-chev" aria-hidden="true">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</span>`);
+    const menuAt = (x, y) => showAccountMenu(a.id, x, y);
+    $('.acct-toggle', head).addEventListener('click', () => {
+      if (single) { openSmartInbox(false); return; }
+      setOpenFlags([[treeKey(a.id), !open]]);
+      renderAccounts();
+    });
+    $('.row-more', head).addEventListener('click', (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      menuAt(r.left, r.bottom + 4);
+    });
+    head.addEventListener('contextmenu', (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY); });
+    bindLongPress(head, menuAt);
+    card.appendChild(head);
+    if (open) {
+      const ul = document.createElement('ul');
+      ul.className = 'tree';
+      const list = foldersOf(a.id);
+      if (!list) {
+        ul.innerHTML = `<li class="tree-loading">${esc(I18n.t('Loading…'))}</li>`;
+      } else {
+        const walk = (n, depth) => {
+          ul.appendChild(folderRow(a, n, depth));
+          if (n.kids.length && isFolderOpen(a.id, n.f)) for (const k of n.kids) walk(k, depth + 1);
+        };
+        buildFolderTree(list).roots.forEach((n) => walk(n, 0));
+      }
+      card.appendChild(ul);
+    }
+    sec.appendChild(card);
+    host.appendChild(sec);
+  }
+}
+
+function folderRow(a, n, depth) {
+  const f = n.f;
+  const li = document.createElement('li');
+  li.className = 'tree-row';
+  li.dataset.acct = a.id;
+  li.dataset.path = f.path;
+  const kids = n.kids.length > 0;
+  const open = kids && isFolderOpen(a.id, f);
+  const name = folderLabel(f);
+  // One guide per level: the thin vertical line that shows which folder a row
+  // hangs from, the way the design draws it.
+  li.innerHTML = '<span class="tree-guide" aria-hidden="true"></span>'.repeat(depth)
+    + (kids
+      ? `<button type="button" class="tree-chev" aria-expanded="${open}" aria-label="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`
+      : '<span class="tree-chev" aria-hidden="true"></span>')
+    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
+    + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Folder menu'))}" title="${escAttr(I18n.t('Folder menu'))}">${iconHtml('more')}</button>`;
+  if (kids) {
+    $('.tree-chev', li).addEventListener('click', () => {
+      setOpenFlags([[treeKey(a.id, f.path), !open]]);
+      renderAccounts();
+    });
+  }
+  $('.tree-main', li).addEventListener('click', () => openAccountFolder(a.id, f.path));
+  const menuAt = (x, y) => folderMenu(a.id, f.path, x, y);
+  $('.row-more', li).addEventListener('click', (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4);
+  });
+  li.addEventListener('contextmenu', (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY); });
+  bindLongPress(li, menuAt);
+  return li;
+}
+
+/** A folder of any account, from its tree. Another account's folder goes
+ *  through switchAccount with the folder as its target, so the click loads one
+ *  list rather than that account's Inbox first and then the folder. */
+async function openAccountFolder(accountId, path) {
+  if (state.currentAccount !== accountId) return switchAccount(accountId, path);
+  return openFolder(path);
+}
+
+/** A folder's menu. showFolderMenu works on the CURRENT account (acct(),
+ *  API.account), so a folder of another account is opened first — which is
+ *  also where its actions (mark read, empty, rename) then visibly land. */
+async function folderMenu(accountId, path, x, y) {
+  if (state.currentAccount !== accountId) await switchAccount(accountId, path);
+  showFolderMenu(path, x, y);
+}
+
+/** Numbers only, on what is already drawn. */
+function paintSidebarCounts() {
+  setCount($('#folder-list li[data-smart="inbox"]'), unreadTotal());
+  paintListTitle();
+  for (const head of $$('#account-list .acct-head[data-acct]')) {
+    const a = state.accounts.find((x) => x.id === head.dataset.acct);
+    setCount(head, a && !isStackOpen(a) ? a.unseen || 0 : 0, { roll: true });
+  }
+  const trees = new Map();
+  for (const li of $$('#account-list li.tree-row[data-path]')) {
+    const id = li.dataset.acct;
+    // Rebuilt from the CURRENT list rather than kept from the last draw: a
+    // reconcile replaces state.folders with fresh objects, and a node holding
+    // the old ones would keep painting the old number.
+    if (!trees.has(id)) trees.set(id, buildFolderTree(foldersOf(id)));
+    const node = trees.get(id).byPath.get(li.dataset.path);
+    if (!node) continue;
+    const c = folderCountFor(id, node);
+    setCount(li, c.n, { roll: c.roll });
+  }
+  paintSavedSectionCount();
+}
+
+/** Lights the row for what the list is showing — one row, wherever it is. */
+function paintSidebarActive() {
+  const cur = state.currentAccount, folder = state.currentFolder, saved = state.savedSearchId;
+  const singleId = singleAccount() ? activeAccounts()[0]?.id : null;
+  const onInbox = !saved && folder === 'INBOX' && (cur === 'all' || (singleId && cur === singleId));
+  const mark = (li, on) => {
+    li.classList.toggle('active', !!on);
+    const b = li.querySelector(':scope > .tree-main');
+    if (b) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  };
+  for (const li of $$('#folder-list > li')) {
+    const k = li.dataset.smart;
+    if (k === 'inbox') mark(li, onInbox && !state.starredOnly);
+    else if (k === 'starred') mark(li, onInbox && state.starredOnly);
+    else if (k === 'sent') mark(li, !saved && cur === 'all' && folder === '__SENT__');
+    else mark(li, !saved && li.dataset.path === folder);
+  }
+  for (const li of $$('#account-list li.tree-row')) {
+    // With one account its Inbox is also the "Inbox" row at the top; that one
+    // carries the highlight, so there are never two.
+    mark(li, !saved && !onInbox && li.dataset.acct === cur && li.dataset.path === folder);
+  }
+  for (const li of $$('#saved-list > li')) mark(li, saved && li.dataset.path === savedSearchPath(saved));
+  paintRail();
+  paintListTitle();
+}
+
+/** The rail's current area. (body.calendar-mode, which swaps the folder
+ *  column's mail rows for the calendar list, is calendar.js's own.) */
+function paintRail() {
+  const cal = state.currentFolder === CALENDAR_FOLDER;
+  for (const [id, on] of [['rail-mail', !cal], ['rail-calendar', cal]]) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+}
+
+/** The list's heading: where it is, and under it how much is unread there —
+ *  plus, in a single account's folder while there are several, whose. */
+function listTitleInfo() {
+  const f = state.currentFolder, cur = state.currentAccount;
+  if (state.savedSearchId) {
+    const s = (state.savedSearches || []).find((x) => x.id === state.savedSearchId);
+    if (s) return { title: s.name };
+  }
+  const fixed = {
+    [SNOOZED_FOLDER]: 'Snoozed', [SCHEDULED_FOLDER]: 'Scheduled mail', [TODAY_FOLDER]: 'Today',
+    [ATTACH_FOLDER]: 'Attachments', [FOLLOWUP_FOLDER]: 'Follow up', [OUTBOX_FOLDER]: 'Outbox', [CALENDAR_FOLDER]: 'Calendar',
+  };
+  if (fixed[f]) return { title: I18n.t(fixed[f]) };
+  if (cur === 'all') {
+    if (f === '__SENT__') return { title: I18n.t('All sent') };
+    return { title: I18n.t(singleAccount() ? 'Inbox' : 'All inboxes'), unread: unreadTotal() };
+  }
+  const folder = (state.folders || []).find((x) => x.path === f);
+  return {
+    title: folder ? folderLabel(folder) : String(f || '').split(/[/.]/).pop(),
+    unread: folder?.unseen || 0,
+    account: singleAccount() ? '' : acct()?.label || '',
+  };
+}
+
+function paintListTitle() {
+  const h = $('#list-title');
+  if (!h) return;
+  const { title, unread = 0, account = '' } = listTitleInfo();
+  if (h.textContent !== title) h.textContent = title;
+  const sub = $('#list-sub');
+  sub.setAttribute('data-no-i18n', '');
+  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString()) : ''].filter(Boolean).join(' · ');
+  if (sub.textContent !== text) sub.textContent = text;
+}
+
+/** The list's layouts, in the View menu's order. preview and preview-compact
+ *  are the design's two (default first); the five before them stay. */
+const LIST_LAYOUTS = [
+  ['preview', 'With preview', 'list'], ['preview-compact', 'Compact preview', 'list'],
+  ['table', 'Table', 'layout'], ['small', 'Small', 'layout'], ['compact', 'Compact', 'layout'],
+  ['comfort', 'Comfort', 'layout'], ['wide', 'Wide', 'layout'],
+];
+
+async function setListLayout(layout) {
+  try {
+    state.settings = await saveServerSettings({ listLayout: layout });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  applyListLayout();
+}
+
+/** Persisted, unlike the filter chips: it is a way of reading the list, not
+ *  a narrowing of it. */
+async function toggleUnreadFirst() {
+  try {
+    state.settings = await saveServerSettings({ unreadFirst: !state.settings.unreadFirst });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  state.page = 1;
+  loadMessages();
+}
+
+/** Only means anything in All inboxes (server/index.js's hideMuted filter is
+ *  unified-only by design). Persisted, not per tab: the badges are summed
+ *  server-side from this same preference (see server/unread.js), including for
+ *  a device with no page open, so refreshUnread() repaints them afterwards. */
+async function toggleShowMuted() {
+  state.showMuted = !state.showMuted;
+  state.page = 1;
+  loadMessages();
+  try { await saveServerSettings({ showMuted: state.showMuted }); } catch { /* offline — the list still filtered locally */ }
+  refreshUnread();
+}
+
+/** "View" next to the list's title: layout, ordering, and the list's own
+ *  actions (the old toolbar's select, layout, unread-first and show-muted
+ *  buttons, and refresh). Uses the extended openCtxMenu fields (title,
+ *  subtitle, icon, selected, checked); older renderers just show the labels. */
+function showViewMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  const chosen = state.settings?.listLayout || 'table';
+  const items = [];
+  // The fixed views that are not mail lists (Scheduled, Snoozed, Today, …)
+  // have nothing to lay out, order or select — see applyScheduledChrome.
+  if (!state.listChromeOff) {
+    for (const [key, label, icon] of LIST_LAYOUTS) {
+      items.push({ label, icon, selected: chosen === key, onClick: () => setListLayout(key) });
+    }
+    items.push({ label: 'Unread first', icon: 'unread-first', checked: !!state.settings?.unreadFirst, onClick: toggleUnreadFirst });
+    if (state.currentAccount === 'all') items.push({ label: 'Show muted', icon: 'mute', checked: !!state.showMuted, onClick: toggleShowMuted });
+  }
+  items.push({ label: 'Refresh', icon: 'refresh', onClick: () => $('#btn-refresh').click() });
+  if (!state.listChromeOff) {
+    items.push({ label: 'Select messages', icon: 'select', checked: !!state.selectMode,
+      onClick: () => { if (requireAccount()) setSelectMode(!state.selectMode); } });
+  }
+  openCtxMenu(items, r.right - 288, r.bottom + 6, { title: 'View', subtitle: 'Applies to all folders', anchor });
+}
+
+/** Is anything folded open — the question the "collapse/expand everything"
+ *  button asks to decide which of the two it is. */
+function anyTreeOpen() {
+  for (const a of activeAccounts()) {
+    if (!isStackOpen(a)) continue;
+    if (!singleAccount()) return true;
+    for (const n of buildFolderTree(foldersOf(a.id)).byPath.values()) if (n.kids.length && isFolderOpen(a.id, n.f)) return true;
+  }
+  return false;
+}
+
+async function toggleWholeTree() {
+  const open = !anyTreeOpen();
+  const flags = [];
+  for (const a of activeAccounts()) {
+    if (!singleAccount()) flags.push([treeKey(a.id), open]);
+    // Expanding an account never opened before needs its folders to know
+    // which of them HAVE subfolders to open.
+    const list = foldersOf(a.id) || (open ? await ensureFolders(a.id) : null);
+    for (const n of buildFolderTree(list).byPath.values()) if (n.kids.length) flags.push([treeKey(a.id, n.f.path), open]);
+  }
+  setOpenFlags(flags);
+  renderAccounts();
+}
+
+function paintTreeToggle() {
+  const btn = $('#btn-tree-toggle');
+  if (!btn) return;
+  const collapse = anyTreeOpen();
+  if (btn.dataset.mode === (collapse ? 'collapse' : 'expand')) return;
+  btn.dataset.mode = collapse ? 'collapse' : 'expand';
+  const label = I18n.t(collapse ? 'Collapse everything' : 'Expand everything');
+  btn.innerHTML = iconHtml(collapse ? 'collapse-all' : 'expand-all');
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+}
+
+/** Opening a folder unfolds the way to it: its account's stack and every
+ *  folder above it, remembered like a fold made by hand. */
+function revealInSidebar(accountId, path) {
+  if (!accountId || accountId === 'all' || !path || path.startsWith('__')) return;
+  const a = state.accounts.find((x) => x.id === accountId);
+  if (!a) return;
+  const flags = [];
+  if (!singleAccount() && openMap()[treeKey(a.id)] !== 1) flags.push([treeKey(a.id), true]);
+  const node = buildFolderTree(foldersOf(accountId)).byPath.get(path);
+  for (let p = node?.parent; p; p = p.parent) if (!isFolderOpen(accountId, p.f)) flags.push([treeKey(accountId, p.f.path), true]);
+  if (flags.length) setOpenFlags(flags);
+}
+
+/** The saved searches, folded into one section under the accounts. */
+function renderSavedSearches() {
+  const sec = $('#saved-section');
+  const ul = $('#saved-list');
+  if (!sec || !ul) return;
+  const list = state.savedSearches || [];
+  sec.hidden = !list.length || hasNoAccounts();
+  // Closed until opened, as in the design — but never closed over the one
+  // that is showing in the list.
+  const stored = openMap()[SAVED_OPEN_KEY];
+  const open = stored === undefined ? !!state.savedSearchId : !!stored;
+  const btn = $('#btn-saved-toggle');
+  btn.setAttribute('aria-expanded', String(open));
+  $('.saved-chev', btn).innerHTML = iconHtml(open ? 'chevron-down' : 'chevron-right');
+  ul.hidden = !open;
+  ul.innerHTML = '';
+  appendSavedSearchRows(ul);
+  paintSavedSectionCount();
+  paintSidebarActive();
+}
+
+/** Folded, the section header carries the sum of what its rows would show. */
+function paintSavedSectionCount() {
+  const btn = $('#btn-saved-toggle');
+  if (!btn) return;
+  const folded = $('#saved-list')?.hidden;
+  const sum = (state.savedSearches || []).reduce((s, x) => s + (state.savedSearchUnread?.[x.id] || 0), 0);
+  setCount(btn, folded ? sum : 0, { roll: true });
 }
 
 /* ---------- "notifications are off here" markers ----------
@@ -909,12 +1490,7 @@ function ensureSilenceHolidays() {
  * button is the only visible trace of a setting that also decides what every
  * unread badge counts, so it must never drift from the stored value. */
 function applyShowMuted() {
-  const on = !!state.settings?.showMuted;
-  state.showMuted = on;
-  const btn = $('#btn-show-muted');
-  if (!btn) return;
-  btn.classList.toggle('active', on);
-  btn.setAttribute('aria-pressed', String(on));
+  state.showMuted = !!state.settings?.showMuted;
 }
 
 function isQuietNow(sched) {
@@ -941,35 +1517,41 @@ function accountSilence(a) {
 function silenceMarkerHtml(kind, title) {
   const partial = kind === 'folder';
   title = title || I18n.t(partial ? 'Some folders silenced' : 'Notifications silenced');
-  return `<span class="mute-mark${partial ? ' partial' : ''}" title="${escAttr(title)}">🔕</span>`;
+  return `<span class="mute-mark${partial ? ' partial' : ''}" title="${escAttr(title)}">${iconHtml('bell-off')}</span>`;
 }
 
 /** Adds/updates/removes one row's marker in place. Inserted BEFORE whatever
- * trails the row (the unread count, or the reorder arrows) so it stays next to
- * the label instead of after a folder row's right-aligned count. */
+ * trails the row (the unread count, the menu button, the chevron) so it stays
+ * next to the label. Left alone when it already says the same thing: this runs
+ * on every count change, and replacing the node would flicker its tooltip. */
 function setSilenceMarker(li, kind, title) {
-  const cur = $('.mute-mark', li);
+  const cur = li.querySelector(':scope > .mute-mark');
   if (!kind) { cur?.remove(); return; }
   const html = silenceMarkerHtml(kind, title);
-  if (cur) { cur.outerHTML = html; return; }
-  const tail = $('.f-count', li) || $('.acct-move-wrap', li);
-  if (tail) tail.insertAdjacentHTML('beforebegin', html);
-  else li.insertAdjacentHTML('beforeend', html);
+  const tmp = document.createElement('span');
+  tmp.innerHTML = html;
+  const next = tmp.firstElementChild;
+  if (cur) {
+    if (cur.title !== next.title || cur.className !== next.className) cur.replaceWith(next);
+    return;
+  }
+  li.insertBefore(next, li.querySelector(':scope > .f-count, :scope > .row-more, :scope > .acct-chev'));
 }
 
 /** Repaints every marker in the sidebar. Separate from the row rendering
- * because rows aren't always re-rendered: reconcileFolders() patches badges in
- * place, and a schedule boundary (22:00 arriving) has to flip markers with
- * nobody touching the sidebar at all — hence the timer in boot(). */
+ * because rows aren't always re-rendered: count updates patch badges in place,
+ * and a schedule boundary (22:00 arriving) has to flip markers with nobody
+ * touching the sidebar at all — hence the timer in boot(). */
 function updateSilenceMarkers() {
-  for (const li of $$('#account-list li[data-acct]')) {
-    const a = state.accounts.find((x) => x.id === li.dataset.acct);
-    setSilenceMarker(li, a ? accountSilence(a) : null);
+  for (const head of $$('#account-list .acct-head[data-acct]')) {
+    const a = state.accounts.find((x) => x.id === head.dataset.acct);
+    setSilenceMarker(head, a ? accountSilence(a) : null);
   }
-  // Folder rows belong to the currently open account; the unified view's two
-  // smart folders span every account and get no marker (acct() is undefined).
-  const account = acct();
-  for (const li of $$('#folder-list li[data-path]')) {
+  // Every account's folder rows, each against its OWN account's schedule —
+  // the tree shows more than the current account now. The fixed views at the
+  // top span every account and get no marker.
+  for (const li of $$('#account-list li.tree-row[data-path]')) {
+    const account = state.accounts.find((x) => x.id === li.dataset.acct);
     // A temporary Mute is checked first and names its own end time in the
     // tooltip — that instant is the only thing that makes a mute different
     // from any other quiet period, and it's the thing the user will want to
@@ -1084,7 +1666,7 @@ function drawFaviconBadge(showBadge) {
   link.href = faviconCanvas.toDataURL('image/png');
 }
 
-async function switchAccount(id) {
+async function switchAccount(id, target = 'INBOX') {
   // Only when actually leaving "All inboxes" for a specific account — not
   // on every switch between two specific accounts, which should stay at
   // the same single "folder" depth for the hardware-back trap (see
@@ -1096,11 +1678,17 @@ async function switchAccount(id) {
     state.lastAccount = id;
     localStorage.setItem('hmelj-last-account', id);
   }
-  state.currentFolder = 'INBOX';
+  // The folder list of the account being entered, straight from the sidebar's
+  // cache when it has one, so nothing that reads state.folders between here
+  // and the fetch below sees the previous account's tree.
+  state.folders = id === 'all' ? [] : (folderCache.get(id) || []);
+  // Where to land: the Inbox, unless the sidebar asked for a folder of another
+  // account's tree, which it can now show without switching first.
+  state.currentFolder = target;
   state.page = 1;
   renderAccounts();
   await loadFolders();
-  await openFolder('INBOX');
+  await openFolder(target);
 }
 
 const acct = () => state.accounts.find((a) => a.id === state.currentAccount);
@@ -1113,107 +1701,60 @@ async function loadFolders() {
   // (which turned this into a toast every 90 seconds, not just the one the
   // report mentioned), the reconnect handler, and every post-action refresh.
   if (hasNoAccounts()) {
-    const ul = $('#folder-list');
-    ul.innerHTML = '';
     state.folders = [];
     // Except the calendar, which needs no mailbox — a CalDAV server has nothing
     // to do with mail, and somebody who only ever added one would otherwise
-    // have no way to reach it. app.css keeps this one row visible while
-    // body.no-accounts hides the rest of the list.
-    appendCalendarRow(ul);
+    // have no way to reach it. renderSmartRows draws just that one row then.
+    renderSmartRows();
+    renderSavedSearches();
+    renderAccounts();
     return;
   }
-  const ul = $('#folder-list');
   const moveSel = $('#sel-move-target');
 
   if (state.currentAccount === 'all') {
-    // Unified view: two smart folders spanning all accounts. "Move to…"
-    // doesn't make sense here — accounts have different folder trees, so
-    // there's no single target list to offer — hide it entirely.
+    // Unified view. "Move to…" doesn't make sense here — accounts have
+    // different folder trees, so there's no single target list to offer —
+    // hide it entirely.
     state.folders = [];
-    ul.innerHTML = '';
     moveSel.hidden = true;
-    // "Show muted" only means anything in the unified view (server/index.js's
-    // hideMuted filter is unified-only by design — a single account's own folder
-    // view always shows its own unread regardless of schedule).
-    const showMutedBtn = $('#btn-show-muted');
-    if (showMutedBtn) showMutedBtn.hidden = false;
-    for (const [key, label, icon] of [['INBOX', 'Inbox', '📥'], ['__SENT__', 'Sent', '📤']]) {
-      const li = document.createElement('li');
-      li.dataset.path = key;
-      if (key === state.currentFolder) li.classList.add('active');
-      li.innerHTML = `<span class="f-icon">${icon}</span><span>${label}</span>`;
-      li.addEventListener('click', () => openFolder(key));
-      ul.appendChild(li);
-    }
-    appendSavedSearchRows(ul);
-    appendFollowUpRow(ul);
-    appendSnoozedRow(ul);
-    appendScheduledRow(ul);
-    appendOutboxRow(ul);
-    appendCalendarRow(ul);
-    appendAttachmentsRow(ul);
-    appendTodayRow(ul, { first: true });
+    renderSmartRows();
+    renderSavedSearches();
     // total unread badge per account is refreshed alongside
     refreshUnread();
+    // The stacks that are open show their trees in this view too, so theirs
+    // need to be fresh as well — the cache, not a fetch, when recent.
+    refreshOpenStacks();
+    renderAccounts();
     return;
   }
 
+  const forAccount = state.currentAccount;
+  let list;
   try {
-    state.folders = await API.folders();
+    list = await API.folders();
   } catch (e) {
     toast('Cannot load folders: ' + e.message, 5000);
     return;
   }
+  // Switched again while this was in flight: these are the wrong folders for
+  // what is now on screen. The cache is still right to keep them.
+  folderCache.set(forAccount, list);
+  folderLoadedAt.set(forAccount, Date.now());
+  if (state.currentAccount !== forAccount) return;
+  state.folders = list;
   // Every account's number, not just this one's — the whole point of the
   // server-side total (see refreshUnread). Not awaited: the folder tree below
   // doesn't depend on it, and it repaints the sidebar itself when it lands.
   refreshUnread();
-  renderAccounts();
-  ul.innerHTML = '';
-  // Its menu reads state.folders when it opens (showSelectionMoveMenu).
+  // The selection's Move button opens a tree built from state.folders when it
+  // is pressed (showSelectionMoveMenu), so there is no list to fill here.
   moveSel.hidden = false;
-  const showMutedBtn = $('#btn-show-muted');
-  if (showMutedBtn) showMutedBtn.hidden = true;
-  for (const f of state.folders) {
-    // `system` is Hmelj's own machinery, not a mailbox (server/index.js sets
-    // it — today just the Snoozed folder). Skipped BEFORE the move target is
-    // offered as well as before the row is drawn: filing a message into
-    // Snoozed by hand would move it with nothing recorded to bring it back,
-    // which is the one way to lose a message in there. The 🕰️ Snoozed row
-    // below is how snoozed mail is meant to be reached, and it shows when
-    // each message is due rather than just that it is gone.
-    if (f.system) continue;
-    if (f.hidden) continue;
-    const li = document.createElement('li');
-    li.dataset.path = f.path;
-    if (f.path === state.currentFolder) li.classList.add('active');
-    // Depth used to come from splitting the real path by delimiter, which
-    // reflected the server's own (very inconsistent across providers)
-    // nesting — now that the server normalizes every folder's display
-    // parent to either "top-level" or "directly under INBOX" (see
-    // folderTree.js#sortFolderTree), depth is always exactly 0 or 1, and
-    // f.parent already reflects that directly — no path math needed here.
-    const depth = f.parent ? 1 : 0;
-    li.style.paddingLeft = 14 + depth * 14 + 'px';
-    li.innerHTML = `<span class="f-icon">${folderIcon(f)}</span><span>${esc(f.name)}</span>` +
-      (f.unseen ? `<span class="f-count">${f.unseen}</span>` : '');
-    li.addEventListener('click', () => openFolder(f.path));
-    li.addEventListener('contextmenu', (e) => { e.preventDefault(); showFolderMenu(f.path, e.clientX, e.clientY); });
-    bindLongPress(li, (x, y) => showFolderMenu(f.path, x, y));
-    ul.appendChild(li);
-  }
-  // Last, below the real mailboxes: none of these is one. See
-  // appendSavedSearchRows, appendScheduledRow and appendCalendarRow.
-  appendSavedSearchRows(ul);
-  appendFollowUpRow(ul);
-  appendSnoozedRow(ul);
-  appendScheduledRow(ul);
-  appendOutboxRow(ul);
-  appendCalendarRow(ul);
-  appendAttachmentsRow(ul);
-  appendTodayRow(ul, { first: true });
-  updateSilenceMarkers();
+  renderSmartRows();
+  renderSavedSearches();
+  revealInSidebar(forAccount, state.currentFolder);
+  renderAccounts();
+  refreshOpenStacks();
 }
 
 /**
@@ -2067,6 +2608,9 @@ function showAccountMenu(accountId, x, y) {
       onClick: () => openAccountDrafts(accountId, drafts.folder),
     });
   }
+  // Where the old "edit accounts" mode used to be: the order of the stacks,
+  // one step at a time (see moveAccount).
+  if (accountId !== 'all') items.push(...accountOrderMenuItems(accountId));
   const a = accountId === 'all' ? null : state.accounts.find((it) => it.id === accountId);
   openCtxMenu(items, x, y, {
     title: a ? a.label : 'All inboxes',
@@ -2114,24 +2658,18 @@ function adjustUnreadCounts(m, delta) {
   // trues it up against /api/unread immediately afterwards.
   let countsUnread = true;
 
+  // The sidebar draws every open account's tree from its cached folder list
+  // (state.folders is the current account's entry in that cache), so the
+  // nudge goes there — in the unified view too, where the message's own
+  // account tree may well be showing.
+  const f = a ? (folderCache.get(a.id) || []).find((x) => x.path === folderPath) : null;
   if (state.currentAccount === 'all') {
     countsUnread = folderPath !== a?.sentFolder && folderPath !== a?.draftsFolder;
   } else {
-    const f = state.folders.find((x) => x.path === folderPath);
-    countsUnread = false;
-    if (f) {
-      countsUnread = f.countsUnread !== false;
-      f.unseen = Math.max(0, (f.unseen || 0) + delta);
-      const li = $$('#folder-list li').find((x) => x.dataset.path === folderPath);
-      const span = li?.querySelector('.f-count');
-      if (f.unseen) {
-        if (span) span.textContent = f.unseen;
-        else li?.insertAdjacentHTML('beforeend', `<span class="f-count">${f.unseen}</span>`);
-      } else {
-        span?.remove();
-      }
-    }
+    countsUnread = !!f && f.countsUnread !== false;
   }
+  if (f) f.unseen = Math.max(0, (f.unseen || 0) + delta);
+  paintSidebarCounts();
 
   if (a && countsUnread) {
     a.unseen = Math.max(0, (a.unseen || 0) + delta);
@@ -2732,41 +3270,20 @@ async function refreshFollowUps() {
 const anyFollowUps = () => !!(state.followUps?.due?.length || state.followUps?.upcoming?.length || state.followUps?.waiting);
 
 function appendFollowUpRow(ul) {
-  const n = state.followUps?.due?.length || 0;
   if (!anyFollowUps() && state.currentFolder !== FOLLOWUP_FOLDER) return;
-  const li = document.createElement('li');
-  li.dataset.path = FOLLOWUP_FOLDER;
-  if (state.currentFolder === FOLLOWUP_FOLDER) li.classList.add('active');
-  li.innerHTML = `<span class="f-icon">⏰</span><span>${esc(I18n.t('Follow up'))}</span>`;
-  if (n) li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-  li.addEventListener('click', () => openFolder(FOLLOWUP_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('followup', 'bell', 'Follow up', () => openFolder(FOLLOWUP_FOLDER),
+    { path: FOLLOWUP_FOLDER, count: state.followUps?.due?.length || 0 }));
 }
 
-/** Same rules as paintSnoozedBadge: the count follows the list, and the row
- *  goes when the list empties — unless it is the list being looked at. */
+/** Same rule as appendFollowUpRow: the count follows the list, and the row
+ *  goes when the list empties — unless it is the list being looked at. A
+ *  reminder that came due while the sidebar was already built gets its row
+ *  added in place rather than waiting for the next rebuild to notice. */
 function paintFollowUpBadge() {
   const ul = $('#folder-list');
-  const n = state.followUps?.due?.length || 0;
-  let li = $(`#folder-list li[data-path="${FOLLOWUP_FOLDER}"]`);
-  // A reminder that came due while the sidebar was already built has no row
-  // yet. Added in place, just above Snoozed, rather than waiting for the next
-  // full sidebar rebuild to notice.
-  if (!li && anyFollowUps() && ul) {
-    const tmp = document.createElement('ul');
-    appendFollowUpRow(tmp);
-    li = tmp.firstElementChild;
-    if (li) ul.insertBefore(li, $(`#folder-list li[data-path="${SNOOZED_FOLDER}"]`) || $(`#folder-list li[data-path="__SCHEDULED__"]`) || null);
-    return;
-  }
-  if (!li) return;
-  const span = $('.f-count', li);
-  if (n) {
-    if (span) span.textContent = n;
-    else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-    return;
-  }
-  span?.remove();
+  const li = $(`#folder-list li[data-path="${FOLLOWUP_FOLDER}"]`);
+  if (!li) { if (ul && anyFollowUps()) appendFollowUpRow(ul); return; }
+  setCount(li, state.followUps?.due?.length || 0);
   if (!anyFollowUps() && state.currentFolder !== FOLLOWUP_FOLDER) li.remove();
 }
 
@@ -2873,13 +3390,8 @@ async function followUpDone(item) {
  */
 const TODAY_FOLDER = '__TODAY__';
 
-function appendTodayRow(ul, { first = false } = {}) {
-  const li = document.createElement('li');
-  li.dataset.path = TODAY_FOLDER;
-  if (state.currentFolder === TODAY_FOLDER) li.classList.add('active');
-  li.innerHTML = `<span class="f-icon">☀️</span><span>${esc(I18n.t('Today'))}</span>`;
-  li.addEventListener('click', () => openFolder(TODAY_FOLDER));
-  if (first) ul.prepend(li); else ul.appendChild(li);
+function appendTodayRow(ul) {
+  placeSmartRow(ul, smartRow('today', 'sun', 'Today', () => openFolder(TODAY_FOLDER), { path: TODAY_FOLDER }));
 }
 
 let todaySeq = 0;
@@ -2958,12 +3470,7 @@ const ATTACH_TYPES = [['', 'All'], ['pdf', 'PDF'], ['documents', 'Documents'], [
 const attachView = { type: '', sort: 'date', q: '' };
 
 function appendAttachmentsRow(ul) {
-  const li = document.createElement('li');
-  li.dataset.path = ATTACH_FOLDER;
-  if (state.currentFolder === ATTACH_FOLDER) li.classList.add('active');
-  li.innerHTML = `<span class="f-icon">📎</span><span>${esc(I18n.t('Attachments'))}</span>`;
-  li.addEventListener('click', () => openFolder(ATTACH_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('attachments', 'attachment', 'Attachments', () => openFolder(ATTACH_FOLDER), { path: ATTACH_FOLDER }));
 }
 
 function fmtBytes(n) {
@@ -3240,34 +3747,17 @@ async function refreshSnoozed() {
   paintSnoozedBadge();
 }
 
+/** Always there, one of the four fixed entries at the top of the sidebar —
+ *  a view that only appears once something is in it is one nobody learns
+ *  where to find. */
 function appendSnoozedRow(ul) {
-  const n = (state.snoozed || []).length;
-  if (!n && state.currentFolder !== SNOOZED_FOLDER) return; // nothing snoozed: no row at all
-  const li = document.createElement('li');
-  li.dataset.path = SNOOZED_FOLDER;
-  if (state.currentFolder === SNOOZED_FOLDER) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">🕰️</span><span>Snoozed</span>';
-  if (n) li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-  li.addEventListener('click', () => openFolder(SNOOZED_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('snoozed', 'snooze', 'Snoozed', () => openFolder(SNOOZED_FOLDER),
+    { path: SNOOZED_FOLDER, count: (state.snoozed || []).length }));
 }
 
 function paintSnoozedBadge() {
   const li = $(`#folder-list li[data-path="${SNOOZED_FOLDER}"]`);
-  if (!li) return; // sidebar not built yet — appendSnoozedRow paints it from state
-  const span = $('.f-count', li);
-  const n = (state.snoozed || []).length;
-  if (n) {
-    if (span) span.textContent = n;
-    else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-    return;
-  }
-  // Nothing left snoozed: the row goes too, on the same rule appendSnoozedRow
-  // builds it by. Removing only the count would leave a "Snoozed" row that
-  // opens an empty list — unless that empty list is what is being looked at,
-  // which is the one case the row has to stay for.
-  span?.remove();
-  if (state.currentFolder !== SNOOZED_FOLDER) li.remove();
+  if (li) setCount(li, (state.snoozed || []).length); // not built yet: appendSnoozedRow paints it from state
 }
 
 /**
@@ -3569,17 +4059,10 @@ async function refreshUnread() {
  *  whatever the user was hovering or mid-long-press on. */
 function paintSavedSearchCounts() {
   for (const s of state.savedSearches || []) {
-    const li = $(`#folder-list li[data-path="${CSS.escape(savedSearchPath(s.id))}"]`);
-    if (!li) continue;
-    const n = state.savedSearchUnread?.[s.id];
-    const span = li.querySelector('.f-count');
-    if (n) {
-      if (span) span.textContent = n;
-      else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-    } else if (span) {
-      span.remove();
-    }
+    const li = $(`#saved-list li[data-path="${CSS.escape(savedSearchPath(s.id))}"]`);
+    if (li) setCount(li, state.savedSearchUnread?.[s.id] || 0);
   }
+  paintSavedSectionCount();
 }
 
 async function openFolder(path, page = 1) {
@@ -3601,7 +4084,10 @@ async function openFolder(path, page = 1) {
   if (state.selectMode) setSelectMode(false); else state.selected.clear();
   state.selectAnchorKey = null;
   state.openKey = null;
-  $$('#folder-list li').forEach((li) => li.classList.toggle('active', li.dataset.path === path));
+  // Unfold the way to it in the tree (a folder opened from search results or
+  // a notification may sit inside something folded), then light its row.
+  revealInSidebar(state.currentAccount, path);
+  renderAccounts();
   closeMessage();
   closeSidebarIfMobile();
   if (path === CALENDAR_FOLDER) { Calendar.open(); return; }
@@ -3665,12 +4151,7 @@ const CALENDAR_FOLDER = '__CALENDAR__';
 const inCalendar = () => state.currentFolder === CALENDAR_FOLDER;
 
 function appendCalendarRow(ul) {
-  const li = document.createElement('li');
-  li.dataset.path = CALENDAR_FOLDER;
-  if (inCalendar()) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">📅</span><span>Calendar</span>';
-  li.addEventListener('click', () => openFolder(CALENDAR_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('calendar', 'calendar', 'Calendar', () => openFolder(CALENDAR_FOLDER), { path: CALENDAR_FOLDER }));
 }
 
 /* ---------- saved searches ----------
@@ -3685,8 +4166,8 @@ const savedSearchPath = (id) => SAVED_PREFIX + id;
 function appendSavedSearchRows(ul) {
   for (const s of state.savedSearches || []) {
     const li = document.createElement('li');
+    li.className = 'tree-row saved-row';
     li.dataset.path = savedSearchPath(s.id);
-    if (state.savedSearchId === s.id) li.classList.add('active');
     // data-no-i18n on the name for the same reason the subject cell carries it
     // (see buildRow): this is the user's own words, not part of the interface.
     // The unread count, drawn with the same `.f-count` chip the folder rows and
@@ -3694,11 +4175,9 @@ function appendSavedSearchRows(ul) {
     // a row that is the only one without a number reads as "nothing new" rather
     // than as "not counted". A search with NO entry (see state.savedSearchUnread)
     // gets no chip, which is how "the cache cannot answer this one" looks.
-    const unseen = state.savedSearchUnread?.[s.id];
-    li.innerHTML = `<span class="f-icon">🔎</span><span data-no-i18n>${esc(s.name)}</span>`
-      + (unseen ? `<span class="f-count">${unseen}</span>` : '');
-    li.title = s.query;
-    li.addEventListener('click', () => openSavedSearch(s));
+    li.innerHTML = `<button type="button" class="tree-main" title="${escAttr(s.query)}">${iconHtml('search', 'f-icon')}<span class="tree-name" data-no-i18n>${esc(s.name)}</span></button>`;
+    setCount(li, state.savedSearchUnread?.[s.id] || 0);
+    $('.tree-main', li).addEventListener('click', () => openSavedSearch(s));
     bindLongPress(li, (x, y) => showSavedSearchMenu(s, x, y));
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); showSavedSearchMenu(s, e.clientX, e.clientY); });
     ul.appendChild(li);
@@ -3720,21 +4199,22 @@ async function openSavedSearch(s) {
     toast(I18n.t('That account is no longer available — edit this saved search in Settings.'), 6000);
     return;
   }
-  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount);
-  await openFolder(s.folder || 'INBOX');
+  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX');
+  else await openFolder(s.folder || 'INBOX');
   state.savedSearchId = s.id;
   state.query = s.query;
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.unreadOnly = !!s.unreadOnly;
   state.starredOnly = !!s.flaggedOnly;
+  syncFilterButtons();
   state.page = 1;
   const input = $('#search-input');
   if (input) input.value = s.query;
   updateSearchClearBtn();
   // openFolder above lit the underlying folder's row; the saved search is the
   // truer answer to "where am I", so it takes the highlight.
-  $$('#folder-list li').forEach((li) => li.classList.toggle('active', li.dataset.path === savedSearchPath(s.id)));
+  paintSidebarActive();
   await loadMessages();
 }
 
@@ -3780,13 +4260,8 @@ async function saveCurrentSearch() {
 }
 
 function appendScheduledRow(ul) {
-  const li = document.createElement('li');
-  li.dataset.path = SCHEDULED_FOLDER;
-  if (state.currentFolder === SCHEDULED_FOLDER) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">🕗</span><span>Scheduled</span>';
-  if (state.scheduledCount) li.insertAdjacentHTML('beforeend', `<span class="f-count">${state.scheduledCount}</span>`);
-  li.addEventListener('click', () => openFolder(SCHEDULED_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('scheduled', 'send', 'Scheduled mail', () => openFolder(SCHEDULED_FOLDER),
+    { path: SCHEDULED_FOLDER, count: state.scheduledCount || 0 }));
 }
 
 /* ---------- the Outbox ----------
@@ -3805,13 +4280,8 @@ const OUTBOX_FOLDER = '__OUTBOX__';
 
 function appendOutboxRow(ul) {
   if (!Outbox.count()) return;
-  const li = document.createElement('li');
-  li.dataset.path = OUTBOX_FOLDER;
-  if (state.currentFolder === OUTBOX_FOLDER) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">📤</span><span>Outbox</span>'
-    + `<span class="f-count">${Outbox.count()}</span>`;
-  li.addEventListener('click', () => openFolder(OUTBOX_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('outbox', 'outbox', 'Outbox', () => openFolder(OUTBOX_FOLDER),
+    { path: OUTBOX_FOLDER, count: Outbox.count() }));
 }
 
 /** Keeps the row and its count honest without rebuilding the whole sidebar —
@@ -3831,8 +4301,7 @@ function paintOutboxBadge() {
     return;
   }
   if (!li) { if (ul) appendOutboxRow(ul); return; }
-  const span = $('.f-count', li);
-  if (span) span.textContent = n; else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
+  setCount(li, n);
   if (state.currentFolder === OUTBOX_FOLDER) renderOutbox();
 }
 
@@ -3937,12 +4406,7 @@ function outboxMenuItems(op) {
  *  sidebar from state. */
 function paintScheduledBadge() {
   const li = $(`#folder-list li[data-path="${SCHEDULED_FOLDER}"]`);
-  if (!li) return; // sidebar not built yet — appendScheduledRow paints it from state
-  const span = $('.f-count', li);
-  if (state.scheduledCount) {
-    if (span) span.textContent = state.scheduledCount;
-    else li.insertAdjacentHTML('beforeend', `<span class="f-count">${state.scheduledCount}</span>`);
-  } else span?.remove();
+  if (li) setCount(li, state.scheduledCount || 0); // not built yet: appendScheduledRow paints it from state
 }
 
 let scheduledDueTimer = null;
@@ -4004,14 +4468,13 @@ function applyScheduledChrome(on) {
   // msg-list-header included for the same reason: its three columns are sort
   // buttons, and sorting a send queue by sender isn't a thing paintScheduled
   // knows how to do, so they would click and do nothing.
-  for (const id of ['btn-select-mode', 'btn-unread-only', 'btn-starred-only', 'btn-layout', 'msg-list-header']) {
+  // The filter chips go with them, and the View menu leaves out what does
+  // not apply (see showViewMenu, which reads listChromeOff).
+  state.listChromeOff = on;
+  for (const id of ['list-chips', 'msg-list-header']) {
     const el = $('#' + id);
     if (el) el.hidden = on;
   }
-  const muted = $('#btn-show-muted');
-  // Only the unified view ever shows this one, and loadFolders owns that
-  // decision — hide it here, never un-hide it.
-  if (muted && on) muted.hidden = true;
   // The move-to dropdown lives in the select toolbar, which is already
   // unreachable once select mode is off and its button is gone.
 }
@@ -4260,10 +4723,18 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0]
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
+
+/** What the server is asked for: the typed search plus the "With attachment"
+ *  chip, which is the search operator has:attachment rather than a filter of
+ *  its own — the server already answers it, in the cache and live. Kept out
+ *  of state.query so the search box keeps showing only what was typed. */
+function listQuery() {
+  return [state.query, state.attachOnly ? 'has:attachment' : ''].filter(Boolean).join(' ');
+}
 
 /**
  * Which mailboxes the view currently on screen covers, as {account, folder}
@@ -4357,9 +4828,9 @@ async function loadMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
     }
   } catch (e) {
     // api.js has already tried the offline cache for this exact request; an
@@ -4371,7 +4842,7 @@ async function loadMessages() {
     if (e?.offline) {
       const local = await Offline.buildList({
         scopes: offlineScopes(), page: state.page, pageSize: state.settings.messagesPerPage || 50,
-        q: state.query, unread: state.unreadOnly, flagged: state.starredOnly,
+        q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly,
       });
       if (local && seq === loadMessagesSeq) { clearTimeout(loadingTimer); data = local; }
     }
@@ -4564,9 +5035,9 @@ async function reconcileMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly });
     }
   } catch {
     return; // offline / logged out — next poll retries
@@ -4611,28 +5082,25 @@ async function reconcileFolders() {
     await refreshFollowUps();
     if (state.currentFolder === FOLLOWUP_FOLDER && sig() !== before) paintFollowUps();
   }
-  if (state.currentAccount === 'all') { refreshUnread(); return; }
+  // The other accounts' open trees are numbers too; a short cache age keeps a
+  // poll from fetching the same lists twice in a row.
+  if (state.currentAccount === 'all') { refreshUnread(); refreshOpenStacks(); return; }
+  const forAccount = state.currentAccount;
   const seq = ++reconcileFoldersSeq;
   let folders;
   try { folders = await API.folders(); } catch { return; }
-  if (seq !== reconcileFoldersSeq) return; // superseded while in flight
+  if (seq !== reconcileFoldersSeq || state.currentAccount !== forAccount) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 2; return; }
   const sameShape = folders.length === state.folders.length && folders.every((f, i) => f.path === state.folders[i].path);
   if (!sameShape) return loadFolders();
   state.folders = folders;
+  folderCache.set(forAccount, folders);
+  folderLoadedAt.set(forAccount, Date.now());
   refreshUnread();
+  refreshOpenStacks();
+  // Same shape, so this only moves numbers (renderAccounts rebuilds nothing
+  // when the shape signature is unchanged).
   renderAccounts();
-  for (const li of $$('#folder-list li')) {
-    const f = folders.find((x) => x.path === li.dataset.path);
-    if (!f) continue;
-    const span = li.querySelector('.f-count');
-    if (f.unseen) {
-      if (span) span.textContent = f.unseen;
-      else li.insertAdjacentHTML('beforeend', `<span class="f-count">${f.unseen}</span>`);
-    } else if (span) {
-      span.remove();
-    }
-  }
 }
 
 async function pollSyncStatus() {
@@ -4799,6 +5267,7 @@ function updateConnIndicator(online) {
   el.classList.toggle('ok', online);
   el.classList.toggle('offline', !online);
   if (!online) el.title = I18n.t('No connection to the Hmelj server');
+  paintListTitle();
 }
 
 /* The transitions themselves are driven by js/connection.js, which decides
@@ -4987,17 +5456,13 @@ const OFFLINE_DISABLED = [
  * what is on screen.
  */
 function applyOfflineMarkers(online) {
-  const btn = $('#btn-refresh');
-  if (btn) {
-    btn.classList.toggle('offline', !online);
-    // A refresh that was in flight when the connection went is over, however it
-    // ends: nothing will come back to clear this, and .spinning also disables
-    // pointer events (see the CSS), which would leave the marker unpressable.
-    if (!online) btn.classList.remove('spinning');
-    btn.textContent = online ? '⟳' : '⊘';
-    if (btn.dataset.onlineTitle === undefined) btn.dataset.onlineTitle = btn.title || '';
-    btn.title = online ? btn.dataset.onlineTitle : I18n.t('Offline — showing saved mail');
-  }
+  // The list's marker is the connection dot beside the title now (see
+  // updateConnIndicator); it only shows when something is wrong and says
+  // what when pressed. A refresh that was in flight when the connection went
+  // is over, however it ends: nothing will come back to stop its spinner.
+  if (!online) { manualRefreshInFlight = false; updateRefreshSpin(); }
+  const dot = $('#conn-status');
+  if (dot && !online) dot.setAttribute('aria-label', I18n.t('Offline — showing saved mail'));
   const chip = $('#mv-offline-chip');
   if (chip) chip.hidden = online;
 }
@@ -5109,7 +5574,6 @@ function connectEvents() {
   // only in this browser's localStorage and the server's copy of them is stale
   // by design (see saveServerSettings).
   eventSource.addEventListener('settings-changed', async () => {
-    if (accountEditMode) return; // don't yank the list out from under an in-progress reorder
     try {
       const s = await API.settings();
       state.settings.accountOrder = s.accountOrder || [];
@@ -5639,7 +6103,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly, state.attachOnly].join('\u0000');
 }
 
 /**
@@ -5710,7 +6174,6 @@ function setSelectMode(on) {
   if (!on) { state.selected.clear(); state.selectAllList = null; }
   $('#msg-list-pane').classList.toggle('select-mode', on);
   $('#select-toolbar').hidden = !on;
-  $('#btn-select-mode').classList.toggle('active', on);
   updateSelectToolbar();
   renderList();
 }
@@ -5730,7 +6193,7 @@ function updateSelectToolbar() {
  *  on purpose — the list-wide selection spans every page. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
-    !!state.unreadOnly, !!state.starredOnly, !!state.showMuted]);
+    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted]);
 }
 
 /** Is there more of this list than the page on screen? */
@@ -5796,7 +6259,7 @@ async function selectedKeys() {
   try {
     for (let page = 1; page <= Math.ceil(total / pageSize); page++) {
       toast(I18n.t('Collecting messages… {n} of {total}').replace('{n}', Math.min(page * pageSize, total).toLocaleString()).replace('{total}', total.toLocaleString()), 4000);
-      const opts = { page, pageSize, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
+      const opts = { page, pageSize, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
       const data = state.currentAccount === 'all'
         ? await API.unified(state.currentFolder === '__SENT__' ? 'sent' : 'inbox', { ...opts, hideMuted: !state.showMuted })
         : await API.messages(state.currentFolder, opts);
@@ -6204,7 +6667,6 @@ function renderList() {
   const ul = $('#msg-list');
   ul.innerHTML = '';
   applyAccountColorStyle();
-  syncUnreadFirstButton();
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
   // These rows were assembled on this device out of saved message headers, not
@@ -6256,7 +6718,6 @@ function applyListLayout() {
   const chosen = state.settings.listLayout || 'table';
   const effective = (chosen === 'table' && isMobileViewport()) ? 'compact' : chosen;
   $('#msg-list-pane').dataset.layout = effective;
-  for (const btn of $$('#layout-menu button')) btn.classList.toggle('active', btn.dataset.layout === chosen);
 }
 matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) applyListLayout(); });
 
@@ -6275,14 +6736,22 @@ function groupHeadRow(group) {
   return li;
 }
 
-/** Mirrors settings.unreadFirst onto its toolbar button. */
-function syncUnreadFirstButton() {
-  const btn = $('#btn-unread-first');
-  if (!btn) return;
-  const on = !!state.settings?.unreadFirst;
-  btn.classList.toggle('active', on);
-  btn.setAttribute('aria-pressed', String(on));
+/** Mirrors the per-tab list filters onto their buttons, and onto the
+ *  sidebar, whose "Starred" row is the same filter seen from there. Needed
+ *  wherever the state changes without a click on the button itself (the
+ *  sidebar rows, opening a saved search). */
+function syncFilterButtons() {
+  const none = !state.unreadOnly && !state.starredOnly && !state.attachOnly;
+  for (const [id, on] of [['btn-filter-all', none], ['btn-unread-only', state.unreadOnly],
+    ['btn-starred-only', state.starredOnly], ['btn-attach-only', state.attachOnly]]) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.classList.toggle('active', !!on);
+    btn.setAttribute('aria-pressed', String(!!on));
+  }
+  paintSidebarActive();
 }
+
 
 /** Signature of {uid, seen, flagged, deleted} per message, order-sensitive —
  * used to detect "nothing actually changed" so a silent background refresh
@@ -7518,7 +7987,7 @@ function folderChipHtml(msg) {
     || (path.includes('/') ? path.slice(path.lastIndexOf('/') + 1)
       : /^INBOX\./i.test(path) ? path.slice(path.lastIndexOf('.') + 1)
         : path);
-  const icon = known ? folderIcon(known) : '📁';
+  const icon = iconHtml(known ? folderIcon(known) : 'folder');
   return `<span class="mv-folder" title="${escAttr(path)}">${icon} ${esc(leaf)}</span>`;
 }
 
@@ -8744,7 +9213,7 @@ function offerUndoSelection(results, doneText) {
 
 function bindToolbar() {
   bindMessageSwipe();
-  $('#btn-select-mode').addEventListener('click', () => { if (requireAccount()) setSelectMode(!state.selectMode); });
+  $('#btn-view').addEventListener('click', (e) => showViewMenu(e.currentTarget));
   $('#sel-exit').addEventListener('click', () => setSelectMode(false));
   // The count opens the selection menu (All / None / Read / Unread / starred).
   $('#select-count').addEventListener('click', (e) => showSelectMenu(e.currentTarget));
@@ -8773,60 +9242,30 @@ function bindToolbar() {
     setSelectMode(false); loadMessages(); scheduleReconcile(2);
   });
   $('#sel-move-target').addEventListener('click', (e) => showSelectionMoveMenu(e.currentTarget));
-  // Checked/unchecked icon buttons, not native checkboxes — toggling one flips
-  // .active (see .icon-btn.active in app.css) and aria-pressed together so the
-  // pressed-look and the accessible state never drift apart.
-  // Persisted, unlike the two filters below: it is a way of reading the list,
-  // not a narrowing of it.
-  $('#btn-unread-first').addEventListener('click', async () => {
-    try {
-      state.settings = await saveServerSettings({ unreadFirst: !state.settings.unreadFirst });
-    } catch (err) {
-      toast('Save failed: ' + err.message);
-      return;
-    }
-    syncUnreadFirstButton();
-    state.page = 1;
-    loadMessages();
-  });
-  $('#btn-unread-only').addEventListener('click', (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.unreadOnly = pressed;
-    state.page = 1;
-    loadMessages();
-  });
-  // Not persisted (see state.starredOnly) — a filter that hides most of the mailbox
+  // The filter chips: one at a time, as in the design — "All" is none of
+  // them, and pressing the chip that is on goes back to All. Per tab, not
+  // stored (see state.starredOnly): a filter that hides most of the mailbox
   // shouldn't outlive the tab that asked for it.
-  $('#btn-starred-only').addEventListener('click', (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.starredOnly = pressed;
+  const setFilter = (which) => {
+    const was = { unread: state.unreadOnly, starred: state.starredOnly, attach: state.attachOnly }[which];
+    state.unreadOnly = which === 'unread' && !was;
+    state.starredOnly = which === 'starred' && !was;
+    state.attachOnly = which === 'attach' && !was;
+    syncFilterButtons();
     state.page = 1;
     loadMessages();
+  };
+  $('#btn-filter-all').addEventListener('click', () => setFilter(null));
+  syncFilterButtons();
+  $('#btn-unread-only').addEventListener('click', () => setFilter('unread'));
+  $('#btn-starred-only').addEventListener('click', () => setFilter('starred'));
+  $('#btn-attach-only').addEventListener('click', () => setFilter('attach'));
+  // The dot only shows when something is wrong; pressed offline, it says what
+  // that means for what is on screen.
+  $('#conn-status').addEventListener('click', () => {
+    if (!Connection.isOnline()) explainOffline();
+    else toast($('#conn-status').title);
   });
-  $('#btn-show-muted').addEventListener('click', async (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.showMuted = pressed;
-    state.page = 1;
-    loadMessages();
-    // Persisted, not per-tab: the badges are summed server-side from this same
-    // preference (see server/unread.js), including for a device with no page
-    // open. refreshUnread() then repaints them with the new number — without it
-    // the list would change while every count sat at the old total.
-    try { await saveServerSettings({ showMuted: pressed }); } catch { /* offline — the list still filtered locally */ }
-    refreshUnread();
-  });
-  $('#btn-layout').addEventListener('click', (e) => { e.stopPropagation(); $('#layout-menu').classList.toggle('open'); });
-  $('#layout-menu').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-layout]'); if (!btn) return;
-    state.settings = await saveServerSettings({ listLayout: btn.dataset.layout });
-    applyListLayout();
-    $('#layout-menu').classList.remove('open');
-  });
-  document.addEventListener('click', (e) => { if (!e.target.closest('.layout-menu-wrap')) $('#layout-menu').classList.remove('open'); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#layout-menu').classList.remove('open'); });
   $('#btn-refresh').addEventListener('click', async () => {
     // Offline this button is the offline marker (see applyOfflineMarkers), and
     // pressing it asks a question rather than starting a sync there is no
@@ -8965,23 +9404,30 @@ function bindToolbar() {
     loadMessages(); loadFolders();
   });
   $('#btn-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
-  // Toggles the account list into reorder mode and, on the way back out,
-  // saves the new order to the server (see setAccountEditMode).
-  $('#btn-accounts-edit').addEventListener('click', () => setAccountEditMode(!accountEditMode));
+  // Folds the whole sidebar open or shut in one go (see toggleWholeTree).
+  $('#btn-tree-toggle')?.addEventListener('click', () => toggleWholeTree());
+  $('#btn-saved-toggle')?.addEventListener('click', () => {
+    setOpenFlags([[SAVED_OPEN_KEY, $('#saved-list').hidden]]);
+    renderSavedSearches();
+  });
   // Mobile-only FAB — same action as the sidebar's own Compose button;
   // visibility (list view only) is handled entirely in CSS, see app.css's
   // mobile media query.
   $('#btn-fab-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
-  // "Hmelj" brand row doubles as a manual reload — see the CSS comment on
-  // .sidebar-brand for why this matters specifically for a backgrounded/
-  // resumed WebView install. keydown covers this being a plain div with
-  // role="button" (not a real <button>, to match the existing div-based
-  // clickable-row convention already used for accounts/folders/messages),
-  // which needs its own Enter/Space handling for keyboard users.
+  // The logo on the rail doubles as a manual reload: a WebView-wrapped install
+  // left running in the background never gets a fresh page load on its own
+  // (resuming isn't relaunching), so the new-version check that runs on every
+  // load never fires until the app is killed. Pressing this is that reload.
   $('#btn-reload-app').addEventListener('click', () => location.reload());
-  $('#btn-reload-app').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); location.reload(); }
+  // The rail. Mail and Calendar are places; Contacts and Settings open the
+  // same dialogs the user menu does.
+  $('#rail-mail').addEventListener('click', () => {
+    if (inCalendar()) openFolder('INBOX');
+    else if (isMobileViewport()) setSidebarOpen(false);
   });
+  $('#rail-calendar').addEventListener('click', () => { if (!inCalendar()) openFolder(CALENDAR_FOLDER); else closeSidebarIfMobile(); });
+  $('#rail-contacts').addEventListener('click', () => { closeSidebarIfMobile(); Settings.open('contacts'); });
+  $('#rail-settings').addEventListener('click', () => { closeSidebarIfMobile(); Settings.open(); });
   $('#btn-settings').addEventListener('click', () => Settings.open());
   $('#btn-accounts-manage').addEventListener('click', () => Settings.open('accounts'));
   $('#btn-folders-manage').addEventListener('click', () => { if (requireAccount()) Settings.open('folders'); });
@@ -9173,6 +9619,10 @@ async function boot() {
   if (session.version) {
     $('#brand-version').textContent = 'v' + session.version;
     $('#user-menu-version').textContent = 'Hmelj v' + session.version;
+    // The version used to sit next to the name in the sidebar; the rail has
+    // only the logo, so it rides on the logo's tooltip.
+    const logo = $('#btn-reload-app');
+    logo.title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
   }
 
   state.settings = await API.settings();
@@ -9198,7 +9648,6 @@ async function boot() {
   applyReadingPane();
   applyColumnWidths();
   applyListLayout();
-  syncUnreadFirstButton();
   initColumnResizers();
   initListHeader();
   bindToolbar();
@@ -9447,8 +9896,15 @@ async function maybePromptNotifications() {
 /* ---------- resizable columns ---------- */
 function applyColumnWidths() {
   const s = state.settings;
-  document.documentElement.style.setProperty('--folder-col', (s.folderColWidth || 232) + 'px');
-  document.documentElement.style.setProperty('--list-col', (s.listColWidth || 420) + 'px');
+  // Defaults are the design's widths (folder column 272 + its padding, list
+  // card 416); a width the user dragged to is kept. The old defaults (232 and
+  // 420) count as "never dragged": saving ANY setting writes every default
+  // into the stored settings (store.saveSettings merges over them), so nearly
+  // everybody has those two numbers stored without ever having chosen them.
+  const folderCol = s.folderColWidth && s.folderColWidth !== 232 ? s.folderColWidth : 296;
+  const listCol = s.listColWidth && s.listColWidth !== 420 ? s.listColWidth : 416;
+  document.documentElement.style.setProperty('--folder-col', folderCol + 'px');
+  document.documentElement.style.setProperty('--list-col', listCol + 'px');
   document.documentElement.style.setProperty('--col-from', (s.listColFrom || 170) + 'px');
   document.documentElement.style.setProperty('--col-date', (s.listColDate || 92) + 'px');
 }
@@ -9464,7 +9920,9 @@ function makeColumnDragger() {
       el.setPointerCapture(e.pointerId);
       el.classList.add('dragging');
       const startX = e.clientX;
-      const startW = state.settings[settingKey] || parseInt(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || min;
+      // From what is on screen, not the stored setting: applyColumnWidths may
+      // be showing a default in place of a stored old default (see there).
+      const startW = parseInt(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || state.settings[settingKey] || min;
       const move = (ev) => {
         const w = Math.min(max, Math.max(min, startW + sign * (ev.clientX - startX)));
         state.settings[settingKey] = w;
@@ -9485,7 +9943,9 @@ function makeColumnDragger() {
 
 function initColumnResizers() {
   const drag = makeColumnDragger();
-  drag($('#resizer-sidebar'), '--folder-col', 160, 420, 'folderColWidth');
+  // 220 at the least: below that an account card's name and address no
+  // longer fit beside its avatar and count.
+  drag($('#resizer-sidebar'), '--folder-col', 220, 440, 'folderColWidth');
   drag($('#resizer-list'), '--list-col', 280, 720, 'listColWidth');
 }
 

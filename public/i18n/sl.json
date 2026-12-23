@@ -1756,7 +1756,24 @@
     "{n} accounts connected": "Povezanih računov: {n}",
     "Could not move the folder": "Mape ni bilo mogoče premakniti",
     "There already is a folder with that name there": "Tam že obstaja mapa s tem imenom",
-    "Empty folder": "Izprazni mapo"
+    "Empty folder": "Izprazni mapo",
+    "Starred": "Označeno",
+    "All sent": "Vse poslano",
+    "Account menu": "Meni računa",
+    "Folder menu": "Meni mape",
+    "Collapse everything": "Strni vse",
+    "Expand everything": "Razširi vse",
+    "Scheduled mail": "Načrtovano",
+    "With attachment": "S prilogo",
+    "View": "Pogled",
+    "Applies to all folders": "Velja za vse mape",
+    "With preview": "S predogledom",
+    "Compact preview": "Strnjen predogled",
+    "Mail": "Pošta",
+    "Areas": "Področja",
+    "User menu": "Uporabniški meni",
+    "Search mail": "Išči po pošti",
+    "Filter": "Filter"
   },
   "prefixes": [
     [

@@ -1756,7 +1756,24 @@
     "{n} accounts connected": "{n} accounts connected",
     "Could not move the folder": "Could not move the folder",
     "There already is a folder with that name there": "There already is a folder with that name there",
-    "Empty folder": "Empty folder"
+    "Empty folder": "Empty folder",
+    "Starred": "Starred",
+    "All sent": "All sent",
+    "Account menu": "Account menu",
+    "Folder menu": "Folder menu",
+    "Collapse everything": "Collapse everything",
+    "Expand everything": "Expand everything",
+    "Scheduled mail": "Scheduled mail",
+    "With attachment": "With attachment",
+    "View": "View",
+    "Applies to all folders": "Applies to all folders",
+    "With preview": "With preview",
+    "Compact preview": "Compact preview",
+    "Mail": "Mail",
+    "Areas": "Areas",
+    "User menu": "User menu",
+    "Search mail": "Search mail",
+    "Filter": "Filter"
   },
   "prefixes": [
     [

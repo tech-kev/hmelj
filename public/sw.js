@@ -104,6 +104,34 @@ const SHELL = [
   // ever shows when the network is gone, so it can never be runtime-cached.
   '/images/wifi-off.svg',
   '/images/attachment.svg',
+  // The folder column: fixed views, the folder tree's mailbox icons, the
+  // chevrons and menu buttons of every row. It is drawn on every start.
+  '/images/inbox.svg',
+  '/images/all-inboxes.svg',
+  '/images/compose.svg',
+  '/images/send.svg',
+  '/images/spam.svg',
+  '/images/trash.svg',
+  '/images/archive.svg',
+  '/images/snooze.svg',
+  '/images/sun.svg',
+  '/images/outbox.svg',
+  '/images/calendar.svg',
+  '/images/search.svg',
+  '/images/bell.svg',
+  '/images/bell-off.svg',
+  '/images/link.svg',
+  '/images/more.svg',
+  '/images/chevron-down.svg',
+  '/images/chevron-right.svg',
+  '/images/chevron-up.svg',
+  '/images/collapse-all.svg',
+  '/images/expand-all.svg',
+  '/images/refresh.svg',
+  // The frame: the rail and the list's header (sidebar toggle, View menu).
+  '/images/view.svg',
+  '/images/sidebar.svg',
+  '/images/list.svg',
   // The bundled UI font. Without it an offline start falls back to the OS
   // font for the whole session and the layout shifts once the network returns.
   '/fonts/instrument-sans-latin-wght-normal.woff2',
