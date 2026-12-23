@@ -368,7 +368,7 @@ const Analytics = (() => {
     const canArchive = !!subsData.archiveFolder;
 
     body().innerHTML = `
-      <p class="set-hint">${esc(I18n.t('Everyone who mails you in bulk. "Per month" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.'))}</p>
+      <p class="set-hint">${esc(I18n.t('Everyone who mails you in bulk. The figures cover all mail from a sender in every scanned folder, Trash included, not only the newsletters — exactly what "Delete all their mail" removes. "Per month" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.'))}</p>
       ${sortBar('subs', [['messages', I18n.t('Messages')], ['perMonth', I18n.t('Per month')], ['read', I18n.t('Read')], ['latest', I18n.t('Latest')], ['sender', I18n.t('Sender')]]).replace('an-sortbar', 'an-sortbar an-sortbar-always')}
       ${subsBarHtml('top', rows.length)}
       <div class="an-sub-list">${rows.map((r) => `<div class="an-sub-row${subsPicked.has(r.address) ? ' picked' : ''}" data-i="${subsData.rows.indexOf(r)}">
@@ -378,7 +378,7 @@ const Analytics = (() => {
           <span class="an-sub-name">${esc(r.name || r.address)}</span>${r.name ? `<span class="an-sub-addr">${esc(r.address)}</span>` : ''}
         </label>
         <div class="an-sub-meta">
-          <span>${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
+          <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
           <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString() : '0'}</b></span>
           <span>${esc(I18n.t('Read'))} <b>${r.readShare}%</b></span>
           <span>${esc(I18n.t('Latest'))} <b>${fmtWhen(r.lastDate)}</b></span>
@@ -458,8 +458,9 @@ const Analytics = (() => {
     body().querySelectorAll('.an-sub-clean').forEach((b) => b.addEventListener('click', () => {
       // Exactly what the Senders tab's "Clean up →" does: the sender goes into
       // Search & clean up, with its own count and confirmation before anything
-      // is deleted.
-      queryText = rowOf(b).address;
+      // is deleted. `from:` matches the address exactly, so the search lists
+      // the same messages this row counts.
+      queryText = `from:${rowOf(b).address}`;
       tab = 'cleanup';
       resetSelection();
       render();
@@ -564,7 +565,7 @@ const Analytics = (() => {
     wireSort(renderSenders);
     wirePager(renderSenders);
     body().querySelectorAll('.an-pick-sender').forEach((b) => b.addEventListener('click', () => {
-      queryText = b.dataset.addr;
+      queryText = `from:${b.dataset.addr}`;
       tab = 'cleanup';
       resetSelection();
       render();
@@ -626,7 +627,7 @@ const Analytics = (() => {
         <input id="an-q" placeholder="${escAttr(I18n.t('e.g. +aliexpress -invoice -"order successful"'))}" value="${escAttr(queryText)}">
         <button class="btn-sm" id="btn-an-search">${I18n.t('Search')}</button>
       </div>
-      <p class="set-hint">${I18n.t('A bare word or +word must appear; -word must not. Use quotes for phrases. Terms are matched against subject and sender. Nothing is deleted until you confirm, and the confirmation shows the server\'s own count.')}</p>
+      <p class="set-hint">${I18n.t('A bare word or +word must appear; -word must not. Use quotes for phrases. Terms are matched against subject and sender; from:address matches exactly that sender. Nothing is deleted until you confirm, and the confirmation shows the server\'s own count.')}</p>
       <div id="an-results"></div>`;
     document.getElementById('btn-an-search').addEventListener('click', () => {
       queryText = document.getElementById('an-q').value;
