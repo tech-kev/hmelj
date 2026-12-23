@@ -1739,7 +1739,9 @@
     "How do you want to add these images?": "Wie möchtest du diese Bilder hinzufügen?",
     "As attachment": "Als Anhang",
     "Insert in the text": "In den Text einfügen",
-    "That is not a valid time": "Das ist keine gültige Uhrzeit"
+    "That is not a valid time": "Das ist keine gültige Uhrzeit",
+    "Instrument Sans": "Instrument Sans",
+    "System font": "Systemschrift"
   },
   "prefixes": [
     [

@@ -39,7 +39,7 @@
      the message body on open and marks it read afterwards — so it gets the same
      explanation rather than a bare "Error:" line. -->
 <div class="offline-bar" id="offline-banner" hidden>
-  <span class="offline-bar-icon">📶</span>
+  <span class="offline-bar-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></span>
   <span class="offline-bar-text">No connection to the Hmelj server — mail can’t be loaded or sent until it’s back.</span>
   <button type="button" class="btn-sm" id="offline-banner-retry">Retry</button>
 </div>
@@ -131,7 +131,7 @@
       </div>
       <div class="mv-body" id="mv-body-slot"></div>
       ${msg.attachments.length ? '<div class="mv-attachments">' + msg.attachments.map((a) =>
-        `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}">📎 ${esc(a.filename)}</a>`).join('') + '</div>' : ''}`;
+        `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span> ${esc(a.filename)}</a>`).join('') + '</div>' : ''}`;
     const cs = getComputedStyle(document.documentElement);
     const v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
     // This popout doesn't load app.js, so it has no migrateFontValue() for a

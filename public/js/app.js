@@ -515,6 +515,23 @@ function migrateFontValue(v) {
 function fontFamilyCss(font) {
   return GENERIC_FONT_IDS.has(font) ? font : `'${font}', system-ui, sans-serif`;
 }
+/** The app chrome ships its own face (Instrument Sans, public/fonts) and puts
+ * it behind the long-standing default value 'system-ui', so every existing
+ * account gets the new look without a settings migration. 'os-ui' is the
+ * escape hatch for people who want the real operating-system font back. The
+ * message font is NOT routed through here: mail keeps rendering in the
+ * reader's own system font. */
+const UI_OS_FONT = 'os-ui';
+const UI_FONT_STACK = "'Instrument Sans', system-ui, sans-serif";
+const UI_OS_FONT_STACK = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+function uiFontCss(font) {
+  if (font === 'system-ui') return UI_FONT_STACK;
+  if (font === UI_OS_FONT) return UI_OS_FONT_STACK;
+  return fontFamilyCss(font);
+}
+function migrateUiFontValue(v) {
+  return v === UI_OS_FONT ? v : migrateFontValue(v);
+}
 
 /** Only 400/700 are kept as options — same root cause as the font-name fix
  * above: an intermediate weight like 500 ("Medium") only renders distinctly
@@ -531,9 +548,9 @@ function migrateUiWeight(w) { return +w === 700 ? 700 : 400; }
 function applyUiFont() {
   const s = state.settings;
   if (!s) return;
-  const font = migrateFontValue(s.uiFont);
+  const font = migrateUiFontValue(s.uiFont);
   const root = document.documentElement.style;
-  root.setProperty('--ui-font', fontFamilyCss(font));
+  root.setProperty('--ui-font', uiFontCss(font));
   root.setProperty('--ui-scale', (s.uiFontSize || 14) / 14);
   root.setProperty('--ui-weight', migrateUiWeight(s.uiFontWeight));
 }

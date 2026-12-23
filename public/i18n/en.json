@@ -1739,7 +1739,9 @@
     "How do you want to add these images?": "How do you want to add these images?",
     "As attachment": "As attachment",
     "Insert in the text": "Insert in the text",
-    "That is not a valid time": "That is not a valid time"
+    "That is not a valid time": "That is not a valid time",
+    "Instrument Sans": "Instrument Sans",
+    "System font": "System font"
   },
   "prefixes": [
     [

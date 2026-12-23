@@ -48,7 +48,12 @@
       ? theme
       : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     var root = document.documentElement.style;
-    if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? 'system-ui' : ("'" + d.uiFont + "', system-ui, sans-serif"));
+    // Mirrors uiFontCss() in app.js: 'system-ui' is the bundled Instrument Sans,
+    // 'os-ui' the real OS font, generic keywords stay unquoted.
+    var GEN = { serif: 1, 'sans-serif': 1, monospace: 1, cursive: 1 };
+    if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? "'Instrument Sans', system-ui, sans-serif"
+      : d.uiFont === 'os-ui' ? "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+      : GEN[d.uiFont] ? d.uiFont : ("'" + d.uiFont + "', system-ui, sans-serif"));
     if (d.uiFontSize) root.setProperty('--ui-scale', d.uiFontSize / 14);
     if (d.uiFontWeight) root.setProperty('--ui-weight', d.uiFontWeight);
   } catch (e) { /* ignore — boot() applies the real values shortly regardless */ }
@@ -163,7 +168,7 @@
        A layout child rather than an overlay, so it pushes the app down instead
        of covering the toolbar it's warning you about. -->
   <div class="offline-bar" id="offline-banner" hidden>
-    <span class="offline-bar-icon">📶</span>
+    <span class="offline-bar-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></span>
     <span class="offline-bar-text">No connection to the Hmelj server — mail can’t be loaded or sent until it’s back.</span>
     <button type="button" class="btn-sm" id="offline-banner-retry">Retry</button>
   </div>
@@ -478,11 +483,11 @@
       </div>
       <div class="modal-nav-body">
         <div class="modal-tabs" id="an-tabs">
-          <button class="active" data-tab="overview"><span class="tab-icon">📊</span> Overview</button>
-          <button data-tab="senders"><span class="tab-icon">👤</span> Senders</button>
-          <button data-tab="largest"><span class="tab-icon">📦</span> Largest</button>
-          <button data-tab="subs"><span class="tab-icon">📰</span> Subscriptions</button>
-          <button data-tab="cleanup"><span class="tab-icon">🧹</span> Search &amp; clean up</button>
+          <button class="active" data-tab="overview"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span></span> Overview</button>
+          <button data-tab="senders"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/user.svg)" aria-hidden="true"></span></span> Senders</button>
+          <button data-tab="largest"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/storage.svg)" aria-hidden="true"></span></span> Largest</button>
+          <button data-tab="subs"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span></span> Subscriptions</button>
+          <button data-tab="cleanup"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span></span> Search &amp; clean up</button>
         </div>
         <div class="modal-content-col">
           <div class="an-scanbar" id="an-scanbar" hidden>
@@ -503,15 +508,15 @@
         <span class="user-avatar" id="user-menu-avatar-lg"></span>
         <span id="user-menu-username"></span>
       </div>
-      <button class="sheet-item" id="btn-accounts-manage"><span class="app-icon" style="--icon:url(/images/mail-accounts.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
-      <button class="sheet-item" id="btn-folders-manage"><img class="app-icon-img" src="/images/manage-folders.svg" alt="" aria-hidden="true"><span>Manage folders</span></button>
-      <button class="sheet-item" id="btn-contacts"><img class="app-icon-img" src="/images/contacts.svg" alt="" aria-hidden="true"><span>Contacts</span></button>
-      <button class="sheet-item" id="btn-run-filters"><img class="app-icon-img" src="/images/run-filters.svg" alt="" aria-hidden="true"><span>Run filters</span></button>
-      <button class="sheet-item" id="btn-analytics"><img class="app-icon-img" src="/images/analytics.svg" alt="" aria-hidden="true"><span>Mailbox analytics</span></button>
+      <button class="sheet-item" id="btn-accounts-manage"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
+      <button class="sheet-item" id="btn-folders-manage"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
+      <button class="sheet-item" id="btn-contacts"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span><span>Contacts</span></button>
+      <button class="sheet-item" id="btn-run-filters"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span><span>Run filters</span></button>
+      <button class="sheet-item" id="btn-analytics"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span><span>Mailbox analytics</span></button>
       <div class="sheet-divider"></div>
-      <button class="sheet-item" id="btn-theme"><img class="app-icon-img" src="/images/theme.svg" alt="" aria-hidden="true"><span>Theme</span></button>
+      <button class="sheet-item" id="btn-theme"><span class="app-icon" style="--icon:url(/images/theme.svg)" aria-hidden="true"></span><span>Theme</span></button>
       <button class="sheet-item" id="btn-settings"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
-      <button class="sheet-item danger" id="btn-logout"><img class="app-icon-img" src="/images/logout.svg" alt="" aria-hidden="true"><span>Log out</span></button>
+      <button class="sheet-item danger" id="btn-logout"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
     </div>
   </div>
 
@@ -525,7 +530,7 @@
      being unreachable is not being signed out. -->
 <div id="boot-offline" class="boot-offline" hidden>
   <div class="boot-offline-card">
-    <div class="boot-offline-icon">📶</div>
+    <div class="boot-offline-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></div>
     <h1>No connection to the Hmelj server</h1>
     <p>Hmelj keeps your mail on the server, so it needs that connection to show anything at all. This screen will disappear on its own as soon as the server can be reached again.</p>
     <button type="button" class="btn-sm" id="boot-offline-retry">Retry now</button>

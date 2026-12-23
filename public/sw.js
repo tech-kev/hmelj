@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-20261221101';
+const VERSION = 'hmelj-20261223101';
 const SHELL = [
   '/',
   '/index.html',
@@ -84,14 +84,23 @@ const SHELL = [
   '/images/open-with.svg',
   '/images/reorder.svg',
   // The user menu, which is reachable offline like everything else here.
-  '/images/mail-accounts.svg',
-  '/images/manage-folders.svg',
+  '/images/mail.svg',
+  '/images/folder.svg',
   '/images/contacts.svg',
-  '/images/run-filters.svg',
+  '/images/filter.svg',
   '/images/analytics.svg',
   '/images/theme.svg',
   '/images/settings.svg',
   '/images/logout.svg',
+  // Offline banners on index, login and message pages: the one icon that only
+  // ever shows when the network is gone, so it can never be runtime-cached.
+  '/images/wifi-off.svg',
+  '/images/attachment.svg',
+  // The bundled UI font. Without it an offline start falls back to the OS
+  // font for the whole session and the layout shifts once the network returns.
+  '/fonts/instrument-sans-latin-wght-normal.woff2',
+  '/fonts/instrument-sans-latin-ext-wght-normal.woff2',
+  '/images/logo-hopfen.svg',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   // The transparent logo variant — the login card and the no-mailbox empty

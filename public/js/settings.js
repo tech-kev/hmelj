@@ -108,9 +108,14 @@ const Settings = (() => {
    * specific-name value (e.g. "Arial", from before this list changed) shows
    * up as its nearest generic replacement instead of silently matching
    * nothing and defaulting to the first option. */
-  function fontSel(id, value) {
-    const migrated = migrateFontValue(value);
-    const generic = GENERIC_FONTS.map(([v, t]) => `<option value="${v}" ${v === migrated ? 'selected' : ''}>${I18n.t(t)}</option>`).join('');
+  function fontSel(id, value, { ui = false } = {}) {
+    const migrated = ui ? migrateUiFontValue(value) : migrateFontValue(value);
+    // The app font relabels 'system-ui' (it renders Instrument Sans there, see
+    // uiFontCss in app.js) and adds the real OS font as its own choice.
+    const presets = ui
+      ? [['system-ui', 'Instrument Sans'], [UI_OS_FONT, 'System font'], ...GENERIC_FONTS.slice(1)]
+      : GENERIC_FONTS;
+    const generic = presets.map(([v, t]) => `<option value="${v}" ${v === migrated ? 'selected' : ''}>${I18n.t(t)}</option>`).join('');
     const custom = (state.customFonts || []);
     const customGroup = custom.length
       ? `<optgroup label="${escAttr(I18n.t('Custom'))}">${custom.map((f) =>
@@ -215,7 +220,7 @@ const Settings = (() => {
     // saveSettings for why the draft deliberately stops carrying it too.
     body().innerHTML = `<div class="set-grid">
       ${field('Language', sel('s-lang', I18n.languages, draft.language || 'en'))}
-      ${field('App font', fontSel('s-uifont', draft.uiFont), 'Used everywhere in the app — the message reading pane has its own separate font setting below.')}
+      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own separate font setting below.')}
       ${field('App font size', num('s-uifontsize', draft.uiFontSize, 11, 24))}
       ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
       ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the font settings above — and only on a phone or tablet, where it means something.')}
@@ -288,7 +293,7 @@ const Settings = (() => {
       document.getElementById(id).addEventListener('change', () => {
         const root = document.documentElement.style;
         const font = document.getElementById('s-uifont').value;
-        root.setProperty('--ui-font', fontFamilyCss(font));
+        root.setProperty('--ui-font', uiFontCss(font));
         root.setProperty('--ui-scale', (+document.getElementById('s-uifontsize').value || 14) / 14);
         root.setProperty('--ui-weight', +document.getElementById('s-uiweight').value);
       });
