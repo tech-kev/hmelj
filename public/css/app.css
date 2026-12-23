@@ -1585,9 +1585,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 6px; }
 .modal-header h2 { margin: 0; font-size: calc(18px * var(--ui-scale)); }
 .modal-header-actions { display: flex; align-items: center; gap: 10px; }
-/* Mobile-only Save (see #settings-modal .modal-header-actions in the mobile
-   media query below) — desktop keeps Save in .modal-footer as it always has. */
-.mobile-save-status, .mobile-save-btn { display: none; }
 
 /* Two-column layout: an icon nav list on the left, scrollable content on the
  * right — each panel scrolls independently so a tall tab (e.g. many mail
@@ -1604,7 +1601,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .modal-content-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .modal-body { padding: 16px 22px; overflow-y: auto; flex: 1; }
 .modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); }
-#settings-status { color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
 
 /* ---------- mailbox analytics (see js/analytics.js) ----------
    Reuses the Settings modal shell (.modal / .modal-tabs / .modal-body), so
@@ -1709,7 +1705,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .an-scanbar { padding: 8px 22px; border-bottom: 1px solid var(--border); background: var(--surface-2); color: var(--text-dim); }
 #an-account { max-width: 200px; }
 
-.set-grid { display: grid; grid-template-columns: 240px 1fr; gap: 12px 18px; align-items: center; max-width: 640px; }
 /* The `?` beside a setting's label, which opens what used to be a paragraph
    under the control. Sized in ems so it tracks the label it belongs to rather
    than needing its own --ui-scale arithmetic. */
@@ -1763,16 +1758,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .hol-new > .mini-toggle, .hol-new > .link-btn { align-self: end; height: 2.4em; }
 .set-help:hover { background: var(--hover); color: var(--text); border-color: var(--text-dim); }
 .set-help:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.set-grid .full { grid-column: 1 / -1; }
 .set-hint { grid-column: 2; font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); margin-top: -8px; }
-/* Grid tracks default to content-based (min-width:auto) sizing — a select
-   with a long option (e.g. General settings' "Delete behavior") could force
-   its track, and the whole modal, wider than the viewport without this. */
-.set-grid > * { min-width: 0; }
-.set-grid select, .set-grid textarea,
-.set-grid input:not([type="checkbox"]):not([type="radio"]) {
-  width: 100%; box-sizing: border-box; min-width: 0;
-}
 .set-divider { grid-column: 1 / -1; border: none; border-top: 1px solid var(--border); margin: 4px 0; }
 .set-section { font-weight: 600; margin: 18px 0 8px; grid-column: 1 / -1; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
 
@@ -2634,14 +2620,9 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      Selection UI visibility is handled globally too (see .cb rules above)
      — select mode works the same tap-to-select way on mobile as desktop. */
 
-  /* ---- Settings: full-screen panel. Unlike the message list <-> reading
-     pane pattern above, tabs and content are NOT swapped one-at-a-time —
-     tabs stay visible (as a horizontal scroll strip) alongside content the
-     whole time, closer to desktop's own always-both-visible layout, just
-     stacked vertically instead of side by side. Save shares the title row
-     (see .mobile-save-status/.mobile-save-btn) instead of the footer at the
-     very bottom (often off-screen below whatever settings content there
-     was). */
+  /* ---- Settings and Mailbox analytics: full-screen panels. Settings' own
+     phone layout (a list of pages, then one page with Back) is in the
+     "Redesign: settings" section at the end of this file. */
   /* Sized against the backdrop's padded content box (100%), NOT the viewport
      (100vw/100vh, which is what this used to say). The backdrop is
      position:fixed;inset:0, so with viewport-fit=cover it spans the entire
@@ -2656,20 +2637,17 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      see .list-search-bar's note). */
   #settings-modal, #analytics-modal { padding: var(--sat) var(--sar) var(--sab) var(--sal); }
   #settings-modal .modal, #analytics-modal .modal { width: 100%; max-width: 100%; height: 100%; max-height: 100%; border-radius: 0; }
-  #settings-modal .mobile-save-status, #settings-modal .mobile-save-btn { display: inline-flex; }
-  #settings-modal .mobile-save-status { font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); }
-  #settings-modal .modal-footer { display: none; } /* replaced by the header row's Save above */
-  #settings-modal .modal-nav-body, #analytics-modal .modal-nav-body { flex-direction: column; }
-  #settings-modal .modal-tabs, #analytics-modal .modal-tabs {
+  #analytics-modal .modal-nav-body { flex-direction: column; }
+  #analytics-modal .modal-tabs {
     flex-direction: row; flex: 0 0 auto; width: 100%; gap: 4px;
     overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
     border-right: none; border-bottom: 1px solid var(--border);
   }
-  #settings-modal .modal-tabs button, #analytics-modal .modal-tabs button {
+  #analytics-modal .modal-tabs button {
     flex: 0 0 auto; white-space: nowrap;
     padding: 10px 13px; font-size: calc(14px * var(--ui-scale));
   }
-  #settings-modal .modal-content-col, #analytics-modal .modal-content-col { min-height: 0; }
+  #analytics-modal .modal-content-col { min-height: 0; }
   #analytics-modal .an-scanbar { padding-left: 14px; padding-right: 14px; }
   /* Header on a phone: title and Close share row one (Close must never be the
      thing that gets squeezed out — it was ending up clipped), while the
@@ -2737,8 +2715,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   #analytics-modal .an-table .an-c-where {
     min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #settings-modal .set-grid { grid-template-columns: 1fr; max-width: none; }
-  #settings-modal .set-grid .set-hint { grid-column: 1; }
 
   /* Header area (search row + action row above the list) was eating too
      much vertical space on phones — smaller touch targets, tighter
@@ -3811,4 +3787,256 @@ body.no-accounts #folder-list li:not([data-path="__CALENDAR__"]) { display: none
   list-style: none; padding: 10px 14px 4px; font-size: calc(11px * var(--ui-scale));
   font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-dim);
   border-bottom: 1px solid var(--border);
+}
+
+/* ===== Redesign: settings (#settings-modal, settings.js) =====
+   The prototype's settings dialog (prototyp/desktop.html, "set" and
+   "page.rows"; mobil.html "isMore" and the settings page). Desktop: one card,
+   1040 wide, a 280px navigation in --surface-2 with a search box and grouped
+   pages, the page with its title, rows and a footer line. Up to 900px: full
+   screen, the navigation as a list of grouped cards, then a page with Back
+   (.set-show-page). Everything is scoped to #settings-modal so the Mailbox
+   analytics dialog, which shares .modal, keeps its own look. */
+:root, [data-theme] {
+  /* The switch's knob stays white on every theme, as in the prototype. */
+  --switch-knob: #fff;
+  --switch-knob-edge: rgba(0, 0, 0, .28);
+}
+#settings-modal { background: var(--scrim); }
+#settings-modal .set-modal {
+  width: 1040px; max-width: calc(100vw - 48px);
+  height: min(740px, calc(100vh - 48px)); height: min(740px, calc(100dvh - 48px));
+  flex-direction: row; overflow: hidden;
+  border-radius: 22px; box-shadow: var(--shadow-pop); background: var(--surface);
+  font-size: calc(14px * var(--ui-scale)); line-height: 1.4;
+}
+
+/* -- navigation -- */
+#settings-modal .set-nav { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
+#settings-modal .set-nav-head { display: flex; align-items: center; padding: 20px 20px 12px; }
+#settings-modal .set-nav-head h2 { flex: 1; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
+#settings-modal .set-nav-close { display: none; }
+#settings-modal .set-search {
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 6px 0 12px; margin: 0 14px 6px;
+  border-radius: 11px; background: var(--surface); border: 1px solid var(--border); color: var(--text-dim);
+  flex: none; box-sizing: border-box;
+}
+#settings-modal .set-search > .app-icon { font-size: 16px; }
+#settings-modal .set-search input {
+  flex: 1; min-width: 0; border: 0; padding: 0; background: none; outline: none; color: var(--text);
+  font-size: calc(14px * var(--ui-scale));
+}
+#settings-modal .set-search input::-webkit-search-cancel-button { display: none; }
+/* The ring sits on the whole pill (focus-within below), not a second one inside it. */
+#settings-modal .set-search input:focus, #settings-modal .set-search input:focus-visible { outline: none; }
+#settings-modal .set-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settings-modal .set-search-clear {
+  width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--accent); flex: none;
+}
+#settings-modal .set-search-clear:hover { background: var(--hover); }
+#settings-modal .set-search-clear[hidden] { display: none; }
+#settings-modal .set-tabs, #settings-modal .set-results { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 16px; scrollbar-width: thin; }
+#settings-modal .set-tabs[hidden], #settings-modal .set-results[hidden] { display: none; }
+#settings-modal .set-group-title { margin: 0; padding: 14px 10px 4px; font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
+#settings-modal .set-nav-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 38px; padding: 0 10px;
+  border-radius: 9px; font-size: calc(14px * var(--ui-scale)); text-align: left; color: var(--text);
+}
+#settings-modal .set-nav-item:hover { background: var(--hover); }
+#settings-modal .set-nav-item.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+#settings-modal .set-nav-item[hidden] { display: none; }
+#settings-modal .set-nav-ic { display: grid; place-items: center; flex: none; font-size: 17px; }
+#settings-modal .set-nav-label { flex: 1; min-width: 0; }
+#settings-modal .set-nav-chev { display: none; }
+#settings-modal .set-hit { padding-block: 6px; }
+#settings-modal .set-hit-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#settings-modal .set-hit-sub { font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim); font-weight: 400; }
+#settings-modal .set-results-none { margin: 14px 10px; color: var(--text-dim); }
+
+/* -- page -- */
+#settings-modal .set-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+#settings-modal .set-page-head { display: flex; align-items: flex-start; gap: 8px; padding: 20px 20px 8px 32px; }
+#settings-modal .set-page-titles { flex: 1; min-width: 0; }
+#settings-modal .set-page-titles h2 { margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
+#settings-modal .set-page-titles p { margin: 4px 0 0; color: var(--text-dim); }
+#settings-modal .set-page-head .icon-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--text-dim); font-size: 20px; flex: none; }
+#settings-modal .set-back { display: none; }
+#settings-modal #settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 32px 24px; }
+#settings-modal .set-foot {
+  display: flex; align-items: center; gap: 8px; padding: 12px 32px; border-top: 1px solid var(--border);
+  font-size: calc(13px * var(--ui-scale)); color: var(--text-dim);
+}
+#settings-modal .set-foot-ok { color: var(--accent); font-size: 14px; }
+#settings-modal .set-foot.is-editor .set-foot-ok, #settings-modal .set-foot.is-error .set-foot-ok { display: none; }
+#settings-modal .set-foot.is-error { color: var(--danger); }
+#settings-modal .set-foot.is-log { display: none; }
+
+/* -- rows (field()) -- */
+#settings-modal .set-grid { display: flex; flex-direction: column; }
+#settings-modal .set-row {
+  display: flex; align-items: center; gap: 24px; min-height: 64px; padding: 8px 0;
+  box-sizing: border-box; border-bottom: 1px solid var(--border);
+}
+#settings-modal .set-row-text { flex: 1; min-width: 0; }
+#settings-modal .set-row-text > label {
+  display: inline-flex; align-items: center; gap: 8px; width: auto;
+  font-size: calc(15px * var(--ui-scale)); font-weight: 500; color: var(--text);
+}
+/* The ? follows the name here instead of being pushed to a column edge: the
+   name is the row's whole left side now, and the control has the right. */
+#settings-modal .set-row-text > label .set-help { margin-left: 0; }
+#settings-modal .set-sub { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+#settings-modal .set-row-ctl { flex: 0 1 auto; min-width: 0; max-width: 60%; display: flex; justify-content: flex-end; }
+#settings-modal .set-row-wide { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0; }
+#settings-modal .set-row-wide .set-row-ctl { max-width: none; justify-content: flex-start; display: block; }
+#settings-modal .set-row-ctl .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+#settings-modal .set-divider { border: 0; margin: 10px 0 0; }
+#settings-modal .set-section { border-bottom: 0; margin: 22px 0 4px; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+#settings-modal .set-row.set-flash { animation: set-flash 2s ease-out; }
+@keyframes set-flash {
+  0%, 35% { background: var(--accent-soft); box-shadow: -12px 0 0 var(--accent-soft), 12px 0 0 var(--accent-soft); }
+  100% { background: transparent; box-shadow: none; }
+}
+
+/* -- controls in the prototype's style -- */
+#settings-modal .set-row-ctl select,
+#settings-modal .set-row-ctl input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+  height: 38px; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--border);
+  background-color: var(--surface-2); color: var(--text); font-size: calc(14px * var(--ui-scale));
+}
+#settings-modal .set-row-ctl select {
+  appearance: none; -webkit-appearance: none; padding: 0 34px 0 14px; max-width: 260px; min-width: 0; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(-45deg, transparent 50%, var(--text-dim) 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+#settings-modal .set-row-ctl input[type="number"] { width: 96px; padding: 0 10px; }
+#settings-modal .set-row-ctl input:not([type]), #settings-modal .set-row-ctl input[type="text"],
+#settings-modal .set-row-ctl input[type="password"] { width: 260px; max-width: 100%; padding: 0 12px; }
+#settings-modal .set-row-wide textarea {
+  width: 100%; box-sizing: border-box; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); padding: 8px 12px;
+}
+#settings-modal select:focus-visible, #settings-modal input:focus-visible, #settings-modal textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The switch (chk()): a real checkbox drawn as the prototype's .sw — 44×26,
+   a 20px knob, the accent when on. The knob is a background layer so it can
+   slide (background-position) in every browser, pseudo-elements on an input
+   being unreliable. */
+#settings-modal input.set-switch {
+  appearance: none; -webkit-appearance: none; margin: 0; padding: 0; flex: none; cursor: pointer;
+  width: 44px; height: 26px; border-radius: 13px; border: 0;
+  background-color: var(--border);
+  background-image: radial-gradient(circle, var(--switch-knob) 9.5px, var(--switch-knob-edge) 10.5px, transparent 12px);
+  background-size: 26px 26px; background-repeat: no-repeat; background-position: 0 0;
+  transition: background-color .15s, background-position .15s;
+}
+#settings-modal input.set-switch:checked { background-color: var(--accent); background-position: 18px 0; }
+#settings-modal input.set-switch:disabled { opacity: .5; cursor: default; }
+#settings-modal input.set-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* -- the draft editors' own Save row, kept in reach on a long page -- */
+#settings-modal .set-editor-foot {
+  position: sticky; bottom: -24px; z-index: 2; margin: 16px 0 -24px; padding: 12px 0 24px;
+  background: linear-gradient(transparent, var(--surface) 14px);
+}
+
+/* -- Appearance: theme tiles (prototype page.themes) -- */
+#settings-modal .set-themes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 8px 0 12px; }
+#settings-modal .set-theme {
+  border: 2px solid var(--border); border-radius: 16px; padding: 6px; text-align: center;
+  background: var(--surface); color: var(--text);
+}
+#settings-modal .set-theme:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+#settings-modal .set-theme.active { border-color: var(--accent); }
+#settings-modal .set-theme-pv {
+  display: flex; gap: 5px; height: 76px; border-radius: 10px; padding: 8px; box-sizing: border-box;
+  background: var(--bg); color: var(--text);
+}
+#settings-modal .set-theme-pv .pv-rail { width: 10px; border-radius: 4px; background: var(--rail); flex: none; }
+#settings-modal .set-theme-pv .pv-surf { flex: 1; border-radius: 5px; background: var(--surface); padding: 7px; display: flex; flex-direction: column; gap: 5px; }
+#settings-modal .set-theme-pv .pv-acc { height: 5px; width: 70%; border-radius: 3px; background: var(--accent); }
+#settings-modal .set-theme-pv .pv-ln { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text) 16%, var(--surface)); }
+#settings-modal .set-theme-pv .pv-short { width: 85%; }
+#settings-modal .set-theme-name { display: block; padding: 8px 0 4px; font-weight: 600; font-size: calc(14px * var(--ui-scale)); }
+#settings-modal .set-theme-custom { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 8px; }
+#settings-modal .set-theme-custom[hidden] { display: none; }
+#settings-modal .set-theme-custom label { display: flex; align-items: center; gap: 8px; font-size: calc(14px * var(--ui-scale)); }
+#settings-modal .set-theme-custom input[type="color"] { width: 44px; height: 32px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+#settings-modal .set-theme-note { margin: 0 0 4px; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+
+/* -- the other pages' cards, closer to the new look -- */
+#settings-modal #settings-body .card { border-radius: 14px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #settings-modal input.set-switch { transition: none; }
+  #settings-modal .set-row.set-flash { animation: none; background: var(--accent-soft); }
+}
+
+/* -- phones and narrow tablets: full screen, list then page (mobil-06/07) -- */
+@media (max-width: 900px) {
+  #settings-modal { background: var(--bg); }
+  #settings-modal .set-modal {
+    width: 100%; max-width: 100%; height: 100%; max-height: 100%; border-radius: 0; box-shadow: none;
+    background: var(--bg); font-size: calc(15px * var(--ui-scale));
+  }
+  #settings-modal .set-modal:not(.set-show-page) .set-page { display: none; }
+  #settings-modal .set-modal.set-show-page .set-nav { display: none; }
+  #settings-modal .set-nav { width: 100%; background: var(--bg); }
+  #settings-modal .set-nav-head { padding: 14px 8px 8px 20px; }
+  #settings-modal .set-nav-head h2 { font-size: calc(26px * var(--ui-scale)); }
+  #settings-modal .set-nav-close { display: grid; width: 44px; height: 44px; font-size: 22px; color: var(--text-dim); }
+  #settings-modal .set-search { height: 48px; margin: 6px 16px 4px; padding: 0 8px 0 16px; gap: 12px; border-radius: 16px; border: 0; }
+  #settings-modal .set-search > .app-icon { font-size: 20px; }
+  #settings-modal .set-search input { font-size: 16px; } /* 16px keeps iOS from zooming in */
+  #settings-modal .set-search-clear { width: 44px; height: 44px; }
+  #settings-modal .set-tabs, #settings-modal .set-results { padding: 0 16px 24px; scrollbar-width: none; }
+  #settings-modal .set-group-title { padding: 20px 12px 8px; font-size: calc(14px * var(--ui-scale)); }
+  #settings-modal .set-group-items { background: var(--surface); border-radius: 18px; padding: 4px; }
+  #settings-modal .set-nav-item { min-height: 50px; gap: 14px; padding: 0 12px; border-radius: 12px; font-size: calc(16px * var(--ui-scale)); }
+  /* The list is a list of places to go, not a selection: no "current" fill. */
+  #settings-modal .set-nav-item.active { background: none; color: var(--text); font-weight: 400; }
+  #settings-modal .set-nav-ic { width: 34px; height: 34px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-ink); font-size: 18px; }
+  #settings-modal .set-nav-chev { display: block; color: var(--text-dim); font-size: 16px; flex: none; }
+  #settings-modal .set-hit { padding-block: 8px; }
+
+  #settings-modal .set-page { background: var(--bg); }
+  #settings-modal .set-page-head { flex-wrap: wrap; padding: 12px 16px 0 8px; gap: 0; }
+  #settings-modal .set-back { display: grid; width: 44px; height: 44px; font-size: 24px; color: var(--text-dim); }
+  #settings-modal .set-page-head .set-close { display: none; }
+  #settings-modal .set-page-titles { flex: 1 1 100%; padding: 12px 12px 0; }
+  #settings-modal .set-page-titles h2 { font-size: calc(26px * var(--ui-scale)); }
+  #settings-modal #settings-body { padding: 14px 16px calc(24px + var(--sab, 0px)); }
+  /* The footer line is a desktop affordance; on a phone a failed save says
+     so in a toast (see flushAutosave). */
+  #settings-modal .set-foot { display: none; }
+
+  #settings-modal .set-grid { background: var(--surface); border-radius: 18px; padding: 2px 16px; }
+  #settings-modal .set-row { gap: 14px; min-height: 68px; }
+  #settings-modal .set-grid > .set-row:last-child { border-bottom: 0; }
+  #settings-modal .set-row-text > label { font-size: calc(16px * var(--ui-scale)); }
+  #settings-modal .set-sub { font-size: calc(14px * var(--ui-scale)); line-height: 1.3; overflow-wrap: anywhere; }
+  #settings-modal .set-row-ctl { max-width: 58%; }
+  #settings-modal .set-row-ctl select,
+  #settings-modal .set-row-ctl input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { height: 44px; font-size: 16px; }
+  #settings-modal .set-row-ctl select { max-width: 100%; }
+  /* A text or password box wants the width more than the name does: the row
+     stacks, name over field. */
+  #settings-modal .set-row:has(> .set-row-ctl > input:is(:not([type]), [type="text"], [type="password"])) {
+    flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 0;
+  }
+  #settings-modal .set-row:has(> .set-row-ctl > input:is(:not([type]), [type="text"], [type="password"])) > .set-row-ctl { max-width: none; }
+  #settings-modal .set-row-ctl input:not([type]), #settings-modal .set-row-ctl input[type="text"],
+  #settings-modal .set-row-ctl input[type="password"] { width: 100%; }
+  #settings-modal .set-divider { margin: 0; border-top: 1px solid var(--border); }
+  #settings-modal .set-editor-foot { bottom: calc(-24px - var(--sab, 0px)); background: linear-gradient(transparent, var(--bg) 14px); }
+  #settings-modal #settings-body .card { background: var(--surface); border: 0; border-radius: 18px; }
+
+  #settings-modal .set-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
+  #settings-modal .set-theme { border-radius: 18px; border-color: var(--border); }
+  #settings-modal .set-theme-pv { height: 72px; border-radius: 12px; }
+  #settings-modal .set-theme-pv .pv-rail { display: none; }
+  #settings-modal .set-theme-pv .pv-surf { border-radius: 6px; padding: 8px; gap: 6px; }
+  #settings-modal .set-theme-pv .pv-acc { width: 60%; height: 6px; }
+  #settings-modal .set-theme-pv .pv-ln { height: 6px; }
+  #settings-modal .set-theme-name { font-size: calc(15px * var(--ui-scale)); }
+  #settings-modal .set-theme-note { margin: 0 4px 14px; }
 }

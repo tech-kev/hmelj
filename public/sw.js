@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-20261223101';
+const VERSION = 'hmelj-20261223107';
 const SHELL = [
   '/',
   '/index.html',
@@ -99,6 +99,10 @@ const SHELL = [
     'calendar', 'check', 'chevron-left', 'chevron-right', 'cloud', 'code', 'compose', 'copy', 'eraser',
     'external', 'eye', 'file', 'folder-plus', 'inbox', 'indent', 'mail-open', 'minus', 'move', 'outdent',
     'plus', 'quote', 'send', 'shield', 'signature', 'snooze', 'spam', 'trash', 'user', 'user-plus', 'warning',
+  ].map((n) => `/images/${n}.svg`),
+  // Settings navigation and search (settings.js TAB_GROUPS). Settings opens
+  // offline too, and the rest of its icons are already in the menu list above.
+  ...['globe', 'key', 'reading', 'subject-rules', 'search', 'offline', 'storage', 'list',
   ].map((n) => `/images/${n}.svg`),
   // Offline banners on index, login and message pages: the one icon that only
   // ever shows when the network is gone, so it can never be runtime-cached.

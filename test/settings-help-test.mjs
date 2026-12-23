@@ -85,7 +85,7 @@ for (const f of ['i18n.js', 'connection.js', 'api.js', 'dialog.js', 'app.js', 's
 const { field, helpBadge } = ctx.__settings;
 ok(typeof field === 'function', 'the settings field builder is reachable');
 
-const HINT = 'Used everywhere in the app — the message reading pane has its own separate font setting below.';
+const HINT = 'Used everywhere in the app — the message reading pane has its own font setting under Reading.';
 
 console.log('a setting WITHOUT an explanation is unchanged');
 {
@@ -101,7 +101,7 @@ console.log('a setting WITH one');
     'the paragraph under the control is gone — that is the whole point', html);
   ok(/<button type="button" class="set-help"/.test(html), 'a ? button sits beside the label');
   ok(html.indexOf('set-help') < html.indexOf('<select'), 'beside the LABEL, not after the control');
-  ok(/data-help="[^"]*separate font setting below/.test(html), 'carrying the explanation', html.slice(0, 200));
+  ok(/data-help="[^"]*own font setting under Reading/.test(html), 'carrying the explanation', html.slice(0, 200));
   ok(/data-help-title="App font"/.test(html), 'and the setting it belongs to, for the dialog title');
 }
 

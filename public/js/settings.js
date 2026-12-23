@@ -15,6 +15,65 @@ const Settings = (() => {
 
   const body = () => document.getElementById('settings-body');
 
+  /* Every page of the dialog, in navigation order and grouped the way the
+   * redesign groups them. `data-tab` values are the long-standing ones (the
+   * remembered tab, Settings.open(name) callers and the in-tab shortcuts all
+   * use them); `appearance` is the one new page. The same list feeds the
+   * navigation, the page heading, and the settings search — `keys` are extra
+   * words the search should find a page by when they are not field labels on
+   * it (an editor's contents, a card's title). All strings are English
+   * catalogue keys, translated where they are shown or matched. */
+  const TAB_GROUPS = [
+    ['App', [
+      { id: 'appearance', label: 'Appearance', icon: 'theme', sub: 'Colours, fonts and density' },
+      { id: 'general', label: 'General', icon: 'globe', sub: 'Language, time and basic behaviour' },
+      { id: 'scheduler', label: 'Scheduler', icon: 'bell', sub: 'When notifications stay quiet',
+        keys: ['Quiet hours', 'National holidays (Slovenia)', 'Add a custom holiday', 'Notifications', 'Mute'] },
+      { id: 'security', label: 'Login', icon: 'key', sub: 'Password, app passwords and single sign-on',
+        keys: ['Change password', 'Change username', 'Two-step verification', 'App passwords', 'Single sign-on', 'Recovery codes'] },
+    ]],
+    ['Reading and writing', [
+      { id: 'reading', label: 'Reading', icon: 'reading', sub: 'Reading pane, images and fonts',
+        keys: ['Senders whose name is never questioned'] },
+      { id: 'compose', label: 'Writing', icon: 'compose', sub: 'Format, safety nets and sending' },
+      { id: 'identities', label: 'Identities', icon: 'signature', sub: 'Senders and their signatures',
+        keys: ['Signature', 'Reply-To', 'Organization', '+ Add alias', '+ Add identity'] },
+      { id: 'templates', label: 'Templates', icon: 'file', sub: 'Text snippets for the editor', keys: ['Add template'] },
+    ]],
+    ['Organisation', [
+      { id: 'folders', label: 'Folders', icon: 'folder', sub: 'Special folders and what the sidebar shows',
+        keys: ['Special folders', 'Sent', 'Drafts', 'Trash', 'Junk', 'Archive', 'Show in sidebar', 'Rename'] },
+      { id: 'filters', label: 'Filters', icon: 'filter', sub: 'Rules for incoming mail',
+        keys: ['+ Add filter', 'Run filters', 'Move to folder', 'Redirect to address', 'Reply with message'] },
+      { id: 'subject', label: 'Subject rules', icon: 'subject-rules', sub: 'Trim annoying prefixes from subject lines',
+        keys: ['Subject', 'Replace with'] },
+      { id: 'saved', label: 'Saved searches', icon: 'search', sub: 'Shown in the folder sidebar' },
+    ]],
+    ['Accounts and data', [
+      { id: 'accounts', label: 'Mail accounts', icon: 'mail', sub: 'Connect, arrange and share mailboxes',
+        keys: ['Add mail account', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
+      { id: 'contacts', label: 'Contacts', icon: 'contacts', sub: 'Addresses and groups',
+        keys: ['+ Add contact', 'Import', 'vCard', 'CSV', 'Groups', 'CardDAV', 'Add people I send to', 'Learn names from incoming mail', 'Quick delete'] },
+      { id: 'calendars', label: 'Calendars', icon: 'calendar', sub: 'Connected and local calendars',
+        keys: ['Time zone', 'CalDAV', 'Google', 'Share from Hmelj'] },
+      { id: 'offline', label: 'Offline', icon: 'offline', sub: 'Read mail without a connection' },
+      { id: 'storage', label: 'Storage', icon: 'storage', sub: 'Cached content and full-text search' },
+    ]],
+    ['System', [
+      { id: 'admin', label: 'Administration', icon: 'shield', sub: 'Users and defaults, admins only',
+        keys: ['Sign-up', 'OAuth providers', 'Account presets', 'Custom fonts'] },
+      { id: 'log', label: 'Log', icon: 'list', sub: 'What Hmelj did in the background' },
+    ]],
+  ];
+  const TABS = TAB_GROUPS.flatMap(([group, items]) => items.map((t) => ({ ...t, group })));
+  const tabMeta = (id) => TABS.find((t) => t.id === id) || TABS[0];
+  /* Pages whose fields save as they change (decision 12 of the redesign). The
+   * draft editors keep a Save button on their own page instead. */
+  const AUTOSAVE_TABS = new Set(['appearance', 'general', 'reading', 'compose', 'offline']);
+  const EDITOR_TABS = new Set(['identities', 'filters', 'subject', 'saved', 'templates', 'contacts']);
+  const narrow = () => matchMedia('(max-width: 900px)').matches;
+  let isAdminUser = false;
+
   /* Which tab Settings was last on, so reopening it lands where you left off
    * instead of always on General — the tab you were in is usually the tab you
    * still care about (a run of filter edits, a folder cleanup, tuning the
@@ -33,9 +92,53 @@ const Settings = (() => {
   function lastTab() {
     let saved = null;
     try { saved = localStorage.getItem(TAB_KEY); } catch { /* ignore */ }
-    if (!saved) return 'general';
+    if (!saved) return 'appearance';
     const btn = document.querySelector(`#settings-tabs button[data-tab="${CSS.escape(saved)}"]`);
-    return btn && !btn.hidden ? saved : 'general';
+    return btn && !btn.hidden ? saved : 'appearance';
+  }
+
+  /** The grouped navigation (TAB_GROUPS). Built once in init(); the Admin
+   *  button keeps its old id `tab-admin`, which setAdmin() shows or hides. On
+   *  a phone the same buttons are the list page, so each carries the icon
+   *  tile and the chevron the mobile design shows — CSS hides what a desktop
+   *  does not need. */
+  function renderNav() {
+    const nav = document.getElementById('settings-tabs');
+    nav.innerHTML = TAB_GROUPS.map(([group, items]) => `
+      <div class="set-group" data-group="${escAttr(group)}">
+        <h3 class="set-group-title">${esc(group)}</h3>
+        <div class="set-group-items">
+          ${items.map((t) => `<button type="button" class="set-nav-item" data-tab="${t.id}"${t.id === 'admin' ? ` id="tab-admin"${isAdminUser ? '' : ' hidden'}` : ''}>
+            <span class="set-nav-ic">${iconHtml(t.icon)}</span><span class="set-nav-label">${esc(t.label)}</span>${iconHtml('chevron-right', 'set-nav-chev')}
+          </button>`).join('')}
+        </div>
+      </div>`).join('');
+  }
+
+  /** Marks the open page in the navigation and writes its heading. */
+  function paintActiveTab() {
+    let activeBtn;
+    document.querySelectorAll('#settings-tabs button[data-tab]').forEach((b) => {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle('active', active);
+      if (active) { b.setAttribute('aria-current', 'page'); activeBtn = b; } else b.removeAttribute('aria-current');
+    });
+    const meta = tabMeta(tab);
+    document.getElementById('settings-page-title').textContent = I18n.t(meta.label);
+    document.getElementById('settings-page-sub').textContent = I18n.t(meta.sub);
+    paintStatus();
+    return activeBtn;
+  }
+
+  /* ---------- phone layout: list, then page ----------
+   * Up to 900px the dialog shows one pane at a time. `pageShown` is which:
+   * false is the navigation list, true the open page. Back on a page returns
+   * to the list (the in-page ← button, the hardware back key through
+   * collapseOneLevel, Escape), and back on the list closes Settings. */
+  let pageShown = true;
+  function showPage(on) {
+    pageShown = on;
+    document.querySelector('#settings-modal .set-modal')?.classList.toggle('set-show-page', on);
   }
 
   /** Switches tabs programmatically — same effect as clicking a nav button.
@@ -44,14 +147,16 @@ const Settings = (() => {
    * Accounts" links on those two tabs). */
   function switchTab(name) {
     collectCurrentTab();
+    // A field typed into and left without blurring must not be lost by the
+    // switch: commit it now, and write whatever is still waiting.
+    if (AUTOSAVE_TABS.has(tab)) commitFields();
+    flushAutosave();
     tab = name;
     rememberTab();
-    let activeBtn;
-    document.querySelectorAll('#settings-tabs button').forEach((b) => {
-      const active = b.dataset.tab === name;
-      b.classList.toggle('active', active);
-      if (active) activeBtn = b;
-    });
+    const activeBtn = paintActiveTab();
+    // On a phone, picking a page from the list is a step deeper — one entry
+    // for the back key to come back out of (see navPush in app.js).
+    if (narrow() && !pageShown) { showPage(true); navPush(); }
     renderTab();
     // A new tab starts at its top. Without this the body keeps whatever offset
     // the previous tab was left at, so switching from the bottom of a long
@@ -59,13 +164,9 @@ const Settings = (() => {
     // (account wizard, filter editor) restore their own saved position on the
     // way back and do not come through here.
     body().scrollTop = 0;
-    // On mobile the tab strip scrolls horizontally (see app.css) — a switch
-    // triggered from somewhere other than tapping the strip itself (the
-    // Accounts tab's "Folders"/"Identities" shortcuts, a "← Back to
-    // Accounts" link) could otherwise leave the newly-active tab scrolled
-    // out of view with no visual sign anything changed. No-op wherever the
-    // strip isn't actually scrollable (desktop's vertical list already
-    // shows every tab at once).
+    // The navigation scrolls on its own; a switch from inside a page (the
+    // Accounts tab's "Folders"/"Identities" shortcuts, "← Back to accounts",
+    // a search hit) must still bring the now-active entry into view.
     activeBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -85,8 +186,23 @@ const Settings = (() => {
    * moving these without translating them here would have quietly reverted
    * every one of them to English for a Slovenian reader.
    */
-  function field(label, inputHtml, hint = '') {
-    return `<label>${label}${hint ? helpBadge(label, hint) : ''}</label><div>${inputHtml}</div>`;
+  /*
+   * The row is the redesign's: the name (and, where there is one, a short line
+   * of help under it) on the left, the control on the right, a rule under
+   * each. `opts.sub` is that short line — a few words, always on screen; the
+   * long explanation stays behind the `?`. `opts.wide` stacks the control
+   * under the name for the ones that need the full width (a text area, a
+   * list). `data-set-label` is the English label, which the settings search
+   * uses to find and highlight the row. In a Dialog.form the same markup
+   * stacks label over control, as it always has (see `.dialog .set-row`).
+   */
+  function field(label, inputHtml, hint = '', opts = {}) {
+    const { sub = '', wide = false } = opts;
+    const name = String(label || '').replace(/<[^>]*>/g, '').trim();
+    return `<div class="set-row${wide ? ' set-row-wide' : ''}" data-set-label="${escAttr(name)}">`
+      + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>`
+      + `${sub ? `<div class="set-sub">${esc(I18n.t(sub))}</div>` : ''}</div>`
+      + `<div class="set-row-ctl">${inputHtml}</div></div>`;
   }
 
   /** The `?` itself. A real <button>, so it is reachable by keyboard and
@@ -135,7 +251,10 @@ const Settings = (() => {
       `<option value="${escAttr(f)}" style="font-family:${escAttr(f === 'system-ui' ? 'system-ui' : `'${f}'`)}" ${f === current ? 'selected' : ''}>${f === 'system-ui' ? I18n.t('System default') : esc(f)}</option>`
     ).join('') + '</select>';
   }
-  function chk(id, checked) { return `<input type="checkbox" id="${id}" ${checked ? 'checked' : ''}>`; }
+  /** A switch, drawn by CSS (.set-switch) over a real checkbox: everything that
+   *  reads `.checked` — collectCurrentTab, the tests — keeps working, and
+   *  role="switch" tells a screen reader it is an on/off setting. */
+  function chk(id, checked) { return `<input type="checkbox" role="switch" class="set-switch" id="${id}" ${checked ? 'checked' : ''}>`; }
   function txt(id, value, ph = '') { return `<input id="${id}" value="${escAttr(value ?? '')}" placeholder="${escAttr(ph)}">`; }
   function num(id, value, min = 0, max = 600) { return `<input id="${id}" type="number" min="${min}" max="${max}" value="${value}">`; }
 
@@ -207,30 +326,113 @@ const Settings = (() => {
 
   /* ---------- tabs ---------- */
 
-  function renderGeneral() {
+  /* ---------- Appearance ----------
+   * The redesign's new first page: the theme as a grid of live previews, and
+   * the fields about how the app LOOKS that used to sit in General (App font,
+   * size, weight, Account colour in the list) plus the list layout that is
+   * otherwise only in the list's own Layout menu.
+   *
+   * Theme and fonts stay device settings (DEVICE_SETTINGS_KEYS in app.js): a
+   * phone and a desktop sharing one login keep their own. The tiles are the
+   * theme picker's logic (showThemePicker in app.js) laid out as a page — the
+   * same THEMES list, the same live [data-theme] previews, the same Custom
+   * colours through deriveCustomTheme — and like the picker they apply and
+   * persist the moment one is chosen. The user menu's Theme entry stays too. */
+  const LIST_LAYOUTS = [
+    ['preview', 'With preview'], ['preview-compact', 'Without preview text'],
+    ['table', 'Table'], ['small', 'Small'], ['compact', 'Compact'], ['comfort', 'Comfort'], ['wide', 'Wide'],
+  ];
+
+  function themeTileHtml(t, current, customBg, customFg) {
+    const custom = t.id === 'custom';
+    // A preview is a tiny live-themed element, exactly like the picker's: the
+    // [data-theme] on it makes every var() inside resolve to THAT theme, so it
+    // cannot drift from the real palette. Custom has no CSS block, so its
+    // colours ride inline (customSwatchStyle), as in the picker.
+    const pv = custom
+      ? `style="${escAttr(customSwatchStyle(customBg, customFg))}"`
+      : `data-theme="${escAttr(resolveTheme(t.id))}"`;
+    return `<button type="button" class="set-theme${t.id === current ? ' active' : ''}" data-theme-value="${t.id}" aria-pressed="${t.id === current}">
+      <span class="set-theme-pv" ${pv}${custom ? ' id="set-custom-pv"' : ''} aria-hidden="true">
+        <span class="pv-rail"></span><span class="pv-surf"><span class="pv-acc"></span><span class="pv-ln"></span><span class="pv-ln pv-short"></span></span>
+      </span>
+      <span class="set-theme-name">${esc(t.label)}</span>
+    </button>`;
+  }
+
+  function appearanceHtml() {
+    const s = state.settings || {};
+    const current = s.theme || 'system';
+    const customBg = s.customThemeBg || '#1b1f24';
+    const customFg = s.customThemeFg || '#e3e6ea';
+    return `<div class="set-themes" role="group" aria-label="${escAttr(I18n.t('Theme'))}">
+        ${THEMES.map((t) => themeTileHtml(t, current, customBg, customFg)).join('')}
+      </div>
+      <div class="set-theme-custom" id="set-theme-custom" ${current === 'custom' ? '' : 'hidden'}>
+        <label>${esc(I18n.t('Background'))} <input type="color" id="theme-custom-bg" value="${escAttr(customBg)}"></label>
+        <label>${esc(I18n.t('Foreground'))} <input type="color" id="theme-custom-fg" value="${escAttr(customFg)}"></label>
+      </div>
+      <p class="set-theme-note">${esc(I18n.t('Theme and fonts are kept on this device only.'))}</p>
+      <div class="set-grid">
+      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface' })}
+      ${field('App font size', num('s-uifontsize', draft.uiFontSize, 11, 24), '', { sub: 'Scales everything' })}
+      ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
+      ${field('List density', sel('s-listlayout', LIST_LAYOUTS, draft.listLayout || 'table'), '', { sub: 'Height of a row in the message list' })}
+      ${field('Account colour in the list', sel('s-acctstyle', [['chip', 'Badge only'], ['bar', 'Thick side bar'], ['tint', 'Whole row tinted'], ['bartint', 'Side bar and light tint'], ['label', 'Account name as a tag']], draft.accountColorStyle || 'chip'), 'How clearly each row shows which mail account it belongs to, in the account\'s own colour (Settings › Mail accounts). With a side bar, unread mail is shown by bold text alone.')}
+    </div>`;
+  }
+
+  function renderAppearance() {
+    body().innerHTML = appearanceHtml();
+    const tiles = body().querySelectorAll('.set-theme');
+    const pickers = document.getElementById('set-theme-custom');
+    tiles.forEach((btn) => btn.addEventListener('click', () => {
+      const value = btn.dataset.themeValue;
+      tiles.forEach((b) => { b.classList.toggle('active', b === btn); b.setAttribute('aria-pressed', String(b === btn)); });
+      pickers.hidden = value !== 'custom';
+      saveDeviceSettings({ theme: value });
+      draft.theme = value;
+      applyTheme();
+      paintStatus('saved');
+    }));
+    // 'input' fires continuously while dragging — the same instant preview the
+    // picker gives, for the app and for this page's own Custom tile.
+    const updateCustom = () => {
+      const bg = document.getElementById('theme-custom-bg').value;
+      const fg = document.getElementById('theme-custom-fg').value;
+      saveDeviceSettings({ theme: 'custom', customThemeBg: bg, customThemeFg: fg });
+      Object.assign(draft, { theme: 'custom', customThemeBg: bg, customThemeFg: fg });
+      applyTheme();
+      document.getElementById('set-custom-pv')?.setAttribute('style', customSwatchStyle(bg, fg));
+      paintStatus('saved');
+    };
+    document.getElementById('theme-custom-bg').addEventListener('input', updateCustom);
+    document.getElementById('theme-custom-fg').addEventListener('input', updateCustom);
+    // Live preview while a font size is being typed or spun, before the
+    // change event commits it — the readability effect is the point of the
+    // setting, so it should be visible straight away.
+    document.getElementById('s-uifontsize').addEventListener('input', (e) => {
+      const n = +e.target.value;
+      if (n >= 11 && n <= 24) document.documentElement.style.setProperty('--ui-scale', n / 14);
+    });
+  }
+
+  function generalHtml() {
     const notifSupported = 'Notification' in window;
     const notifBlocked = notifSupported && Notification.permission === 'denied';
-    // There is deliberately no Theme control here any more. It used to be a
-    // plain dropdown between Language and App font, and it was the one setting
-    // whose choice did nothing until Save was pressed — every other way of
-    // changing the theme applies instantly. The user menu's Theme picker
-    // (showThemePicker in app.js) owns it now: a live preview of each theme,
-    // applied and persisted the moment one is picked, plus the custom
-    // background/foreground colors this dropdown could never express. See
-    // saveSettings for why the draft deliberately stops carrying it too.
-    body().innerHTML = `<div class="set-grid">
+    // There is deliberately no Theme control here. It used to be a plain
+    // dropdown between Language and App font; the theme now lives on the
+    // Appearance page as live previews (and in the user menu's Theme picker),
+    // together with the font fields that used to follow it here.
+    return `<div class="set-grid">
       ${field('Language', sel('s-lang', I18n.languages, draft.language || 'en'))}
-      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own separate font setting below.')}
-      ${field('App font size', num('s-uifontsize', draft.uiFontSize, 11, 24))}
-      ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
-      ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the font settings above — and only on a phone or tablet, where it means something.')}
+      ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the theme and fonts — and only on a phone or tablet, where it means something.', { sub: 'While Hmelj is open, on this device' })}
       ${field('Week starts on', sel('s-weekstart', [['monday', 'Monday'], ['sunday', 'Sunday']], draft.weekStart || 'monday'))}
       ${field('Time format', sel('s-time', [['24', '24-hour (14:30)'], ['12', '12-hour (2:30 PM)']], draft.timeFormat))}
       ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', '31 Dec 2026']], draft.dateFormat))}
       <hr class="set-divider">
-      ${field('Account colour in the list', sel('s-acctstyle', [['chip', 'Badge only'], ['bar', 'Thick side bar'], ['tint', 'Whole row tinted'], ['bartint', 'Side bar and light tint'], ['label', 'Account name as a tag']], draft.accountColorStyle || 'chip'), 'How clearly each row shows which mail account it belongs to, in the account\'s own colour (Settings › Mail accounts). With a side bar, unread mail is shown by bold text alone.')}
       ${field('Unread first', chk('s-unreadfirst', !!draft.unreadFirst), 'Lists unread mail at the top, then everything already read, each in date order. A message you open stays where it is until you close it or open another. Not applied to search results. Also on the button above the message list.')}
-      ${field('Conversation view', chk('s-convview', draft.conversationView), 'Groups a message and its replies into one row, opened as the whole conversation with the newest message at the end. Needs the local cache; a search or an unread/starred filter always lists messages one by one.')}
+      ${field('Conversation view', chk('s-convview', draft.conversationView), 'Groups a message and its replies into one row, opened as the whole conversation with the newest message at the end. Needs the local cache; a search or an unread/starred filter always lists messages one by one.', { sub: 'A message and its replies as one row' })}
       ${field('Expand every message in a conversation', chk('s-convexpand', draft.conversationExpandAll), 'Otherwise only the newest is opened and the rest are one-line headers you click. Each expanded message is its own fetch, so a long thread is slower to open.')}
       ${field('Messages per page', num('s-perpage', draft.messagesPerPage, 10, 200))}
       ${field('Messages kept per folder', num('s-backfill', draft.syncBackfillLimit, 50, 5000), 'How many of each folder\'s newest messages are cached locally for fast browsing. Lower is faster to sync; the rest is always still on the server and reachable via search.')}
@@ -255,7 +457,7 @@ const Settings = (() => {
         : ''}
       ${notifSupported
         ? field('Notification devices', '<div id="s-notify-devices" class="set-hint" style="margin:0">Loading…</div>',
-            'Every device currently registered to receive push notifications for this account — enabling notifications on one device doesn\'t register any other, so a phone/desktop you\'re no longer using can be removed here without needing to log in from it.')
+            'Every device currently registered to receive push notifications for this account — enabling notifications on one device doesn\'t register any other, so a phone/desktop you\'re no longer using can be removed here without needing to log in from it.', { wide: true })
         : ''}
       <hr class="set-divider">
       ${field('Swipe gestures on mobile', chk('s-swipe', draft.swipeGestures), 'Swipe a message left or right to mark it read/unread or delete it — the action fires once you drag it about a third of the way across, and a swipe-delete can be taken back from the message that appears afterwards.')}
@@ -266,6 +468,10 @@ const Settings = (() => {
          <button class="btn-sm" id="s-export-mail">${I18n.t('Export mail…')}</button></div>`,
         'Settings, identities, filters, subject rules, saved searches, templates, contacts and local calendars come out as one zip. Mail comes out separately, one folder at a time, as an mbox file — the format Thunderbird and every migration tool import. Your mail ACCOUNTS are deliberately not included: their passwords are encrypted with this server\'s own key, so a copy would be useless elsewhere, and decrypting them into the file would put every mailbox password in your downloads folder.')}
     </div>`;
+  }
+
+  function renderGeneral() {
+    body().innerHTML = generalHtml();
     document.getElementById('s-export-settings')?.addEventListener('click', () => download(API.exportSettingsUrl()));
     document.getElementById('s-export-mail')?.addEventListener('click', exportMailDialog);
     document.getElementById('s-notify-test')?.addEventListener('click', async (e) => {
@@ -280,42 +486,38 @@ const Settings = (() => {
       }
     });
     document.getElementById('s-notify')?.addEventListener('change', async (e) => {
-      if (!e.target.checked) { await disableNotifications(); return; }
+      if (!e.target.checked) { await disableNotifications(); draft.desktopNotifications = false; return; }
       const ok = await enableNotifications();
       if (!ok) { e.target.checked = false; toast('Notifications permission was not granted'); }
+      // Saved by enable/disableNotifications themselves rather than by the
+      // autosave (which skips this switch, see AUTOSAVE_SKIP) — a permission
+      // prompt can still turn it back off — so the draft follows their result.
+      draft.desktopNotifications = !!state.settings.desktopNotifications;
       await refreshDeviceList(); // this device's own registration (or lack of it) just changed
     });
     refreshDeviceList();
-    // Live preview — apply immediately (without touching state.settings, so
-    // Cancel/close-without-save leaves nothing changed) so the readability
-    // effect is visible right away, not just after Save.
-    ['s-uifont', 's-uifontsize', 's-uiweight'].forEach((id) => {
-      document.getElementById(id).addEventListener('change', () => {
-        const root = document.documentElement.style;
-        const font = document.getElementById('s-uifont').value;
-        root.setProperty('--ui-font', uiFontCss(font));
-        root.setProperty('--ui-scale', (+document.getElementById('s-uifontsize').value || 14) / 14);
-        root.setProperty('--ui-weight', +document.getElementById('s-uiweight').value);
-      });
-    });
   }
 
-  function renderReading() {
-    body().innerHTML = `<div class="set-grid">
+  function readingHtml() {
+    return `<div class="set-grid">
       ${field('Reading pane', sel('s-pane', [['right', 'Right side'], ['bottom', 'Bottom'], ['window', 'New window'], ['off', 'List only']], draft.readingPane))}
       ${field('Auto mark as read', sel('s-amr', [['immediate', 'Immediately on open'], ['delay', 'After a delay'], ['manual', 'Only via icon in list'], ['never', 'Never']], draft.autoMarkRead))}
       ${field('Mark-as-read delay (seconds)', num('s-amr-delay', draft.autoMarkReadDelay, 0, 120), 'Used when "After a delay" is selected.')}
-      ${field('External images', sel('s-ext', [['always', 'Always load'], ['trusted', 'Only from trusted domains'], ['ask', 'Ask per message'], ['never', 'Never load']], draft.externalImages))}
-      ${field('Trusted domains', `<textarea id="s-trusted" rows="3" style="width:100%">${esc((draft.trustedDomains || []).join('\n'))}</textarea>`, 'One domain per line, e.g. github.com')}
+      ${field('External images', sel('s-ext', [['always', 'Always load'], ['trusted', 'Only from trusted domains'], ['ask', 'Ask per message'], ['never', 'Never load']], draft.externalImages), '', { sub: 'Protects against tracking pixels' })}
+      ${field('Trusted domains', `<textarea id="s-trusted" rows="3" style="width:100%">${esc((draft.trustedDomains || []).join('\n'))}</textarea>`, 'One domain per line, e.g. github.com', { wide: true })}
       ${field('Show deleted messages', chk('s-showdel', draft.showDeleted), 'Messages flagged \\Deleted appear struck through.')}
       ${field('Unsubscribe button', chk('s-unsub', draft.unsubscribeButton), 'Newsletters that say how to leave them (a List-Unsubscribe header) get a button in the reading pane. Nothing is ever sent without pressing it — but note that unsubscribing does tell the sender your address is read, which is not always what you want on mail you never asked for.')}
-      ${field('Show whether the sender is verified', chk('s-authbadge', draft.senderAuthBadge !== false), 'Reads the SPF/DKIM/DMARC result your mail server recorded when the message arrived. A quiet mark beside the sender when the checks pass, and a warning when a message claims to come from a domain it is not allowed to send for, or wears the name of someone in your contacts over a different address. Messages where nothing was checked — which is normal on smaller mail servers — are left unmarked rather than treated as suspect.')}
+      ${field('Show whether the sender is verified', chk('s-authbadge', draft.senderAuthBadge !== false), 'Reads the SPF/DKIM/DMARC result your mail server recorded when the message arrived. A quiet mark beside the sender when the checks pass, and a warning when a message claims to come from a domain it is not allowed to send for, or wears the name of someone in your contacts over a different address. Messages where nothing was checked — which is normal on smaller mail servers — are left unmarked rather than treated as suspect.', { sub: 'Result of SPF, DKIM and DMARC' })}
       ${field('Compact unsubscribe banner', chk('s-unsub-min', draft.unsubscribeBannerCompact), 'Show that banner folded to just the icon and the button. Click the icon on a message to see where the request would go — the confirmation dialog names it either way.')}
       ${field('Message font', fontSel('s-font', draft.messageFont))}
       ${field('Message font size', num('s-fontsize', draft.messageFontSize, 11, 24))}
       ${field('Also use them for formatted mail', chk('s-fontforce', draft.messageFontOverride), 'Without this, the two settings above are only a fallback — and formatted mail almost never falls back to it, because it states its own fonts on the elements themselves. Turning this on makes your font win everywhere, and scales every size in the message by the same amount, so headings stay bigger than body text rather than everything becoming one size. The cost is that a newsletter designed around its own typeface stops looking the way its sender built it.')}
     </div>
     <div class="card" id="s-trusted-senders" style="margin-top:14px"></div>`;
+  }
+
+  function renderReading() {
+    body().innerHTML = readingHtml();
     renderTrustedSenders();
   }
 
@@ -363,10 +565,10 @@ const Settings = (() => {
    * The panel leads with the figures rather than the switches: what this device
    * is actually holding, and how much room the browser is willing to give it.
    * Those are the two numbers that make the settings under them mean anything. */
-  function renderOffline() {
-    body().innerHTML = `<div class="set-grid">
+  function offlineHtml() {
+    return `<div class="set-grid">
       ${field('Keep mail available offline', chk('s-offline', draft.offlineEnabled !== false),
-    'Saves the newest messages on this device so they can be read with no connection at all — including messages you have not opened yet. Anything you do while offline (read, star, delete, archive, or send) is queued in the Outbox and goes out as soon as the server is reachable again. Turning this off stops new mail being saved; press "Delete saved mail" below to remove what is already here.')}
+    'Saves the newest messages on this device so they can be read with no connection at all — including messages you have not opened yet. Anything you do while offline (read, star, delete, archive, or send) is queued in the Outbox and goes out as soon as the server is reachable again. Turning this off stops new mail being saved; press "Delete saved mail" below to remove what is already here.', { sub: 'Newest messages on this device' })}
       ${field('Messages kept per account', num('s-offline-count', draft.offlineMessages ?? 300, 0, 5000),
     'How many of the newest messages in each account are downloaded in full, in the background, so they can be opened offline. Older mail still appears in the list and still opens normally when there is a connection.')}
       ${field('Include attachments', chk('s-offline-att', !!draft.offlineAttachments),
@@ -381,17 +583,17 @@ const Settings = (() => {
       </div>
       <p class="offline-note">${esc(I18n.t('Saved mail is stored unencrypted in this browser’s own storage, like any other site’s data. On a shared or unencrypted device, leave this off — logging out deletes it.'))}</p>
     </div>`;
+  }
+
+  function renderOffline() {
+    body().innerHTML = offlineHtml();
     refreshOfflineUsage();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
       e.target.disabled = true;
-      // collectCurrentTab first: pressing Download now with a larger number
-      // typed but not yet saved should download that number, not the old one.
-      collectCurrentTab();
-      saveDeviceSettings({
-        offlineEnabled: draft.offlineEnabled, offlineMessages: draft.offlineMessages,
-        offlineAttachments: draft.offlineAttachments, offlineMaxMb: draft.offlineMaxMb,
-      });
+      // Commit first: pressing Download now with a larger number typed but
+      // not yet committed (no change event yet) should download that number.
+      commitFields();
       toast(I18n.t('Saving mail for offline reading…'));
       const done = await Offline.prefetch({ force: true });
       e.target.disabled = false;
@@ -502,19 +704,23 @@ const Settings = (() => {
     toast(I18n.t('Export started — the file appears when the whole folder has been read.'), 6000);
   }
 
-  function renderCompose() {
-    body().innerHTML = `<div class="set-grid">
+  function composeHtml() {
+    return `<div class="set-grid">
       ${field('Default format', sel('s-format', [['html', 'HTML (rich text)'], ['plain', 'Plain text']], draft.composeFormat))}
       ${field('Default font', composeFontSel('s-compose-font', draft.composeFont), 'Used for what you write in new messages, replies and forwards — not for the quoted original. Rich text only. The toolbar\'s font button still overrides it per message.')}
       ${field('Quoted message on reply', sel('s-quote', [['below', 'Below my reply'], ['above', 'Above my reply'], ['none', 'Do not quote']], draft.replyQuotePosition))}
       ${field('Autosave drafts every (seconds)', num('s-autosave', draft.autosaveDraftSeconds, 0, 600), '0 disables autosave.')}
-      ${field('Undo send window (seconds)', num('s-undosend', draft.undoSendSeconds, 0, 120), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.')}
+      ${field('Undo send window (seconds)', num('s-undosend', draft.undoSendSeconds, 0, 120), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.', { sub: 'Waiting time before sending' })}
       ${field('Request read receipts by default', chk('s-receipt', draft.requestReadReceipt))}
-      ${field('Warn about a missing attachment', chk('s-attachwarn', draft.attachmentReminder !== false), 'Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote \'v prilogi\' does not ask.')}
+      ${field('Warn about a missing attachment', chk('s-attachwarn', draft.attachmentReminder !== false), 'Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote \'v prilogi\' does not ask.', { sub: 'When you mention an attachment' })}
       ${field('Warn about a missing subject', chk('s-subjectwarn', draft.subjectReminder !== false), 'Before sending, asks when the subject line is empty. Cancel puts the cursor in the subject field; Send anyway sends it as it is.')}
       ${field('Offer Reply to all', chk('s-replyall', draft.replyAllNudge !== false), 'When you press Reply on a message that had other people on it, offer to reply to all of them instead. A message addressed only to you never asks.')}
       ${field('Check spelling as I type', chk('s-spellcheck', draft.spellcheck !== false), 'Slovenian and English, detected automatically. Spelling only — no grammar. Off uses your browser\'s own spellchecker instead.')}
     </div>`;
+  }
+
+  function renderCompose() {
+    body().innerHTML = composeHtml();
   }
 
   /* ---------- mail accounts ---------- */
@@ -872,7 +1078,7 @@ const Settings = (() => {
       ${allAccounts().map(accountCard).join('')}
       </div>
       <p><button class="link-btn" id="ac-add">+ Add mail account</button></p>
-      <p class="set-hint">Passwords are stored encrypted on the server (AES-256-GCM). Disabling an account keeps it configured but pauses background sync and hides it from the sidebar and All inboxes — handy if a provider is temporarily misbehaving, without losing the setup. Unlike the rest of Settings, account changes here (add, edit, enable/disable, remove) save immediately — they don't wait for the Save button below.</p>`;
+      <p class="set-hint">Passwords are stored encrypted on the server (AES-256-GCM). Disabling an account keeps it configured but pauses background sync and hides it from the sidebar and All inboxes — handy if a provider is temporarily misbehaving, without losing the setup. Account changes here (add, edit, enable/disable, remove) save immediately.</p>`;
     document.getElementById('ac-add').addEventListener('click', () => {
       wizardTarget = null;
       // Record it here too, not just on .ac-edit below: without this, going
@@ -1842,7 +2048,9 @@ const Settings = (() => {
       ${orphans.length ? `<div class="id-group"><div class="id-group-header"><b>Other</b></div>
         <div class="card-list">${orphans.map((x) => identityCard(x.id, x.i, true)).join('')}</div></div>` : ''}
       </div>
-      <p><button class="link-btn" id="id-add">+ Add identity</button></p>`;
+      <p><button class="link-btn" id="id-add">+ Add identity</button></p>
+      ${editorFooter('id-save', 'Save identities')}`;
+    document.getElementById('id-save').addEventListener('click', (e) => saveIdentitiesNow(e.currentTarget));
 
     document.getElementById('id-back-to-accounts').addEventListener('click', () => switchTab('accounts'));
     document.getElementById('id-add').addEventListener('click', () => {
@@ -1896,6 +2104,7 @@ const Settings = (() => {
     }));
 
     wireSignatureEditors();
+    markEditorDirty();
   }
 
   function collectIdentities() {
@@ -2407,8 +2616,8 @@ const Settings = (() => {
   /** Saves filters on their own, without closing the dialog — the whole point
    * of the buttons on this tab (adding several filters in a row used to mean
    * pressing the dialog's Save each time, which closes it). The API takes the
-   * whole list, so this writes every filter, not just the open one; the
-   * dialog-wide Save still does the same thing along with everything else. */
+   * whole list, so this writes every filter, not just the open one. Closing
+   * Settings with filters unsaved asks first (see close()). */
   async function saveFiltersNow(btn) {
     collectFilters();
     if (btn) btn.disabled = true;
@@ -2551,8 +2760,8 @@ const Settings = (() => {
   }
 
   /** Reads the open editor back into `filters`. A no-op on the list view,
-   * which has nothing to read — including when the dialog-wide Save calls it
-   * (collectCurrentTab). */
+   * which has nothing to read — including when the dirty check on close calls
+   * it (collectCurrentTab). */
   function collectFilters() {
     if (filtersView !== 'edit') return;
     const card = body().querySelector('.card[data-fid]');
@@ -2781,9 +2990,24 @@ const Settings = (() => {
     return sv.folder ? `${a.label} · ${sv.folder}` : a.label;
   }
 
+  /** Reads the typed names and queries back into `savedSearches`. */
+  function collectSaved() {
+    for (const card of body().querySelectorAll('[data-saved]')) {
+      const sv = savedSearches.find((x) => x.id === card.dataset.saved);
+      if (!sv) continue;
+      sv.name = card.querySelector('.sv-name').value;
+      sv.query = card.querySelector('.sv-query').value;
+    }
+  }
+
   function renderSaved() {
     if (!savedSearches.length) {
-      body().innerHTML = `<p class="set-hint">${I18n.t('No saved searches yet. Run a search, then use "Save this search" under the results.')}</p>`;
+      // The footer stays when the last one was just removed here: that
+      // removal still has to be saved.
+      body().innerHTML = `<p class="set-hint">${I18n.t('No saved searches yet. Run a search, then use "Save this search" under the results.')}</p>
+        ${editorKey.saved && pristine.saved && editorDirty('saved') ? editorFooter('sv-save', 'Save saved searches') : ''}`;
+      document.getElementById('sv-save')?.addEventListener('click', (e) => saveSavedNow(e.currentTarget));
+      markEditorDirty();
       return;
     }
     body().innerHTML = `<div class="card-list">
@@ -2802,21 +3026,17 @@ const Settings = (() => {
         </div>
       </div>`).join('')}
       </div>
-      <p class="set-hint">${I18n.t('Saved searches run fresh every time you open one — nothing is stored except the question itself. They appear in the sidebar under your folders.')}</p>`;
+      <p class="set-hint">${I18n.t('Saved searches run fresh every time you open one — nothing is stored except the question itself. They appear in the sidebar under your folders.')}</p>
+      ${editorFooter('sv-save', 'Save saved searches')}`;
+    document.getElementById('sv-save').addEventListener('click', (e) => saveSavedNow(e.currentTarget));
+    markEditorDirty();
 
     const idOf = (el) => el.closest('[data-saved]').dataset.saved;
     const at = (id) => savedSearches.findIndex((x) => x.id === id);
     // Typed edits are collected on save (collectCurrentTab), like every other
     // deferred pane; the buttons below change the LIST and so re-render, which
     // would throw away an uncommitted edit in a sibling row — hence the read-back.
-    const collect = () => {
-      for (const card of body().querySelectorAll('[data-saved]')) {
-        const sv = savedSearches.find((x) => x.id === card.dataset.saved);
-        if (!sv) continue;
-        sv.name = card.querySelector('.sv-name').value;
-        sv.query = card.querySelector('.sv-query').value;
-      }
-    };
+    const collect = collectSaved;
     for (const b of body().querySelectorAll('.sv-up, .sv-down')) {
       b.addEventListener('click', () => {
         collect();
@@ -2856,7 +3076,9 @@ const Settings = (() => {
       </div>`).join('')}
       </div>
       <p><button class="link-btn" id="tpl-add">+ ${I18n.t('Add template')}</button></p>
-      <p class="set-hint">${I18n.t('Insert one while writing from the composer’s ⋯ menu. Templates are yours alone — they are not shared with anyone you share a mailbox with.')}</p>`;
+      <p class="set-hint">${I18n.t('Insert one while writing from the composer’s ⋯ menu. Templates are yours alone — they are not shared with anyone you share a mailbox with.')}</p>
+      ${editorFooter('tpl-save', 'Save templates')}`;
+    document.getElementById('tpl-save').addEventListener('click', (e) => saveTemplatesNow(e.currentTarget));
 
     document.getElementById('tpl-add').addEventListener('click', () => {
       collectTemplates();
@@ -2867,6 +3089,7 @@ const Settings = (() => {
       body().querySelector('[data-tpl]:last-of-type .tpl-name')?.focus();
     });
     wireSignatureEditors();
+    markEditorDirty();
     for (const b of body().querySelectorAll('.tpl-del')) {
       b.addEventListener('click', async () => {
         collectTemplates();
@@ -4025,8 +4248,8 @@ const Settings = (() => {
     });
 
     // Named (rather than an inline click handler) so Enter in the field runs it
-    // too — this card has its own button, and Settings' big Save at the bottom
-    // does NOT apply it, so a rename typed and then "saved" the usual way would
+    // too — this card has its own button, and nothing else in Settings applies
+    // it (the autosave does not touch it), so a rename typed and left would
     // otherwise vanish without a word.
     async function applyUsernameChange() {
       const status = document.getElementById('sec-user-status');
@@ -4080,13 +4303,15 @@ const Settings = (() => {
    *
    * The second half is the point: `state.contacts` is what compose's recipient
    * autocomplete reads (see compose.js), and an import writes straight to the
-   * server without going through Settings' Save button — so refreshing only the
+   * server without going through the page's Save button — so refreshing only the
    * draft left every freshly imported contact invisible in compose until the
    * next full page load. Cloned rather than shared so later edits to the draft
    * can't mutate app state behind the Save button's back. */
   async function adoptImportedContacts() {
     contacts = await API.contacts();
     state.contacts = structuredClone(contacts);
+    // The draft is the server's list again, so nothing on the page is unsaved.
+    markClean('contacts');
   }
 
   /** Suggestions from the local message cache, fetched once per Settings open
@@ -4254,7 +4479,8 @@ const Settings = (() => {
   }
 
   /** Reads the group name inputs back out of the DOM. Same deferred-pane
-   *  contract as the contact rows: typed edits are collected on Save, and any
+   *  contract as the contact rows: typed edits are collected on the page's
+   *  Save contacts (and the dirty check on close), and any
    *  action that RE-RENDERS the card has to collect first or lose them. */
   function collectGroups() {
     for (const row of body().querySelectorAll('#ct-groups [data-group]')) {
@@ -4736,6 +4962,7 @@ const Settings = (() => {
       const r = await API.updateSyncedContact(id, { name, email });
       contacts = r.contacts;
       state.contacts = structuredClone(contacts);
+      markClean('contacts');
       renderContacts();
     } catch (e) {
       // A 412 means somebody changed the contact on the other side while this
@@ -5022,7 +5249,29 @@ const Settings = (() => {
       ${!matches.length ? `<p class="set-hint" style="grid-column:auto">${
         !contacts.length ? I18n.t('No contacts yet — add one, or import them above.')
           : ctFilter ? I18n.t('No contacts match this filter.')
-            : I18n.t('No contacts match your search.')}</p>` : ''}`;
+            : I18n.t('No contacts match your search.')}</p>` : ''}
+      ${editorFooter('ct-save', 'Save contacts')}`;
+
+    document.getElementById('ct-save').addEventListener('click', (e) => saveContactsNow(e.currentTarget));
+    markEditorDirty();
+    // The two upkeep switches are ordinary settings that happen to live on this
+    // page: they save as they change, like every other simple setting.
+    for (const [id, key] of [['ct-autoadd', 'autoAddContacts'], ['ct-learnnames', 'learnContactNames']]) {
+      document.getElementById(id).addEventListener('change', async (e) => {
+        const was = !e.target.checked;
+        draft[key] = e.target.checked;
+        paintStatus('saving');
+        try {
+          await saveServerSettings({ [key]: e.target.checked });
+          paintStatus('saved');
+        } catch (err) {
+          e.target.checked = was;
+          draft[key] = was;
+          paintStatus('error');
+          toast(I18n.t('Could not save that') + ': ' + err.message, 6000);
+        }
+      });
+    }
 
     const search = document.getElementById('ct-search');
     search.addEventListener('input', () => {
@@ -5245,6 +5494,7 @@ const Settings = (() => {
         const r = await API.deleteContact(b.dataset.id);
         contacts = r.contacts;
         state.contacts = structuredClone(contacts);
+        markClean('contacts');
         renderContacts();
       } catch (e) { toast(e.message, 8000); }
     }));
@@ -5328,6 +5578,8 @@ const Settings = (() => {
     };
   }
 
+  // Set by markEditorDirty: read the inputs into the draft, but do not prune.
+  let draftingOnly = false;
   function collectContacts() {
     const byId = new Map(contacts.map((c) => [c.id, c]));
     for (const card of body().querySelectorAll('#ct-list .card')) {
@@ -5343,15 +5595,15 @@ const Settings = (() => {
     // Blank rows are dropped, synced ones never are: an empty synced row cannot
     // exist (the server would not have sent it) and filtering on `email` alone
     // would delete one the moment a search hid it mid-edit.
-    contacts = contacts.filter((c) => c.synced || c.email);
+    // Not while merely drafting: markEditorDirty reads the page on every
+    // keystroke, and pruning then would drop a just-added row the moment its
+    // name is typed (email still empty) — its card would stay on screen but no
+    // longer be in `contacts`, so Save would silently send it nowhere.
+    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email);
     // The group name inputs sit on this same tab and are drafted the same way.
     collectGroups();
-    // The two address-book upkeep toggles are ordinary settings that happen to
-    // live on this tab, so they ride along in `draft` like every other one —
-    // save() writes settings and contacts in the same pass.
-    const g = (id) => document.getElementById(id);
-    if (g('ct-autoadd')) draft.autoAddContacts = g('ct-autoadd').checked;
-    if (g('ct-learnnames')) draft.learnContactNames = g('ct-learnnames').checked;
+    // The two address-book upkeep switches on this tab save themselves as
+    // they change (see renderContacts), so there is nothing to read back here.
   }
 
   /* ---------- admin: Hmelj login accounts (not mail accounts) ---------- */
@@ -5643,51 +5895,201 @@ const Settings = (() => {
 
   /* ---------- collect & save ---------- */
 
+  /** Reads the open page's fields back into `draft`. For the autosave pages
+   *  it also returns exactly the values it read, which is what commitFields()
+   *  compares against the saved settings: only keys this page owns are ever
+   *  written back, so a setting changed elsewhere while Settings is open (the
+   *  list's Layout menu, the theme picker) is never overwritten by a stale
+   *  copy in the draft. */
   function collectCurrentTab() {
     const g = (id) => document.getElementById(id);
+    let vals = null;
     switch (tab) {
       // Not a settings field but a resource list, like filters and subject
-      // rules: read the typed name/query back out of the rows so the footer
-      // Save picks them up from whichever tab happens to be on screen.
+      // rules: read the typed name/query back out of the rows so the page's
+      // own Save (and the dirty check on close) sees them.
       case 'templates':
         collectTemplates();
         break;
       case 'saved':
-        for (const card of body().querySelectorAll('[data-saved]')) {
-          const sv = savedSearches.find((x) => x.id === card.dataset.saved);
-          if (!sv) continue;
-          sv.name = card.querySelector('.sv-name').value;
-          sv.query = card.querySelector('.sv-query').value;
-        }
+        collectSaved();
+        break;
+      case 'appearance':
+        if (!g('s-uifont')) break;
+        vals = { uiFont: g('s-uifont').value, uiFontSize: +g('s-uifontsize').value, uiFontWeight: +g('s-uiweight').value, listLayout: g('s-listlayout').value, accountColorStyle: g('s-acctstyle').value };
         break;
       case 'general':
-        Object.assign(draft, { language: g('s-lang').value, uiFont: g('s-uifont').value, uiFontSize: +g('s-uifontsize').value, uiFontWeight: +g('s-uiweight').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, accountColorStyle: g('s-acctstyle').value, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: +g('s-perpage').value, syncBackfillLimit: +g('s-backfill').value, contentCacheLimit: +g('s-contentcache').value, searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: +g('s-ftsmax').value, runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, desktopNotifications: g('s-notify')?.checked ?? draft.desktopNotifications, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' });
+        if (!g('s-lang')) break;
+        // desktopNotifications is deliberately absent: enable/disableNotifications
+        // save it themselves (a permission prompt decides the outcome).
+        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: +g('s-perpage').value, syncBackfillLimit: +g('s-backfill').value, contentCacheLimit: +g('s-contentcache').value, searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: +g('s-ftsmax').value, runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
         break;
       case 'offline':
-        Object.assign(draft, {
+        if (!g('s-offline')) break;
+        vals = {
           offlineEnabled: g('s-offline').checked,
           offlineMessages: +g('s-offline-count').value,
           offlineAttachments: g('s-offline-att').checked,
           offlineMaxMb: +g('s-offline-max').value,
-        });
+        };
         break;
       case 'reading':
-        Object.assign(draft, {
+        if (!g('s-pane')) break;
+        vals = {
           readingPane: g('s-pane').value, autoMarkRead: g('s-amr').value, autoMarkReadDelay: +g('s-amr-delay').value,
           externalImages: g('s-ext').value, trustedDomains: g('s-trusted').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
           showDeleted: g('s-showdel').checked, unsubscribeButton: g('s-unsub').checked, senderAuthBadge: g('s-authbadge').checked,
           unsubscribeBannerCompact: g('s-unsub-min').checked,
           messageFont: g('s-font').value, messageFontSize: +g('s-fontsize').value,
           messageFontOverride: g('s-fontforce').checked,
-        });
+        };
         break;
       case 'compose':
-        Object.assign(draft, { undoSendSeconds: +g('s-undosend').value, attachmentReminder: g('s-attachwarn').checked, subjectReminder: g('s-subjectwarn').checked, replyAllNudge: g('s-replyall').checked, composeFormat: g('s-format').value, composeFont: g('s-compose-font').value, replyQuotePosition: g('s-quote').value, autosaveDraftSeconds: +g('s-autosave').value, requestReadReceipt: g('s-receipt').checked, spellcheck: g('s-spellcheck').checked });
+        if (!g('s-format')) break;
+        vals = { undoSendSeconds: +g('s-undosend').value, attachmentReminder: g('s-attachwarn').checked, subjectReminder: g('s-subjectwarn').checked, replyAllNudge: g('s-replyall').checked, composeFormat: g('s-format').value, composeFont: g('s-compose-font').value, replyQuotePosition: g('s-quote').value, autosaveDraftSeconds: +g('s-autosave').value, requestReadReceipt: g('s-receipt').checked, spellcheck: g('s-spellcheck').checked };
         break;
+      // Only when the editor is actually on screen: on the Identities tab's
+      // "no accounts" notice there is nothing to read back.
       case 'identities': collectIdentities(); break;
       case 'filters': collectFilters(); break;
       case 'contacts': collectContacts(); break;
     }
+    if (vals) Object.assign(draft, vals);
+    return vals;
+  }
+
+  /* ---------- autosave ----------
+   * Decision 12 of the redesign: the simple pages (Appearance, General,
+   * Reading, Writing, Offline) save as they change. A device key (theme, fonts,
+   * keep-awake, offline — DEVICE_SETTINGS_KEYS) goes straight to localStorage;
+   * everything else is gathered for ~500ms and written in one
+   * saveServerSettings() call, so spinning a number or flicking three switches
+   * is one request. A failed write says so and puts the old value back on the
+   * page. The side effects the old dialog-wide Save had (language, calendar,
+   * fonts, reading pane, the message list…) fire per changed key. */
+  const AUTOSAVE_DELAY = 500;
+  const AUTOSAVE_SKIP = new Set(['s-notify', 'theme-custom-bg', 'theme-custom-fg']);
+  // Settings the message list draws from: a change reloads it.
+  const LIST_KEYS = ['timeFormat', 'dateFormat', 'accountColorStyle', 'unreadFirst', 'conversationView',
+    'conversationExpandAll', 'messagesPerPage', 'showDeleted', 'listLayout', 'swipeGestures', 'swipeSwapDirection'];
+  let pending = {};
+  let pendingTimer = null;
+  let statusTimer = null;
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+  /** Compares the open page's fields with what is saved and writes the
+   *  difference: device keys at once, server keys after the debounce. */
+  function commitFields() {
+    if (!AUTOSAVE_TABS.has(tab)) return;
+    const vals = collectCurrentTab();
+    if (!vals) return;
+    const device = {};
+    let queued = false;
+    for (const [k, v] of Object.entries(vals)) {
+      if (same(v, state.settings[k]) && !(k in pending)) continue;
+      if (DEVICE_SETTINGS_KEYS.includes(k)) device[k] = v;
+      else { pending[k] = v; queued = true; }
+    }
+    if (Object.keys(device).length) {
+      saveDeviceSettings(device);
+      applySideEffects(Object.keys(device));
+      if (!queued) paintStatus('saved');
+    }
+    if (queued) {
+      paintStatus('saving');
+      clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(flushAutosave, AUTOSAVE_DELAY);
+    }
+  }
+
+  /** Writes whatever is waiting. Called by the debounce timer, and directly
+   *  when the page changes or Settings closes, so nothing typed is left
+   *  behind. Resolves true when there was nothing to do or it saved. */
+  async function flushAutosave() {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+    const patch = pending;
+    pending = {};
+    const keys = Object.keys(patch);
+    if (!keys.length) return true;
+    const before = { ...state.settings };
+    paintStatus('saving');
+    try {
+      await saveServerSettings(patch);
+    } catch (e) {
+      // Put the page back to what is really saved, so what it shows is true.
+      for (const k of keys) draft[k] = before[k];
+      if (isOpen() && pageOwns(keys)) rerenderKeepScroll();
+      paintStatus('error');
+      toast(I18n.t('Could not save that') + ': ' + e.message, 6000);
+      return false;
+    }
+    // The server may have normalised a value (clamped a number, say): adopt
+    // its answer, and redraw the page if it is showing that field.
+    let adjusted = false;
+    for (const k of keys) {
+      if (!same(state.settings[k], patch[k])) { draft[k] = state.settings[k]; adjusted = true; }
+    }
+    if (adjusted && isOpen() && pageOwns(keys)) rerenderKeepScroll();
+    applySideEffects(keys);
+    paintStatus('saved');
+    return true;
+  }
+
+  function pageOwns(keys) {
+    const vals = AUTOSAVE_TABS.has(tab) ? collectCurrentTab() : null;
+    return !!vals && keys.some((k) => k in vals);
+  }
+
+  function rerenderKeepScroll() {
+    const top = body().scrollTop;
+    renderTab();
+    body().scrollTop = top;
+  }
+
+  /** What the old dialog-wide Save did after writing, now per changed key. */
+  function applySideEffects(keys) {
+    const has = (...ks) => ks.some((k) => keys.includes(k));
+    if (has('language')) {
+      // The catalogue is loaded once per page, so a new language means a
+      // reload. Settings reopens on the same page afterwards (see init) —
+      // the change was made from here, so that is where the user is looking.
+      try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
+      location.reload();
+      return;
+    }
+    if (has('weekStart')) Calendar.refresh();
+    if (has('uiFont', 'uiFontSize', 'uiFontWeight')) applyUiFont();
+    if (has('keepScreenOn')) applyKeepScreenOn();
+    if (has('readingPane')) applyReadingPane();
+    // Picks up the spell-check toggle without a reload — an open composer
+    // either starts underlining or hands itself back to the browser right away.
+    if (has('spellcheck')) Proofread.refresh();
+    // A message already open keeps its own parked frame options, so the new
+    // font has to be pushed into it explicitly (see app.js#refreshOpenMessageFonts).
+    if (has('messageFont', 'messageFontSize', 'messageFontOverride')) refreshOpenMessageFonts();
+    if (has('listLayout')) applyListLayout();
+    if (has('unreadFirst')) syncUnreadFirstButton();
+    if (has('accountColorStyle')) applyAccountColorStyle();
+    if (has(...LIST_KEYS)) loadMessages();
+  }
+
+  /** The footer line. Idle it says how this page saves; after a write it
+   *  briefly says what happened. */
+  function paintStatus(kind = null) {
+    const el = document.getElementById('settings-status');
+    if (!el) return;
+    const foot = el.closest('.set-foot');
+    clearTimeout(statusTimer);
+    const idle = EDITOR_TABS.has(tab)
+      ? 'Changes on this page are kept until you press its Save button'
+      : 'Changes are saved immediately';
+    const text = { saving: 'Saving…', saved: 'Saved', error: 'Not saved' }[kind] || idle;
+    el.textContent = I18n.t(text);
+    foot?.classList.toggle('is-error', kind === 'error');
+    foot?.classList.toggle('is-editor', !kind && EDITOR_TABS.has(tab));
+    foot?.classList.toggle('is-log', tab === 'log');
+    if (kind === 'saved') statusTimer = setTimeout(() => paintStatus(), 1600);
   }
 
   /* ---------- Log ---------- */
@@ -5929,7 +6331,24 @@ const Settings = (() => {
         </div>`;
       }).join('')}</div>`}`;
 
-    document.getElementById('cal-tz').addEventListener('change', (e) => { draft.timezone = e.target.value.trim(); });
+    // Saved as soon as it is changed, like every other simple setting.
+    document.getElementById('cal-tz').addEventListener('change', async (e) => {
+      const was = draft.timezone || '';
+      const next = e.target.value.trim();
+      if (next === was) return;
+      draft.timezone = next;
+      paintStatus('saving');
+      try {
+        await saveServerSettings({ timezone: next });
+        paintStatus('saved');
+        Calendar.refresh();
+      } catch (err) {
+        draft.timezone = was;
+        e.target.value = was;
+        paintStatus('error');
+        toast(I18n.t('Could not save that') + ': ' + err.message, 6000);
+      }
+    });
     renderDavPublished();
     if (davInfo === null) loadDavPublished().then(renderDavPublished);
     body().querySelectorAll('.cal-src-add').forEach((b) => b.addEventListener('click', () => editCalendarSource(null, b.dataset.kind)));
@@ -6369,14 +6788,153 @@ const Settings = (() => {
   }
 
   function renderTab() {
-    ({ general: renderGeneral, reading: renderReading, compose: renderCompose, identities: renderIdentities, filters: renderFilters, subject: renderSubject, saved: renderSaved, templates: renderTemplates, folders: renderFolders, scheduler: renderScheduler, offline: renderOffline, contacts: renderContacts, calendars: renderCalendars, accounts: renderAccountsTab, security: renderSecurity, admin: renderAdmin, log: renderLog, storage: renderStorage }[tab])();
+    ({ appearance: renderAppearance, general: renderGeneral, reading: renderReading, compose: renderCompose, identities: renderIdentities, filters: renderFilters, subject: renderSubject, saved: renderSaved, templates: renderTemplates, folders: renderFolders, scheduler: renderScheduler, offline: renderOffline, contacts: renderContacts, calendars: renderCalendars, accounts: renderAccountsTab, security: renderSecurity, admin: renderAdmin, log: renderLog, storage: renderStorage }[tab] || renderAppearance)();
+    notePristine();
   }
 
-  /** `startTab` is for the callers that mean a specific one (the user menu's
-   * Mail accounts / Manage folders / Contacts shortcuts). Plain "Settings"
-   * passes nothing and reopens wherever the dialog was last left — including
-   * where one of those shortcuts left it, which is the point: get sent to
-   * Folders once, and the next plain open is still Folders. */
+  /* ---------- draft editors: their own Save, and a question on close ----------
+   * Identities, templates, saved searches and contacts (with their groups)
+   * used to be written by the dialog-wide Save, which saved every tab at once.
+   * That button is gone, so each now has its own on its page — the same way
+   * Filters and Subject rules already did. What each looked like when it was
+   * first drawn this session is kept as a key; closing Settings with one of
+   * them changed asks whether to save, instead of dropping the edits without a
+   * word. The key is taken AFTER the first render and read-back, so the
+   * comparison is like for like (collect* normalises a little). */
+  let pristine = {};
+  const editorKey = {
+    identities: () => JSON.stringify(identities),
+    templates: () => JSON.stringify(templates),
+    saved: () => JSON.stringify(savedSearches),
+    contacts: () => JSON.stringify([contacts.filter((c) => !c.synced), contactGroups]),
+  };
+  function notePristine() {
+    if (!(tab in editorKey) || tab in pristine) return;
+    // Nothing to compare on a notice page ("no mail accounts yet").
+    if (tab === 'identities' && !state.accounts.length) return;
+    collectCurrentTab();
+    pristine[tab] = editorKey[tab]();
+  }
+  function markClean(name) { if (name in editorKey) pristine[name] = editorKey[name](); }
+  function editorDirty(name) { return name in pristine && pristine[name] !== editorKey[name](); }
+
+  /** The page's own Save row, like the Filters tab's. */
+  function editorFooter(id, label) {
+    return `<div class="f-footer set-editor-foot">
+      <span class="set-hint f-dirty ed-dirty" style="margin:0"></span>
+      <button type="button" class="send-btn" id="${id}">${esc(I18n.t(label))}</button>
+    </div>`;
+  }
+  /** Refreshes the "Not saved yet" marker on an editor page. */
+  function markEditorDirty() {
+    const mark = body().querySelector('.ed-dirty');
+    if (!mark || !(tab in editorKey)) return;
+    draftingOnly = true;
+    try { collectCurrentTab(); } finally { draftingOnly = false; }
+    mark.textContent = editorDirty(tab) ? I18n.t('Not saved yet') : '';
+  }
+
+  async function saveIdentitiesNow(btn) {
+    collectIdentities();
+    if (btn) btn.disabled = true;
+    try {
+      state.identities = await API.saveIdentities(identities);
+      Compose.setIdentities(state.identities);
+      markClean('identities');
+      markEditorDirty();
+      toast(I18n.t('Identities saved') + ' ✓');
+      return true;
+    } catch (e) { toast(I18n.t('Could not save that') + ': ' + e.message, 6000); return false; }
+    finally { if (btn) btn.disabled = false; }
+  }
+
+  async function saveTemplatesNow(btn) {
+    collectTemplates();
+    if (btn) btn.disabled = true;
+    try {
+      // Compose is told directly, so its template entry appears or disappears
+      // without a reload the moment the first template exists.
+      Compose.setTemplates(templates = await API.saveTemplates(templates));
+      markClean('templates');
+      // New rows come back with the server's ids; redraw so the rows carry them.
+      if (tab === 'templates') rerenderKeepScroll();
+      toast(I18n.t('Templates saved') + ' ✓');
+      return true;
+    } catch (e) { toast(I18n.t('Could not save the templates') + ': ' + e.message, 6000); return false; }
+    finally { if (btn) btn.disabled = false; }
+  }
+
+  async function saveSavedNow(btn) {
+    collectSaved();
+    if (btn) btn.disabled = true;
+    try {
+      // Adopt the server's normalised list (it drops empty queries and fills
+      // in missing names), then rebuild the sidebar so a rename or reorder
+      // shows without a reload.
+      state.savedSearches = await API.saveSavedSearches(savedSearches);
+      savedSearches = structuredClone(state.savedSearches);
+      markClean('saved');
+      loadFolders();
+      if (tab === 'saved') rerenderKeepScroll();
+      toast(I18n.t('Saved searches saved') + ' ✓');
+      return true;
+    } catch (e) { toast(I18n.t('Could not save the saved searches') + ': ' + e.message, 6000); return false; }
+    finally { if (btn) btn.disabled = false; }
+  }
+
+  async function saveContactsNow(btn) {
+    if (tab === 'contacts') collectContacts();
+    if (btn) btn.disabled = true;
+    try {
+      // Only the LOCAL address book. Synced contacts belong to somebody else's
+      // server and are written there through their own route as they are
+      // edited — sending them here would be asking contacts.json to store a
+      // mirror it must never hold (see server/contactSources.js's header).
+      state.contacts = await API.saveContacts(contacts.filter((c) => !c.synced));
+      contacts = structuredClone(state.contacts);
+    } catch (e) {
+      toast(I18n.t('Could not save that') + ': ' + e.message, 6000);
+      if (btn) btn.disabled = false;
+      return false;
+    }
+    // After the contacts, and adopting the server's answer: it drops junk
+    // members and disambiguates duplicate names, and the `👥 Name` token the
+    // composer writes resolves BY NAME — so the client and the server must
+    // agree on what each group is called. Published to `state` as well, or an
+    // open composer would not offer a group until the next full page load.
+    let ok = true;
+    try {
+      state.contactGroups = await API.saveContactGroups(contactGroups);
+      contactGroups = structuredClone(state.contactGroups);
+    } catch (e) {
+      ok = false;
+      toast(I18n.t('Could not save the contact groups') + ': ' + e.message, 5000);
+    }
+    markClean('contacts');
+    if (tab === 'contacts') rerenderKeepScroll();
+    if (btn) btn.disabled = false;
+    if (ok) toast(I18n.t('Contacts saved') + ' ✓');
+    return ok;
+  }
+
+  /** The editors holding unsaved work right now, by tab. */
+  function dirtyEditors() {
+    collectCurrentTab();
+    const out = Object.keys(editorKey).filter(editorDirty);
+    if (filtersDirty()) out.push('filters');
+    if (subjectDirty()) out.push('subject');
+    return out;
+  }
+  async function saveEditors(names) {
+    const savers = {
+      identities: () => saveIdentitiesNow(), templates: () => saveTemplatesNow(), saved: () => saveSavedNow(),
+      contacts: () => saveContactsNow(), filters: () => saveFiltersNow(), subject: () => saveSubjectRulesNow(),
+    };
+    let ok = true;
+    for (const n of names) if (!await savers[n]()) ok = false;
+    return ok;
+  }
+
   async function open(startTab) {
     draft = { ...state.settings };
     identities = structuredClone(state.identities);
@@ -6438,130 +6996,51 @@ const Settings = (() => {
     calSyncing = new Set();
     apList = null;
     davInfo = null;
+    pristine = {};
+    pending = {};
     tab = startTab || lastTab();
     rememberTab();
-    let activeBtn;
-    document.querySelectorAll('#settings-tabs button').forEach((b) => {
-      const active = b.dataset.tab === tab;
-      b.classList.toggle('active', active);
-      if (active) activeBtn = b;
-    });
+    // On a phone a plain "Settings" opens on the list of pages; a caller that
+    // names a page (the user menu's Mail accounts, Folders, Contacts) goes
+    // straight to it, and Back from there still lands on the list.
+    showPage(!narrow() || !!startTab);
+    clearSearch();
+    const activeBtn = paintActiveTab();
     document.getElementById('settings-modal').hidden = false;
     renderTab();
-    // Same reasoning as switchTab()'s own scrollIntoView (mobile's tab strip
-    // scrolls horizontally) — opening straight to a specific tab (the
-    // user-menu's Accounts/Folders/Contacts/Run-filters shortcuts) must
-    // reveal it too, not just the click-driven path through switchTab().
+    body().scrollTop = 0;
     activeBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  // Both the desktop footer's button and the mobile save bar's (see
-  // index.html/app.css — mobile pins Save above the tab strip instead of in
-  // a footer that used to sit below whatever settings content there was)
-  // trigger this same save — one status message written to both status
-  // spans, harmless when one of them is hidden by CSS.
-  async function saveSettings() {
-    collectCurrentTab();
-    const langChanged = draft.language !== state.settings.language;
-    const statuses = [document.getElementById('settings-status'), document.getElementById('settings-status-mobile')];
-    for (const s of statuses) s.textContent = 'Saving…';
-    // The App font keys are per-device (localStorage), not synced to the
-    // server — see DEVICE_SETTINGS_KEYS in app.js. Persist whatever this form
-    // just set for them locally, strip every device key from the server
-    // payload, then let saveServerSettings re-apply the (now up-to-date)
-    // local values back onto its response.
-    // THEME_DEVICE_KEYS are skipped here deliberately: this dialog has no
-    // control for them at all any more, so `draft` only carries the stale copy
-    // it snapshotted at open() — writing that back would undo a theme picked
-    // in the meantime. The picker already saved them itself.
-    const devicePatch = {};
-    for (const k of DEVICE_SETTINGS_KEYS) if (!THEME_DEVICE_KEYS.includes(k)) devicePatch[k] = draft[k];
-    saveDeviceSettings(devicePatch);
-    const serverDraft = { ...draft };
-    for (const k of DEVICE_SETTINGS_KEYS) delete serverDraft[k];
-    const weekStartWas = state.settings?.weekStart || 'monday';
-    state.settings = await saveServerSettings(serverDraft);
-    // The calendar draws its grid from this setting; redraw it if it is the
-    // view on screen, rather than leaving last week's Monday in the first column.
-    if ((state.settings?.weekStart || 'monday') !== weekStartWas) Calendar.refresh();
-    state.identities = await API.saveIdentities(identities);
-    await API.saveFilters(filters);
-    savedFiltersKey = filtersKey(filters);
-    // Same treatment as filters: the footer Save saves every tab, not just the
-    // one on screen. A rejected rule set must not take the rest of Save down
-    // with it — the tab's own button reports the reason properly.
-    try {
-      await API.saveSubjectRules(subjectRules);
-      savedSubjectKey = subjectKey(subjectRules);
-    } catch (e) {
-      toast(I18n.t('Could not save the subject rules') + ': ' + e.message, 5000);
-    }
-    // Same again: adopt the server's normalised list (it drops empty queries and
-    // fills in missing names), then rebuild the sidebar so a rename or reorder
-    // shows without a reload.
-    try {
-      state.savedSearches = await API.saveSavedSearches(savedSearches);
-      savedSearches = structuredClone(state.savedSearches);
-      // No loadFolders() here — saveSettings already rebuilds the sidebar
-      // below, which is what makes a rename or reorder show without a reload.
-    } catch (e) {
-      toast(I18n.t('Could not save the saved searches') + ': ' + e.message, 5000);
-    }
-    try {
-      // Compose is told directly, so the 📋 button appears or disappears
-      // without a reload the moment the first template exists.
-      Compose.setTemplates(templates = await API.saveTemplates(templates));
-    } catch (e) {
-      toast(I18n.t('Could not save the templates') + ': ' + e.message, 5000);
-    }
-    // Only the LOCAL address book. Synced contacts belong to somebody else's
-    // server and are written there through their own route as they are edited —
-    // sending them here would be asking contacts.json to store a mirror it must
-    // never hold (see server/contactSources.js's header).
-    state.contacts = await API.saveContacts(contacts.filter((c) => !c.synced));
-    // After the contacts, and adopting the server's answer for the same reason
-    // saved searches do: it drops junk members and disambiguates duplicate
-    // names, and the `👥 Name` token the composer writes resolves BY NAME — so
-    // the client and the server must agree on what each group is called.
-    // Published to `state` as well as the draft, or an open composer would not
-    // offer a group until the next full page load (same reasoning as
-    // adoptImportedContacts).
-    try {
-      state.contactGroups = await API.saveContactGroups(contactGroups);
-      contactGroups = structuredClone(state.contactGroups);
-    } catch (e) {
-      toast(I18n.t('Could not save the contact groups') + ': ' + e.message, 5000);
-    }
-    Compose.setIdentities(state.identities);
-    // Picks up the spell-check toggle without a reload — an open composer
-    // either starts underlining or hands itself back to the browser right away.
-    Proofread.refresh();
-    applyTheme();
-    applyUiFont();
-    applyKeepScreenOn();
-    applyReadingPane();
-    loadFolders();
-    loadMessages();
-    // A message already open keeps its own parked frame options, so the new
-    // font has to be pushed into it explicitly — otherwise the one message the
-    // user was looking at while changing the setting is the one that does not
-    // change (see app.js#refreshOpenMessageFonts).
-    refreshOpenMessageFonts();
-    for (const s of statuses) s.textContent = 'Saved ✓';
-    setTimeout(() => {
-      for (const s of statuses) s.textContent = '';
-      document.getElementById('settings-modal').hidden = true;
-      if (langChanged) location.reload();
-    }, 600);
+  /** Hides the dialog. Anything still waiting in the autosave is written
+   *  first; an editor with unsaved changes asks Save / Discard / Cancel
+   *  (Cancel, Escape and the back key all stay in Settings). Also the
+   *  hardware back key's last step (app.js's navCollapseOneLevel). */
+  function close() {
+    if (AUTOSAVE_TABS.has(tab)) commitFields();
+    flushAutosave();
+    const dirty = dirtyEditors();
+    if (!dirty.length) { hide(); return; }
+    const names = dirty.map((n) => I18n.t(tabMeta(n).label)).join(', ');
+    Dialog.choose(`${I18n.t('These pages have changes that are not saved yet')}: ${names}`, {
+      title: I18n.t('Unsaved changes'),
+      buttons: [
+        { label: I18n.t('Discard'), value: 'discard', danger: true },
+        { label: I18n.t('Save'), value: 'save', primary: true },
+      ],
+    }).then(async (choice) => {
+      if (!choice) return;
+      // A failed save has already said why; staying open keeps the edits on
+      // screen to retry rather than throwing them away.
+      if (choice === 'save' && !await saveEditors(dirty)) return;
+      hide();
+    });
   }
 
-  /** Closes without saving — the X button's behaviour, also used by the
-   * hardware back key (see app.js's navCollapseOneLevel). Anything typed but
-   * not saved is simply dropped, exactly as before; the applyUiFont() call
-   * matters because the App font pickers preview live while the dialog is
-   * open, so leaving without saving has to put the last-saved font back. */
-  function close() {
+  function hide() {
     document.getElementById('settings-modal').hidden = true;
+    // The font size previews while it is typed (see renderAppearance); put
+    // the saved one back in case the last keystrokes never became a change.
     applyUiFont();
   }
 
@@ -6570,10 +7049,11 @@ const Settings = (() => {
   }
 
   /** One "back" press inside an open Settings, for app.js's
-   * navCollapseOneLevel: the Filters tab's editor collapses to its own list
-   * first, so the hardware/browser back key does what the ← button does
-   * instead of closing the whole dialog from two levels deep. False when
-   * there's no inner level to leave, and the caller closes Settings itself. */
+   * navCollapseOneLevel and the Escape key: an open search is cleared, the
+   * Filters tab's editor collapses to its own list, and on a phone a page goes
+   * back to the list of pages — so back does what the ← button does instead
+   * of closing the whole dialog from two levels deep. False when there's no
+   * inner level to leave, and the caller closes Settings itself. */
   function collapseOneLevel() {
     if (tab === 'filters' && filtersView === 'edit') {
       // Async (it may put a save/discard prompt up first), but the caller
@@ -6581,12 +7061,151 @@ const Settings = (() => {
       leaveFilterEditor();
       return true;
     }
+    if (narrow() && pageShown) { backToList(); return true; }
+    if (searchQuery()) { clearSearch(); document.getElementById('settings-search')?.focus(); return true; }
     return false;
   }
 
+  function backToList() {
+    if (AUTOSAVE_TABS.has(tab)) commitFields();
+    flushAutosave();
+    showPage(false);
+    document.querySelector(`#settings-tabs button[data-tab="${CSS.escape(tab)}"]`)?.focus({ preventScroll: true });
+  }
+
+  /* ---------- search ----------
+   * Finds pages and single fields by name, short help, the long explanation
+   * behind the `?`, and each page's extra words (TABS[].keys) — in the
+   * language the app is shown in and in English, so either spelling finds it.
+   * The simple pages are searched field by field: their markup is built by
+   * plain functions from the draft, so the index is that markup, read back.
+   * A field hit opens its page and flashes the row. */
+  const FIELD_PAGES = { appearance: () => appearanceHtml(), general: () => generalHtml(), reading: () => readingHtml(), compose: () => composeHtml(), offline: () => offlineHtml() };
+  const fold = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const searchQuery = () => (document.getElementById('settings-search')?.value || '').trim();
+
+  function searchIndex() {
+    const out = [];
+    for (const t of TABS) {
+      if (t.id === 'admin' && !isAdminUser) continue;
+      const tabWords = [t.label, t.sub, ...(t.keys || [])];
+      out.push({ tab: t.id, kind: 'tab', text: tabWords.flatMap((w) => [w, I18n.t(w)]).join(' \u0001 '), keys: t.keys || [] });
+      const html = FIELD_PAGES[t.id]?.();
+      if (!html) continue;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      for (const row of tpl.content.querySelectorAll('.set-row[data-set-label]')) {
+        const label = row.dataset.setLabel;
+        if (!label) continue;
+        const help = row.querySelector('.set-help')?.dataset.help || '';
+        const sub = row.querySelector('.set-sub')?.textContent || '';
+        out.push({ tab: t.id, kind: 'field', label, text: [label, I18n.t(label), sub, help].join(' \u0001 ') });
+      }
+    }
+    return out;
+  }
+
+  function runSearch() {
+    const q = searchQuery();
+    const results = document.getElementById('settings-results');
+    const nav = document.getElementById('settings-tabs');
+    document.getElementById('settings-search-clear').hidden = !q;
+    if (!q) { results.hidden = true; results.innerHTML = ''; nav.hidden = false; return; }
+    const needle = fold(q);
+    const hits = searchIndex().filter((e) => fold(e.text).includes(needle));
+    // A page that matched on its own (name, subtitle, extra words) is listed
+    // once; its fields are listed under it only when they matched themselves.
+    const byGroup = new Map();
+    for (const h of hits) {
+      const meta = tabMeta(h.tab);
+      if (!byGroup.has(meta.group)) byGroup.set(meta.group, []);
+      byGroup.get(meta.group).push(h);
+    }
+    nav.hidden = true;
+    results.hidden = false;
+    if (!hits.length) {
+      results.innerHTML = `<p class="set-results-none">${esc(I18n.t('No settings match'))}</p>`;
+      return;
+    }
+    results.innerHTML = [...byGroup].map(([group, list]) => `
+      <div class="set-group">
+        <h3 class="set-group-title">${esc(I18n.t(group))}</h3>
+        <div class="set-group-items">
+          ${list.map((h) => {
+            const meta = tabMeta(h.tab);
+            // For a page hit found through one of its extra words, say which.
+            const why = h.kind === 'tab' ? (h.keys.find((k) => fold(k).includes(needle) || fold(I18n.t(k)).includes(needle)) || '') : '';
+            const main = h.kind === 'field' ? I18n.t(h.label) : I18n.t(meta.label);
+            const sub = h.kind === 'field' ? I18n.t(meta.label) : (why ? I18n.t(why).replace(/^\+\s*/, '') : '');
+            return `<button type="button" class="set-nav-item set-hit" role="listitem" data-tab="${h.tab}"${h.kind === 'field' ? ` data-field="${escAttr(h.label)}"` : ''}>
+              <span class="set-nav-ic">${iconHtml(meta.icon)}</span>
+              <span class="set-hit-text"><span class="set-nav-label" data-no-i18n>${esc(main)}</span>${sub ? `<span class="set-hit-sub" data-no-i18n>${esc(sub)}</span>` : ''}</span>
+              ${iconHtml('chevron-right', 'set-nav-chev')}
+            </button>`;
+          }).join('')}
+        </div>
+      </div>`).join('');
+  }
+
+  function clearSearch() {
+    const input = document.getElementById('settings-search');
+    if (input) input.value = '';
+    runSearch();
+  }
+
+  /** Opens a search hit: the page, then (for a field) scrolls the row into
+   *  the middle and flashes it. */
+  function openHit(tabName, label) {
+    if (tab !== tabName || !pageShown) switchTab(tabName);
+    if (!label) return;
+    const row = [...body().querySelectorAll('.set-row[data-set-label]')].find((r) => r.dataset.setLabel === label);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    row.classList.remove('set-flash');
+    void row.offsetWidth; // restart the animation when the same row is hit twice
+    row.classList.add('set-flash');
+    setTimeout(() => row.classList.remove('set-flash'), 2200);
+    row.querySelector('input, select, textarea, button:not(.set-help)')?.focus({ preventScroll: true });
+  }
+
+  /* After a language change the page reloads (see applySideEffects); this
+   * session key brings Settings back on the page it was changed from. */
+  const REOPEN_KEY = 'hmelj-settings-reopen';
+  function reopenAfterReload() {
+    let t = null;
+    try { t = sessionStorage.getItem(REOPEN_KEY); sessionStorage.removeItem(REOPEN_KEY); } catch { return; }
+    if (!t) return;
+    // init() runs early in boot; wait until the app has its accounts and
+    // lists before opening, like the single-sign-on return path does.
+    const started = Date.now();
+    const tryOpen = () => {
+      const ready = state.settings && !document.getElementById('app')?.hidden && document.readyState === 'complete';
+      if (ready) setTimeout(() => open(t), 300);
+      else if (Date.now() - started < 20000) setTimeout(tryOpen, 200);
+    };
+    tryOpen();
+  }
+
   function init() {
-    document.querySelectorAll('#settings-tabs button').forEach((b) =>
-      b.addEventListener('click', () => switchTab(b.dataset.tab)));
+    renderNav();
+    const nav = document.getElementById('settings-tabs');
+    nav.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tab]');
+      if (b) switchTab(b.dataset.tab);
+    });
+    document.getElementById('settings-results').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tab]');
+      if (b) openHit(b.dataset.tab, b.dataset.field || '');
+    });
+    const search = document.getElementById('settings-search');
+    search.addEventListener('input', runSearch);
+    search.addEventListener('keydown', (e) => {
+      // Escape empties the search first; only an empty box lets it close
+      // Settings (the document-level handler in app.js).
+      if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); clearSearch(); }
+      if (e.key === 'Enter') { e.preventDefault(); document.querySelector('#settings-results button')?.click(); }
+    });
+    document.getElementById('settings-search-clear').addEventListener('click', () => { clearSearch(); search.focus(); });
     // Delegated from the modal, bound once: every tab rebuilds its own body on
     // each render, so a listener per badge would be re-attached constantly and
     // leak one per render of every tab ever opened.
@@ -6599,12 +7218,37 @@ const Settings = (() => {
       e.stopPropagation();
       Dialog.alert(b.dataset.help, { title: b.dataset.helpTitle || I18n.t('What this setting does') });
     });
+    // Autosave, delegated the same way. A select, switch or number commits on
+    // `change`; free text also commits while typing, debounced by the
+    // autosave itself. Fields that save themselves are skipped.
+    const autosaveTarget = (e) => {
+      const t = e.target;
+      if (!AUTOSAVE_TABS.has(tab) || !t.id || AUTOSAVE_SKIP.has(t.id) || !t.closest('.set-row')) return null;
+      return t;
+    };
+    body().addEventListener('change', (e) => { if (autosaveTarget(e)) commitFields(); });
+    body().addEventListener('input', (e) => {
+      const t = autosaveTarget(e);
+      if (t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) commitFields();
+      // An editor page's "Not saved yet" marker follows the typing.
+      if (tab in editorKey) markEditorDirty();
+    });
+    body().addEventListener('click', (e) => {
+      // Buttons that change an editor's list (add, remove, reorder) redraw
+      // the page; check the marker once they have.
+      if (tab in editorKey && e.target.closest('button')) setTimeout(markEditorDirty, 0);
+    });
     document.getElementById('btn-settings-close').addEventListener('click', close);
-    document.getElementById('btn-settings-save').addEventListener('click', saveSettings);
-    document.getElementById('btn-settings-save-mobile').addEventListener('click', saveSettings);
+    document.getElementById('btn-settings-close-nav').addEventListener('click', close);
+    document.getElementById('btn-settings-back').addEventListener('click', backToList);
+    // Crossing the phone breakpoint with Settings open (rotating a tablet):
+    // a desktop always shows both panes, a phone the page it was on.
+    matchMedia('(max-width: 900px)').addEventListener('change', () => showPage(true));
+    reopenAfterReload();
   }
 
   function setAdmin(isAdmin) {
+    isAdminUser = !!isAdmin;
     const btn = document.getElementById('tab-admin');
     if (btn) btn.hidden = !isAdmin;
   }
