@@ -28,6 +28,17 @@ services:
       - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
       - VAPID_SUBJECT=${VAPID_SUBJECT:-}
       - LOG=${LOG:-info}
+      # Sign in with OpenID Connect (Authentik), see README. Empty = unset.
+      - OIDC_ENABLED=${OIDC_ENABLED:-}
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_SCOPES=${OIDC_SCOPES:-}
+      - OIDC_ONLY=${OIDC_ONLY:-}
+      - OIDC_AUTO_SIGNUP=${OIDC_AUTO_SIGNUP:-}
+      - OIDC_ADMIN_GROUP=${OIDC_ADMIN_GROUP:-}
+      - OIDC_BUTTON_LABEL=${OIDC_BUTTON_LABEL:-}
+      - OIDC_IDP_LOGOUT=${OIDC_IDP_LOGOUT:-}
     volumes:
       # Mail accounts, settings, filters, the encryption key (secret.key) and the
       # message cache all live in here. Back it up.
