@@ -132,6 +132,17 @@ const SHELL = [
   '/images/view.svg',
   '/images/sidebar.svg',
   '/images/list.svg',
+  // The message list's rows and the reading pane: hover actions, the selected
+  // avatar, pager, empty and offline states, toolbar.
+  '/images/star-filled.svg',
+  '/images/check.svg',
+  '/images/mail-open.svg',
+  '/images/move.svg',
+  '/images/chevron-left.svg',
+  '/images/offline.svg',
+  '/images/file.svg',
+  '/images/image.svg',
+  '/images/alert.svg',
   // The bundled UI font. Without it an offline start falls back to the OS
   // font for the whole session and the layout shifts once the network returns.
   '/fonts/instrument-sans-latin-wght-normal.woff2',
