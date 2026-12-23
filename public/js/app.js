@@ -1226,13 +1226,23 @@ async function openAccountFolder(accountId, path) {
   return openFolder(path);
 }
 
-/** A folder's menu. showFolderMenu works on the CURRENT account (acct(),
- *  API.account), so a folder of another account is opened first — which is
- *  also where its actions (mark read, empty, rename) then visibly land. */
-async function folderMenu(accountId, path, x, y) {
-  if (state.currentAccount !== accountId) await switchAccount(accountId, path);
-  showFolderMenu(path, x, y);
+/** A folder's menu, for a folder of any account in the column. It leaves the
+ *  view alone: every action names its account instead of opening it first. */
+function folderMenu(accountId, path, x, y) {
+  showFolderMenu(path, x, y, accountId);
 }
+
+/** After an action on a folder of `accountId`: that account's tree again. For
+ *  the account on screen that is loadFolders, for any other one its cached
+ *  list plus the unread totals. */
+async function reloadFoldersOf(accountId) {
+  if (accountId === state.currentAccount) return loadFolders();
+  await ensureFolders(accountId, { maxAge: 0 });
+  refreshUnread();
+  renderAccounts();
+}
+/** Whether the list on screen shows this very folder. */
+const viewingFolder = (accountId, path) => state.currentAccount === accountId && state.currentFolder === path;
 
 /** Numbers only, on what is already drawn. */
 function paintSidebarCounts() {
@@ -1767,7 +1777,8 @@ async function switchAccount(id, target = 'INBOX') {
   await openFolder(target);
 }
 
-const acct = () => state.accounts.find((a) => a.id === state.currentAccount);
+const acctById = (id) => state.accounts.find((a) => a.id === id);
+const acct = () => acctById(state.currentAccount);
 
 async function loadFolders() {
   // No mailbox: there are no folders to list, and asking produces
@@ -2417,8 +2428,8 @@ function showMuteMenu(accountId, path, x, y) {
  *  '/', Courier-style IMAP uses '.', Exchange has its own. Guessing wrong does
  *  not fail — it silently creates a top-level folder with a slash in its
  *  NAME, which then cannot be nested or cleanly deleted. */
-function folderDelimiter() {
-  return (state.folders || []).find((f) => f.delimiter)?.delimiter || '/';
+function folderDelimiter(accountId = state.currentAccount) {
+  return (foldersOf(accountId) || []).find((f) => f.delimiter)?.delimiter || '/';
 }
 
 /** The account's own special folders, which may not be renamed or deleted from
@@ -2426,9 +2437,9 @@ function folderDelimiter() {
  *  a real folder does not announce itself — mail simply stops being filed
  *  where it should be, days later. Settings › Folders is where those are
  *  repointed, deliberately. */
-function isProtectedFolder(path) {
+function isProtectedFolder(path, accountId = state.currentAccount) {
   if (String(path).toUpperCase() === 'INBOX') return true;
-  const a = acct();
+  const a = acctById(accountId);
   if (!a) return false;
   return [a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
     .filter(Boolean).includes(path);
@@ -2437,8 +2448,8 @@ function isProtectedFolder(path) {
 /** The leaf name and the parent prefix of a path, split on this account's own
  *  delimiter. Rename edits only the leaf, so renaming can never silently MOVE
  *  a folder to a different parent. */
-function splitFolderPath(path) {
-  const d = folderDelimiter();
+function splitFolderPath(path, accountId = state.currentAccount) {
+  const d = folderDelimiter(accountId);
   const at = String(path).lastIndexOf(d);
   return at < 0 ? { parent: '', leaf: String(path) } : { parent: path.slice(0, at + d.length), leaf: path.slice(at + d.length) };
 }
@@ -2446,19 +2457,19 @@ function splitFolderPath(path) {
 /** Create, then show it: a folder made and left invisible reads as a failure.
  *  loadFolders() re-reads the sidebar; the server already refreshed its own
  *  cache and broadcast to other tabs. */
-async function createFolderAt(fullPath) {
+async function createFolderAt(fullPath, accountId = state.currentAccount) {
   try {
-    await API.createFolder(fullPath);
+    await API.createFolder(fullPath, accountId);
     toast(`${I18n.t('Folder created')}: ${fullPath}`);
-    await loadFolders();
+    await reloadFoldersOf(accountId);
   } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + e.message, 6000); }
 }
 
 /** Folders a date sweep may run on: not the ones with a job of their own.
  *  Mirrors archive.js#isArchivableFolder on the server, which is the one that
  *  actually enforces it. */
-function isArchivableFrom(path) {
-  const a = acct();
+function isArchivableFrom(path, accountId = state.currentAccount) {
+  const a = acctById(accountId);
   if (!a || !path || path.startsWith('__')) return false;
   return ![a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
     .filter(Boolean).includes(path);
@@ -2471,7 +2482,7 @@ function isArchivableFrom(path) {
  * says yes to moving mail in bulk, and a confirmation that cannot name one
  * ("archive old mail in this folder?") is not a confirmation.
  */
-async function askArchiveBefore(path) {
+async function askArchiveBefore(path, accountId = state.currentAccount) {
   // A year back: old enough that the answer is rarely "all of it", recent
   // enough to be a plausible default rather than a number to be overwritten.
   const suggested = new Date();
@@ -2489,7 +2500,7 @@ async function askArchiveBefore(path) {
 
   let count;
   try {
-    ({ count } = await API.archiveBefore(path, before, { dryRun: true }));
+    ({ count } = await API.archiveBefore(path, before, { dryRun: true, accountId }));
   } catch (e) { toast(I18n.t('Could not count those messages') + ': ' + e.message, 6000); return; }
   if (!count) { toast(I18n.t('Nothing in this folder is older than that')); return; }
 
@@ -2499,10 +2510,11 @@ async function askArchiveBefore(path) {
 
   toast(I18n.t('Archiving…'));
   try {
-    const r = await API.archiveBefore(path, before);
+    const r = await API.archiveBefore(path, before, { accountId });
     toast(`${I18n.t('Archived')} ${r.moved} ${I18n.t('message(s)')}`, 5000);
-    await loadFolders();
-    if (state.currentFolder === path) loadMessages();
+    await reloadFoldersOf(accountId);
+    // An Inbox is also part of the unified list.
+    if (viewingFolder(accountId, path) || state.currentAccount === 'all') loadMessages();
   } catch (e) { toast(I18n.t('Archiving failed') + ': ' + e.message, 8000); }
 }
 
@@ -2512,18 +2524,19 @@ async function askArchiveBefore(path) {
  * condition it always had (shared accounts, protected folders, no Archive
  * folder, the schedule already keeping it quiet).
  */
-function showFolderMenu(path, x, y) {
-  const account = acct();
+function showFolderMenu(path, x, y, accountId = state.currentAccount) {
+  const account = acctById(accountId);
   const own = account && !account.shared;
-  const f = (state.folders || []).find((it) => it.path === path);
+  const f = (foldersOf(accountId) || []).find((it) => it.path === path);
   const unseen = f?.unseen || 0;
   const items = [{
     icon: 'mail-open',
     label: 'Mark all as read',
     onClick: () => markAllReadOptimistic(
-      (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === state.currentAccount,
+      (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === accountId,
       async () => {
-        const r = await API.markFolderRead(path);
+        const r = await API.markFolderRead(path, accountId);
+        if (accountId !== state.currentAccount) reloadFoldersOf(accountId);
         return { marked: r.marked, failedFolders: [], failedAccounts: [] };
       }
     ),
@@ -2532,7 +2545,7 @@ function showFolderMenu(path, x, y) {
   // folders belong to whoever shared it, and the server would refuse anyway —
   // the same reasoning the Mute entry below uses.
   if (own) {
-    const d = folderDelimiter();
+    const d = folderDelimiter(accountId);
     items.push({ divider: true });
     items.push({
       icon: 'plus',
@@ -2546,7 +2559,7 @@ function showFolderMenu(path, x, y) {
         // level nobody asked for — and on a server that forbids it, an error
         // instead of a folder. Folded to a space, which is what the user
         // almost certainly meant by it.
-        if (name) createFolderAt(path + d + name.split(d).join(' ').trim());
+        if (name) createFolderAt(path + d + name.split(d).join(' ').trim(), accountId);
       },
     });
     items.push({
@@ -2554,31 +2567,31 @@ function showFolderMenu(path, x, y) {
       label: 'New folder…',
       onClick: async () => {
         const name = await Dialog.prompt(I18n.t('New folder'), { label: I18n.t('Name') });
-        if (name) createFolderAt(name);
+        if (name) createFolderAt(name, accountId);
       },
     });
-    if (!isProtectedFolder(path)) {
+    if (!isProtectedFolder(path, accountId)) {
       items.push({
         icon: 'compose',
         label: 'Rename…',
         onClick: async () => {
-          const { parent, leaf } = splitFolderPath(path);
+          const { parent, leaf } = splitFolderPath(path, accountId);
           const next = await Dialog.prompt(I18n.t('Rename folder'), { label: I18n.t('Name'), value: leaf });
           if (!next || next === leaf) return;
           const target = parent + next.split(d).join(' ').trim();
           try {
-            await API.renameFolder(path, target);
+            await API.renameFolder(path, target, accountId);
             toast(I18n.t('Renamed'));
-            await loadFolders();
+            await reloadFoldersOf(accountId);
             // Following it matters more than it sounds: the old path is gone,
             // so a list still pointed at it would sit there empty with no
             // explanation.
-            if (state.currentFolder === path) openFolder(target);
+            if (viewingFolder(accountId, path)) openFolder(target);
           } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + e.message, 6000); }
         },
       });
       // A new parent, same rules as Rename (it IS a rename, to another path).
-      items.push({ icon: 'move', label: 'Move to…', submenu: () => folderMoveMenuPage(path) });
+      items.push({ icon: 'move', label: 'Move to…', submenu: () => folderMoveMenuPage(path, accountId) });
     }
   }
   // Mute sits between managing and the destructive entries — see the block
@@ -2607,8 +2620,8 @@ function showFolderMenu(path, x, y) {
   // (withRefileBoxes puts hasArchive on the account) and only from a folder it
   // makes sense to sweep. The server checks both again; this is what stops the
   // entry being offered and then refused.
-  if (own && account.hasArchive && isArchivableFrom(path)) {
-    quiet.push({ icon: 'archive', label: 'Archive before…', onClick: () => askArchiveBefore(path) });
+  if (own && account.hasArchive && isArchivableFrom(path, accountId)) {
+    quiet.push({ icon: 'archive', label: 'Archive before…', onClick: () => askArchiveBefore(path, accountId) });
   }
   if (quiet.length) items.push({ divider: true }, ...quiet);
   const danger = [];
@@ -2623,15 +2636,15 @@ function showFolderMenu(path, x, y) {
       onClick: async () => {
         if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
         try {
-          const r = await API.emptyFolder(path);
+          const r = await API.emptyFolder(path, accountId);
           toast(`Deleted ${r.deleted} message(s)`);
-          await loadFolders();
-          if (state.currentFolder === path) loadMessages();
+          await reloadFoldersOf(accountId);
+          if (viewingFolder(accountId, path)) loadMessages();
         } catch (e) { toast('Empty failed: ' + e.message); }
       },
     });
   }
-  if (own && !isProtectedFolder(path)) {
+  if (own && !isProtectedFolder(path, accountId)) {
     danger.push({
       icon: 'close',
       label: 'Delete folder', danger: true,
@@ -2640,10 +2653,10 @@ function showFolderMenu(path, x, y) {
           `${I18n.t('Delete the folder')} "${path}" ${I18n.t('and every message in it?')}`,
           { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
         try {
-          await API.deleteFolder(path);
+          await API.deleteFolder(path, accountId);
           toast(I18n.t('Folder deleted'));
-          await loadFolders();
-          if (state.currentFolder === path) openFolder('INBOX');
+          await reloadFoldersOf(accountId);
+          if (viewingFolder(accountId, path)) openFolder('INBOX');
         } catch (e) { toast(I18n.t('Could not delete the folder') + ': ' + e.message, 6000); }
       },
     });
@@ -2652,7 +2665,7 @@ function showFolderMenu(path, x, y) {
   const where = account?.label || '';
   const count = unseen ? I18n.t('{n} unread').replace('{n}', unseen) : I18n.t('all read');
   openCtxMenu(items, x, y, {
-    title: f?.name || splitFolderPath(path).leaf,
+    title: f ? folderLabel(f) : splitFolderPath(path, accountId).leaf,
     subtitle: where ? `${where}, ${count}` : count,
   });
 }
@@ -3677,6 +3690,17 @@ function snoozeMenuItems(m, x, y) {
   // A page of the same menu now rather than a second menu opened at (x, y):
   // the same presets and date dialog as before (Compose.sendTimePage).
   return [{ icon: 'snooze', label: 'Snooze', submenu: () => Compose.sendTimePage({ mode: 'snooze' }, (at) => { if (at) snoozeRowAt(m, at); }) }];
+}
+
+/** The same entry from a button of its own (hover strip, reading toolbar, the
+ *  phone's bottom bar): its page becomes the menu, and Un-snooze, which has no
+ *  page, simply runs. */
+function openSnoozeMenu(m, x, y) {
+  const item = snoozeMenuItems(m, x, y)[0];
+  if (!item) return;
+  if (item.onClick) { item.onClick(); return; }
+  const page = item.submenu();
+  openCtxMenu(page.items, x, y, { title: page.title, subtitle: page.subtitle });
 }
 
 /**
@@ -6833,7 +6857,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
       case 'archive': quickRefile(m, 'archive'); break;
       case 'delete': quickDelete(m); break;
       case 'read': quickToggleRead(m); break;
-      case 'snooze': snoozeMenuItems(m, r.left, r.bottom + 4)[0]?.onClick(); break;
+      case 'snooze': openSnoozeMenu(m, r.left, r.bottom + 4); break;
       case 'more': showMessageMenu(m, r.left, r.bottom + 4); break;
     }
   });
@@ -7690,7 +7714,7 @@ const MORE_GROUPS = [
 ];
 const MORE_PAGES = {
   appearance: ['Appearance', 'theme'], general: ['General', 'globe'], scheduler: ['Scheduler', 'bell'],
-  security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Compose', 'compose'],
+  security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Writing', 'compose'],
   identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
   filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
   accounts: ['Mail accounts', 'mail'], contacts: ['Contacts', 'contacts'], calendars: ['Calendars', 'calendar'],
@@ -7765,7 +7789,8 @@ function openUserMenu() {
   // The head: who, and as what — the prototype's "Signed in as admin", or how
   // many mailboxes this login has for everybody else.
   const n = state.accounts.filter((a) => !a.disabled).length;
-  $('#user-menu-sub').textContent = state.isAdmin
+  // The phone's More page (mobil-06) always names the accounts.
+  $('#user-menu-sub').textContent = state.isAdmin && !isMobileViewport()
     ? I18n.t('Signed in as admin')
     : I18n.t(n === 1 ? '1 account connected' : '{n} accounts connected').replace('{n}', n);
   // The current theme, beside the entry that changes it.
@@ -9191,7 +9216,7 @@ async function readingAct(act, anchor) {
     case 'archive': if (row) { quickRefile(row, 'archive'); closeIfGone(); } break;
     case 'delete': if (row) { await quickDelete(row); closeIfGone(); } break;
     case 'read': if (row) quickToggleRead(row); break;
-    case 'snooze': if (row) snoozeMenuItems(row, r.left, r.bottom + 4)[0]?.onClick(); break;
+    case 'snooze': if (row) openSnoozeMenu(row, r.left, r.bottom + 4); break;
     case 'move': if (card) showMoveDialog(card.__msg, card.__listEntry); break;
     case 'star': if (row) toggleRowStar(row); break;
     case 'more': if (card) openCardMenu(card, r.right - 220, r.bottom + 4, { everything: isMobileViewport() }); break;
@@ -9667,7 +9692,7 @@ function folderTreeItems(folders, { account = null, onPick, disabled = () => fal
   const inbox = shown.find((f) => String(f.path).toUpperCase() === 'INBOX');
   return shown.map((f) => ({
     icon: menuFolderIcon(f, account),
-    label: f.name || f.path,
+    label: folderLabel(f) || f.path,
     plain: true,
     indent: depthOf(f),
     // The account's name beside its Inbox, as in the prototype; while
@@ -9782,12 +9807,12 @@ function showSelectionMoveMenu(btn) {
  * implements as a move when the parent changes (see renameFolder in
  * imapClient/ewsClient/graphClient/jmapClient).
  */
-function folderMoveMenuPage(path) {
-  const account = acct();
-  const folders = state.folders || [];
+function folderMoveMenuPage(path, accountId = state.currentAccount) {
+  const account = acctById(accountId);
+  const folders = foldersOf(accountId) || [];
   const self = folders.find((f) => f.path === path);
-  const d = self?.delimiter || folderDelimiter();
-  const { parent, leaf } = splitFolderPath(path);
+  const d = self?.delimiter || folderDelimiter(accountId);
+  const { parent, leaf } = splitFolderPath(path, accountId);
   const realParent = parent ? parent.slice(0, -d.length) : '';
   // Never into itself or anything below it. By path — what the server will
   // actually nest — and by the display tree as well, which can differ.
@@ -9804,12 +9829,12 @@ function folderMoveMenuPage(path) {
     // The mailbox root has no folder row of its own to click, so it is an
     // entry of its own. Not offered as a no-op for a folder already there.
     { icon: 'folder', label: 'Top level', hint: account?.label || '', disabled: !realParent,
-      onClick: () => moveFolderTo(path, '', d, leaf) },
+      onClick: () => moveFolderTo(path, '', d, leaf, accountId) },
     { divider: true },
     ...folderTreeItems(folders, {
       account,
       disabled: (f) => below.has(f.path) || f.path === realParent,
-      onPick: (f) => moveFolderTo(path, f.path, d, leaf),
+      onPick: (f) => moveFolderTo(path, f.path, d, leaf, accountId),
     }),
   ];
   return {
@@ -9820,18 +9845,19 @@ function folderMoveMenuPage(path) {
   };
 }
 
-async function moveFolderTo(path, newParent, d, leaf) {
+async function moveFolderTo(path, newParent, d, leaf, accountId = state.currentAccount) {
   const target = newParent ? newParent + d + leaf : leaf;
   if (target === path) return;
-  if ((state.folders || []).some((f) => f.path === target)) {
+  if ((foldersOf(accountId) || []).some((f) => f.path === target)) {
     toast(I18n.t('There already is a folder with that name there'), 5000);
     return;
   }
   try {
-    await API.renameFolder(path, target);
+    await API.renameFolder(path, target, accountId);
   } catch (e) { toast(I18n.t('Could not move the folder') + ': ' + e.message, 6000); return; }
   toast(`${I18n.t('Moved to')} ${newParent || I18n.t('Top level')}`);
-  await loadFolders();
+  await reloadFoldersOf(accountId);
+  if (accountId !== state.currentAccount) return;
   // Same reason Rename follows the folder: the old path is gone, and a list
   // still pointed at it (or at a folder inside it) would sit there empty.
   const cur = state.currentFolder;

@@ -902,7 +902,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 .mr-av.mr-av-icon { background: var(--accent-soft); color: var(--accent-ink); font-size: calc(19px * var(--ui-scale)); }
 .mr-av.mr-av-icon[style*="--av-icon"] { background: color-mix(in srgb, var(--av-icon) 22%, var(--surface)); color: var(--text); }
 
-.mr-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mr-body { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4; }
 .mr-l1, .mr-l2, .mr-l3 { display: flex; align-items: center; min-width: 0; }
 .mr-l1 { height: 20px; gap: 8px; }
 .mr-from {
@@ -3633,153 +3633,74 @@ body.calendar-mode .calendar-pane { display: flex; }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 16px 24px 12px;
   flex-wrap: wrap;
-  /* On a phone the calendar IS the screen (body.calendar-mode hides the two
-     mail panes), so this row is what sits under the status bar / notch —
-     exactly the job .list-search-bar and .mv-top-row already do for the mail
-     side, and this one was missed. Without it the ☰ that opens the sidebar
-     lands under the status bar on an iOS standalone PWA and cannot be tapped
-     at all, which strands you in the calendar with no way back to the menu.
-     0 everywhere without a cutout, so this is a no-op on desktop. */
-  padding-top: calc(8px + var(--sat));
 }
+/* The period is the page's title (desktop-18), and still the switch between
+   month and agenda it always was. */
 .cal-period {
-  background: none;
-  border: 0;
-  color: var(--text);
-  font-size: calc(15px * var(--ui-scale));
-  font-weight: 500;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 8px;
-  white-space: nowrap;
+  color: var(--text); font-size: calc(26px * var(--ui-scale)); font-weight: 700; line-height: 1.2;
+  padding: 2px 8px; margin-left: -8px; border-radius: 10px; white-space: nowrap;
 }
 .cal-period:hover { background: var(--hover); }
-.cal-views { display: flex; gap: 2px; background: var(--surface-2); border-radius: 10px; padding: 2px; }
+.cal-today { padding: 8px 10px; border-radius: 10px; color: var(--text-dim); white-space: nowrap; }
+.cal-today:hover { background: var(--hover); color: var(--text); }
+.cal-views { display: flex; gap: 2px; background: var(--surface-2); border-radius: 12px; padding: 3px; margin: 0 4px; }
 .cal-views button {
-  border: 0;
-  background: none;
-  color: var(--text-dim);
-  padding: 4px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: calc(12px * var(--ui-scale));
-  white-space: nowrap;
+  color: var(--text-dim); padding: 6px 12px; border-radius: 9px;
+  font-size: calc(13px * var(--ui-scale)); font-weight: 500; white-space: nowrap;
 }
 .cal-views button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
-/* The sidebar toggle belongs to the mobile layout only — on desktop the sidebar
-   is always there and the button would do nothing visible. */
-#btn-cal-menu { display: none; }
-/* Shown wherever the sidebar is an overlay, which is this breakpoint — not the
-   600px one it used to be tied to. Between the two, a phone in landscape got
-   the overlay sidebar with no button anywhere to open it: the mail list's ☰ is
-   always there, but the calendar hides it, so turning the phone sideways in the
-   calendar left no way back to the accounts at all.
-   Immediately after the rule it overrides, deliberately. Both are one ID, so
-   the media query buys no specificity at all and source order alone decides —
-   put earlier in the file (where it first went), it lost to the display:none
-   above and the button simply never appeared. */
-@media (max-width: 900px) { #btn-cal-menu { display: inline-flex; } }
 
 .cal-body { flex: 1; min-height: 0; overflow: auto; }
 .cal-loading { padding: 24px; color: var(--text-dim); text-align: center; }
 
 .cal-empty { padding: 48px 24px; text-align: center; color: var(--text-dim); }
-.cal-empty-glyph { font-size: 44px; opacity: .85; }
+.cal-empty-glyph { font-size: 44px; color: var(--accent); }
 .cal-empty h2 { font-size: calc(17px * var(--ui-scale)); margin: 10px 0 4px; color: var(--text); }
 
 /* ---- month ---- */
 
-.cal-month { display: flex; flex-direction: column; height: 100%; }
-.cal-dow {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  border-bottom: 1px solid var(--border);
-}
-.cal-dow span {
-  padding: 6px 8px;
-  font-size: calc(11px * var(--ui-scale));
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: .04em;
-}
+.cal-month { display: flex; flex-direction: column; height: 100%; padding: 0 24px 24px; }
+.cal-dow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.cal-dow span { height: 24px; padding-left: 8px; font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
 .cal-grid {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  /* Six rows always, so paging between a five-week month and a six-week one
-     does not resize every cell under the pointer. */
-  grid-template-rows: repeat(6, minmax(84px, 1fr));
+  flex: 1; display: grid; gap: 6px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* The minimum holds two events at any font size (calendar.js#chipsPerCell). */
+  grid-template-rows: repeat(var(--weeks, 5), minmax(calc(54px + 52px * var(--ui-scale)), 1fr));
 }
-.cal-cell {
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  padding: 2px 3px;
-  min-width: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.cal-cell:nth-child(7n) { border-right: 0; }
-.cal-cell.other-month { background: var(--bg); }
-.cal-cell.other-month .cal-cell-num { opacity: .45; }
+.cal-cell { background: var(--surface-2); border-radius: 12px; padding: 8px; min-width: 0; overflow: hidden; }
+.cal-cell.other-month { opacity: .45; }
 .cal-cell-num {
-  font-size: calc(12px * var(--ui-scale));
-  color: var(--text-dim);
-  padding: 2px 4px;
-  align-self: flex-start;
-  line-height: 1.5;
+  display: grid; place-items: center; width: max-content; min-width: 26px; height: 26px; padding: 0 4px;
+  border-radius: 13px; font-weight: 600;
 }
-.cal-cell.today .cal-cell-num {
-  background: var(--accent);
-  color: #fff;
-  border-radius: 999px;
-  min-width: 22px;
-  text-align: center;
-  font-weight: 600;
-}
+.cal-cell.today .cal-cell-num { background: var(--accent); color: var(--on-accent); }
 
+/* An event, filled with its calendar's colour. --on-c is the ink that reads on
+   it (calendar.js#inkOn). */
 .cal-chip {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  padding: 1px 4px;
-  border-radius: 5px;
-  font-size: calc(11.5px * var(--ui-scale));
-  color: var(--text);
-  min-width: 0;
-  /* The calendar's colour as a left rule rather than a fill: a grid of solid
-     blocks is unreadable once there are more than two per day. */
-  border-left: 3px solid var(--c, var(--accent));
+  display: flex; align-items: baseline; width: 100%; min-width: 0; margin-top: 4px; padding: 3px 8px;
+  border-radius: 7px; background: var(--c, var(--accent)); color: var(--on-c, var(--on-accent));
+  font-size: calc(13px * var(--ui-scale)); font-weight: 500; line-height: 1.4; text-align: left;
 }
-.cal-chip:hover { background: var(--hover); }
-.cal-chip.all-day { background: color-mix(in srgb, var(--c, var(--accent)) 16%, transparent); }
-.cal-chip-time { color: var(--text-dim); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.cal-chip:hover { filter: brightness(1.08); }
 .cal-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.cal-more {
-  border: 0;
-  background: none;
-  color: var(--text-dim);
-  font-size: calc(11px * var(--ui-scale));
-  text-align: left;
-  padding: 0 4px;
-  cursor: pointer;
-}
+.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; }
+.cal-chip-time::before { content: ', '; }
+.cal-more { margin-top: 4px; padding: 3px 8px; border-radius: 7px; color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); font-weight: 500; line-height: 1.4; }
+.cal-more:hover { background: var(--hover); }
 
-/* Phone: dots, not titles. Six rows of seven cells leaves about 45px of width,
-   and a title truncated to three characters is noise — the day opens on tap. */
-.cal-month.compact .cal-grid { grid-template-rows: repeat(6, minmax(56px, 1fr)); }
-.cal-month.compact .cal-cell { cursor: pointer; }
-.cal-dots { display: flex; flex-wrap: wrap; gap: 3px; padding: 0 4px; }
-.cal-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--c, var(--accent)); }
+/* Phone: dots, not titles. Rows of seven cells leave about 45px of width, and
+   a title truncated to three characters is noise — the day opens on tap. */
+.cal-month.compact { padding: 0 12px 16px; }
+.cal-month.compact .cal-dow, .cal-month.compact .cal-grid { gap: 4px; }
+.cal-month.compact .cal-dow span { padding: 0; text-align: center; }
+.cal-month.compact .cal-grid { grid-template-rows: repeat(var(--weeks, 5), minmax(56px, 1fr)); }
+.cal-month.compact .cal-cell { cursor: pointer; padding: 5px 2px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.cal-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
+.cal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--accent)); }
 
 /* ---- week and day: one time grid ---- */
 
@@ -3809,11 +3730,11 @@ body.calendar-mode .calendar-pane { display: flex; }
   border-left: 1px solid var(--border);
 }
 .cal-daycol-head:first-child { border-left: 0; }
-.cal-daycol-dow { font-size: calc(10px * var(--ui-scale)); text-transform: uppercase; letter-spacing: .04em; }
-.cal-daycol-num { font-size: calc(16px * var(--ui-scale)); color: var(--text); }
+.cal-daycol-dow { font-size: calc(13px * var(--ui-scale)); font-weight: 600; }
+.cal-daycol-num { font-size: calc(16px * var(--ui-scale)); font-weight: 600; color: var(--text); }
 .cal-daycol-head.today .cal-daycol-num {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: 999px;
   min-width: 26px;
   /* The pill's own height, rather than the line-height of the digits inside
@@ -3860,10 +3781,10 @@ body.calendar-mode .calendar-pane { display: flex; }
   border-left: 3px solid var(--c, var(--accent));
   background: color-mix(in srgb, var(--c, var(--accent)) 18%, var(--surface));
   color: var(--text);
-  border-radius: 5px;
-  padding: 2px 4px;
+  border-radius: 7px;
+  padding: 3px 7px;
   cursor: pointer;
-  font-size: calc(11.5px * var(--ui-scale));
+  font-size: calc(12px * var(--ui-scale));
   line-height: 1.25;
   display: flex;
   flex-direction: column;
@@ -3894,45 +3815,34 @@ body.calendar-mode .calendar-pane { display: flex; }
 
 /* ---- agenda ---- */
 
-.cal-agenda { padding: 4px 0; }
-.cal-agenda-day { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.cal-agenda-date { flex: 0 0 62px; display: flex; flex-direction: column; color: var(--text-dim); }
-.cal-agenda-dow { font-size: calc(10px * var(--ui-scale)); text-transform: uppercase; letter-spacing: .04em; }
-.cal-agenda-num { font-size: calc(14px * var(--ui-scale)); color: var(--text); }
-.cal-agenda-day.today .cal-agenda-num { color: var(--accent); font-weight: 600; }
-.cal-agenda-events { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cal-agenda { padding: 0 24px 24px; }
+.cal-agenda-month { margin: 20px 0 8px; font-size: calc(18px * var(--ui-scale)); }
+.cal-agenda-day { display: flex; gap: 16px; align-items: flex-start; padding: 8px 0; }
+.cal-agenda-date { flex: 0 0 48px; min-width: 0; padding: 5px 0; border-radius: 12px; text-align: center; }
+.cal-agenda-date:hover { background: var(--hover); }
+.cal-agenda-num { display: block; font-size: calc(22px * var(--ui-scale)); font-weight: 700; line-height: 1.1; }
+.cal-agenda-dow { display: block; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+.cal-agenda-day.today .cal-agenda-num { color: var(--accent); }
+.cal-agenda-events { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .cal-agenda-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  border-left: 3px solid var(--c, var(--accent));
-  background: none;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 5px;
-  color: var(--text);
-  font-size: calc(13px * var(--ui-scale));
-  min-width: 0;
+  display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 14px 16px;
+  border-radius: 16px; background: var(--surface-2); text-align: left;
 }
-.cal-agenda-row:hover { background: var(--hover); }
+.cal-agenda-row:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+.cal-agenda-row .cal-dot { width: 10px; height: 10px; }
+.cal-agenda-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.cal-agenda-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: calc(16px * var(--ui-scale)); font-weight: 600; }
+.cal-agenda-loc { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
 .cal-agenda-time { flex: 0 0 auto; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.cal-agenda-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.cal-agenda-loc { color: var(--text-dim); font-size: calc(11.5px * var(--ui-scale)); flex: 0 0 auto; }
 
 /* ---- the sidebar's calendar list, and the event dialog ---- */
 
 .calendar-list .folder-section {
-  padding: 10px 14px 4px;
-  font-size: calc(11px * var(--ui-scale));
-  text-transform: uppercase;
-  letter-spacing: .04em;
-  color: var(--text-dim);
-  cursor: default;
+  margin: 6px 0 4px 10px; padding: 0; cursor: default;
+  font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim);
 }
-.cal-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.cal-toggle { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 12px; border-radius: 10px; text-align: left; }
+.cal-toggle:hover { background: var(--hover); }
 .cal-toggle.off .cal-name { opacity: .45; }
 .cal-toggle.off .cal-swatch { background: transparent; border-color: var(--c, var(--accent)); }
 .cal-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -4028,14 +3938,6 @@ body.calendar-mode .calendar-pane { display: flex; }
 /* ---- phone ---- */
 
 @media (max-width: 600px) {
-  /* padding-top restated after the shorthand, or it silently wins: this rule
-     comes later in the file than .cal-bar's own safe-area padding, and
-     `padding: 6px 8px` resets all four sides. That is how the calendar kept
-     drawing its toolbar under the status bar on an iOS PWA after the inset was
-     added — the inset was there, and this line was quietly throwing it away on
-     exactly the screens that need it. */
-  .cal-bar { padding: 6px 8px; padding-top: calc(6px + var(--sat)); gap: 4px; }
-  .cal-views button { padding: 4px 7px; }
   /* The week view draws THREE day columns here rather than seven — decided in
      calendar.js#weekDays, not in CSS. Scrolling seven columns sideways instead
      was the obvious alternative and is worse: the day header and the grid are
@@ -4671,9 +4573,26 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .user-menu-version { padding: 20px 12px 0; text-align: center; }
 
   /* --- calendar (mobil-13) --- */
-  /* Its own sidebar button opened the drawer; the bottom bar's Folders does
-     the same now, which shows the calendar list in the sheet. */
+  /* The title on the background, the days as cards on it. The calendars are
+     behind the bottom bar's Folders. On a phone the calendar IS the screen, so
+     this row is what sits under the status bar. */
   body.calendar-mode .calendar-pane { background: var(--bg); }
+  .cal-bar { padding: calc(14px + var(--sat)) 10px 10px 16px; gap: 0; }
+  .cal-bar::before { content: ''; order: 1; flex: 0 0 100%; }
+  .cal-bar .icon-btn { width: 44px; height: 44px; }
+  /* Two rows: title, arrows and New event; then the views, Today, Refresh. */
+  .cal-bar .spacer { flex: 1 1 0; }
+  .cal-period { min-width: 0; padding-right: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cal-views, .cal-today, #cal-refresh { order: 2; }
+  .cal-views { flex: 1 1 230px; margin: 4px 0; background: var(--surface); }
+  .cal-views button { flex: 1 1 auto; min-height: 38px; padding: 4px 6px; }
+  .cal-today { min-height: 44px; padding: 0 8px; }
+  .cal-views button.active { background: var(--accent-soft); color: var(--accent-ink); box-shadow: none; }
+  .cal-cell, .cal-agenda-row { background: var(--surface); }
+  .cal-agenda { padding: 0 16px 24px; }
+  .cal-time { background: var(--surface); }
+  .cal-toggle { min-height: 48px; }
+  .calendar-list .cal-all { display: none; } /* the sheet's title says it */
 }
 /* Between a phone and the desktop layout (a tablet held upright, a small
    window) one column the full width would stretch every row to 900px: the

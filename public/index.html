@@ -305,20 +305,19 @@
            works the same way it does everywhere else. -->
       <section class="calendar-pane" id="calendar-view" hidden>
         <div class="cal-bar">
-          <button class="icon-btn" id="btn-cal-menu" title="Toggle sidebar">☰</button>
-          <button type="button" class="btn-sm" id="cal-today">Today</button>
-          <button type="button" class="icon-btn" id="cal-prev" title="Previous">‹</button>
-          <button type="button" class="icon-btn" id="cal-next" title="Next">›</button>
-          <button type="button" class="cal-period" id="cal-period"></button>
+          <button type="button" class="cal-period" id="cal-period" data-no-i18n></button>
           <span class="spacer"></span>
+          <button type="button" class="cal-today" id="cal-today" title="Today" data-no-i18n></button>
+          <button type="button" class="icon-btn" id="cal-prev" title="Previous" aria-label="Previous"><span class="app-icon" style="--icon:url(/images/chevron-left.svg)" aria-hidden="true"></span></button>
+          <button type="button" class="icon-btn" id="cal-next" title="Next" aria-label="Next"><span class="app-icon" style="--icon:url(/images/chevron-right.svg)" aria-hidden="true"></span></button>
           <div class="cal-views" id="cal-views">
             <button type="button" data-view="month">Month</button>
             <button type="button" data-view="week">Week</button>
             <button type="button" data-view="day">Day</button>
             <button type="button" data-view="agenda">Agenda</button>
           </div>
-          <button type="button" class="icon-btn" id="cal-new" title="New event">＋</button>
-          <button type="button" class="icon-btn" id="cal-refresh" title="Refresh">⟳</button>
+          <button type="button" class="icon-btn" id="cal-new" title="New event" aria-label="New event"><span class="app-icon" style="--icon:url(/images/plus.svg)" aria-hidden="true"></span></button>
+          <button type="button" class="icon-btn" id="cal-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
         </div>
         <div class="cal-body" id="cal-body"></div>
       </section>
@@ -586,6 +585,8 @@
         <span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span>
         <input type="search" id="more-search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off">
       </label>
+      <!-- Phone only: every Settings page, filled by app.js#buildMorePage. -->
+      <div class="more-settings" id="more-settings"></div>
       <div class="sheet-sec">
         <button class="sheet-item more-dup" id="btn-accounts-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
         <button class="sheet-item more-dup" id="btn-folders-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
@@ -605,8 +606,6 @@
       <div class="sheet-sec sheet-sec-logout">
         <button class="sheet-item danger" id="btn-logout" role="menuitem" aria-label="Log out"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
       </div>
-      <!-- Phone only: every Settings page, filled by app.js#buildMorePage. -->
-      <div class="more-settings" id="more-settings"></div>
       <p class="more-empty" id="more-empty" hidden>Nothing matches</p>
       <div class="user-menu-version" id="user-menu-version" data-no-i18n></div>
     </div>
