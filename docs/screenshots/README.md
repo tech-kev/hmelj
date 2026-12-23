@@ -43,4 +43,6 @@ Nothing depends on the exact size; the documentation site scales them.
 | `mobile/compose.png` | The composer on a phone |
 | `mobile/menu.png` | The folder sheet on a phone |
 | `android/server-select.png` | The Android app's "enter your server URL" first-run screen |
-| `android/notification.png` | A new-mail push notification with its Mark as read / Delete buttons |
+| `android/notification.png` | A notification from the app, with the one-colour hop cone |
+| `android/inbox.png`, `android/inbox-dark.png` | The inbox inside the app, light and dark |
+| `android/offline.png` | The "no connection" page |
