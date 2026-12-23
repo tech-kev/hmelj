@@ -7,13 +7,14 @@
     <string name="app_name" translatable="false">Hmelj</string>
     <string name="brand_name" translatable="false">Hmelj</string>
 
-    <string name="server_select_subtitle">Point this app at your server</string>
+    <string name="server_select_subtitle">Connect the app to your Hmelj server</string>
     <string name="server_select_label">Server URL</string>
     <string name="dialog_hint">https://your-server.com</string>
     <string name="dialog_ok">Connect</string>
     <string name="dialog_cancel">Cancel</string>
     <string name="error_invalid_url">Please enter a valid URL starting with http:// or https://</string>
     <string name="eink_mode_label">E-ink mode</string>
+    <string name="eink_mode_hint">Black and white, for e-paper displays</string>
     <string name="file_chooser_unavailable">No app available to choose files</string>
     <!-- Content text for the silent, minimum-priority summary notification that
          drives the launcher icon's unread-count badge — see MainActivity's

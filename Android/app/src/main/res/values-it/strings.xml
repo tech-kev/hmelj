@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="server_select_subtitle">La tua biblioteca digitale</string>
+    <string name="server_select_subtitle">Collega l\'app al tuo server Hmelj</string>
     <string name="server_select_label">URL del server</string>
     <string name="dialog_hint">https://tuo-server.com</string>
     <string name="dialog_ok">Connetti</string>
     <string name="dialog_cancel">Annulla</string>
     <string name="error_invalid_url">Inserisci un URL valido che inizi con http:// o https://</string>
+    <string name="eink_mode_label">Modalità e-ink</string>
+    <string name="eink_mode_hint">Bianco e nero, per schermi e-paper</string>
     <string name="file_chooser_unavailable">Nessuna app disponibile per scegliere i file</string>
     <string name="attachment_downloading">Download in corso…</string>
     <string name="attachment_open_with">Apri con</string>

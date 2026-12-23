@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="server_select_subtitle">Ihre digitale Bibliothek</string>
+    <string name="server_select_subtitle">Verbinde die App mit deinem Hmelj-Server</string>
     <string name="server_select_label">Server-URL</string>
-    <string name="dialog_hint">https://ihr-server.com</string>
+    <string name="dialog_hint">https://dein-server.de</string>
     <string name="dialog_ok">Verbinden</string>
     <string name="dialog_cancel">Abbrechen</string>
-    <string name="error_invalid_url">Bitte geben Sie eine gültige URL ein, die mit http:// oder https:// beginnt</string>
+    <string name="error_invalid_url">Bitte gib eine gültige URL ein, die mit http:// oder https:// beginnt</string>
+    <string name="eink_mode_label">E-Ink-Modus</string>
+    <string name="eink_mode_hint">Schwarz-weiß, für E-Paper-Displays</string>
     <string name="file_chooser_unavailable">Keine App zum Auswählen von Dateien verfügbar</string>
     <string name="attachment_downloading">Wird heruntergeladen…</string>
     <string name="attachment_open_with">Öffnen mit</string>

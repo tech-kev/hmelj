@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
@@ -163,7 +164,8 @@ class HmeljFirebaseMessagingService : FirebaseMessagingService() {
                 else -> MailNotifications.CHANNEL_MAIL
             },
         )
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(this, R.color.notification_accent))
             .setContentTitle(finalTitle)
             .setContentText(finalBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(finalBody))

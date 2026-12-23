@@ -35,10 +35,13 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -199,6 +202,11 @@ class MainActivity : AppCompatActivity() {
                 try {
                     CustomTabsIntent.Builder()
                         .setShowTitle(true)
+                        // The tab's toolbar in the app's own background, so signing
+                        // in looks like a step inside Hmelj.
+                        .setDefaultColorSchemeParams(
+                            CustomTabColorSchemeParams.Builder().setToolbarColor(currentBackground()).build()
+                        )
                         .build()
                         .launchUrl(this@MainActivity, uri)
                 } catch (e: Exception) {
@@ -318,6 +326,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val color = android.graphics.Color.parseColor(hex)
                     findViewById<View>(R.id.rootLayout)?.setBackgroundColor(color)
+                    webView.setBackgroundColor(color)
                     getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit().putString("bg_color", hex).apply()
                 } catch (e: IllegalArgumentException) {
@@ -377,7 +386,8 @@ class MainActivity : AppCompatActivity() {
                 val pendingIntent = PendingIntent.getActivity(this@MainActivity, id, tapIntent, pendingFlags)
 
                 val notification = NotificationCompat.Builder(this@MainActivity, NOTIFICATION_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(ContextCompat.getColor(this@MainActivity, R.color.notification_accent))
                     .setContentTitle(title)
                     .setContentText(body)
                     .setAutoCancel(true)
@@ -572,12 +582,18 @@ class MainActivity : AppCompatActivity() {
         // JsBridge.setBackgroundColor()) immediately, before the WebView has loaded
         // far enough to call that itself again — without this, every fresh launch
         // would flash the layout XML's hardcoded default behind the safe-area margin
-        // for a moment first. No-op (keeps the XML default) on a genuinely first-ever
-        // launch, where nothing has been persisted yet.
-        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("bg_color", null)?.let { hex ->
-            try {
-                findViewById<View>(R.id.rootLayout)?.setBackgroundColor(android.graphics.Color.parseColor(hex))
-            } catch (e: IllegalArgumentException) { /* stale/invalid saved value — ignore */ }
+        // for a moment first. On a first-ever launch, where nothing has been persisted
+        // yet, it is the light or dark colour of colors.xml.
+        val background = currentBackground()
+        findViewById<View>(R.id.rootLayout)?.setBackgroundColor(background)
+        // The WebView paints itself white until the page has drawn, which is a flash
+        // in the dark themes — and the bar icons have to suit the colour from the
+        // start, not only once the page has called setStatusBarAppearance().
+        webView.setBackgroundColor(background)
+        val lightBackground = ColorUtils.calculateLuminance(background) > 0.5
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightBackground
+            isAppearanceLightNavigationBars = lightBackground
         }
 
         onBackPressedDispatcher.addCallback(this, onBackCallback)
@@ -1475,6 +1491,18 @@ class MainActivity : AppCompatActivity() {
             putExtra("cancellable", cancellable)
         }
         serverSelectLauncher.launch(intent)
+    }
+
+    /** The page's background as it last reported it (JsBridge.setBackgroundColor),
+     *  or the native one before the first report. */
+    private fun currentBackground(): Int {
+        val saved = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("bg_color", null)
+        if (saved != null) {
+            try {
+                return android.graphics.Color.parseColor(saved)
+            } catch (e: IllegalArgumentException) { /* stale/invalid saved value — ignore */ }
+        }
+        return ContextCompat.getColor(this, R.color.color_bg)
     }
 
     private fun getSavedUrl(): String? =

@@ -1,8 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Input field background: slightly raised surface with a border -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/color_bg" />
-    <stroke android:width="1dp" android:color="@color/color_border" />
-    <corners android:radius="8dp" />
-</shape>
+<!-- Input field, as on the login page: page background, 12dp corners, an accent
+     ring while focused and a red one while its text is refused (activated). -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/color_bg" />
+            <stroke android:width="2dp" android:color="@color/color_danger" />
+            <corners android:radius="12dp" />
+        </shape>
+    </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/color_bg" />
+            <stroke android:width="2dp" android:color="@color/color_accent" />
+            <corners android:radius="12dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/color_bg" />
+            <stroke android:width="1dp" android:color="@color/color_border" />
+            <corners android:radius="12dp" />
+        </shape>
+    </item>
+</selector>

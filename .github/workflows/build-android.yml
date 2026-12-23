@@ -95,17 +95,19 @@ jobs:
             echo "DEV_KEY_PASSWORD=$DEV_KEY_PASSWORD"           >> $GITHUB_ENV
           else
             echo "No DEV_KEYSTORE_FILE secret found — generating throwaway keystore"
+            # One password for both: keytool writes PKCS12, which has no separate
+            # key password, and signing then fails with "Get Key failed".
             keytool -genkeypair \
               -keystore /tmp/dev-release.jks \
               -alias hmelj-release \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass hmelj-ci-store \
-              -keypass hmelj-ci-key \
+              -keypass hmelj-ci-store \
               -dname "CN=Hmelj CI, OU=Hmelj, O=Hmelj, L=Unknown, ST=Unknown, C=SI"
             echo "DEV_KEYSTORE_FILE=/tmp/dev-release.jks"   >> $GITHUB_ENV
             echo "DEV_KEYSTORE_PASSWORD=hmelj-ci-store"     >> $GITHUB_ENV
             echo "DEV_KEY_ALIAS=hmelj-release"              >> $GITHUB_ENV
-            echo "DEV_KEY_PASSWORD=hmelj-ci-key"            >> $GITHUB_ENV
+            echo "DEV_KEY_PASSWORD=hmelj-ci-store"           >> $GITHUB_ENV
           fi
 
       - name: Build release APK

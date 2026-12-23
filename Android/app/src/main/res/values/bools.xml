@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark icons in the status and navigation bar, for the light background. -->
+    <bool name="light_system_bars">true</bool>
+</resources>
