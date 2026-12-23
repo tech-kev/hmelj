@@ -39,11 +39,13 @@
      the message body on open and marks it read afterwards — so it gets the same
      explanation rather than a bare "Error:" line. -->
 <div class="offline-bar" id="offline-banner" hidden>
-  <span class="offline-bar-icon">📶</span>
+  <span class="offline-bar-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></span>
   <span class="offline-bar-text">No connection to the Hmelj server — mail can’t be loaded or sent until it’s back.</span>
   <button type="button" class="btn-sm" id="offline-banner-retry">Retry</button>
 </div>
-<div class="message-view" id="view" style="max-width:900px;margin:0 auto;background:var(--surface);min-height:100vh">Loading…</div>
+<!-- id="message-view", the same as the main window's pane, so this popout
+     picks up the reading pane's redesign rules (app.css) unchanged. -->
+<div class="message-view message-popout" id="message-view">Loading…</div>
 <script src="/js/i18n.js"></script>
 <script src="/js/connection.js"></script>
 <!-- Offline mode, before api.js: it is api.js that reads and writes this
@@ -65,7 +67,7 @@
   Connection.onChange((up) => { if (up && !loaded) location.reload(); });
   const offlineView = () => {
     document.title = 'Hmelj';
-    document.getElementById('view').innerHTML =
+    document.getElementById('message-view').innerHTML =
       '<p style="color:var(--text-dim)">' + I18n.t('Waiting for the connection to the Hmelj server…') + '</p>';
   };
 
@@ -114,24 +116,40 @@
   const folder = decodeURIComponent(parts[0] || 'INBOX');
   const uid = decodeURIComponent(parts[1] || '');
   API.account = parts[2] ? decodeURIComponent(parts[2]) : null;
-  const view = document.getElementById('view');
+  const view = document.getElementById('message-view');
   try {
     const msg = await API.message(folder, uid, false);
     loaded = true; // from here on, a reconnect just drops the banner — no reload
     document.title = msg.subject + ' — Hmelj';
     const from = msg.from?.[0] || {};
+    // The reading pane's look (app.js#buildMessageCard), without app.js: the
+    // avatar's initials and colour are worked out the same way here.
+    const palette = ['#3c6e8f', '#8a5a2b', '#4d7a3a', '#8a4a6b', '#5a5fa8', '#a0522d', '#2f7a72'];
+    const key = String(from.address || from.name || '').toLowerCase();
+    let h = 0; for (const ch of key) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    const words = String(from.name || '').replace(/[^\p{L}\p{N}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
+    const ini = (words.length >= 2 ? words[0][0] + words[words.length - 1][0]
+      : (words[0] || String(from.address || '?').split('@')[0]).slice(0, words.length ? 1 : 2)).toUpperCase();
+    const icon = (n) => `<span class="app-icon" style="--icon:url(/images/${n}.svg)" aria-hidden="true"></span>`;
+    const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
     view.innerHTML = `
-      <h1 class="mv-subject">${esc(msg.subject)}</h1>
-      <div class="mv-meta">
-        <div class="mv-who">
-          <div class="mv-from">${esc(from.name || from.address || '')}</div>
-          <div class="mv-addr">${esc(from.address || '')} · ${esc(new Date(msg.date).toLocaleString())}</div>
-          <div class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}</div>
+      <h1 class="mv-title" data-no-i18n>${esc(msg.subject)}</h1>
+      <article class="mv-card">
+        <div class="mv-header-card">
+          <div class="mv-sender">
+            <span class="mv-avatar" style="--av:${palette[h % palette.length]}" aria-hidden="true">${esc(ini)}</span>
+            <div class="mv-sender-main">
+              <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${esc(from.name || from.address || '')}</span></div>
+              <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}</span></div>
+              <div class="mv-date mv-date-under">${esc(new Date(msg.date).toLocaleString())}</div>
+            </div>
+            <div class="mv-sender-side"><span class="mv-date">${esc(new Date(msg.date).toLocaleString())}</span></div>
+          </div>
         </div>
-      </div>
-      <div class="mv-body" id="mv-body-slot"></div>
-      ${msg.attachments.length ? '<div class="mv-attachments">' + msg.attachments.map((a) =>
-        `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}">📎 ${esc(a.filename)}</a>`).join('') + '</div>' : ''}`;
+        <div class="mv-body" id="mv-body-slot"></div>
+        ${msg.attachments.length ? '<div class="mv-attachments">' + msg.attachments.map((a) =>
+          `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}" title="${escAttr(a.filename)}"><span class="attach-ico">${icon('file')}</span><span class="attach-text"><span class="attach-name" data-no-i18n>${esc(a.filename)}</span><span class="attach-size">${esc(size(a.size))}</span></span></a>`).join('') + '</div>' : ''}
+      </article>`;
     const cs = getComputedStyle(document.documentElement);
     const v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
     // This popout doesn't load app.js, so it has no migrateFontValue() for a
@@ -169,7 +187,7 @@
   } catch (e) {
     if (e.offline) { offlineView(); return; }
     document.title = 'Hmelj';
-    view.innerHTML = '<p style="color:var(--danger)">' + esc(I18n.t('Error: ')) + esc(e.message) + '</p>';
+    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(e.message) + '</p>';
   }
 })();
 </script>

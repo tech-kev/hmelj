@@ -83,6 +83,9 @@ const state = {
   // The last two are the same rule, and the server does the widening (see
   // /api/messages/:folder) — a folder path here is just the root to search from.
   starredOnly: false,
+  // The "With attachment" chip — sent as has:attachment (see listQuery). Per
+  // tab, like the two above.
+  attachOnly: false,
   // "Show muted" toggle in the All-inbox toolbar. Confirmed polarity (asked directly,
   // not guessed): UNCHECKED (this default) means filtering IS active — unread mail from
   // whatever the notification scheduler (server/schedule.js, Settings' Scheduler tab)
@@ -90,7 +93,7 @@ const state = {
   // regardless of schedule. This still matches "by default all is always displayed" for
   // anyone who's never touched the Scheduler tab, since filtering an empty mute-set
   // hides nothing either way — see loadMessages() (sends the INVERSE as the server's
-  // `hideMuted` param) and the #btn-show-muted wiring below.
+  // `hideMuted` param) and the View menu's "Show muted" (showViewMenu).
   //
   // The toggle also decides whether muted mail is COUNTED: every unread badge
   // (per account, "All inboxes", tab title, favicon, PWA/Android launcher) sums
@@ -144,7 +147,8 @@ function toast(msg, ms = 2600, onTap = null, actionLabel = '') {
   t.appendChild(label);
   const withAction = !!(onTap && actionLabel);
   if (withAction) {
-    const action = document.createElement('span');
+    const action = document.createElement('button');
+    action.type = 'button';
     action.className = 'toast-action';
     action.textContent = actionLabel;
     t.appendChild(action);
@@ -250,6 +254,25 @@ async function saveServerSettings(patch) {
   // copy, never the setting itself.
   ensureOfflineFonts();
   return result;
+}
+
+/**
+ * One-off moves to a new default that existing users should get too, run once
+ * per user and remembered in settings.uiRevision (server-side, so it happens on
+ * the first device that loads the new version and never again anywhere).
+ *
+ * 2 — the redesign: the list layout becomes 'preview'. Most people still have
+ * 'table' saved only because it was the old default, so it is switched once;
+ * whoever picks a classic layout again afterwards keeps it, because the
+ * revision is never lowered. A failed save just means trying again next load.
+ */
+const UI_REVISION = 2;
+async function migrateUiRevision() {
+  const rev = Number(state.settings?.uiRevision) || 0;
+  if (rev >= UI_REVISION) return;
+  const patch = { uiRevision: UI_REVISION };
+  if (rev < 2) patch.listLayout = 'preview';
+  try { await saveServerSettings(patch); } catch { /* offline — next time */ }
 }
 
 /* ---------- theme ---------- */
@@ -515,6 +538,23 @@ function migrateFontValue(v) {
 function fontFamilyCss(font) {
   return GENERIC_FONT_IDS.has(font) ? font : `'${font}', system-ui, sans-serif`;
 }
+/** The app chrome ships its own face (Instrument Sans, public/fonts) and puts
+ * it behind the long-standing default value 'system-ui', so every existing
+ * account gets the new look without a settings migration. 'os-ui' is the
+ * escape hatch for people who want the real operating-system font back. The
+ * message font is NOT routed through here: mail keeps rendering in the
+ * reader's own system font. */
+const UI_OS_FONT = 'os-ui';
+const UI_FONT_STACK = "'Instrument Sans', system-ui, sans-serif";
+const UI_OS_FONT_STACK = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+function uiFontCss(font) {
+  if (font === 'system-ui') return UI_FONT_STACK;
+  if (font === UI_OS_FONT) return UI_OS_FONT_STACK;
+  return fontFamilyCss(font);
+}
+function migrateUiFontValue(v) {
+  return v === UI_OS_FONT ? v : migrateFontValue(v);
+}
 
 /** Only 400/700 are kept as options — same root cause as the font-name fix
  * above: an intermediate weight like 500 ("Medium") only renders distinctly
@@ -531,9 +571,9 @@ function migrateUiWeight(w) { return +w === 700 ? 700 : 400; }
 function applyUiFont() {
   const s = state.settings;
   if (!s) return;
-  const font = migrateFontValue(s.uiFont);
+  const font = migrateUiFontValue(s.uiFont);
   const root = document.documentElement.style;
-  root.setProperty('--ui-font', fontFamilyCss(font));
+  root.setProperty('--ui-font', uiFontCss(font));
   root.setProperty('--ui-scale', (s.uiFontSize || 14) / 14);
   root.setProperty('--ui-weight', migrateUiWeight(s.uiFontWeight));
 }
@@ -623,10 +663,12 @@ function fmtDate(d, { long = false } = {}) {
 }
 
 /* ---------- folders ---------- */
-const FOLDER_ICONS = { '\\Inbox': '📥', '\\Drafts': '📝', '\\Sent': '📤', '\\Junk': '🚫', '\\Trash': '🗑', '\\Archive': '📦' };
+// Names of SVGs in public/images (see iconHtml), not glyphs: the sidebar draws
+// them as masks so they follow the theme and the selected row's colour.
+const FOLDER_ICONS = { '\\Inbox': 'inbox', '\\Drafts': 'compose', '\\Sent': 'send', '\\Junk': 'spam', '\\Trash': 'trash', '\\Archive': 'archive' };
 function folderIcon(f) {
-  if (f.path.toUpperCase() === 'INBOX') return '📥';
-  return FOLDER_ICONS[f.specialUse] || '📁';
+  if (f.path.toUpperCase() === 'INBOX') return 'inbox';
+  return FOLDER_ICONS[f.specialUse] || 'folder';
 }
 
 /** The sidebar's account order, from settings.accountOrder (server-side, so
@@ -663,13 +705,11 @@ function allAccounts() {
   return orderedAccounts(state.accounts);
 }
 
-/* ---------- account reordering (the ↕ button next to Compose) ----------
- * Edit mode swaps every account row's unread badge for up/down arrows and
- * suspends navigation (a click that both reorders and switches account is
- * nobody's idea of a good time). The new order is only PUT to the server when
- * edit mode is switched back off, and only if something actually moved. */
-let accountEditMode = false;
-let accountOrderBeforeEdit = null;
+/* ---------- account reordering ----------
+ * "Move up" / "Move down" in each account's menu (showAccountMenu). This used
+ * to be a separate edit mode behind a ↕ button next to Compose; with the
+ * accounts drawn as stacks that each carry their own menu button, one step per
+ * choice is easier to find than a mode, and it saves at once. */
 
 /** The full order to save, given `activeIds` — the ids of the rows actually on
  * screen, in the order they're now shown.
@@ -699,13 +739,10 @@ function mergedAccountOrder(activeIds) {
   return out;
 }
 
-/** The order as it stands right now — what gets compared against, and saved, by
- * setAccountEditMode. */
-function currentAccountOrder() {
-  return mergedAccountOrder(activeAccounts().map((a) => a.id));
-}
-
-function moveAccount(id, delta) {
+/** Moves one account a step up (-1) or down (+1) among the visible ones and
+ *  saves the new order straight away. Optimistic: the sidebar moves first, and
+ *  goes back if the server refuses. */
+async function moveAccount(id, delta) {
   // Works purely on the visible rows; mergedAccountOrder folds the result back
   // into the full order, disabled accounts included.
   const ids = activeAccounts().map((a) => a.id);
@@ -713,27 +750,30 @@ function moveAccount(id, delta) {
   const j = i + delta;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  state.settings.accountOrder = mergedAccountOrder(ids);
+  const before = state.settings.accountOrder;
+  const next = mergedAccountOrder(ids);
+  state.settings.accountOrder = next;
   renderAccounts();
-}
-
-async function setAccountEditMode(on) {
-  accountEditMode = on;
-  $('#btn-accounts-edit')?.classList.toggle('active', on);
-  if (on) {
-    accountOrderBeforeEdit = currentAccountOrder().join('\n');
-    renderAccounts();
-    return;
-  }
-  const ids = currentAccountOrder();
-  renderAccounts();
-  if (ids.join('\n') === accountOrderBeforeEdit) return; // nothing moved — don't write
   try {
-    await saveServerSettings({ accountOrder: ids });
-    toast('Order saved');
+    await saveServerSettings({ accountOrder: next });
   } catch (e) {
+    state.settings.accountOrder = before;
+    renderAccounts();
     toast('Could not save order: ' + e.message, 5000);
   }
+}
+
+/** The two reorder entries for an account's menu, in the shared menu format
+ *  (see openCtxMenu). Disabled at the ends rather than left out, so the menu
+ *  keeps its shape and says why nothing moves. */
+function accountOrderMenuItems(accountId) {
+  const ids = activeAccounts().map((a) => a.id);
+  const i = ids.indexOf(accountId);
+  if (i < 0 || ids.length < 2) return [];
+  return [
+    { label: 'Move up', icon: 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
+    { label: 'Move down', icon: 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
+  ];
 }
 
 /* ---------- no mailbox yet ---------- */
@@ -810,57 +850,719 @@ function renderNoAccountState() {
   $('#empty-add-account', ul)?.addEventListener('click', () => addFirstAccount());
 }
 
-function renderAccounts() {
-  const ul = $('#account-list');
+/* ---------- sidebar: fixed views, account stacks, folder tree ----------
+ * Three parts, top to bottom:
+ *   #folder-list   the fixed views — All inboxes, Starred, Snoozed, Scheduled,
+ *                  then Today, All sent, Attachments, Follow up, Outbox
+ *                  (renderSmartRows). The pseudo-folder rows keep their
+ *                  data-path, which is how their own badge painters find them.
+ *   #account-list  one stack per account: a card with the account's avatar,
+ *                  name and address and, opened, its folders as a tree drawn
+ *                  to any depth from f.parent (server/folderTree.js).
+ *   #saved-list    the saved searches, in a section that folds away.
+ *
+ * Only the CURRENT account's folders are state.folders, which is what the rest
+ * of the app reads (move targets, folder names, protected-folder checks). Every
+ * other account's tree comes from folderCache, fetched the first time its stack
+ * is opened and refreshed at the same moments state.folders is.
+ *
+ * renderAccounts() runs on every count change, so it only rebuilds when the
+ * SHAPE of the sidebar changed (sidebarShape); otherwise it patches numbers in
+ * place, which keeps the scroll position, a hover and an open menu where they
+ * were.
+ */
+const SIDEBAR_OPEN_KEY = 'hmelj-sidebar-open';
+const SAVED_OPEN_KEY = '\u0000saved';
+let sidebarOpenState = null;
+const folderCache = new Map();    // accountId -> folder list, as /api/folders returns it
+const folderLoads = new Map();    // accountId -> the request in flight
+const folderLoadedAt = new Map(); // accountId -> ms; throttles the background refreshes
+let sidebarShapeSig = '';
+
+/** What is folded open, per device: { key: 1 | 0 }. A missing key means "the
+ *  default" (see isStackOpen / isFolderOpen). localStorage can throw (private
+ *  mode, a full quota); the tree then still works, it just forgets on reload. */
+function openMap() {
+  if (!sidebarOpenState) {
+    try { sidebarOpenState = JSON.parse(localStorage.getItem(SIDEBAR_OPEN_KEY) || '{}'); } catch { sidebarOpenState = null; }
+    if (!sidebarOpenState || typeof sidebarOpenState !== 'object' || Array.isArray(sidebarOpenState)) sidebarOpenState = {};
+  }
+  return sidebarOpenState;
+}
+function setOpenFlags(entries) {
+  const m = openMap();
+  for (const [k, v] of entries) m[k] = v ? 1 : 0;
+  try { localStorage.setItem(SIDEBAR_OPEN_KEY, JSON.stringify(m)); } catch { /* see openMap */ }
+}
+/** Account id, or account id plus folder path, joined by a character no
+ *  folder path contains. */
+const treeKey = (accountId, path) => (path == null ? String(accountId) : `${accountId}\u001f${path}`);
+const singleAccount = () => activeAccounts().length === 1;
+
+/** A stack nobody has folded yet: the first account is open, the rest are
+ *  shut, which is what a first start looks like in the design. With only one
+ *  account there is nothing to stack, so it is always open. */
+function isStackOpen(a) {
+  if (singleAccount()) return true;
+  const v = openMap()[treeKey(a.id)];
+  return v === undefined ? activeAccounts()[0]?.id === a.id : !!v;
+}
+/** A folder nobody has folded yet: INBOX open (its subfolders are where most
+ *  people file mail), everything else shut. */
+function isFolderOpen(accountId, f) {
+  const v = openMap()[treeKey(accountId, f.path)];
+  return v === undefined ? f.path.toUpperCase() === 'INBOX' : !!v;
+}
+
+function foldersOf(accountId) {
+  if (accountId === state.currentAccount && state.folders?.length) return state.folders;
+  return folderCache.get(accountId) || null;
+}
+
+/** One account's folder list into folderCache — from the cache when it is
+ *  younger than `maxAge`, otherwise asked for. A failure leaves whatever was
+ *  there before (or an empty list, so an unreachable account cannot keep the
+ *  sidebar asking in a loop). */
+function ensureFolders(accountId, { maxAge = Infinity } = {}) {
+  const at = folderLoadedAt.get(accountId);
+  if (folderCache.has(accountId) && at && Date.now() - at < maxAge) return Promise.resolve(folderCache.get(accountId));
+  if (folderLoads.has(accountId)) {
+    // "Now" (after a rename or delete) must not settle for a request that may
+    // have been answered before it.
+    if (!maxAge) return folderLoads.get(accountId).then(() => ensureFolders(accountId, { maxAge }));
+    return folderLoads.get(accountId);
+  }
+  const p = API.folders(accountId)
+    .then((list) => {
+      folderCache.set(accountId, list);
+      if (accountId === state.currentAccount) state.folders = list;
+      return list;
+    })
+    .catch(() => {
+      if (!folderCache.has(accountId)) folderCache.set(accountId, []);
+      return folderCache.get(accountId);
+    })
+    .finally(() => { folderLoadedAt.set(accountId, Date.now()); folderLoads.delete(accountId); });
+  folderLoads.set(accountId, p);
+  return p;
+}
+
+/** Re-reads the folder lists of the OTHER accounts whose stacks are open, so
+ *  their numbers move with everything else. Throttled: loadFolders() runs
+ *  after nearly every action, and these are a request per account. */
+function refreshOpenStacks(maxAge = 20e3) {
+  const want = activeAccounts().filter((a) => a.id !== state.currentAccount && isStackOpen(a));
+  if (!want.length) return;
+  Promise.all(want.map((a) => ensureFolders(a.id, { maxAge }))).then(() => renderAccounts());
+}
+
+/**
+ * The folders a sidebar shows, as a tree: { roots, byPath }, each node
+ * { f, kids, parent }.
+ *
+ * Hidden folders and Hmelj's own (`system`, today the Snoozed folder) are not
+ * drawn — but they must not take their children with them, so a visible folder
+ * whose parent is not drawn hangs from the nearest ancestor that is. The list
+ * arrives in depth-first order (folderTree.js#sortFolderTree), so pushing in
+ * list order keeps every level sorted the way the server sorted it.
+ */
+function buildFolderTree(list) {
+  const byPath = new Map();
+  for (const f of list || []) if (!f.system && !f.hidden) byPath.set(f.path, { f, kids: [], parent: null });
+  const all = new Map((list || []).map((f) => [f.path, f]));
+  const roots = [];
+  for (const f of list || []) {
+    const node = byPath.get(f.path);
+    if (!node) continue;
+    let p = f.parent;
+    // Bounded, in case a server ever reports a cycle the server-side sort
+    // missed — a loop here would hang the page.
+    for (let hops = 0; p && !byPath.has(p) && hops < 64; hops++) p = all.get(p)?.parent ?? null;
+    const parent = p && p !== f.path ? byPath.get(p) : null;
+    if (parent) { node.parent = parent; parent.kids.push(node); } else roots.push(node);
+  }
+  return { roots, byPath };
+}
+
+const subtreeUnseen = (n) => n.kids.reduce((sum, k) => sum + subtreeUnseen(k), n.f.unseen || 0);
+
+/** The number a folder row shows. Open, or without subfolders: its own. Folded
+ *  with subfolders: its own plus everything under it, marked as a roll-up when
+ *  that adds anything — otherwise unread mail three levels down would be
+ *  invisible until somebody went looking. */
+function folderCountFor(accountId, n) {
+  const own = n.f.unseen || 0;
+  if (!n.kids.length || isFolderOpen(accountId, n.f)) return { n: own, roll: false };
+  const sum = subtreeUnseen(n);
+  return { n: sum, roll: sum > own };
+}
+
+/** Puts `n` into a row's `.f-count`, adding or removing the pill as needed —
+ *  a number change never touches anything else in the row. */
+function setCount(el, n, { roll = false } = {}) {
+  if (!el) return;
+  let span = el.querySelector(':scope > .f-count');
+  if (!n) { span?.remove(); return; }
+  if (!span) {
+    span = document.createElement('span');
+    span.className = 'f-count';
+    el.insertBefore(span, el.querySelector(':scope > .row-more, :scope > .acct-chev, :scope > .saved-chev'));
+  }
+  if (span.textContent !== String(n)) span.textContent = n;
+  span.classList.toggle('roll', !!roll);
+}
+
+/** Display name of a folder: the server's own, except INBOX, which every
+ *  provider calls something different and which reads better in the user's
+ *  language. */
+const folderLabel = (f) => (f.path.toUpperCase() === 'INBOX' ? I18n.t('Inbox') : f.name);
+
+/** One row of the fixed views at the top. */
+function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
+  const li = document.createElement('li');
+  li.className = 'tree-row smart-row';
+  li.dataset.smart = key;
+  if (path) li.dataset.path = path;
+  li.innerHTML = `<button type="button" class="tree-main">${iconHtml(icon, 'f-icon')}<span class="tree-name">${esc(I18n.t(label))}</span></button>`;
+  $('.tree-main', li).addEventListener('click', onClick);
+  setCount(li, count);
+  return li;
+}
+
+/** The fixed rows' order, top to bottom (decision 9 of the design brief).
+ *  Rows that come and go (Follow up, Outbox) are inserted at their place by
+ *  this rather than appended, so a reminder coming due mid-session doesn't
+ *  land at the bottom. */
+const SMART_ORDER = ['inbox', 'starred', 'snoozed', 'scheduled', 'today', 'sent', 'attachments', 'followup', 'outbox', 'calendar'];
+function placeSmartRow(ul, li) {
+  const rank = SMART_ORDER.indexOf(li.dataset.smart);
+  const before = [...ul.children].find((x) => SMART_ORDER.indexOf(x.dataset.smart) > rank);
+  ul.insertBefore(li, before || null);
+  paintSidebarActive();
+}
+
+/** All inboxes (or, with one account, its Inbox), optionally narrowed to the
+ *  starred messages — the sidebar's "Starred" is the list's own starred filter
+ *  (state.starredOnly) over All inboxes, the same view the old ★ toolbar
+ *  button gave there. */
+async function openSmartInbox(starred) {
+  if (!requireAccount()) return;
+  state.starredOnly = starred;
+  if (starred) state.unreadOnly = false;
+  syncFilterButtons();
+  const target = singleAccount() ? activeAccounts()[0].id : 'all';
+  if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
+  else await openFolder('INBOX');
+}
+
+async function openUnifiedSent() {
+  if (!requireAccount()) return;
+  if (state.currentAccount !== 'all') await switchAccount('all', '__SENT__');
+  else await openFolder('__SENT__');
+}
+
+function renderSmartRows() {
+  const ul = $('#folder-list');
+  if (!ul) return;
   ul.innerHTML = '';
-  ul.classList.toggle('reordering', accountEditMode);
-  const active = activeAccounts();
-  if (active.length > 1) {
-    const totalUnseen = unreadTotal();
-    const li = document.createElement('li');
-    li.className = 'account-row' + (state.currentAccount === 'all' ? ' active' : '');
-    li.innerHTML = `<span class="acct-dot all">◉</span><span>All inboxes</span>` +
-      (totalUnseen ? `<span class="f-count">${totalUnseen}</span>` : '');
-    if (!accountEditMode) {
-      li.addEventListener('click', () => switchAccount('all'));
-      li.addEventListener('contextmenu', (e) => { e.preventDefault(); showAccountMenu('all', e.clientX, e.clientY); });
-      bindLongPress(li, (x, y) => showAccountMenu('all', x, y));
-    }
-    ul.appendChild(li);
+  // The calendar is on the rail, reachable with no mailbox at all.
+  if (hasNoAccounts()) return;
+  const single = singleAccount();
+  const inbox = smartRow('inbox', single ? 'inbox' : 'all-inboxes', single ? 'Inbox' : 'All inboxes',
+    () => openSmartInbox(false), { count: unreadTotal() });
+  // "Mark all as read" for every account, or for the only one.
+  const inboxMenu = (x, y) => showAccountMenu(single ? activeAccounts()[0].id : 'all', x, y);
+  inbox.addEventListener('contextmenu', (e) => { e.preventDefault(); inboxMenu(e.clientX, e.clientY); });
+  bindLongPress(inbox, inboxMenu);
+  ul.appendChild(inbox);
+  ul.appendChild(smartRow('starred', 'star', 'Starred', () => openSmartInbox(true)));
+  appendSnoozedRow(ul);
+  appendScheduledRow(ul);
+  appendTodayRow(ul);
+  // The unified Sent view only exists with more than one account; with one,
+  // that account's own Sent folder is right there in its tree.
+  if (activeAccounts().length > 1) ul.appendChild(smartRow('sent', 'send', 'All sent', openUnifiedSent));
+  appendAttachmentsRow(ul);
+  appendFollowUpRow(ul);
+  appendOutboxRow(ul);
+  paintSidebarActive();
+}
+
+/** Everything that decides what the account stacks LOOK like, apart from the
+ *  numbers. Equal to the last one drawn = only numbers changed. */
+function sidebarShape() {
+  const parts = [state.currentAccount, singleAccount() ? 1 : 0, I18n.lang()];
+  for (const a of activeAccounts()) {
+    parts.push('#', a.id, a.label, a.email, a.color, a.shared ? a.ownerUsername : '',
+      (a.sharedWith || []).map((s) => s.username).join(','));
+    if (!isStackOpen(a)) { parts.push('-'); continue; }
+    const list = foldersOf(a.id);
+    if (!list) { parts.push('?'); continue; }
+    const walk = (n) => {
+      const open = n.kids.length && isFolderOpen(a.id, n.f);
+      parts.push(n.f.path, n.f.name, n.f.specialUse || '', n.kids.length ? (open ? 'o' : 'c') : 'l');
+      if (open) n.kids.forEach(walk);
+    };
+    buildFolderTree(list).roots.forEach(walk);
   }
-  for (const a of active) {
-    const li = document.createElement('li');
-    li.className = 'account-row' + (state.currentAccount === a.id ? ' active' : '');
-    li.dataset.acct = a.id;
-    li.innerHTML = `<span class="acct-dot" style="background:${escAttr(a.color)}"></span>` +
-      `<span class="acct-label" title="${escAttr(a.shared ? I18n.t('Shared by') + ' ' + a.ownerUsername : a.email)}">${esc(a.label)}</span>` +
-      (a.shared ? `<span title="${escAttr(I18n.t('Shared by') + ' ' + a.ownerUsername)}">🔗</span>` : '') +
-      // The other direction: an account of YOURS that other people can see.
-      // 🔗 above means "someone shared this with me"; 👥 means "I've shared
-      // this out", with the grantees in the tooltip. Only ever set on an
-      // account you own — accounts.js#listSharedInAccounts deliberately drops
-      // sharedWith for a grantee, since the full list is the owner's business.
-      (!a.shared && a.sharedWith?.length
-        ? `<span class="acct-shared" title="${escAttr(I18n.t('Shared with') + ': ' + a.sharedWith.map((s) => s.username).join(', '))}">👥</span>`
-        : '') +
-      (accountEditMode
-        ? `<span class="acct-move-wrap">` +
-          `<button class="acct-move" data-dir="up" title="${escAttr(I18n.t('Move up'))}">▲</button>` +
-          `<button class="acct-move" data-dir="down" title="${escAttr(I18n.t('Move down'))}">▼</button></span>`
-        : (a.unseen ? `<span class="f-count">${a.unseen}</span>` : ''));
-    if (accountEditMode) {
-      for (const b of $$('.acct-move', li)) {
-        b.addEventListener('click', (e) => { e.stopPropagation(); moveAccount(a.id, b.dataset.dir === 'up' ? -1 : 1); });
-      }
-    } else {
-      li.addEventListener('click', () => switchAccount(a.id));
-      li.addEventListener('contextmenu', (e) => { e.preventDefault(); showAccountMenu(a.id, e.clientX, e.clientY); });
-      bindLongPress(li, (x, y) => showAccountMenu(a.id, x, y));
+  return parts.join('\u0000');
+}
+
+function renderAccounts() {
+  const host = $('#account-list');
+  if (!host) return;
+  $('#accounts-head')?.toggleAttribute('hidden', hasNoAccounts());
+  const shape = sidebarShape();
+  if (shape !== sidebarShapeSig) {
+    sidebarShapeSig = shape;
+    const scroller = host.closest('.sidebar-scroll');
+    const keep = scroller?.scrollTop || 0;
+    buildAccountStacks(host);
+    if (scroller) scroller.scrollTop = keep;
+    // A stack is open whose folders were never fetched (first time opened, or
+    // remembered open from an earlier visit): fetch, then draw again.
+    for (const a of activeAccounts()) {
+      if (isStackOpen(a) && !foldersOf(a.id)) ensureFolders(a.id).then(() => renderAccounts());
     }
-    ul.appendChild(li);
   }
+  paintSidebarCounts();
+  paintSidebarActive();
+  paintTreeToggle();
   updateSilenceMarkers();
   updateUnreadIndicator();
+}
+
+function buildAccountStacks(host) {
+  host.innerHTML = '';
+  const single = singleAccount();
+  for (const a of activeAccounts()) {
+    const open = isStackOpen(a);
+    const sec = document.createElement('section');
+    sec.className = 'acct-stack ' + (open ? 'open' : 'shut');
+    sec.dataset.acctStack = a.id;
+    const nameId = 'acct-name-' + a.id;
+    sec.setAttribute('aria-labelledby', nameId);
+    const shareTip = a.shared ? `${I18n.t('Shared by')} ${a.ownerUsername}` : '';
+    // 🔗 used to say "someone shared this with me", 👥 "I share this with
+    // others" (grantees in the tooltip; accounts.js#listSharedInAccounts only
+    // sends sharedWith to the owner). Same two meanings, as icons.
+    const markers = (a.shared ? `<span class="acct-shared" title="${escAttr(shareTip)}">${iconHtml('link')}</span>` : '')
+      + (!a.shared && a.sharedWith?.length
+        ? `<span class="acct-shared" title="${escAttr(I18n.t('Shared with') + ': ' + a.sharedWith.map((s) => s.username).join(', '))}">${iconHtml('contacts')}</span>`
+        : '');
+    const card = document.createElement('div');
+    card.className = 'acct-card';
+    const head = document.createElement('div');
+    head.className = 'acct-head';
+    head.dataset.acct = a.id;
+    head.innerHTML = `<button type="button" class="acct-toggle"${single ? '' : ` aria-expanded="${open}"`} title="${escAttr(shareTip || a.email || '')}">`
+      + `<span class="acct-avatar" style="--acct:${escAttr(a.color || '')}" aria-hidden="true" data-no-i18n>${esc(([...(a.label || '?')][0] || '?').toUpperCase())}</span>`
+      + `<span class="acct-text"><span class="acct-name" id="${escAttr(nameId)}" data-no-i18n>${esc(a.label)}</span>`
+      + `<span class="acct-mail" data-no-i18n>${esc(a.email || '')}</span></span></button>`
+      + markers
+      + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Account menu'))}" title="${escAttr(I18n.t('Account menu'))}">${iconHtml('more')}</button>`
+      + (single ? '' : `<span class="acct-chev" aria-hidden="true">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</span>`);
+    const menuAt = (x, y) => showAccountMenu(a.id, x, y);
+    $('.acct-toggle', head).addEventListener('click', () => {
+      if (single) { openSmartInbox(false); return; }
+      setOpenFlags([[treeKey(a.id), !open]]);
+      renderAccounts();
+    });
+    $('.row-more', head).addEventListener('click', (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      menuAt(r.left, r.bottom + 4);
+    });
+    head.addEventListener('contextmenu', (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY); });
+    bindLongPress(head, menuAt);
+    card.appendChild(head);
+    if (open) {
+      const ul = document.createElement('ul');
+      ul.className = 'tree';
+      const list = foldersOf(a.id);
+      if (!list) {
+        ul.innerHTML = `<li class="tree-loading">${esc(I18n.t('Loading…'))}</li>`;
+      } else {
+        const walk = (n, depth) => {
+          ul.appendChild(folderRow(a, n, depth));
+          if (n.kids.length && isFolderOpen(a.id, n.f)) for (const k of n.kids) walk(k, depth + 1);
+        };
+        buildFolderTree(list).roots.forEach((n) => walk(n, 0));
+      }
+      card.appendChild(ul);
+    }
+    sec.appendChild(card);
+    host.appendChild(sec);
+  }
+}
+
+function folderRow(a, n, depth) {
+  const f = n.f;
+  const li = document.createElement('li');
+  li.className = 'tree-row';
+  li.dataset.acct = a.id;
+  li.dataset.path = f.path;
+  const kids = n.kids.length > 0;
+  const open = kids && isFolderOpen(a.id, f);
+  const name = folderLabel(f);
+  // One guide per level: the thin vertical line that shows which folder a row
+  // hangs from, the way the design draws it.
+  li.innerHTML = '<span class="tree-guide" aria-hidden="true"></span>'.repeat(depth)
+    + (kids
+      ? `<button type="button" class="tree-chev" aria-expanded="${open}" aria-label="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`
+      : '<span class="tree-chev" aria-hidden="true"></span>')
+    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
+    + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Folder menu'))}" title="${escAttr(I18n.t('Folder menu'))}">${iconHtml('more')}</button>`;
+  if (kids) {
+    $('.tree-chev', li).addEventListener('click', () => {
+      setOpenFlags([[treeKey(a.id, f.path), !open]]);
+      renderAccounts();
+    });
+  }
+  $('.tree-main', li).addEventListener('click', () => openAccountFolder(a.id, f.path));
+  const menuAt = (x, y) => folderMenu(a.id, f.path, x, y);
+  $('.row-more', li).addEventListener('click', (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4);
+  });
+  li.addEventListener('contextmenu', (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY); });
+  bindLongPress(li, menuAt);
+  return li;
+}
+
+/** A folder of any account, from its tree. Another account's folder goes
+ *  through switchAccount with the folder as its target, so the click loads one
+ *  list rather than that account's Inbox first and then the folder. */
+async function openAccountFolder(accountId, path) {
+  // "Starred" is a destination in the sidebar, so leaving it for a folder
+  // leaves its filter behind too — or the folder would look all but empty.
+  if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
+  if (state.currentAccount !== accountId) return switchAccount(accountId, path);
+  return openFolder(path);
+}
+
+/** A folder's menu, for a folder of any account in the column. It leaves the
+ *  view alone: every action names its account instead of opening it first. */
+function folderMenu(accountId, path, x, y) {
+  showFolderMenu(path, x, y, accountId);
+}
+
+/** After an action on a folder of `accountId`: that account's tree again. For
+ *  the account on screen that is loadFolders, for any other one its cached
+ *  list plus the unread totals. */
+async function reloadFoldersOf(accountId) {
+  if (accountId === state.currentAccount) return loadFolders();
+  await ensureFolders(accountId, { maxAge: 0 });
+  refreshUnread();
+  renderAccounts();
+}
+/** Whether the list on screen shows this very folder. */
+const viewingFolder = (accountId, path) => state.currentAccount === accountId && state.currentFolder === path;
+
+/** Numbers only, on what is already drawn. */
+function paintSidebarCounts() {
+  setCount($('#folder-list li[data-smart="inbox"]'), unreadTotal());
+  paintListTitle();
+  for (const head of $$('#account-list .acct-head[data-acct]')) {
+    const a = state.accounts.find((x) => x.id === head.dataset.acct);
+    setCount(head, a && !isStackOpen(a) ? a.unseen || 0 : 0, { roll: true });
+  }
+  const trees = new Map();
+  for (const li of $$('#account-list li.tree-row[data-path]')) {
+    const id = li.dataset.acct;
+    // Rebuilt from the CURRENT list rather than kept from the last draw: a
+    // reconcile replaces state.folders with fresh objects, and a node holding
+    // the old ones would keep painting the old number.
+    if (!trees.has(id)) trees.set(id, buildFolderTree(foldersOf(id)));
+    const node = trees.get(id).byPath.get(li.dataset.path);
+    if (!node) continue;
+    const c = folderCountFor(id, node);
+    setCount(li, c.n, { roll: c.roll });
+  }
+  paintSavedSectionCount();
+}
+
+/** Lights the row for what the list is showing — one row, wherever it is. */
+function paintSidebarActive() {
+  const cur = state.currentAccount, folder = state.currentFolder, saved = state.savedSearchId;
+  const singleId = singleAccount() ? activeAccounts()[0]?.id : null;
+  const onInbox = !saved && folder === 'INBOX' && (cur === 'all' || (singleId && cur === singleId));
+  const mark = (li, on) => {
+    li.classList.toggle('active', !!on);
+    const b = li.querySelector(':scope > .tree-main');
+    if (b) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  };
+  for (const li of $$('#folder-list > li')) {
+    const k = li.dataset.smart;
+    if (k === 'inbox') mark(li, onInbox && !state.starredOnly);
+    else if (k === 'starred') mark(li, onInbox && state.starredOnly);
+    else if (k === 'sent') mark(li, !saved && cur === 'all' && folder === '__SENT__');
+    else mark(li, !saved && li.dataset.path === folder);
+  }
+  for (const li of $$('#account-list li.tree-row')) {
+    // With one account its Inbox is also the "Inbox" row at the top; that one
+    // carries the highlight, so there are never two.
+    mark(li, !saved && !onInbox && li.dataset.acct === cur && li.dataset.path === folder);
+  }
+  for (const li of $$('#saved-list > li')) mark(li, saved && li.dataset.path === savedSearchPath(saved));
+  paintRail();
+  paintListTitle();
+}
+
+/** The rail's current area. (body.calendar-mode, which swaps the folder
+ *  column's mail rows for the calendar list, is calendar.js's own.) */
+function paintRail() {
+  const cal = state.currentFolder === CALENDAR_FOLDER;
+  for (const [id, on] of [['rail-mail', !cal], ['rail-calendar', cal]]) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  paintBottomNav();
+}
+
+/** The list's heading: where it is, and under it how much is unread there —
+ *  plus, in a single account's folder while there are several, whose. */
+function listTitleInfo() {
+  const f = state.currentFolder, cur = state.currentAccount;
+  if (state.savedSearchId) {
+    const s = (state.savedSearches || []).find((x) => x.id === state.savedSearchId);
+    if (s) return { title: s.name };
+  }
+  const fixed = {
+    [SNOOZED_FOLDER]: 'Snoozed', [SCHEDULED_FOLDER]: 'Scheduled mail', [TODAY_FOLDER]: 'Today',
+    [ATTACH_FOLDER]: 'Attachments', [FOLLOWUP_FOLDER]: 'Follow up', [OUTBOX_FOLDER]: 'Outbox', [CALENDAR_FOLDER]: 'Calendar',
+  };
+  if (fixed[f]) return { title: I18n.t(fixed[f]) };
+  if (cur === 'all') {
+    if (f === '__SENT__') return { title: I18n.t('All sent') };
+    return { title: I18n.t(singleAccount() ? 'Inbox' : 'All inboxes'), unread: unreadTotal() };
+  }
+  const folder = (state.folders || []).find((x) => x.path === f);
+  return {
+    title: folder ? folderLabel(folder) : String(f || '').split(/[/.]/).pop(),
+    unread: folder?.unseen || 0,
+    account: singleAccount() ? '' : acct()?.label || '',
+  };
+}
+
+function paintListTitle() {
+  const h = $('#list-title');
+  if (!h) return;
+  const { title, unread = 0, account = '' } = listTitleInfo();
+  if (h.textContent !== title) h.textContent = title;
+  const sub = $('#list-sub');
+  sub.setAttribute('data-no-i18n', '');
+  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString()) : ''].filter(Boolean).join(' · ');
+  if (sub.textContent !== text) sub.textContent = text;
+}
+
+/** The list's layouts, in the View menu's order. preview and preview-compact
+ *  are the design's two (default first); the five before them stay. */
+const LIST_LAYOUTS = [
+  ['preview', 'With preview', 'list'], ['preview-compact', 'Compact preview', 'list'],
+  ['table', 'Table', 'layout'], ['small', 'Small', 'layout'], ['compact', 'Compact', 'layout'],
+  ['comfort', 'Comfort', 'layout'], ['wide', 'Wide', 'layout'],
+];
+
+async function setListLayout(layout) {
+  try {
+    state.settings = await saveServerSettings({ listLayout: layout });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  applyListLayout();
+}
+
+/** Persisted, unlike the filter chips: it is a way of reading the list, not
+ *  a narrowing of it. */
+async function toggleUnreadFirst() {
+  try {
+    state.settings = await saveServerSettings({ unreadFirst: !state.settings.unreadFirst });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  state.page = 1;
+  loadMessages();
+}
+
+/** Only means anything in All inboxes (server/index.js's hideMuted filter is
+ *  unified-only by design). Persisted, not per tab: the badges are summed
+ *  server-side from this same preference (see server/unread.js), including for
+ *  a device with no page open, so refreshUnread() repaints them afterwards. */
+async function toggleShowMuted() {
+  state.showMuted = !state.showMuted;
+  state.page = 1;
+  loadMessages();
+  try { await saveServerSettings({ showMuted: state.showMuted }); } catch { /* offline — the list still filtered locally */ }
+  refreshUnread();
+}
+
+/** "View" next to the list's title: layout, ordering, and the list's own
+ *  actions (the old toolbar's select, layout, unread-first and show-muted
+ *  buttons, and refresh). Uses the extended openCtxMenu fields (title,
+ *  subtitle, icon, selected, checked); older renderers just show the labels. */
+function showViewMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  const chosen = state.settings?.listLayout || 'preview';
+  const items = [];
+  // The fixed views that are not mail lists (Scheduled, Snoozed, Today, …)
+  // have nothing to lay out, order or select — see applyScheduledChrome.
+  if (!state.listChromeOff) {
+    // The design's two layouts up front; the five older ones stay one step
+    // away instead of being dropped (decision 5), with the current one named.
+    const [main, classic] = [LIST_LAYOUTS.slice(0, 2), LIST_LAYOUTS.slice(2)];
+    for (const [key, label, icon] of main) {
+      items.push({ label, icon, selected: chosen === key, onClick: () => setListLayout(key) });
+    }
+    const classicOn = classic.find(([key]) => key === chosen);
+    items.push({
+      label: 'Classic layouts', icon: 'layout', selected: !!classicOn, hint: classicOn ? I18n.t(classicOn[1]) : '',
+      submenu: () => ({
+        title: 'Classic layouts',
+        items: classic.map(([key, label, icon]) => ({ label, icon, selected: chosen === key, onClick: () => setListLayout(key) })),
+      }),
+    });
+    items.push({ divider: true });
+    if (isPreviewLayout()) {
+      items.push({ label: 'Group by day', icon: 'calendar', checked: state.settings?.listGroupByDay !== false, onClick: toggleGroupByDay });
+    }
+    items.push({ label: 'Unread first', icon: 'unread-first', checked: !!state.settings?.unreadFirst, onClick: toggleUnreadFirst });
+    if (state.currentAccount === 'all') items.push({ label: 'Show muted', icon: 'mute', checked: !!state.showMuted, onClick: toggleShowMuted });
+    items.push({ divider: true });
+    const markRead = markListReadAction();
+    if (markRead) items.push({ label: 'Mark all as read', icon: 'mail-open', onClick: markRead });
+    items.push({ label: 'Select messages', icon: 'select', checked: !!state.selectMode,
+      onClick: () => { if (requireAccount()) setSelectMode(!state.selectMode); } });
+  }
+  items.push({ label: 'Refresh', icon: 'refresh', onClick: () => $('#btn-refresh').click() });
+  items.push({ label: 'More options', icon: 'settings', onClick: () => Settings.open('reading') });
+  openCtxMenu(items, r.right - 288, r.bottom + 6, { title: 'View', subtitle: 'Applies to all folders', anchor });
+}
+
+async function toggleGroupByDay() {
+  try {
+    state.settings = await saveServerSettings({ listGroupByDay: state.settings?.listGroupByDay === false });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  renderList();
+}
+
+/** "Mark all as read" for whatever list is on screen — the same actions the
+ *  folder and account menus run. Null where the list is not one folder or the
+ *  unified inbox (search results, saved searches, the fixed views), because
+ *  "all" there would mean something the server has no single call for. */
+function markListReadAction() {
+  if (state.query || !state.currentFolder || state.currentFolder.startsWith('__')) return null;
+  // Starred and With attachment show a part of the mail; the server calls below
+  // would mark everything else as well, and there is no undo. (Unread only is
+  // fine: the read ones are already read.)
+  if (state.starredOnly || state.attachOnly) return null;
+  if (state.currentAccount === 'all') {
+    if (state.currentFolder !== 'INBOX') return null;
+    return () => markAllReadOptimistic(() => true, () => API.markAllAccountsRead());
+  }
+  const path = state.currentFolder;
+  return () => markAllReadOptimistic(
+    (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === state.currentAccount,
+    async () => {
+      const res = await API.markFolderRead(path);
+      return { marked: res.marked, failedFolders: [], failedAccounts: [] };
+    }
+  );
+}
+
+/** Is anything folded open — the question the "collapse/expand everything"
+ *  button asks to decide which of the two it is. */
+function anyTreeOpen() {
+  for (const a of activeAccounts()) {
+    if (!isStackOpen(a)) continue;
+    if (!singleAccount()) return true;
+    for (const n of buildFolderTree(foldersOf(a.id)).byPath.values()) if (n.kids.length && isFolderOpen(a.id, n.f)) return true;
+  }
+  return false;
+}
+
+async function toggleWholeTree() {
+  const open = !anyTreeOpen();
+  const flags = [];
+  for (const a of activeAccounts()) {
+    if (!singleAccount()) flags.push([treeKey(a.id), open]);
+    // Expanding an account never opened before needs its folders to know
+    // which of them HAVE subfolders to open.
+    const list = foldersOf(a.id) || (open ? await ensureFolders(a.id) : null);
+    for (const n of buildFolderTree(list).byPath.values()) if (n.kids.length) flags.push([treeKey(a.id, n.f.path), open]);
+  }
+  setOpenFlags(flags);
+  renderAccounts();
+}
+
+function paintTreeToggle() {
+  const collapse = anyTreeOpen();
+  const mode = collapse ? 'collapse' : 'expand';
+  const label = I18n.t(collapse ? 'Collapse everything' : 'Expand everything');
+  const icon = iconHtml(collapse ? 'collapse-all' : 'expand-all');
+  const btn = $('#btn-tree-toggle');
+  if (btn && btn.dataset.mode !== mode) {
+    btn.dataset.mode = mode;
+    btn.innerHTML = icon;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  // The phone's folder sheet carries the same switch in its head, with the
+  // words beside the icon (mobil-02, mobil-12).
+  const sheetBtn = $('#btn-tree-toggle-sheet');
+  if (sheetBtn && sheetBtn.dataset.mode !== mode) {
+    sheetBtn.dataset.mode = mode;
+    sheetBtn.innerHTML = `${icon}<span>${esc(label)}</span>`;
+  }
+}
+
+/** Opening a folder unfolds the way to it: its account's stack and every
+ *  folder above it, remembered like a fold made by hand. */
+function revealInSidebar(accountId, path) {
+  if (!accountId || accountId === 'all' || !path || path.startsWith('__')) return;
+  const a = state.accounts.find((x) => x.id === accountId);
+  if (!a) return;
+  const flags = [];
+  if (!singleAccount() && openMap()[treeKey(a.id)] !== 1) flags.push([treeKey(a.id), true]);
+  const node = buildFolderTree(foldersOf(accountId)).byPath.get(path);
+  for (let p = node?.parent; p; p = p.parent) if (!isFolderOpen(accountId, p.f)) flags.push([treeKey(accountId, p.f.path), true]);
+  if (flags.length) setOpenFlags(flags);
+}
+
+/** The saved searches, folded into one section under the accounts. */
+function renderSavedSearches() {
+  const sec = $('#saved-section');
+  const ul = $('#saved-list');
+  if (!sec || !ul) return;
+  const list = state.savedSearches || [];
+  sec.hidden = !list.length || hasNoAccounts();
+  // Closed until opened, as in the design — but never closed over the one
+  // that is showing in the list.
+  const stored = openMap()[SAVED_OPEN_KEY];
+  const open = stored === undefined ? !!state.savedSearchId : !!stored;
+  const btn = $('#btn-saved-toggle');
+  btn.setAttribute('aria-expanded', String(open));
+  $('.saved-chev', btn).innerHTML = iconHtml(open ? 'chevron-down' : 'chevron-right');
+  ul.hidden = !open;
+  ul.innerHTML = '';
+  appendSavedSearchRows(ul);
+  paintSavedSectionCount();
+  paintSidebarActive();
+}
+
+/** Folded, the section header carries the sum of what its rows would show. */
+function paintSavedSectionCount() {
+  const btn = $('#btn-saved-toggle');
+  if (!btn) return;
+  const folded = $('#saved-list')?.hidden;
+  const sum = (state.savedSearches || []).reduce((s, x) => s + (state.savedSearchUnread?.[x.id] || 0), 0);
+  setCount(btn, folded ? sum : 0, { roll: true });
 }
 
 /* ---------- "notifications are off here" markers ----------
@@ -892,12 +1594,7 @@ function ensureSilenceHolidays() {
  * button is the only visible trace of a setting that also decides what every
  * unread badge counts, so it must never drift from the stored value. */
 function applyShowMuted() {
-  const on = !!state.settings?.showMuted;
-  state.showMuted = on;
-  const btn = $('#btn-show-muted');
-  if (!btn) return;
-  btn.classList.toggle('active', on);
-  btn.setAttribute('aria-pressed', String(on));
+  state.showMuted = !!state.settings?.showMuted;
 }
 
 function isQuietNow(sched) {
@@ -924,35 +1621,41 @@ function accountSilence(a) {
 function silenceMarkerHtml(kind, title) {
   const partial = kind === 'folder';
   title = title || I18n.t(partial ? 'Some folders silenced' : 'Notifications silenced');
-  return `<span class="mute-mark${partial ? ' partial' : ''}" title="${escAttr(title)}">🔕</span>`;
+  return `<span class="mute-mark${partial ? ' partial' : ''}" title="${escAttr(title)}">${iconHtml('bell-off')}</span>`;
 }
 
 /** Adds/updates/removes one row's marker in place. Inserted BEFORE whatever
- * trails the row (the unread count, or the reorder arrows) so it stays next to
- * the label instead of after a folder row's right-aligned count. */
+ * trails the row (the unread count, the menu button, the chevron) so it stays
+ * next to the label. Left alone when it already says the same thing: this runs
+ * on every count change, and replacing the node would flicker its tooltip. */
 function setSilenceMarker(li, kind, title) {
-  const cur = $('.mute-mark', li);
+  const cur = li.querySelector(':scope > .mute-mark');
   if (!kind) { cur?.remove(); return; }
   const html = silenceMarkerHtml(kind, title);
-  if (cur) { cur.outerHTML = html; return; }
-  const tail = $('.f-count', li) || $('.acct-move-wrap', li);
-  if (tail) tail.insertAdjacentHTML('beforebegin', html);
-  else li.insertAdjacentHTML('beforeend', html);
+  const tmp = document.createElement('span');
+  tmp.innerHTML = html;
+  const next = tmp.firstElementChild;
+  if (cur) {
+    if (cur.title !== next.title || cur.className !== next.className) cur.replaceWith(next);
+    return;
+  }
+  li.insertBefore(next, li.querySelector(':scope > .f-count, :scope > .row-more, :scope > .acct-chev'));
 }
 
 /** Repaints every marker in the sidebar. Separate from the row rendering
- * because rows aren't always re-rendered: reconcileFolders() patches badges in
- * place, and a schedule boundary (22:00 arriving) has to flip markers with
- * nobody touching the sidebar at all — hence the timer in boot(). */
+ * because rows aren't always re-rendered: count updates patch badges in place,
+ * and a schedule boundary (22:00 arriving) has to flip markers with nobody
+ * touching the sidebar at all — hence the timer in boot(). */
 function updateSilenceMarkers() {
-  for (const li of $$('#account-list li[data-acct]')) {
-    const a = state.accounts.find((x) => x.id === li.dataset.acct);
-    setSilenceMarker(li, a ? accountSilence(a) : null);
+  for (const head of $$('#account-list .acct-head[data-acct]')) {
+    const a = state.accounts.find((x) => x.id === head.dataset.acct);
+    setSilenceMarker(head, a ? accountSilence(a) : null);
   }
-  // Folder rows belong to the currently open account; the unified view's two
-  // smart folders span every account and get no marker (acct() is undefined).
-  const account = acct();
-  for (const li of $$('#folder-list li[data-path]')) {
+  // Every account's folder rows, each against its OWN account's schedule —
+  // the tree shows more than the current account now. The fixed views at the
+  // top span every account and get no marker.
+  for (const li of $$('#account-list li.tree-row[data-path]')) {
+    const account = state.accounts.find((x) => x.id === li.dataset.acct);
     // A temporary Mute is checked first and names its own end time in the
     // tooltip — that instant is the only thing that makes a mute different
     // from any other quiet period, and it's the thing the user will want to
@@ -1067,7 +1770,7 @@ function drawFaviconBadge(showBadge) {
   link.href = faviconCanvas.toDataURL('image/png');
 }
 
-async function switchAccount(id) {
+async function switchAccount(id, target = 'INBOX') {
   // Only when actually leaving "All inboxes" for a specific account — not
   // on every switch between two specific accounts, which should stay at
   // the same single "folder" depth for the hardware-back trap (see
@@ -1079,14 +1782,24 @@ async function switchAccount(id) {
     state.lastAccount = id;
     localStorage.setItem('hmelj-last-account', id);
   }
-  state.currentFolder = 'INBOX';
+  // The folder list of the account being entered, straight from the sidebar's
+  // cache when it has one, so nothing that reads state.folders between here
+  // and the fetch below sees the previous account's tree.
+  state.folders = id === 'all' ? [] : (folderCache.get(id) || []);
+  // Where to land: the Inbox, unless the sidebar asked for a folder of another
+  // account's tree, which it can now show without switching first.
+  state.currentFolder = target;
   state.page = 1;
   renderAccounts();
   await loadFolders();
-  await openFolder('INBOX');
+  // Something else was opened while the folders loaded: `target` is a path of
+  // THIS account and must not be opened in that one.
+  if (state.currentAccount !== id || state.currentFolder !== target) return;
+  await openFolder(target);
 }
 
-const acct = () => state.accounts.find((a) => a.id === state.currentAccount);
+const acctById = (id) => state.accounts.find((a) => a.id === id);
+const acct = () => acctById(state.currentAccount);
 
 async function loadFolders() {
   // No mailbox: there are no folders to list, and asking produces
@@ -1096,109 +1809,60 @@ async function loadFolders() {
   // (which turned this into a toast every 90 seconds, not just the one the
   // report mentioned), the reconnect handler, and every post-action refresh.
   if (hasNoAccounts()) {
-    const ul = $('#folder-list');
-    ul.innerHTML = '';
     state.folders = [];
     // Except the calendar, which needs no mailbox — a CalDAV server has nothing
     // to do with mail, and somebody who only ever added one would otherwise
-    // have no way to reach it. app.css keeps this one row visible while
-    // body.no-accounts hides the rest of the list.
-    appendCalendarRow(ul);
+    // have no way to reach it. renderSmartRows draws just that one row then.
+    renderSmartRows();
+    renderSavedSearches();
+    renderAccounts();
     return;
   }
-  const ul = $('#folder-list');
   const moveSel = $('#sel-move-target');
 
   if (state.currentAccount === 'all') {
-    // Unified view: two smart folders spanning all accounts. "Move to…"
-    // doesn't make sense here — accounts have different folder trees, so
-    // there's no single target list to offer — hide it entirely.
+    // Unified view. "Move to…" doesn't make sense here — accounts have
+    // different folder trees, so there's no single target list to offer —
+    // hide it entirely.
     state.folders = [];
-    ul.innerHTML = '';
-    moveSel.innerHTML = '<option value="">Move to…</option>';
     moveSel.hidden = true;
-    // "Show muted" only means anything in the unified view (server/index.js's
-    // hideMuted filter is unified-only by design — a single account's own folder
-    // view always shows its own unread regardless of schedule).
-    const showMutedBtn = $('#btn-show-muted');
-    if (showMutedBtn) showMutedBtn.hidden = false;
-    for (const [key, label, icon] of [['INBOX', 'Inbox', '📥'], ['__SENT__', 'Sent', '📤']]) {
-      const li = document.createElement('li');
-      li.dataset.path = key;
-      if (key === state.currentFolder) li.classList.add('active');
-      li.innerHTML = `<span class="f-icon">${icon}</span><span>${label}</span>`;
-      li.addEventListener('click', () => openFolder(key));
-      ul.appendChild(li);
-    }
-    appendSavedSearchRows(ul);
-    appendFollowUpRow(ul);
-    appendSnoozedRow(ul);
-    appendScheduledRow(ul);
-    appendOutboxRow(ul);
-    appendCalendarRow(ul);
-    appendAttachmentsRow(ul);
-    appendTodayRow(ul, { first: true });
+    renderSmartRows();
+    renderSavedSearches();
     // total unread badge per account is refreshed alongside
     refreshUnread();
+    // The stacks that are open show their trees in this view too, so theirs
+    // need to be fresh as well — the cache, not a fetch, when recent.
+    refreshOpenStacks();
+    renderAccounts();
     return;
   }
 
+  const forAccount = state.currentAccount;
+  let list;
   try {
-    state.folders = await API.folders();
+    list = await API.folders();
   } catch (e) {
     toast('Cannot load folders: ' + e.message, 5000);
     return;
   }
+  // Switched again while this was in flight: these are the wrong folders for
+  // what is now on screen. The cache is still right to keep them.
+  folderCache.set(forAccount, list);
+  folderLoadedAt.set(forAccount, Date.now());
+  if (state.currentAccount !== forAccount) return;
+  state.folders = list;
   // Every account's number, not just this one's — the whole point of the
   // server-side total (see refreshUnread). Not awaited: the folder tree below
   // doesn't depend on it, and it repaints the sidebar itself when it lands.
   refreshUnread();
-  renderAccounts();
-  ul.innerHTML = '';
-  moveSel.innerHTML = '<option value="">Move to…</option>';
+  // The selection's Move button opens a tree built from state.folders when it
+  // is pressed (showSelectionMoveMenu), so there is no list to fill here.
   moveSel.hidden = false;
-  const showMutedBtn = $('#btn-show-muted');
-  if (showMutedBtn) showMutedBtn.hidden = true;
-  for (const f of state.folders) {
-    // `system` is Hmelj's own machinery, not a mailbox (server/index.js sets
-    // it — today just the Snoozed folder). Skipped BEFORE the move target is
-    // offered as well as before the row is drawn: filing a message into
-    // Snoozed by hand would move it with nothing recorded to bring it back,
-    // which is the one way to lose a message in there. The 🕰️ Snoozed row
-    // below is how snoozed mail is meant to be reached, and it shows when
-    // each message is due rather than just that it is gone.
-    if (f.system) continue;
-    moveSel.insertAdjacentHTML('beforeend', `<option value="${escAttr(f.path)}">${esc(f.path)}</option>`);
-    if (f.hidden) continue;
-    const li = document.createElement('li');
-    li.dataset.path = f.path;
-    if (f.path === state.currentFolder) li.classList.add('active');
-    // Depth used to come from splitting the real path by delimiter, which
-    // reflected the server's own (very inconsistent across providers)
-    // nesting — now that the server normalizes every folder's display
-    // parent to either "top-level" or "directly under INBOX" (see
-    // folderTree.js#sortFolderTree), depth is always exactly 0 or 1, and
-    // f.parent already reflects that directly — no path math needed here.
-    const depth = f.parent ? 1 : 0;
-    li.style.paddingLeft = 14 + depth * 14 + 'px';
-    li.innerHTML = `<span class="f-icon">${folderIcon(f)}</span><span>${esc(f.name)}</span>` +
-      (f.unseen ? `<span class="f-count">${f.unseen}</span>` : '');
-    li.addEventListener('click', () => openFolder(f.path));
-    li.addEventListener('contextmenu', (e) => { e.preventDefault(); showFolderMenu(f.path, e.clientX, e.clientY); });
-    bindLongPress(li, (x, y) => showFolderMenu(f.path, x, y));
-    ul.appendChild(li);
-  }
-  // Last, below the real mailboxes: none of these is one. See
-  // appendSavedSearchRows, appendScheduledRow and appendCalendarRow.
-  appendSavedSearchRows(ul);
-  appendFollowUpRow(ul);
-  appendSnoozedRow(ul);
-  appendScheduledRow(ul);
-  appendOutboxRow(ul);
-  appendCalendarRow(ul);
-  appendAttachmentsRow(ul);
-  appendTodayRow(ul, { first: true });
-  updateSilenceMarkers();
+  renderSmartRows();
+  renderSavedSearches();
+  revealInSidebar(forAccount, state.currentFolder);
+  renderAccounts();
+  refreshOpenStacks();
 }
 
 /**
@@ -1229,17 +1893,46 @@ function safeInsets() {
 // tap outside, another menu opening on top. Lets a caller that AWAITS a choice
 // (Compose.pickSendTime) resolve on dismissal instead of hanging forever.
 let ctxMenuOnClose = null;
+// What had the focus when the menu opened. It gets it back when the menu goes,
+// so a keyboard user carries on from the button they opened it with instead of
+// being dropped at the top of the page.
+let ctxMenuReturnFocus = null;
+// The open menu: its element, the stack of pages (a submenu is a page pushed on
+// top, Back pops it) and where it was asked to appear. null while closed.
+let ctxMenu = null;
+// Where the last menu was opened. A dialog that used to follow a menu choice
+// (showMoveDialog) is a menu itself now, and opens where its parent was.
+let ctxMenuLastPoint = null;
 
 function closeCtxMenu() {
   $$('.ctx-menu').forEach((m) => m.remove());
   $$('.ctx-menu-backdrop').forEach((b) => b.remove());
+  ctxMenu = null;
+  const back = ctxMenuReturnFocus;
+  ctxMenuReturnFocus = null;
+  if (back?.isConnected && typeof back.focus === 'function') {
+    try { back.focus({ preventScroll: true }); } catch { /* an element that cannot take focus any more */ }
+  }
   const cb = ctxMenuOnClose;
   ctxMenuOnClose = null; // cleared BEFORE calling: the callback may open another menu
   cb?.();
 }
 
-/** Builds+positions a .ctx-menu of `items` ({label, danger, onClick}) at (x, y), clamped to the viewport.
- * Closes on any tap outside it via a full-viewport transparent backdrop — NOT a
+/**
+ * Builds a .ctx-menu of `items` at (x, y), clamped to the viewport; below 900px
+ * it is the same menu as a sheet from the bottom edge instead.
+ *
+ * Items: `{label, icon, hint, danger, disabled, checked, selected, indent,
+ * plain, onClick}`, `{label, icon, submenu: () => page}` (a page is
+ * `{title, subtitle, items, quick, search}`, the function may be async),
+ * `{divider: true}` and `{heading: 'Text'}`. Labels are HTML and go through
+ * I18n.t, exactly as they always have; `plain: true` marks a label that is the
+ * user's own text (a folder name), which is escaped and never looked up.
+ * Options: `title`/`subtitle` for the head, `quick` for up to four tiles above
+ * the list, `search: {placeholder, empty(q)}` for a filter field, `anchor` to
+ * line the menu up under an element instead of at a point.
+ *
+ * Closes on any tap outside it via a full-viewport backdrop — NOT a
  * document-level click listener (the old approach): the message reading pane's
  * body renders inside a sandboxed <iframe> (see messageFrame.js), and a tap
  * landing inside that iframe fires in the IFRAME's own document, which never
@@ -1247,26 +1940,171 @@ function closeCtxMenu() {
  * never be dismissed by tapping the (usually screen-filling) message body. A
  * backdrop element sits above the iframe in stacking order instead, so it
  * physically catches the tap regardless of what's underneath. Same idiom
- * #user-menu-backdrop already uses for the user menu sheet. */
-function openCtxMenu(items, x, y, { onClose = null } = {}) {
+ * #user-menu-backdrop already uses for the user menu sheet.
+ */
+function openCtxMenu(items, x, y, { onClose = null, title = '', subtitle = '', quick = null, search = null, anchor = null } = {}) {
+  // Read BEFORE closing the previous menu, which hands the focus back to
+  // whatever opened THAT one — a menu opened from inside another one should
+  // return to the same place the first would have.
+  let returnTo = document.activeElement;
+  if (returnTo?.closest?.('.ctx-menu')) returnTo = ctxMenuReturnFocus;
   closeCtxMenu();
   ctxMenuOnClose = onClose;
+  ctxMenuReturnFocus = returnTo && returnTo !== document.body ? returnTo : null;
+  ctxMenuLastPoint = { x, y };
+  // The same breakpoint every other phone layout in the app uses. A popover
+  // next to a fingertip is too small to hit and lands under the hand that
+  // opened it; a sheet from the bottom edge is where the thumb already is.
+  const sheet = isMobileViewport();
   const backdrop = document.createElement('div');
-  backdrop.className = 'ctx-menu-backdrop';
+  backdrop.className = 'ctx-menu-backdrop' + (sheet ? ' ctx-menu-scrim' : '');
   backdrop.addEventListener('mousedown', closeCtxMenu);
   backdrop.addEventListener('contextmenu', (e) => { e.preventDefault(); closeCtxMenu(); });
   document.body.appendChild(backdrop);
   const menu = document.createElement('div');
-  menu.className = 'ctx-menu';
-  // A `disabled` item is an explanation rather than a choice: it stands where an
-  // action the user came looking for would be and says why it isn't on offer (see
-  // showFolderMenu's already-silenced-by-schedule case), which tells them more than
-  // the row simply not being there.
-  menu.innerHTML = items.map((it, i) => {
-    const cls = [it.danger ? 'danger' : '', it.disabled ? 'ctx-note' : ''].filter(Boolean).join(' ');
-    return `<button data-i="${i}"${cls ? ` class="${cls}"` : ''}${it.disabled ? ' disabled' : ''}>${I18n.t(it.label)}</button>`;
-  }).join('');
+  menu.className = 'ctx-menu' + (sheet ? ' ctx-sheet' : '');
+  menu.setAttribute('role', 'menu');
   document.body.appendChild(menu);
+  ctxMenu = { menu, stack: [{ title, subtitle, items, quick, search }], x, y, anchor, sheet };
+  menu.addEventListener('click', ctxMenuClick);
+  menu.addEventListener('input', (e) => {
+    if (!e.target.matches('.ctx-search-input')) return;
+    ctxMenuTop().query = e.target.value;
+    ctxMenuRender({ keepSearchFocus: true });
+  });
+  ctxMenuRender({ focus: true });
+}
+
+// How the user last interacted — decides whether a freshly opened menu puts
+// the keyboard focus on its first entry (keyboard) or only on itself (pointer).
+let ctxLastInput = 'pointer';
+document.addEventListener('pointerdown', () => { ctxLastInput = 'pointer'; }, true);
+document.addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) ctxLastInput = 'key'; }, true);
+
+/** The page on top of the stack — what the menu is showing right now. */
+function ctxMenuTop() { return ctxMenu.stack[ctxMenu.stack.length - 1]; }
+
+/** A label's visible text, for the search filter. Labels are HTML. */
+function ctxLabelText(it) {
+  if (it.plain) return String(it.label ?? '');
+  const d = document.createElement('div');
+  d.innerHTML = I18n.t(it.label ?? '');
+  return d.textContent || '';
+}
+
+/** What the page lists at the moment: everything, or — while something is
+ *  typed in its search field — the entries whose label contains it, without
+ *  headings, dividers or indentation (a match is shown on its own, so where it
+ *  sits in the tree is its hint instead). */
+function ctxMenuView(page) {
+  const q = (page.query || '').trim().toLowerCase();
+  if (!q) return page.items;
+  const hits = page.items
+    .filter((it) => it.label != null && !it.heading && !it.divider && !it.disabled)
+    .filter((it) => (ctxLabelText(it) + ' ' + (it.searchText || '')).toLowerCase().includes(q))
+    .map((it) => ({ ...it, indent: 0, hint: it.searchHint ?? it.hint }));
+  if (hits.length) return hits;
+  const fallback = page.search?.empty?.(page.query.trim());
+  return fallback ? [].concat(fallback) : [{ label: 'No matches', disabled: true }];
+}
+
+function ctxItemHtml(it, i, withIcons) {
+  const sel = it.selected || it.checked;
+  const cls = ['ctx-item', it.danger && 'danger', it.disabled && 'ctx-note', sel && 'sel', it.submenu && 'has-sub']
+    .filter(Boolean).join(' ');
+  // Toggles and choices say what they are, so a screen reader announces
+  // "checked" rather than leaving it to the colour of the row.
+  const role = it.checked !== undefined ? 'menuitemcheckbox' : it.selected !== undefined ? 'menuitemradio' : 'menuitem';
+  const aria = role === 'menuitem' ? '' : ` aria-checked="${sel ? 'true' : 'false'}"`;
+  const indent = Number(it.indent) > 0 ? ` style="--indent:${Number(it.indent)}"` : '';
+  const icon = withIcons ? (it.icon ? iconHtml(it.icon, 'ctx-ic') : '<span class="ctx-ic" aria-hidden="true"></span>') : '';
+  const label = it.plain
+    ? `<span class="ctx-label" data-no-i18n>${esc(it.label)}</span>`
+    : `<span class="ctx-label">${I18n.t(it.label)}</span>`;
+  const hint = it.hint ? `<span class="ctx-hint" data-no-i18n>${esc(it.plain ? it.hint : I18n.t(it.hint))}</span>` : '';
+  const more = it.submenu ? iconHtml('chevron-right', 'ctx-more') : '';
+  return `<button type="button" role="${role}" data-i="${i}" class="${cls}"${aria}${indent}${it.submenu ? ' aria-haspopup="menu"' : ''}${it.disabled ? ' disabled' : ''}>${icon}${label}${hint}${more}</button>`;
+}
+
+/** Paints the page on top of the stack. Also what a search keystroke and Back
+ *  call, so it re-positions too: a submenu is rarely as tall as its parent. */
+function ctxMenuRender({ focus = false, keepSearchFocus = false, focusIndex = null } = {}) {
+  const st = ctxMenu;
+  if (!st) return;
+  const { menu } = st;
+  const page = ctxMenuTop();
+  const depth = st.stack.length - 1;
+  const view = ctxMenuView(page);
+  page.view = view;
+  const quick = (!page.query && page.quick?.length) ? page.quick : null;
+  // Icons are all or nothing per page: a column of icons with a gap in it
+  // reads as a mistake, and a menu with none at all (an older caller) should
+  // not be indented by an empty column either.
+  const withIcons = view.some((it) => it.icon);
+  const title = page.title ? I18n.t(page.title) : '';
+  const subtitle = page.subtitle ? I18n.t(page.subtitle) : '';
+  menu.setAttribute('aria-label', title || I18n.t('Menu'));
+  menu.classList.toggle('has-head', !!(title || subtitle || depth));
+
+  // The search field survives a re-render (it is what triggered it), so the
+  // caret and the on-screen keyboard stay where they are.
+  const oldSearch = keepSearchFocus ? menu.querySelector('.ctx-search') : null;
+  let top = '';
+  if (st.sheet) top += '<span class="ctx-grip" aria-hidden="true"></span>';
+  if (title || subtitle || depth) {
+    top += `<div class="ctx-head">${depth ? `<button type="button" class="ctx-back" aria-label="${escAttr(I18n.t('Back'))}">${iconHtml('chevron-left')}</button>` : ''}
+      <div class="ctx-head-text">${title ? `<div class="ctx-title" data-no-i18n>${esc(title)}</div>` : ''}${subtitle ? `<div class="ctx-sub" data-no-i18n>${esc(subtitle)}</div>` : ''}</div></div>`;
+  }
+  if (page.search && !oldSearch) {
+    const ph = I18n.t(page.search.placeholder || 'Search');
+    top += `<div class="ctx-search"><input type="search" class="ctx-search-input" aria-label="${escAttr(ph)}" placeholder="${escAttr(ph)}" value="${escAttr(page.query || '')}" autocomplete="off" spellcheck="false"></div>`;
+  }
+  let body = '';
+  if (quick) {
+    body += `<div class="ctx-quick" role="group">${quick.map((q, i) => `<button type="button" role="menuitem" class="ctx-quick-btn${q.danger ? ' danger' : ''}" data-q="${i}"${q.disabled ? ' disabled' : ''}>${q.icon ? iconHtml(q.icon) : ''}<span>${I18n.t(q.label)}</span></button>`).join('')}</div>`;
+  }
+  // Groups: a divider closes one and opens the next. The first group gets a
+  // rule above it only when the tiles sit there — under the head the head's
+  // own border already separates them.
+  const groups = [[]];
+  view.forEach((it, i) => {
+    if (it.divider) { if (groups[groups.length - 1].length) groups.push([]); return; }
+    groups[groups.length - 1].push([it, i]);
+  });
+  body += groups.filter((g) => g.length).map((g, gi) => `<div class="ctx-sec${gi || quick ? ' ln' : ''}" role="none">${g.map(([it, i]) =>
+    it.heading ? `<div class="ctx-heading" role="presentation">${esc(I18n.t(it.heading))}</div>` : ctxItemHtml(it, i, withIcons)).join('')}</div>`).join('');
+
+  if (oldSearch) {
+    // Only the list below the field changes while typing.
+    menu.querySelectorAll('.ctx-quick, .ctx-sec').forEach((el) => el.remove());
+    menu.querySelector('.ctx-top').insertAdjacentHTML('afterend', body);
+  } else {
+    menu.innerHTML = `<div class="ctx-top">${top}</div>${body}`;
+  }
+  ctxMenuPlace();
+  if (focus && ctxLastInput === 'pointer' && focusIndex == null) {
+    // Opened by a click or a long press: the focus moves into the menu (so the
+    // arrow keys and Escape still work) but onto the menu itself, not onto an
+    // entry — a ring around the first tile nobody pointed at looks like a
+    // preselection. The arrow keys start from the top.
+    menu.tabIndex = -1;
+    menu.focus({ preventScroll: true });
+  } else if (focus) {
+    const first = (focusIndex != null && menu.querySelector(`.ctx-item[data-i="${focusIndex}"]`))
+      // On a phone the field would raise the keyboard over half the sheet
+      // before anybody asked to type, so there it is the first entry instead.
+      || (!st.sheet && menu.querySelector('.ctx-search-input'))
+      || ctxMenuFocusables().find((el) => !el.matches('.ctx-back, .ctx-search-input'));
+    first?.focus({ preventScroll: true });
+    if (first && !st.sheet) first.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
+/** Positions a desktop menu. A sheet is placed by CSS alone. */
+function ctxMenuPlace() {
+  const st = ctxMenu;
+  if (!st || st.sheet) return;
+  const { menu } = st;
   // Clamp into the safe area, not merely into the viewport. Two things were
   // wrong before: on a phone in landscape the menu could be positioned under
   // the camera cutout or the navigation bar, and — worse — a menu TALLER than
@@ -1281,20 +2119,141 @@ function openCtxMenu(items, x, y, { onClose = null } = {}) {
   const top = inset.top + 8, bottom = inset.bottom + 8;
   const left = inset.left + 8, right = inset.right + 8;
   const r = menu.getBoundingClientRect();
+  let { x, y } = st;
+  if (st.anchor?.isConnected) {
+    // Under the element, left edges aligned; flipped to its right edge when
+    // that would run off the screen, and above it when below has no room.
+    const a = st.anchor.getBoundingClientRect();
+    x = a.left + r.width > innerWidth - right ? a.right - r.width : a.left;
+    y = a.bottom + 4;
+    if (y + r.height > innerHeight - bottom && a.top - 4 - r.height >= top) y = a.top - 4 - r.height;
+  }
   // Math.max(left, …) as well as the min: on a narrow screen a menu wider than
   // the space left would otherwise be pushed off the LEFT edge instead.
   menu.style.left = Math.max(left, Math.min(x, innerWidth - right - r.width)) + 'px';
   menu.style.top = Math.max(top, Math.min(y, innerHeight - bottom - r.height)) + 'px';
-  menu.querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => {
-    // Picking an item is NOT a dismissal: the item's own handler is the answer.
-    // This has to be cleared before closeCtxMenu(), which would otherwise fire
-    // onClose first and let a waiting caller resolve "cancelled" ahead of it.
-    ctxMenuOnClose = null;
-    closeCtxMenu();
-    // A disabled button never fires this, but it also carries no onClick — guarded
-    // so a future non-disabled note item can't turn into a TypeError either.
-    items[+btn.dataset.i].onClick?.();
-  }));
+}
+
+function ctxMenuFocusables() {
+  if (!ctxMenu) return [];
+  return [...ctxMenu.menu.querySelectorAll('.ctx-back, .ctx-search-input, .ctx-quick-btn:not([disabled]), .ctx-item:not([disabled])')];
+}
+
+async function ctxMenuClick(e) {
+  if (e.target.closest('.ctx-back')) { ctxMenuBack(); return; }
+  const btn = e.target.closest('button[data-i], button[data-q]');
+  if (!btn || btn.disabled || !ctxMenu) return;
+  const page = ctxMenuTop();
+  const it = btn.dataset.q != null ? page.quick[+btn.dataset.q] : page.view[+btn.dataset.i];
+  if (!it) return;
+  if (it.submenu) { ctxMenuOpenSub(it, +btn.dataset.i); return; }
+  // Picking an item is NOT a dismissal: the item's own handler is the answer.
+  // This has to be cleared before closeCtxMenu(), which would otherwise fire
+  // onClose first and let a waiting caller resolve "cancelled" ahead of it.
+  ctxMenuOnClose = null;
+  closeCtxMenu();
+  // A disabled button never fires this, but it also carries no onClick — guarded
+  // so a future non-disabled note item can't turn into a TypeError either.
+  it.onClick?.();
+}
+
+/** Opens a submenu as a page of the same menu. Its builder may have to fetch
+ *  (a folder tree), so the menu is checked again afterwards: it may have been
+ *  closed, or replaced, while the request was out. */
+async function ctxMenuOpenSub(it, fromIndex) {
+  const st = ctxMenu;
+  st.menu.classList.add('loading');
+  let page;
+  try { page = await it.submenu(); }
+  catch (e) { toast(e.message, 5000); }
+  if (ctxMenu !== st) return;
+  st.menu.classList.remove('loading');
+  if (!page) return;
+  ctxMenuTop().returnIndex = fromIndex;
+  st.stack.push({ ...page, query: '' });
+  ctxMenuRender({ focus: true });
+}
+
+/** One level back: a submenu returns to its parent, the root page closes the
+ *  menu. Escape, the Back arrow, the head's ‹ and Android's back key all come
+ *  through here. */
+function ctxMenuBack() {
+  if (!ctxMenu) return false;
+  if (ctxMenu.stack.length > 1) {
+    ctxMenu.stack.pop();
+    const page = ctxMenuTop();
+    ctxMenuRender({ focus: true, focusIndex: page.returnIndex });
+    return true;
+  }
+  closeCtxMenu();
+  return true;
+}
+
+// Keyboard: arrows walk the entries, Enter/Space pick (they are real buttons),
+// Escape and ← go back a level, → opens a submenu, Tab stays inside. On the
+// document in the CAPTURE phase so the menu answers before anything under it —
+// compose's own Escape, the list's shortcuts — gets the key.
+document.addEventListener('keydown', (e) => {
+  if (!ctxMenu) return;
+  const { menu } = ctxMenu;
+  const inField = e.target?.matches?.('.ctx-search-input');
+  const list = ctxMenuFocusables();
+  const nav = list.filter((el) => !el.matches('.ctx-back'));
+  const at = nav.indexOf(document.activeElement);
+  const go = (i) => { const el = nav[(i + nav.length) % nav.length]; el?.focus(); el?.scrollIntoView?.({ block: 'nearest' }); };
+  const handled = () => { e.preventDefault(); e.stopPropagation(); };
+  switch (e.key) {
+    case 'Escape': handled(); ctxMenuBack(); return;
+    case 'ArrowDown': handled(); go(at < 0 ? 0 : at + 1); return;
+    case 'ArrowUp': handled(); go(at < 0 ? nav.length - 1 : at - 1); return;
+    case 'Home': if (inField) return; handled(); go(0); return;
+    case 'End': if (inField) return; handled(); go(nav.length - 1); return;
+    case 'ArrowLeft':
+      if (inField) return;
+      if (document.activeElement?.matches('.ctx-quick-btn')) { handled(); go(at - 1); return; }
+      if (ctxMenu.stack.length > 1) { handled(); ctxMenuBack(); }
+      return;
+    case 'ArrowRight':
+      if (inField) return;
+      if (document.activeElement?.matches('.ctx-quick-btn')) { handled(); go(at + 1); return; }
+      if (document.activeElement?.matches('.ctx-item.has-sub')) { handled(); document.activeElement.click(); }
+      return;
+    case 'Enter':
+      // In the search field Enter takes the first match — typing a folder's
+      // name and pressing Enter is the whole point of having the field.
+      if (inField) { handled(); menu.querySelector('.ctx-item:not([disabled])')?.click(); }
+      return;
+    case 'Tab': {
+      handled();
+      const i = list.indexOf(document.activeElement);
+      const next = list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+      next?.focus();
+      return;
+    }
+  }
+}, true);
+
+addEventListener('resize', () => { if (ctxMenu && ctxMenu.sheet !== isMobileViewport()) closeCtxMenu(); else ctxMenuPlace(); });
+
+/** A moment in the near future, as short as a menu hint can be: "15:00" for
+ *  today, "Thu, 08:00" within the coming week, the full date beyond that. The
+ *  time follows the 12/24-hour setting (fmtDate). */
+function fmtWhenShort(at) {
+  const d = new Date(at);
+  const now = new Date();
+  // fmtDate gives the time alone for a moment today — so the same clock time
+  // put on today's date is how to get just the time in the user's format.
+  const sameTimeToday = new Date(now);
+  sameTimeToday.setHours(d.getHours(), d.getMinutes(), 0, 0);
+  const clock = fmtDate(sameTimeToday);
+  if (d.toDateString() === now.toDateString()) return clock;
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5);
+  if (days > 0 && days < 7) {
+    let wd;
+    try { wd = new Intl.DateTimeFormat(I18n.lang(), { weekday: 'short' }).format(d).replace(/\.$/, ''); } catch { wd = ''; }
+    return wd ? `${wd}, ${clock}` : fmtDate(d, { long: true });
+  }
+  return fmtDate(d, { long: true });
 }
 
 /**
@@ -1304,7 +2263,7 @@ function openCtxMenu(items, x, y, { onClose = null } = {}) {
  * hundreds/thousands unread, since server/index.js's markAccountRead has to
  * touch every in-scope folder. This flips every currently-LOADED unread
  * message matching `matches(m)` to read immediately (same instant feel as
- * marking one message read — see mvToggleRead), then fires `apiCall()` in
+ * marking one message read — see cardToggleRead), then fires `apiCall()` in
  * the background rather than blocking on it.
  *
  * `apiCall()` must resolve to `{ marked, failedFolders, failedAccounts }`
@@ -1419,16 +2378,25 @@ async function setFolderMute(accountId, path, until) {
   if (state.currentAccount === 'all' && !state.showMuted) { state.page = 1; loadMessages(); }
 }
 
-/** Second-level menu: how long. Opened at the same spot the folder menu was, so on a
- * phone it lands under the same thumb that just long-pressed the folder. */
-function showMuteMenu(accountId, path, x, y) {
+/** Second level: how long. A page of the folder menu now (with Back), so on a
+ * phone it stays under the same thumb that just long-pressed the folder. The
+ * hint on each duration is the moment it ends. */
+function muteMenuPage(accountId, path) {
   const items = MUTE_DURATIONS.map(([label, mins]) => ({
-    label, onClick: () => setFolderMute(accountId, path, Date.now() + mins * 60e3),
+    icon: 'bell-off',
+    label,
+    hint: fmtWhenShort(Date.now() + mins * 60e3),
+    onClick: () => setFolderMute(accountId, path, Date.now() + mins * 60e3),
   }));
+  // Tomorrow's date, always — not "the next 8:00", which before eight in the
+  // morning is today's and silenced the folder for two hours instead of a day.
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(8, 0, 0, 0);
   items.push({
+    icon: 'bell-off',
     label: 'Until tomorrow morning',
-    // Tomorrow's date, always — not "the next 8:00", which before eight in the
-    // morning is today's and silenced the folder for two hours instead of a day.
+    hint: fmtWhenShort(tomorrow.getTime()),
     onClick: () => {
       const t = new Date();
       t.setDate(t.getDate() + 1);
@@ -1436,7 +2404,9 @@ function showMuteMenu(accountId, path, x, y) {
       setFolderMute(accountId, path, t.getTime());
     },
   });
+  items.push({ divider: true });
   items.push({
+    icon: 'snooze',
     label: 'Until a set time…',
     onClick: async () => {
       const now = new Date(Date.now() + 60 * 60e3);
@@ -1455,7 +2425,14 @@ function showMuteMenu(accountId, path, x, y) {
       setFolderMute(accountId, path, nextLocalTime(hh, mm));
     },
   });
-  openCtxMenu(items, x, y);
+  return { title: 'Mute', subtitle: splitFolderPath(path, accountId).leaf, items };
+}
+
+/** The same page as a menu of its own, for a caller that has no folder menu
+ *  to open it from. */
+function showMuteMenu(accountId, path, x, y) {
+  const page = muteMenuPage(accountId, path);
+  openCtxMenu(page.items, x, y, { title: page.title, subtitle: page.subtitle });
 }
 
 /* ---------- creating and managing folders from the sidebar ----------
@@ -1471,8 +2448,8 @@ function showMuteMenu(accountId, path, x, y) {
  *  '/', Courier-style IMAP uses '.', Exchange has its own. Guessing wrong does
  *  not fail — it silently creates a top-level folder with a slash in its
  *  NAME, which then cannot be nested or cleanly deleted. */
-function folderDelimiter() {
-  return (state.folders || []).find((f) => f.delimiter)?.delimiter || '/';
+function folderDelimiter(accountId = state.currentAccount) {
+  return (foldersOf(accountId) || []).find((f) => f.delimiter)?.delimiter || '/';
 }
 
 /** The account's own special folders, which may not be renamed or deleted from
@@ -1480,9 +2457,9 @@ function folderDelimiter() {
  *  a real folder does not announce itself — mail simply stops being filed
  *  where it should be, days later. Settings › Folders is where those are
  *  repointed, deliberately. */
-function isProtectedFolder(path) {
+function isProtectedFolder(path, accountId = state.currentAccount) {
   if (String(path).toUpperCase() === 'INBOX') return true;
-  const a = acct();
+  const a = acctById(accountId);
   if (!a) return false;
   return [a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
     .filter(Boolean).includes(path);
@@ -1491,8 +2468,8 @@ function isProtectedFolder(path) {
 /** The leaf name and the parent prefix of a path, split on this account's own
  *  delimiter. Rename edits only the leaf, so renaming can never silently MOVE
  *  a folder to a different parent. */
-function splitFolderPath(path) {
-  const d = folderDelimiter();
+function splitFolderPath(path, accountId = state.currentAccount) {
+  const d = folderDelimiter(accountId);
   const at = String(path).lastIndexOf(d);
   return at < 0 ? { parent: '', leaf: String(path) } : { parent: path.slice(0, at + d.length), leaf: path.slice(at + d.length) };
 }
@@ -1500,19 +2477,19 @@ function splitFolderPath(path) {
 /** Create, then show it: a folder made and left invisible reads as a failure.
  *  loadFolders() re-reads the sidebar; the server already refreshed its own
  *  cache and broadcast to other tabs. */
-async function createFolderAt(fullPath) {
+async function createFolderAt(fullPath, accountId = state.currentAccount) {
   try {
-    await API.createFolder(fullPath);
+    await API.createFolder(fullPath, accountId);
     toast(`${I18n.t('Folder created')}: ${fullPath}`);
-    await loadFolders();
+    await reloadFoldersOf(accountId);
   } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + e.message, 6000); }
 }
 
 /** Folders a date sweep may run on: not the ones with a job of their own.
  *  Mirrors archive.js#isArchivableFolder on the server, which is the one that
  *  actually enforces it. */
-function isArchivableFrom(path) {
-  const a = acct();
+function isArchivableFrom(path, accountId = state.currentAccount) {
+  const a = acctById(accountId);
   if (!a || !path || path.startsWith('__')) return false;
   return ![a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
     .filter(Boolean).includes(path);
@@ -1525,7 +2502,7 @@ function isArchivableFrom(path) {
  * says yes to moving mail in bulk, and a confirmation that cannot name one
  * ("archive old mail in this folder?") is not a confirmation.
  */
-async function askArchiveBefore(path) {
+async function askArchiveBefore(path, accountId = state.currentAccount) {
   // A year back: old enough that the answer is rarely "all of it", recent
   // enough to be a plausible default rather than a number to be overwritten.
   const suggested = new Date();
@@ -1543,7 +2520,7 @@ async function askArchiveBefore(path) {
 
   let count;
   try {
-    ({ count } = await API.archiveBefore(path, before, { dryRun: true }));
+    ({ count } = await API.archiveBefore(path, before, { dryRun: true, accountId }));
   } catch (e) { toast(I18n.t('Could not count those messages') + ': ' + e.message, 6000); return; }
   if (!count) { toast(I18n.t('Nothing in this folder is older than that')); return; }
 
@@ -1553,28 +2530,95 @@ async function askArchiveBefore(path) {
 
   toast(I18n.t('Archiving…'));
   try {
-    const r = await API.archiveBefore(path, before);
+    const r = await API.archiveBefore(path, before, { accountId });
     toast(`${I18n.t('Archived')} ${r.moved} ${I18n.t('message(s)')}`, 5000);
-    await loadFolders();
-    if (state.currentFolder === path) loadMessages();
+    await reloadFoldersOf(accountId);
+    // An Inbox is also part of the unified list.
+    if (viewingFolder(accountId, path) || state.currentAccount === 'all') loadMessages();
   } catch (e) { toast(I18n.t('Archiving failed') + ': ' + e.message, 8000); }
 }
 
-function showFolderMenu(path, x, y) {
+/**
+ * A folder's menu, grouped as in the prototype: reading, managing, quieting
+ * and archiving, then the two destructive ones in red. Every entry keeps the
+ * condition it always had (shared accounts, protected folders, no Archive
+ * folder, the schedule already keeping it quiet).
+ */
+function showFolderMenu(path, x, y, accountId = state.currentAccount) {
+  const account = acctById(accountId);
+  const own = account && !account.shared;
+  const f = (foldersOf(accountId) || []).find((it) => it.path === path);
+  const unseen = f?.unseen || 0;
   const items = [{
+    icon: 'mail-open',
     label: 'Mark all as read',
     onClick: () => markAllReadOptimistic(
-      (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === state.currentAccount,
+      (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === accountId,
       async () => {
-        const r = await API.markFolderRead(path);
+        const r = await API.markFolderRead(path, accountId);
+        if (accountId !== state.currentAccount) reloadFoldersOf(accountId);
         return { marked: r.marked, failedFolders: [], failedAccounts: [] };
       }
     ),
   }];
-  // Mute sits between "mark read" and the destructive "Empty" — see the block above
-  // for why it's hidden on a shared-in account rather than offered and then refused.
-  const account = acct();
-  if (account && !account.shared) {
+  // Folder management. Only on an account of your own: a shared-in account's
+  // folders belong to whoever shared it, and the server would refuse anyway —
+  // the same reasoning the Mute entry below uses.
+  if (own) {
+    const d = folderDelimiter(accountId);
+    items.push({ divider: true });
+    items.push({
+      icon: 'plus',
+      label: 'New subfolder…',
+      onClick: async () => {
+        const name = await Dialog.prompt(I18n.t('New subfolder'), {
+          label: I18n.t('Name'),
+          hint: `${I18n.t('Inside')} ${esc(path)}`,
+        });
+        // The name is a LEAF, so a delimiter typed into it would create a
+        // level nobody asked for — and on a server that forbids it, an error
+        // instead of a folder. Folded to a space, which is what the user
+        // almost certainly meant by it.
+        if (name) createFolderAt(path + d + name.split(d).join(' ').trim(), accountId);
+      },
+    });
+    items.push({
+      icon: 'folder-plus',
+      label: 'New folder…',
+      onClick: async () => {
+        const name = await Dialog.prompt(I18n.t('New folder'), { label: I18n.t('Name') });
+        if (name) createFolderAt(name, accountId);
+      },
+    });
+    if (!isProtectedFolder(path, accountId)) {
+      items.push({
+        icon: 'compose',
+        label: 'Rename…',
+        onClick: async () => {
+          const { parent, leaf } = splitFolderPath(path, accountId);
+          const next = await Dialog.prompt(I18n.t('Rename folder'), { label: I18n.t('Name'), value: leaf });
+          if (!next || next === leaf) return;
+          const target = parent + next.split(d).join(' ').trim();
+          try {
+            await API.renameFolder(path, target, accountId);
+            toast(I18n.t('Renamed'));
+            await reloadFoldersOf(accountId);
+            // Following it matters more than it sounds: the old path is gone,
+            // so a list still pointed at it would sit there empty with no
+            // explanation.
+            if (viewingFolder(accountId, path)) openFolder(target);
+          } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + e.message, 6000); }
+        },
+      });
+      // A new parent, same rules as Rename (it IS a rename, to another path).
+      items.push({ icon: 'move', label: 'Move to…', submenu: () => folderMoveMenuPage(path, accountId) });
+    }
+  }
+  // Mute sits between managing and the destructive entries — see the block
+  // above setFolderMute for why it's hidden on a shared-in account rather
+  // than offered and then refused.
+  const quiet = [];
+  if (own) {
     const until = ScheduleUtil.folderMutedUntil(account, path);
     // Three states, in priority order. A temporary Mute wins because it's the one
     // the user set by hand here and the one they'd come back to lift. Otherwise, if
@@ -1585,100 +2629,65 @@ function showFolderMenu(path, x, y) {
     // only start mattering once the schedule turned notifications back on, which is
     // not what reaching for Mute means.)
     if (until) {
-      items.push({ label: `🔔 ${I18n.t('Unmute')} — ${I18n.t('muted until')} ${fmtDate(until)}`, onClick: () => setFolderMute(account.id, path, null) });
+      quiet.push({ icon: 'bell', label: 'Unmute', hint: `${I18n.t('muted until')} ${fmtWhenShort(until)}`, onClick: () => setFolderMute(account.id, path, null) });
     } else if (isQuietNow(ScheduleUtil.resolveEffectiveSchedule(account, path))) {
-      items.push({ label: `🔕 ${I18n.t('Silenced by schedule')}`, disabled: true });
+      quiet.push({ icon: 'bell-off', label: 'Silenced by schedule', disabled: true });
     } else {
-      items.push({ label: `🔕 ${I18n.t('Mute…')}`, onClick: () => showMuteMenu(account.id, path, x, y) });
+      quiet.push({ icon: 'bell-off', label: 'Mute', submenu: () => muteMenuPage(account.id, path) });
     }
-  }
-  // Emptying the account's main Inbox isn't offered at all — unlike every
-  // other folder, there's no plausible "I meant to do that" reading of it,
-  // just a single confirm dialog standing between one misclick and the
-  // entire inbox being gone.
-  if (path.toUpperCase() !== 'INBOX') {
-    items.push({
-      label: 'Empty', danger: true,
-      onClick: async () => {
-        if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
-        try {
-          const r = await API.emptyFolder(path);
-          toast(`Deleted ${r.deleted} message(s)`);
-          await loadFolders();
-          if (state.currentFolder === path) loadMessages();
-        } catch (e) { toast('Empty failed: ' + e.message); }
-      },
-    });
   }
   // "Archive before…" — only where there is an Archive folder to move into
   // (withRefileBoxes puts hasArchive on the account) and only from a folder it
   // makes sense to sweep. The server checks both again; this is what stops the
   // entry being offered and then refused.
-  if (account && !account.shared && account.hasArchive && isArchivableFrom(path)) {
-    items.push({ label: `🗄 ${I18n.t('Archive before…')}`, onClick: () => askArchiveBefore(path) });
+  if (own && account.hasArchive && isArchivableFrom(path, accountId)) {
+    quiet.push({ icon: 'archive', label: 'Archive before…', onClick: () => askArchiveBefore(path, accountId) });
   }
-  // Folder management. Only on an account of your own: a shared-in account's
-  // folders belong to whoever shared it, and the server would refuse anyway —
-  // the same reasoning the Mute entry above uses.
-  if (account && !account.shared) {
-    const d = folderDelimiter();
-    items.push({
-      label: `📁 ${I18n.t('New folder…')}`,
+  if (quiet.length) items.push({ divider: true }, ...quiet);
+  const danger = [];
+  // Emptying the account's main Inbox isn't offered at all — unlike every
+  // other folder, there's no plausible "I meant to do that" reading of it,
+  // just a single confirm dialog standing between one misclick and the
+  // entire inbox being gone.
+  if (path.toUpperCase() !== 'INBOX') {
+    danger.push({
+      icon: 'trash',
+      label: 'Empty folder', danger: true,
       onClick: async () => {
-        const name = await Dialog.prompt(I18n.t('New folder'), { label: I18n.t('Name') });
-        if (name) createFolderAt(name);
+        if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
+        try {
+          const r = await API.emptyFolder(path, accountId);
+          toast(`Deleted ${r.deleted} message(s)`);
+          await reloadFoldersOf(accountId);
+          if (viewingFolder(accountId, path)) loadMessages();
+        } catch (e) { toast('Empty failed: ' + e.message); }
       },
     });
-    items.push({
-      label: `📂 ${I18n.t('New subfolder…')}`,
+  }
+  if (own && !isProtectedFolder(path, accountId)) {
+    danger.push({
+      icon: 'close',
+      label: 'Delete folder', danger: true,
       onClick: async () => {
-        const name = await Dialog.prompt(I18n.t('New subfolder'), {
-          label: I18n.t('Name'),
-          hint: `${I18n.t('Inside')} ${esc(path)}`,
-        });
-        // The name is a LEAF, so a delimiter typed into it would create a
-        // level nobody asked for — and on a server that forbids it, an error
-        // instead of a folder. Folded to a space, which is what the user
-        // almost certainly meant by it.
-        if (name) createFolderAt(path + d + name.split(d).join(' ').trim());
+        if (!await Dialog.confirm(
+          `${I18n.t('Delete the folder')} "${path}" ${I18n.t('and every message in it?')}`,
+          { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
+        try {
+          await API.deleteFolder(path, accountId);
+          toast(I18n.t('Folder deleted'));
+          await reloadFoldersOf(accountId);
+          if (viewingFolder(accountId, path)) openFolder('INBOX');
+        } catch (e) { toast(I18n.t('Could not delete the folder') + ': ' + e.message, 6000); }
       },
     });
-    if (!isProtectedFolder(path)) {
-      items.push({
-        label: `✏️ ${I18n.t('Rename…')}`,
-        onClick: async () => {
-          const { parent, leaf } = splitFolderPath(path);
-          const next = await Dialog.prompt(I18n.t('Rename folder'), { label: I18n.t('Name'), value: leaf });
-          if (!next || next === leaf) return;
-          const target = parent + next.split(d).join(' ').trim();
-          try {
-            await API.renameFolder(path, target);
-            toast(I18n.t('Renamed'));
-            await loadFolders();
-            // Following it matters more than it sounds: the old path is gone,
-            // so a list still pointed at it would sit there empty with no
-            // explanation.
-            if (state.currentFolder === path) openFolder(target);
-          } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + e.message, 6000); }
-        },
-      });
-      items.push({
-        label: `🗑 ${I18n.t('Delete folder')}`, danger: true,
-        onClick: async () => {
-          if (!await Dialog.confirm(
-            `${I18n.t('Delete the folder')} "${path}" ${I18n.t('and every message in it?')}`,
-            { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
-          try {
-            await API.deleteFolder(path);
-            toast(I18n.t('Folder deleted'));
-            await loadFolders();
-            if (state.currentFolder === path) openFolder('INBOX');
-          } catch (e) { toast(I18n.t('Could not delete the folder') + ': ' + e.message, 6000); }
-        },
-      });
-    }
   }
-  openCtxMenu(items, x, y);
+  if (danger.length) items.push({ divider: true }, ...danger);
+  const where = account?.label || '';
+  const count = unseen ? I18n.t('{n} unread').replace('{n}', unseen) : I18n.t('all read');
+  openCtxMenu(items, x, y, {
+    title: f ? folderLabel(f) : splitFolderPath(path, accountId).leaf,
+    subtitle: where ? `${where}, ${count}` : count,
+  });
 }
 
 /** Right-click / long-press on an account row (or the "All inboxes" row,
@@ -1688,6 +2697,7 @@ function showFolderMenu(path, x, y) {
  * Sent/Drafts/hidden — see server/index.js's markReadScope. */
 function showAccountMenu(accountId, x, y) {
   const items = [{
+    icon: 'mail-open',
     label: 'Mark all as read',
     onClick: () => markAllReadOptimistic(
       accountId === 'all' ? () => true : (m) => (m.account?.id ?? state.currentAccount) === accountId,
@@ -1701,11 +2711,20 @@ function showAccountMenu(accountId, x, y) {
   const drafts = accountId !== 'all' ? draftCounts.get(accountId) : null;
   if (drafts) {
     items.push({
-      label: `${I18n.t('Open drafts')} (${drafts.total})`,
+      icon: 'compose',
+      label: 'Open drafts',
+      hint: String(drafts.total),
       onClick: () => openAccountDrafts(accountId, drafts.folder),
     });
   }
-  openCtxMenu(items, x, y);
+  // Where the old "edit accounts" mode used to be: the order of the stacks,
+  // one step at a time (see moveAccount).
+  if (accountId !== 'all') items.push(...accountOrderMenuItems(accountId));
+  const a = accountId === 'all' ? null : state.accounts.find((it) => it.id === accountId);
+  openCtxMenu(items, x, y, {
+    title: a ? a.label : 'All inboxes',
+    subtitle: a ? (a.email || '') : '',
+  });
 }
 
 /** Goes to that account's Drafts folder, switching account first when the menu
@@ -1748,24 +2767,18 @@ function adjustUnreadCounts(m, delta) {
   // trues it up against /api/unread immediately afterwards.
   let countsUnread = true;
 
+  // The sidebar draws every open account's tree from its cached folder list
+  // (state.folders is the current account's entry in that cache), so the
+  // nudge goes there — in the unified view too, where the message's own
+  // account tree may well be showing.
+  const f = a ? (folderCache.get(a.id) || []).find((x) => x.path === folderPath) : null;
   if (state.currentAccount === 'all') {
     countsUnread = folderPath !== a?.sentFolder && folderPath !== a?.draftsFolder;
   } else {
-    const f = state.folders.find((x) => x.path === folderPath);
-    countsUnread = false;
-    if (f) {
-      countsUnread = f.countsUnread !== false;
-      f.unseen = Math.max(0, (f.unseen || 0) + delta);
-      const li = $$('#folder-list li').find((x) => x.dataset.path === folderPath);
-      const span = li?.querySelector('.f-count');
-      if (f.unseen) {
-        if (span) span.textContent = f.unseen;
-        else li?.insertAdjacentHTML('beforeend', `<span class="f-count">${f.unseen}</span>`);
-      } else {
-        span?.remove();
-      }
-    }
+    countsUnread = !!f && f.countsUnread !== false;
   }
+  if (f) f.unseen = Math.max(0, (f.unseen || 0) + delta);
+  paintSidebarCounts();
 
   if (a && countsUnread) {
     a.unseen = Math.max(0, (a.unseen || 0) + delta);
@@ -1796,6 +2809,7 @@ async function quickToggleRead(m) {
   if (m.threadUids) m.threadUnseen = seen ? 0 : m.threadCount;
   adjustUnreadCounts(m, (seen ? -1 : 1) * changing);
   renderList();
+  syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
   try {
     await op;
     // True up against the server now that the write is confirmed — catches drift
@@ -1808,6 +2822,7 @@ async function quickToggleRead(m) {
     if (m.threadUids) m.threadUnseen = prevUnseen;
     adjustUnreadCounts(m, (seen ? 1 : -1) * changing);
     renderList();
+    syncReadingChrome();
     toast('Could not update message: ' + e.message);
   }
 }
@@ -1996,7 +3011,7 @@ function refileMenuItems(m) {
   for (const box of ['junk', 'archive']) {
     const r = refileFor(m, box);
     if (!r) continue;
-    items.push({ label: r.here ? REFILE_TEXT[box].back : REFILE_TEXT[box].to, onClick: () => quickRefile(m, box) });
+    items.push({ icon: box === 'junk' ? 'spam' : 'archive', label: r.here ? REFILE_TEXT[box].back : REFILE_TEXT[box].to, onClick: () => quickRefile(m, box) });
   }
   return items;
 }
@@ -2188,25 +3203,95 @@ function draftMarkHtml(m) {
   const label = link.kind === 'forward'
     ? I18n.t('You have an unsent forward of this message')
     : I18n.t('You have an unsent reply to this message');
-  return `<span class="m-draftmark" title="${escAttr(label)}">✎</span>`;
+  return `<span class="m-draftmark" title="${escAttr(label)}">${iconHtml('compose')}</span>`;
 }
 
+/**
+ * A row's menu, laid out like the prototype: who and what in the head, the
+ * four things done most as tiles, then answering, filing, and the rest.
+ *
+ * Every entry the old flat list had is still here under the same conditions —
+ * read/unread and Delete became tiles, Junk/Archive went where they belong
+ * (Archive to the tiles when the account has one, spam last and red), Snooze
+ * and Move are pages of this menu instead of a second menu or a dialog.
+ */
 function showMessageMenu(m, x, y) {
-  openCtxMenu([
-    // A conversation row acts as a whole (rowUids), so the label has to read
-    // off the same aggregate the row draws — not just its newest message.
-    { label: rowUnread(m) ? 'Mark as read' : 'Mark as unread', onClick: () => quickToggleRead(m) },
+  const fromName = m.from?.name || m.from?.address || '';
+  const archive = refileFor(m, 'archive');
+  const junk = refileFor(m, 'junk');
+  const pseudo = String(msgCtx(m).folder || '').startsWith('__');
+  // A conversation row acts as a whole (rowUids), so the label has to read
+  // off the same aggregate the row draws — not just its newest message.
+  const unread = rowUnread(m);
+  const quick = [
+    { icon: 'reply', label: 'Reply', onClick: () => replyFromRow(m, 'reply') },
+    // Archive takes the second tile only when it moves the message INTO the
+    // Archive; out of it (or with no Archive folder) Forward stands there and
+    // the way back is a list entry, which says which way it goes.
+    archive && !archive.here
+      ? { icon: 'archive', label: 'Archive', onClick: () => quickRefile(m, 'archive') }
+      : { icon: 'forward', label: 'Forward', onClick: () => replyFromRow(m, 'forward') },
+    { icon: 'trash', label: 'Delete', onClick: () => quickDelete(m) },
+    { icon: unread ? 'mail-open' : 'mail', label: unread ? 'Read' : 'Unread', onClick: () => quickToggleRead(m) },
+  ];
+  const forwardIsTile = !(archive && !archive.here);
+  const items = [
+    { icon: 'reply-all', label: 'Reply all', onClick: () => replyFromRow(m, 'all') },
+    ...(forwardIsTile ? [] : [{ icon: 'forward', label: 'Forward', onClick: () => replyFromRow(m, 'forward') }]),
+    ...draftMenuItems(m),
+    { divider: true },
+    ...snoozeMenuItems(m, x, y),
+    ...(pseudo ? [] : [{ icon: 'move', label: 'Move', submenu: () => moveMenuPage(m) }]),
+    { icon: 'star', label: rowStarred(m) ? 'Remove star' : 'Star', onClick: () => quickToggleStar(m) },
+    ...(archive?.here ? [{ icon: 'archive', label: REFILE_TEXT.archive.back, onClick: () => quickRefile(m, 'archive') }] : []),
+    { divider: true },
+    ...filterLikeThisItems(m, m.from),
+    ...(hasWritableCalendar() && !pseudo
+      ? [{ icon: 'calendar', label: 'Add to calendar', onClick: () => eventFromRow(m) }] : []),
     // Junk and Archive, whichever of the two this account has a folder for —
     // and each of them says which way it goes, since the same entry moves a
     // message out again when you are already looking at that folder.
-    ...draftMenuItems(m),
-    ...refileMenuItems(m),
-    ...snoozeMenuItems(m, x, y),
-    ...filterLikeThisItems(m, m.from),
-    ...(hasWritableCalendar() && !String(msgCtx(m).folder || '').startsWith('__')
-      ? [{ label: 'Add to calendar', onClick: () => eventFromRow(m) }] : []),
-    { label: 'Delete', danger: true, onClick: () => quickDelete(m) },
-  ], x, y);
+    ...(junk ? [{ icon: 'spam', label: junk.here ? REFILE_TEXT.junk.back : REFILE_TEXT.junk.to, danger: !junk.here, onClick: () => quickRefile(m, 'junk') }] : []),
+  ];
+  openCtxMenu(items, x, y, { title: fromName, subtitle: m.subject || I18n.t('(no subject)'), quick });
+}
+
+/**
+ * Reply, reply all or forward straight from a row. The composer needs the
+ * fetched message (body, headers), not the envelope a row carries — the same
+ * fetch eventFromRow makes. When the row is the message already open in the
+ * pane, that copy is used instead of asking the server again.
+ */
+async function replyFromRow(m, mode) {
+  let msg = state.openKey === rowKey(m) ? state.openMessage : null;
+  if (!msg) {
+    try {
+      msg = await withMsgCtx(m, (folder, acct) => API.message(folder, m.uid, false, acct));
+    } catch (e) {
+      toast('Could not open the message: ' + e.message, 5000);
+      return;
+    }
+    msg.__folder = m.folder || state.currentFolder;
+    msg.__account = accountOf(m);
+  }
+  if (mode === 'forward') Compose.forward(msg, msg.__folder);
+  else Compose.reply(msg, mode === 'all');
+}
+
+/** The row's star, from the menu. Same request as the ☆ on the row: a
+ *  conversation is starred or unstarred as a whole. */
+async function quickToggleStar(m) {
+  const on = !rowStarred(m);
+  try {
+    await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+  } catch (err) {
+    toast('Could not star message: ' + err.message);
+    return;
+  }
+  m.flagged = on;
+  if (m.threadUids) m.threadFlagged = on;
+  renderList();
+  syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
 }
 
 /** Add to calendar from a list row: the row has no body, so fetch it first. */
@@ -2235,7 +3320,7 @@ function filterLikeThisItems(m, from) {
   if (!account || account.shared || !from?.address || String(folder).startsWith('__')) return [];
   // subjectOriginal when a subject rule shortened what the list shows: the
   // filter runs against what the SERVER has, so it must match that text.
-  return [{ label: 'Filter messages like this…', onClick: () => askFilterLikeThis(account.id, from, m?.subjectOriginal || m?.subject || '') }];
+  return [{ icon: 'filter', label: 'Filter messages like this…', onClick: () => askFilterLikeThis(account.id, from, m?.subjectOriginal || m?.subject || '') }];
 }
 
 /** Two choices, because the right one depends entirely on the sender: a shop's
@@ -2265,9 +3350,9 @@ function draftMenuItems(m) {
   const link = draftLinkFor(m);
   if (!link) return [];
   return [
-    { label: link.kind === 'forward' ? 'Continue unsent forward' : 'Continue unsent reply',
+    { icon: 'compose', label: link.kind === 'forward' ? 'Continue unsent forward' : 'Continue unsent reply',
       onClick: () => continueDraft(link) },
-    { label: 'Discard unsent draft', danger: true, onClick: () => discardLinkedDraft(link) },
+    { icon: 'trash', label: 'Discard unsent draft', danger: true, onClick: () => discardLinkedDraft(link) },
   ];
 }
 
@@ -2297,41 +3382,20 @@ async function refreshFollowUps() {
 const anyFollowUps = () => !!(state.followUps?.due?.length || state.followUps?.upcoming?.length || state.followUps?.waiting);
 
 function appendFollowUpRow(ul) {
-  const n = state.followUps?.due?.length || 0;
   if (!anyFollowUps() && state.currentFolder !== FOLLOWUP_FOLDER) return;
-  const li = document.createElement('li');
-  li.dataset.path = FOLLOWUP_FOLDER;
-  if (state.currentFolder === FOLLOWUP_FOLDER) li.classList.add('active');
-  li.innerHTML = `<span class="f-icon">⏰</span><span>${esc(I18n.t('Follow up'))}</span>`;
-  if (n) li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-  li.addEventListener('click', () => openFolder(FOLLOWUP_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('followup', 'bell', 'Follow up', () => openFolder(FOLLOWUP_FOLDER),
+    { path: FOLLOWUP_FOLDER, count: state.followUps?.due?.length || 0 }));
 }
 
-/** Same rules as paintSnoozedBadge: the count follows the list, and the row
- *  goes when the list empties — unless it is the list being looked at. */
+/** Same rule as appendFollowUpRow: the count follows the list, and the row
+ *  goes when the list empties — unless it is the list being looked at. A
+ *  reminder that came due while the sidebar was already built gets its row
+ *  added in place rather than waiting for the next rebuild to notice. */
 function paintFollowUpBadge() {
   const ul = $('#folder-list');
-  const n = state.followUps?.due?.length || 0;
-  let li = $(`#folder-list li[data-path="${FOLLOWUP_FOLDER}"]`);
-  // A reminder that came due while the sidebar was already built has no row
-  // yet. Added in place, just above Snoozed, rather than waiting for the next
-  // full sidebar rebuild to notice.
-  if (!li && anyFollowUps() && ul) {
-    const tmp = document.createElement('ul');
-    appendFollowUpRow(tmp);
-    li = tmp.firstElementChild;
-    if (li) ul.insertBefore(li, $(`#folder-list li[data-path="${SNOOZED_FOLDER}"]`) || $(`#folder-list li[data-path="__SCHEDULED__"]`) || null);
-    return;
-  }
-  if (!li) return;
-  const span = $('.f-count', li);
-  if (n) {
-    if (span) span.textContent = n;
-    else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-    return;
-  }
-  span?.remove();
+  const li = $(`#folder-list li[data-path="${FOLLOWUP_FOLDER}"]`);
+  if (!li) { if (ul && anyFollowUps()) appendFollowUpRow(ul); return; }
+  setCount(li, state.followUps?.due?.length || 0);
   if (!anyFollowUps() && state.currentFolder !== FOLLOWUP_FOLDER) li.remove();
 }
 
@@ -2342,7 +3406,8 @@ function paintFollowUps() {
   state.total = list.length;
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length && !upcoming.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing to follow up. Choose ⏰ when you send a message, and it appears here if nobody replies in time.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.', icon: 'bell' }));
     return;
   }
   ul.innerHTML = '';
@@ -2350,7 +3415,7 @@ function paintFollowUps() {
   // Still waiting: the reminders that have not come due, soonest first, so
   // one can be seen — and changed or cancelled — before it fires.
   if (upcoming.length) {
-    ul.insertAdjacentHTML('beforeend', `<li class="today-head">⏳ ${esc(I18n.t('Waiting for a reply'))} <span class="f-count">${upcoming.length}</span></li>`);
+    ul.insertAdjacentHTML('beforeend', `<li class="today-head">${iconHtml('snooze')} ${esc(I18n.t('Waiting for a reply'))} <span class="f-count">${upcoming.length}</span></li>`);
     for (const item of upcoming) ul.appendChild(followUpRow(item, { waiting: true }));
   }
 }
@@ -2363,19 +3428,19 @@ function waitedFor(sentAt) {
 
 function followUpRow(item, { waiting = false } = {}) {
   const li = document.createElement('li');
-  li.className = 'msg-row' + (waiting ? ' fu-waiting' : '');
+  li.className = 'msg-row mr mr-x' + (waiting ? ' fu-waiting' : '');
   li.dataset.key = item.id;
   const a = state.accounts.find((x) => x.id === item.accountId);
-  const chip = a
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>`
-    : '';
-  li.innerHTML = `
-    ${chip}<span class="m-from">${esc(I18n.t('To:'))} ${esc(item.to || '—')}</span>
-    <span class="m-subject" data-no-i18n>${esc(item.subject || '(no subject)')}</span>
-    <span class="m-date" title="${escAttr(fmtDate(waiting ? item.dueAt : item.sentAt, { long: true }))}">${esc(waiting
-      ? I18n.t('Reminds you {when}').replace('{when}', fmtDate(item.dueAt, { long: true }))
-      : waitedFor(item.sentAt))}</span>`;
-  const menu = (x, y) => openCtxMenu(followUpMenuItems(item, { waiting }), x, y);
+  li.innerHTML = specialRowHtml({
+    lead: avatarLead(item.to || '', item.to || ''),
+    title: `${esc(I18n.t('To:'))} ${esc(item.to || '—')}`,
+    time: esc(waiting ? I18n.t('Reminds you {when}').replace('{when}', fmtListTime(item.dueAt)) : waitedFor(item.sentAt)),
+    timeTitle: waiting ? fmtDate(item.dueAt, { long: true }) : fmtDate(item.sentAt, { long: true }),
+    sub: esc(item.subject || I18n.t('(no subject)')),
+    tag: activeAccounts().length > 1 ? acctTagHtml(a) : '',
+  });
+  const menu = (x, y) => openCtxMenu(followUpMenuItems(item, { waiting }), x, y,
+    { title: item.subject || I18n.t('(no subject)'), subtitle: `${I18n.t('To:')} ${item.to || '—'}` });
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
   li.addEventListener('click', () => openFollowUpMessage(item));
@@ -2387,13 +3452,15 @@ function followUpRow(item, { waiting = false } = {}) {
 function followUpMenuItems(item, { waiting = false } = {}) {
   const days = [[1, 'In 1 day'], [2, 'In 2 days'], [3, 'In 3 days'], [5, 'In 5 days'], [7, 'In 7 days']];
   return [
-    { label: I18n.t('Open'), onClick: () => openFollowUpMessage(item) },
+    { icon: 'eye', label: I18n.t('Open'), onClick: () => openFollowUpMessage(item) },
+    { divider: true },
     // A waiting one is moved, counted from now — the same route as "again".
-    { label: I18n.t(waiting ? 'Remind me instead' : 'Remind me again'), disabled: true },
-    ...days.map(([d, label]) => ({ label: `   ${I18n.t(label)}`, onClick: () => followUpAgain(item, d) })),
+    { heading: waiting ? 'Remind me instead' : 'Remind me again' },
+    ...days.map(([d, label]) => ({ icon: 'bell', label: I18n.t(label), hint: fmtWhenShort(Date.now() + d * 864e5), onClick: () => followUpAgain(item, d) })),
+    { divider: true },
     waiting
-      ? { label: I18n.t('Cancel reminder'), danger: true, onClick: () => followUpDone(item) }
-      : { label: `✓ ${I18n.t('Done')}`, onClick: () => followUpDone(item) },
+      ? { icon: 'close', label: I18n.t('Cancel reminder'), danger: true, onClick: () => followUpDone(item) }
+      : { icon: 'check', label: I18n.t('Done'), onClick: () => followUpDone(item) },
   ];
 }
 
@@ -2435,13 +3502,8 @@ async function followUpDone(item) {
  */
 const TODAY_FOLDER = '__TODAY__';
 
-function appendTodayRow(ul, { first = false } = {}) {
-  const li = document.createElement('li');
-  li.dataset.path = TODAY_FOLDER;
-  if (state.currentFolder === TODAY_FOLDER) li.classList.add('active');
-  li.innerHTML = `<span class="f-icon">☀️</span><span>${esc(I18n.t('Today'))}</span>`;
-  li.addEventListener('click', () => openFolder(TODAY_FOLDER));
-  if (first) ul.prepend(li); else ul.appendChild(li);
+function appendTodayRow(ul) {
+  placeSmartRow(ul, smartRow('today', 'sun', 'Today', () => openFolder(TODAY_FOLDER), { path: TODAY_FOLDER }));
 }
 
 let todaySeq = 0;
@@ -2450,7 +3512,7 @@ async function paintToday({ quiet = false } = {}) {
   const seq = ++todaySeq;
   state.total = 0;
   renderPager({ total: 0, page: 1, pageSize: 1 });
-  if (!quiet) ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Loading…'))}</li>`;
+  if (!quiet) ul.innerHTML = listLoadingHtml();
   const scroller = ul; // .msg-list is its own scroll container
   const keepScroll = quiet ? scroller?.scrollTop || 0 : 0;
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -2473,37 +3535,44 @@ async function paintToday({ quiet = false } = {}) {
   const head = d0.toLocaleDateString({ sl: 'sl-SI', de: 'de-DE', fr: 'fr-FR' }[I18n.lang()], { weekday: 'long', day: 'numeric', month: 'long' });
   ul.insertAdjacentHTML('beforeend', `<li class="today-title">${esc(head)}</li>`);
   const section = (icon, title, items, empty, row) => {
-    ul.insertAdjacentHTML('beforeend', `<li class="today-head">${icon} ${esc(I18n.t(title))}${items?.length ? ` <span class="f-count">${items.length}</span>` : ''}</li>`);
+    ul.insertAdjacentHTML('beforeend', `<li class="today-head">${iconHtml(icon)} ${esc(I18n.t(title))}${items?.length ? ` <span class="f-count">${items.length}</span>` : ''}</li>`);
     if (items == null) { ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t('Could not be loaded'))}</li>`); return; }
     if (!items.length) { ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t(empty))}</li>`); return; }
     for (const it of items) ul.appendChild(row(it));
   };
-  const line = (left, subject, right, onClick, title = '') => {
+  // One row in the preview row's shape (see specialRowHtml).
+  const line = (parts, onClick) => {
     const li = document.createElement('li');
-    li.className = 'msg-row today-row';
-    li.innerHTML = `<span class="m-from">${left}</span><span class="m-subject" data-no-i18n>${subject}</span><span class="m-date"${title ? ` title="${escAttr(title)}"` : ''}>${right}</span>`;
+    li.className = 'msg-row mr mr-x today-row';
+    li.innerHTML = specialRowHtml(parts);
     li.addEventListener('click', onClick);
     return li;
   };
-  const chip = (accountId) => {
-    const a = state.accounts.find((x) => x.id === accountId);
-    return a ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>` : '';
-  };
+  const tagOf = (accountId) => activeAccounts().length > 1 ? acctTagHtml(state.accounts.find((x) => x.id === accountId)) : '';
 
-  section('📅', 'Calendar', events?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line(
-    `<span class="today-dot" style="background:${escAttr(ev.color || 'var(--accent)')}"></span>${esc(ev.allDay ? I18n.t('All day') : `${timeOf(ev.start)}–${timeOf(ev.end)}`)}`,
-    esc(ev.summary || I18n.t('(no title)')) + (ev.location ? ` <span class="today-dim">· ${esc(ev.location)}</span>` : ''),
-    '', () => Calendar.showDay(ev.start)));
-  section('⏰', 'Follow up', due, 'No follow-ups due', (it) => line(
-    `${chip(it.accountId)}${esc(I18n.t('To:'))} ${esc(it.to || '—')}`, esc(it.subject || I18n.t('(no subject)')),
-    esc(waitedFor(it.sentAt)), () => openFollowUpMessage(it)));
-  section('🕰️', 'Coming back from snooze', back, 'Nothing snoozed until today', (it) => line(
-    `${chip(it.accountId)}${esc(it.fromName || it.fromAddr || '—')}`, esc(it.subject || I18n.t('(no subject)')),
-    esc(it.wakeAt < Date.now() ? I18n.t('Coming back…') : timeOf(it.wakeAt)), () => openFolder(SNOOZED_FOLDER)));
-  section('✉️', 'Unread since midnight', fresh, 'No new unread mail today', (m) => line(
-    `${chip(m.account?.id)}${esc(m.from?.name || m.from?.address || '—')}`, esc(m.subject || I18n.t('(no subject)')),
-    esc(timeOf(new Date(m.date).getTime())),
-    () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account })));
+  section('calendar', 'Calendar', events?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line({
+    lead: iconLead('calendar', ev.color || ''),
+    title: esc(ev.summary || I18n.t('(no title)')),
+    time: esc(ev.allDay ? I18n.t('All day') : `${timeOf(ev.start)}–${timeOf(ev.end)}`),
+    sub: ev.location ? `<span class="today-dim">${esc(ev.location)}</span>` : '',
+  }, () => Calendar.showDay(ev.start)));
+  section('bell', 'Follow up', due, 'No follow-ups due', (it) => line({
+    lead: avatarLead(it.to || '', it.to || ''),
+    title: `${esc(I18n.t('To:'))} ${esc(it.to || '—')}`, time: esc(waitedFor(it.sentAt)),
+    sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
+  }, () => openFollowUpMessage(it)));
+  section('snooze', 'Coming back from snooze', back, 'Nothing snoozed until today', (it) => line({
+    lead: avatarLead(it.fromName, it.fromAddr),
+    title: esc(it.fromName || it.fromAddr || '—'),
+    time: esc(it.wakeAt < Date.now() ? I18n.t('Coming back…') : timeOf(it.wakeAt)),
+    sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
+  }, () => openFolder(SNOOZED_FOLDER)));
+  section('mail', 'Unread since midnight', fresh, 'No new unread mail today', (m) => line({
+    lead: avatarLead(m.from?.name, m.from?.address),
+    title: esc(m.from?.name || m.from?.address || '—'), time: esc(timeOf(new Date(m.date).getTime())),
+    sub: esc(m.subject || I18n.t('(no subject)')),
+    snip: m.preview ? `<span data-no-i18n>${esc(m.preview)}</span>` : '', tag: tagOf(m.account?.id),
+  }, () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account })));
   if (quiet && scroller) scroller.scrollTop = keepScroll;
 }
 
@@ -2520,12 +3589,7 @@ const ATTACH_TYPES = [['', 'All'], ['pdf', 'PDF'], ['documents', 'Documents'], [
 const attachView = { type: '', sort: 'date', q: '' };
 
 function appendAttachmentsRow(ul) {
-  const li = document.createElement('li');
-  li.dataset.path = ATTACH_FOLDER;
-  if (state.currentFolder === ATTACH_FOLDER) li.classList.add('active');
-  li.innerHTML = `<span class="f-icon">📎</span><span>${esc(I18n.t('Attachments'))}</span>`;
-  li.addEventListener('click', () => openFolder(ATTACH_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('attachments', 'attachment', 'Attachments', () => openFolder(ATTACH_FOLDER), { path: ATTACH_FOLDER }));
 }
 
 function fmtBytes(n) {
@@ -2535,15 +3599,14 @@ function fmtBytes(n) {
   return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
+/** The icon (public/images/<name>.svg) a file type gets in the Attachments
+ *  view; few enough that the shape still says something at a glance. */
 function attachIcon(name = '') {
   const ext = String(name).toLowerCase().split('.').pop();
-  if (ext === 'pdf') return '📕';
-  if (/^(jpe?g|png|gif|webp|heic|heif|bmp|svg|tiff?)$/.test(ext)) return '🖼️';
-  if (/^(xlsx?|xlsm|ods|csv|numbers)$/.test(ext)) return '📊';
-  if (/^(pptx?|odp|key)$/.test(ext)) return '📽️';
-  if (/^(zip|rar|7z|gz|tgz|tar|bz2|xz)$/.test(ext)) return '🗜️';
-  if (ext === 'ics') return '📅';
-  return '📄';
+  if (/^(jpe?g|png|gif|webp|heic|heif|bmp|svg|tiff?)$/.test(ext)) return 'image';
+  if (/^(zip|rar|7z|gz|tgz|tar|bz2|xz)$/.test(ext)) return 'archive';
+  if (ext === 'ics') return 'calendar';
+  return 'file';
 }
 
 let attachSeq = 0;
@@ -2557,7 +3620,7 @@ async function paintAttachments({ quiet = false } = {}) {
   try {
     data = await API.attachments(who, { type: attachView.type, sort: attachView.sort, q: attachView.q, page: state.page });
   } catch (e) {
-    if (seq === attachSeq) ul.innerHTML = `<li style="padding:20px;color:var(--danger)">${esc(e.message)}</li>`;
+    if (seq === attachSeq) ul.innerHTML = listErrorHtml(e.message);
     return;
   }
   if (seq !== attachSeq || state.currentFolder !== ATTACH_FOLDER) return;
@@ -2597,32 +3660,39 @@ async function paintAttachments({ quiet = false } = {}) {
   $('.att-sort', bar).value = attachView.sort;
   while (bar.nextSibling) bar.nextSibling.remove();
   if (!data.items.length) {
-    ul.insertAdjacentHTML('beforeend', `<li class="msg-list-loading">${esc(I18n.t(attachView.q || attachView.type
-      ? 'No attachments match.'
-      : 'No attachments yet. They appear here as Hmelj downloads your mail — the newest messages of every synced folder, and anything you open.'))}</li>`);
+    ul.appendChild(listEmptyRow(attachView.q || attachView.type
+      ? { title: 'Nothing found', text: 'No attachments match.', icon: 'search' }
+      : { title: 'No attachments yet', icon: 'attachment',
+        text: 'They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.' }));
+    placePagerRow();
     return;
   }
   for (const it of data.items) ul.appendChild(attachmentRow(it));
   ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t('Covers the mail Hmelj has downloaded: the newest messages of every synced folder, and anything you have opened.'))}</li>`);
+  placePagerRow();
   if (quiet && scroller) scroller.scrollTop = keepScroll;
 }
 
 function attachmentRow(it) {
   const li = document.createElement('li');
-  li.className = 'msg-row att-row';
+  li.className = 'msg-row mr mr-x att-row';
   const a = state.accounts.find((x) => x.id === it.accountId);
-  const chip = a && state.currentAccount === 'all'
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>` : '';
-  li.innerHTML = `${chip}<span class="m-from" data-no-i18n>${attachIcon(it.filename)} ${esc(it.filename)}</span>
-    <span class="m-subject" data-no-i18n>${esc(it.from.name || it.from.address || '—')} <span class="today-dim">· ${esc(it.subject || I18n.t('(no subject)'))}</span></span>
-    <span class="m-date" title="${escAttr(it.date ? fmtDate(it.date, { long: true }) : '')}">${esc(fmtBytes(it.size))}${it.date ? ' · ' + esc(fmtDate(it.date)) : ''}</span>`;
+  li.innerHTML = specialRowHtml({
+    lead: iconLead(attachIcon(it.filename)),
+    title: esc(it.filename),
+    time: esc(it.date ? fmtListTime(new Date(it.date)) : ''),
+    timeTitle: it.date ? fmtDate(it.date, { long: true }) : '',
+    sub: `<span data-no-i18n>${esc(it.from.name || it.from.address || '—')}</span> <span class="today-dim" data-no-i18n>· ${esc(it.subject || I18n.t('(no subject)'))}</span>`,
+    snip: `<span>${esc(fmtBytes(it.size))}</span>`,
+    tag: a && state.currentAccount === 'all' ? acctTagHtml(a) : '',
+  });
   const url = API.attachmentUrl(it.folder, it.uid, it.index, it.accountId);
   const view = () => AttachmentViewer.open({ url, filename: it.filename, contentType: it.contentType || '' });
   const msg = () => openMessage({ uid: it.uid, folder: it.folder, account: { id: it.accountId }, seen: true, subject: it.subject });
   const menu = (x, y) => openCtxMenu([
-    { label: 'Open', onClick: view },
-    { label: 'Open message', onClick: msg },
-  ], x, y);
+    { icon: 'attachment', label: 'Open', onClick: view },
+    { icon: 'mail', label: 'Open message', onClick: msg },
+  ], x, y, { title: it.filename, subtitle: it.subject || I18n.t('(no subject)') });
   li.addEventListener('click', view);
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
@@ -2638,9 +3708,22 @@ function snoozeMenuItems(m, x, y) {
   const acct = accountId || (state.currentAccount !== 'all' ? state.currentAccount : null);
   const snoozeFolder = state.accounts.find((a) => a.id === acct)?.snoozeFolder;
   if (snoozeFolder && folder === snoozeFolder) {
-    return [{ label: 'Un-snooze', onClick: () => unsnoozeRow(m) }];
+    return [{ icon: 'inbox', label: 'Un-snooze', onClick: () => unsnoozeRow(m) }];
   }
-  return [{ label: 'Snooze…', onClick: () => snoozeRow(m, x, y) }];
+  // A page of the same menu now rather than a second menu opened at (x, y):
+  // the same presets and date dialog as before (Compose.sendTimePage).
+  return [{ icon: 'snooze', label: 'Snooze', submenu: () => Compose.sendTimePage({ mode: 'snooze' }, (at) => { if (at) snoozeRowAt(m, at); }) }];
+}
+
+/** The same entry from a button of its own (hover strip, reading toolbar, the
+ *  phone's bottom bar): its page becomes the menu, and Un-snooze, which has no
+ *  page, simply runs. */
+function openSnoozeMenu(m, x, y) {
+  const item = snoozeMenuItems(m, x, y)[0];
+  if (!item) return;
+  if (item.onClick) { item.onClick(); return; }
+  const page = item.submenu();
+  openCtxMenu(page.items, x, y, { title: page.title, subtitle: page.subtitle });
 }
 
 /**
@@ -2681,7 +3764,10 @@ async function snoozeRow(m, x, y) {
   // The same picker the composer uses for Send later — one list of presets and
   // one custom date/time dialog, so the two can never drift apart.
   const at = await Compose.pickSendTime(x, y, { mode: 'snooze' });
-  if (!at) return;
+  if (at) snoozeRowAt(m, at);
+}
+
+async function snoozeRowAt(m, at) {
   let addCalendar = false;
   let calendarId = null;
   const uids = rowUids(m);
@@ -2729,7 +3815,7 @@ async function snoozeRow(m, x, y) {
     const envelope = { subject: m.subject || '', fromName: m.from?.name || '', fromAddr: m.from?.address || '' };
     const r = await API.snooze(folder, uids, at, addCalendar, accountId, calendarId, envelope);
     const where = calendarId ? calendars.find((c) => c.id === calendarId) : null;
-    toast(I18n.t('Snoozed until {when}').replace('{when}', fmtDate(at, { long: true }))
+    offerUndoSnooze(r?.snoozed, I18n.t('Snoozed until {when}').replace('{when}', fmtDate(at, { long: true }))
       + (where ? ` · ${I18n.t('reminder in')} ${where.sourceLabel} — ${where.displayName}` : ''));
     // The message moved, but the reminder did not get written. Said out loud
     // and separately, because the two halves genuinely had different outcomes —
@@ -2749,6 +3835,29 @@ async function snoozeRow(m, x, y) {
   } catch (e) {
     toast(I18n.t('Could not snooze that') + ': ' + e.message, 6000);
   }
+}
+
+/**
+ * "Snoozed until … · Undo". A snooze can be taken back exactly: waking it is
+ * the route "Bring it back now" already uses, which moves the message back to
+ * the folder it came from and removes the calendar reminder with it
+ * (server/index.js /api/snoozed/:id/wake). Offered only when the server named
+ * the records it made — without their ids there is nothing to wake.
+ */
+function offerUndoSnooze(records, text) {
+  const ids = (records || []).map((rec) => rec?.id).filter(Boolean);
+  if (!ids.length) { toast(text); return; }
+  toast(text, UNDO_MS, async () => {
+    try {
+      for (const id of ids) await API.wakeSnoozed(id);
+      toast(I18n.t('Back in your inbox'));
+    } catch (e) {
+      toast(I18n.t('Could not bring that back') + ': ' + e.message, 6000);
+    }
+    await refreshSnoozed();
+    await loadMessages();
+    loadFolders();
+  }, I18n.t('Undo'));
 }
 
 async function unsnoozeRow(m) {
@@ -2774,34 +3883,17 @@ async function refreshSnoozed() {
   paintSnoozedBadge();
 }
 
+/** Always there, one of the four fixed entries at the top of the sidebar —
+ *  a view that only appears once something is in it is one nobody learns
+ *  where to find. */
 function appendSnoozedRow(ul) {
-  const n = (state.snoozed || []).length;
-  if (!n && state.currentFolder !== SNOOZED_FOLDER) return; // nothing snoozed: no row at all
-  const li = document.createElement('li');
-  li.dataset.path = SNOOZED_FOLDER;
-  if (state.currentFolder === SNOOZED_FOLDER) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">🕰️</span><span>Snoozed</span>';
-  if (n) li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-  li.addEventListener('click', () => openFolder(SNOOZED_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('snoozed', 'snooze', 'Snoozed', () => openFolder(SNOOZED_FOLDER),
+    { path: SNOOZED_FOLDER, count: (state.snoozed || []).length }));
 }
 
 function paintSnoozedBadge() {
   const li = $(`#folder-list li[data-path="${SNOOZED_FOLDER}"]`);
-  if (!li) return; // sidebar not built yet — appendSnoozedRow paints it from state
-  const span = $('.f-count', li);
-  const n = (state.snoozed || []).length;
-  if (n) {
-    if (span) span.textContent = n;
-    else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-    return;
-  }
-  // Nothing left snoozed: the row goes too, on the same rule appendSnoozedRow
-  // builds it by. Removing only the count would leave a "Snoozed" row that
-  // opens an empty list — unless that empty list is what is being looked at,
-  // which is the one case the row has to stay for.
-  span?.remove();
-  if (state.currentFolder !== SNOOZED_FOLDER) li.remove();
+  if (li) setCount(li, (state.snoozed || []).length); // not built yet: appendSnoozedRow paints it from state
 }
 
 /**
@@ -2815,7 +3907,8 @@ function paintSnoozed() {
   state.total = list.length;
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing snoozed. Right-click a message to snooze it.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
     return;
   }
   ul.innerHTML = '';
@@ -2824,21 +3917,21 @@ function paintSnoozed() {
 
 function snoozedRow(item) {
   const li = document.createElement('li');
-  li.className = 'msg-row';
+  li.className = 'msg-row mr mr-x';
   li.dataset.key = item.id;
   // Overdue means the runner is working on it (or is about to). Only a repeated
-  // failure is worth colouring differently, which lastError is what shows.
+  // failure is worth colouring differently, which lastError shows.
   const late = item.wakeAt < Date.now() - 60e3;
   const when = late ? I18n.t('Coming back…') : fmtDate(item.wakeAt, { long: true });
   const a = state.accounts.find((x) => x.id === item.accountId);
-  const chip = a
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(a.label)}">${esc(acctInitials(a.label))}</span>`
-    : '';
-  li.innerHTML = `
-    ${chip}<span class="m-from">${esc(item.fromName || item.fromAddr || '—')}</span>
-    <span class="m-subject" data-no-i18n>${esc(item.subject || '(no subject)')}</span>
-    ${item.calendarUid ? `<span class="m-attach" title="${escAttr(I18n.t('Has a calendar reminder'))}">📅</span>` : ''}
-    <span class="m-date m-when${late ? ' late' : ''}" title="${escAttr(when)}">${esc(when)}</span>`;
+  li.innerHTML = specialRowHtml({
+    lead: avatarLead(item.fromName, item.fromAddr),
+    title: esc(item.fromName || item.fromAddr || '—'),
+    time: esc(late ? when : fmtListTime(item.wakeAt)), timeTitle: when, timeClass: 'm-when' + (late ? ' late' : ''),
+    sub: esc(item.subject || I18n.t('(no subject)')),
+    marks: item.calendarUid ? `<span class="mr-clip" title="${escAttr(I18n.t('Has a calendar reminder'))}">${iconHtml('calendar')}</span>` : '',
+    tag: activeAccounts().length > 1 ? acctTagHtml(a) : '',
+  });
   const menu = (x, y) => showSnoozedMenu(item, x, y);
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
@@ -2877,19 +3970,24 @@ function openSnoozedMessage(item) {
 }
 
 function showSnoozedMenu(item, x, y) {
+  const resnooze = async (at) => {
+    if (!at) return;
+    try {
+      await API.resnooze(item.id, at);
+      await refreshSnoozed();
+      if (state.currentFolder === SNOOZED_FOLDER) paintSnoozed();
+      toast(I18n.t('Snoozed until {when}').replace('{when}', fmtDate(at, { long: true })));
+    } catch (e) { toast(I18n.t('Could not change that') + ': ' + e.message, 6000); }
+  };
   openCtxMenu([
-    { label: 'Bring it back now', onClick: () => wakeSnoozedNow(item) },
-    { label: 'Snooze until…', onClick: async () => {
-      const at = await Compose.pickSendTime(x, y, { mode: 'snooze', current: item.wakeAt });
-      if (!at) return;
-      try {
-        await API.resnooze(item.id, at);
-        await refreshSnoozed();
-        if (state.currentFolder === SNOOZED_FOLDER) paintSnoozed();
-        toast(I18n.t('Snoozed until {when}').replace('{when}', fmtDate(at, { long: true })));
-      } catch (e) { toast(I18n.t('Could not change that') + ': ' + e.message, 6000); }
-    } },
-  ], x, y);
+    { icon: 'inbox', label: 'Bring it back now', onClick: () => wakeSnoozedNow(item) },
+    // A page of this menu, headed by the time already set — the same presets
+    // and date dialog Compose.pickSendTime always offered here.
+    { icon: 'snooze', label: 'Snooze until…', submenu: () => Compose.sendTimePage({ mode: 'snooze', current: item.wakeAt }, resnooze) },
+  ], x, y, {
+    title: item.subject || I18n.t('(no subject)'),
+    subtitle: `${I18n.t('Comes back')}: ${fmtDate(item.wakeAt, { long: true })}`,
+  });
 }
 
 async function wakeSnoozedNow(item) {
@@ -2923,7 +4021,7 @@ function bindSwipe(li, m) {
   const COMMIT_FRACTION = 0.3;
   const commitAt = (width) => width * COMMIT_FRACTION;
   /** Put the row back the way buildRow() left it. */
-  const restore = () => { li.style.transition = ''; li.style.transform = ''; li.style.opacity = ''; li.style.position = ''; li.style.zIndex = ''; };
+  const restore = () => { li.style.transition = ''; li.style.transform = ''; li.style.opacity = ''; li.style.position = ''; li.style.zIndex = ''; li.classList.remove('swiping'); };
   let sx = 0, sy = 0, dragging = false, armed = null, bg = null, width = 0, offset = 0;
   // WHICH finger this row belongs to. e.touches[0] is the first touch on the
   // SCREEN, not the one on this row — so with two fingers on two rows, both
@@ -2956,6 +4054,9 @@ function bindSwipe(li, m) {
       bg.className = 'swipe-action-bg';
       Object.assign(bg.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
       document.body.appendChild(bg);
+      // The row gets a solid surface while it slides, so it reads as a card
+      // being pushed off the coloured action underneath (mobil-11).
+      li.classList.add('swiping');
       li.style.transition = 'none';
       li.style.position = 'relative';
       li.style.zIndex = '2';
@@ -2974,7 +4075,8 @@ function bindSwipe(li, m) {
     // out. Ignored on hardware/browsers without it (iOS has none).
     if (armed && !wasArmed) navigator.vibrate?.(12);
     bg.className = 'swipe-action-bg' + (action ? ` act-${action}` : '') + (armed ? ' armed' : '');
-    bg.textContent = action === 'delete' ? '🗑' : action === 'read' ? (m.seen ? '✉️' : '📧') : '';
+    const icon = action === 'delete' ? 'trash' : action === 'read' ? (rowUnread(m) ? 'mail-open' : 'mail') : '';
+    if (bg.dataset.icon !== icon) { bg.dataset.icon = icon; bg.innerHTML = icon ? iconHtml(icon) : ''; }
     // bg spans the row's full original width, but early in a drag only a
     // sliver of it is uncovered — a centered icon in a 300px+ wide row sat
     // far outside that sliver and wasn't visible until the swipe was nearly
@@ -3044,13 +4146,58 @@ function bindSwipe(li, m) {
 
 /** Fires fn(x, y) after a ~550ms press-and-hold on a touch device; cancels on move/lift. */
 function bindLongPress(el, fn) {
-  let timer = null;
+  let timer = null, fired = false;
   el.addEventListener('touchstart', (e) => {
     const t = e.touches[0];
-    timer = setTimeout(() => fn(t.clientX, t.clientY), 550);
+    fired = false;
+    timer = setTimeout(() => {
+      timer = null;
+      fired = true;
+      // The finger is still down on what is now the menu's backdrop: the
+      // browser's own long-press contextmenu, and the mouse events it makes up
+      // when the finger lifts, would land there and shut the menu again.
+      longPressHoldUntil = Infinity;
+      fn(t.clientX, t.clientY);
+    }, 550);
   }, { passive: true });
-  el.addEventListener('touchend', () => clearTimeout(timer));
-  el.addEventListener('touchmove', () => clearTimeout(timer));
+  const stop = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (fired) { fired = false; longPressHoldUntil = Date.now() + 450; }
+  };
+  el.addEventListener('touchend', stop);
+  el.addEventListener('touchcancel', stop);
+  el.addEventListener('touchmove', () => { if (!fired) { clearTimeout(timer); timer = null; } });
+  // The browser's own long-press contextmenu got here first and the element's
+  // contextmenu handler has already opened the menu: don't open it twice (for
+  // a folder of another account that would also switch account twice).
+  // Its lift is then held back the same way.
+  el.addEventListener('contextmenu', () => {
+    if (!timer || fired) return;
+    clearTimeout(timer);
+    timer = null;
+    fired = true;
+    longPressHoldUntil = Infinity;
+  });
+}
+// See bindLongPress: until then, the leftovers of the press that opened a menu
+// are swallowed — before they reach the menu's backdrop (which would close it)
+// or one of its entries (a sheet can come up under the finger, and lifting it
+// there is not a choice).
+let longPressHoldUntil = 0;
+for (const type of ['contextmenu', 'mousedown', 'click']) {
+  document.addEventListener(type, (e) => {
+    if (Date.now() >= longPressHoldUntil) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}
+// Also when the pressed element was redrawn away under the finger and never
+// hears its own touchend.
+for (const type of ['touchend', 'touchcancel']) {
+  document.addEventListener(type, () => {
+    if (longPressHoldUntil === Infinity) longPressHoldUntil = Date.now() + 450;
+  }, true);
 }
 
 // Which folders count toward an account's unread badge is decided
@@ -3098,17 +4245,10 @@ async function refreshUnread() {
  *  whatever the user was hovering or mid-long-press on. */
 function paintSavedSearchCounts() {
   for (const s of state.savedSearches || []) {
-    const li = $(`#folder-list li[data-path="${CSS.escape(savedSearchPath(s.id))}"]`);
-    if (!li) continue;
-    const n = state.savedSearchUnread?.[s.id];
-    const span = li.querySelector('.f-count');
-    if (n) {
-      if (span) span.textContent = n;
-      else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
-    } else if (span) {
-      span.remove();
-    }
+    const li = $(`#saved-list li[data-path="${CSS.escape(savedSearchPath(s.id))}"]`);
+    if (li) setCount(li, state.savedSearchUnread?.[s.id] || 0);
   }
+  paintSavedSectionCount();
 }
 
 async function openFolder(path, page = 1) {
@@ -3130,7 +4270,10 @@ async function openFolder(path, page = 1) {
   if (state.selectMode) setSelectMode(false); else state.selected.clear();
   state.selectAnchorKey = null;
   state.openKey = null;
-  $$('#folder-list li').forEach((li) => li.classList.toggle('active', li.dataset.path === path));
+  // Unfold the way to it in the tree (a folder opened from search results or
+  // a notification may sit inside something folded), then light its row.
+  revealInSidebar(state.currentAccount, path);
+  renderAccounts();
   closeMessage();
   closeSidebarIfMobile();
   if (path === CALENDAR_FOLDER) { Calendar.open(); return; }
@@ -3194,12 +4337,7 @@ const CALENDAR_FOLDER = '__CALENDAR__';
 const inCalendar = () => state.currentFolder === CALENDAR_FOLDER;
 
 function appendCalendarRow(ul) {
-  const li = document.createElement('li');
-  li.dataset.path = CALENDAR_FOLDER;
-  if (inCalendar()) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">📅</span><span>Calendar</span>';
-  li.addEventListener('click', () => openFolder(CALENDAR_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('calendar', 'calendar', 'Calendar', () => openFolder(CALENDAR_FOLDER), { path: CALENDAR_FOLDER }));
 }
 
 /* ---------- saved searches ----------
@@ -3214,8 +4352,8 @@ const savedSearchPath = (id) => SAVED_PREFIX + id;
 function appendSavedSearchRows(ul) {
   for (const s of state.savedSearches || []) {
     const li = document.createElement('li');
+    li.className = 'tree-row saved-row';
     li.dataset.path = savedSearchPath(s.id);
-    if (state.savedSearchId === s.id) li.classList.add('active');
     // data-no-i18n on the name for the same reason the subject cell carries it
     // (see buildRow): this is the user's own words, not part of the interface.
     // The unread count, drawn with the same `.f-count` chip the folder rows and
@@ -3223,11 +4361,9 @@ function appendSavedSearchRows(ul) {
     // a row that is the only one without a number reads as "nothing new" rather
     // than as "not counted". A search with NO entry (see state.savedSearchUnread)
     // gets no chip, which is how "the cache cannot answer this one" looks.
-    const unseen = state.savedSearchUnread?.[s.id];
-    li.innerHTML = `<span class="f-icon">🔎</span><span data-no-i18n>${esc(s.name)}</span>`
-      + (unseen ? `<span class="f-count">${unseen}</span>` : '');
-    li.title = s.query;
-    li.addEventListener('click', () => openSavedSearch(s));
+    li.innerHTML = `<button type="button" class="tree-main" title="${escAttr(s.query)}">${iconHtml('search', 'f-icon')}<span class="tree-name" data-no-i18n>${esc(s.name)}</span></button>`;
+    setCount(li, state.savedSearchUnread?.[s.id] || 0);
+    $('.tree-main', li).addEventListener('click', () => openSavedSearch(s));
     bindLongPress(li, (x, y) => showSavedSearchMenu(s, x, y));
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); showSavedSearchMenu(s, e.clientX, e.clientY); });
     ul.appendChild(li);
@@ -3249,41 +4385,44 @@ async function openSavedSearch(s) {
     toast(I18n.t('That account is no longer available — edit this saved search in Settings.'), 6000);
     return;
   }
-  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount);
-  await openFolder(s.folder || 'INBOX');
+  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX');
+  else await openFolder(s.folder || 'INBOX');
   state.savedSearchId = s.id;
   state.query = s.query;
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.unreadOnly = !!s.unreadOnly;
   state.starredOnly = !!s.flaggedOnly;
+  state.attachOnly = false; // part of the query when it was saved (listQuery)
+  syncFilterButtons();
   state.page = 1;
   const input = $('#search-input');
   if (input) input.value = s.query;
   updateSearchClearBtn();
   // openFolder above lit the underlying folder's row; the saved search is the
   // truer answer to "where am I", so it takes the highlight.
-  $$('#folder-list li').forEach((li) => li.classList.toggle('active', li.dataset.path === savedSearchPath(s.id)));
+  paintSidebarActive();
   await loadMessages();
 }
 
 function showSavedSearchMenu(s, x, y) {
   openCtxMenu([
-    { label: 'Rename', onClick: async () => {
+    { icon: 'compose', label: 'Rename', onClick: async () => {
       const name = await Dialog.prompt(I18n.t('Name for this saved search'), { value: s.name });
       if (!name || !name.trim()) return;
       s.name = name.trim();
       state.savedSearches = await API.saveSavedSearches(state.savedSearches);
       loadFolders();
     } },
-    { label: 'Remove', danger: true, onClick: async () => {
+    { divider: true },
+    { icon: 'trash', label: 'Remove', danger: true, onClick: async () => {
       state.savedSearches = await API.saveSavedSearches((state.savedSearches || []).filter((x) => x.id !== s.id));
       // Leaving the row we are standing on would show its results under a
       // sidebar entry that no longer exists.
       if (state.savedSearchId === s.id) await openFolder('INBOX');
       loadFolders();
     } },
-  ], x, y);
+  ], x, y, { title: s.name, subtitle: s.query });
 }
 
 /** "Save this search" — offered under the results, next to the scope line. */
@@ -3294,7 +4433,7 @@ async function saveCurrentSearch() {
   const entry = {
     id: String(Date.now()),
     name: name.trim(),
-    query: state.query,
+    query: listQuery(),
     // Where it is being asked right now, so reopening it asks the same
     // question rather than a differently-scoped one that happens to share text.
     accountId: state.currentAccount === 'all' ? null : state.currentAccount,
@@ -3308,13 +4447,8 @@ async function saveCurrentSearch() {
 }
 
 function appendScheduledRow(ul) {
-  const li = document.createElement('li');
-  li.dataset.path = SCHEDULED_FOLDER;
-  if (state.currentFolder === SCHEDULED_FOLDER) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">🕗</span><span>Scheduled</span>';
-  if (state.scheduledCount) li.insertAdjacentHTML('beforeend', `<span class="f-count">${state.scheduledCount}</span>`);
-  li.addEventListener('click', () => openFolder(SCHEDULED_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('scheduled', 'send', 'Scheduled mail', () => openFolder(SCHEDULED_FOLDER),
+    { path: SCHEDULED_FOLDER, count: state.scheduledCount || 0 }));
 }
 
 /* ---------- the Outbox ----------
@@ -3333,13 +4467,8 @@ const OUTBOX_FOLDER = '__OUTBOX__';
 
 function appendOutboxRow(ul) {
   if (!Outbox.count()) return;
-  const li = document.createElement('li');
-  li.dataset.path = OUTBOX_FOLDER;
-  if (state.currentFolder === OUTBOX_FOLDER) li.classList.add('active');
-  li.innerHTML = '<span class="f-icon">📤</span><span>Outbox</span>'
-    + `<span class="f-count">${Outbox.count()}</span>`;
-  li.addEventListener('click', () => openFolder(OUTBOX_FOLDER));
-  ul.appendChild(li);
+  placeSmartRow(ul, smartRow('outbox', 'outbox', 'Outbox', () => openFolder(OUTBOX_FOLDER),
+    { path: OUTBOX_FOLDER, count: Outbox.count() }));
 }
 
 /** Keeps the row and its count honest without rebuilding the whole sidebar —
@@ -3359,8 +4488,7 @@ function paintOutboxBadge() {
     return;
   }
   if (!li) { if (ul) appendOutboxRow(ul); return; }
-  const span = $('.f-count', li);
-  if (span) span.textContent = n; else li.insertAdjacentHTML('beforeend', `<span class="f-count">${n}</span>`);
+  setCount(li, n);
   if (state.currentFolder === OUTBOX_FOLDER) renderOutbox();
 }
 
@@ -3372,13 +4500,13 @@ function describeOutboxOp(op) {
   const n = p.uids?.length || 1;
   const many = (one, more) => (n === 1 ? I18n.t(one) : `${I18n.t(more)} (${n})`);
   switch (op.type) {
-    case 'send': return { icon: '✉️', title: I18n.t('Send message'), detail: p.payload?.subject || I18n.t('(no subject)') };
-    case 'draft': return { icon: '📝', title: I18n.t('Save draft'), detail: p.payload?.subject || I18n.t('(no subject)') };
-    case 'delete': return { icon: '🗑️', title: many('Delete message', 'Delete messages'), detail: p.folder };
-    case 'move': return { icon: '📁', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
-    case 'copy': return { icon: '📄', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
+    case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: p.payload?.subject || I18n.t('(no subject)') };
+    case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: p.payload?.subject || I18n.t('(no subject)') };
+    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: p.folder };
+    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
+    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
     case 'refile': return {
-      icon: p.box === 'junk' ? '🚫' : '🗄️',
+      icon: p.box === 'junk' ? 'spam' : 'archive',
       title: I18n.t(p.box === 'junk'
         ? (p.revert ? 'Not spam' : 'Mark as spam')
         : (p.revert ? 'Move out of Archive' : 'Move to Archive')),
@@ -3386,14 +4514,49 @@ function describeOutboxOp(op) {
     };
     case 'flags': {
       const has = (list, f) => (list || []).some((x) => String(x).toLowerCase() === f);
-      if (has(p.add, '\\seen')) return { icon: '📖', title: many('Mark as read', 'Mark as read'), detail: p.folder };
-      if (has(p.remove, '\\seen')) return { icon: '📩', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
-      if (has(p.add, '\\flagged')) return { icon: '★', title: many('Star', 'Star'), detail: p.folder };
-      if (has(p.remove, '\\flagged')) return { icon: '☆', title: many('Unstar', 'Unstar'), detail: p.folder };
-      return { icon: '🏷️', title: I18n.t('Change flags'), detail: p.folder };
+      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: p.folder };
+      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
+      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: p.folder };
+      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: p.folder };
+      return { icon: 'filter', title: I18n.t('Change flags'), detail: p.folder };
     }
-    default: return { icon: '•', title: op.type, detail: p.folder || '' };
+    default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }
+}
+
+/* ---------- rows of the special views (redesign) ----------
+ * Today, Attachments, Snoozed, Scheduled, Outbox and Follow up draw their own
+ * rows into #msg-list. They take the preview row's shape (.mr) whatever the
+ * list layout is set to: none of them is a mailbox the classic table columns
+ * (sender / subject / date, sortable) mean anything for. */
+
+/** A row's left-hand circle: initials in the sender's colour. */
+function avatarLead(name, address) {
+  return `<span class="mr-av" style="--av:${escAttr(avatarColor(address || name))}" aria-hidden="true"><span class="mr-ini" data-no-i18n>${esc(avatarInitials(name, address))}</span></span>`;
+}
+
+/** The same circle holding an icon, for rows that are not a person (a queued
+ *  action, a file, a calendar entry). `color` tints it, e.g. a calendar's own. */
+function iconLead(icon, color = '') {
+  return `<span class="mr-av mr-av-icon"${color ? ` style="--av-icon:${escAttr(color)}"` : ''} aria-hidden="true">${iconHtml(icon)}</span>`;
+}
+
+/** Account dot plus name — which mailbox a special row belongs to. */
+function acctTagHtml(a) {
+  if (!a) return '';
+  return `<span class="mr-tag" style="--acct:${escAttr(a.color || 'var(--accent)')}" title="${escAttr(a.label)}"><span class="mr-tag-dot" aria-hidden="true"></span><span class="mr-tag-name" data-no-i18n>${esc(a.label)}</span></span>`;
+}
+
+/** The markup of one special row. Every text argument is HTML, already
+ *  escaped by the caller. `translateTitle` lets the app's own words in the
+ *  first line ("Send message") through i18n; a sender's name must not be. */
+function specialRowHtml({ lead = '', title = '', translateTitle = false, time = '', timeTitle = '', timeClass = '', sub = '', marks = '', snip = '', tag = '' }) {
+  return `${lead}
+    <div class="mr-body">
+      <div class="mr-l1"><span class="mr-from"${translateTitle ? '' : ' data-no-i18n'}>${title}</span>${time ? `<span class="mr-time${timeClass ? ' ' + timeClass : ''}"${timeTitle ? ` title="${escAttr(timeTitle)}"` : ''}>${time}</span>` : ''}</div>
+      ${sub || marks ? `<div class="mr-l2"><span class="mr-sub" data-no-i18n>${sub}</span>${marks}</div>` : ''}
+      ${snip || tag ? `<div class="mr-l3"><span class="mr-snip">${snip}</span>${tag}</div>` : ''}
+    </div>`;
 }
 
 /** The Outbox view — the message list, showing the queue instead of mail.
@@ -3408,21 +4571,24 @@ function renderOutbox() {
   state.total = ops.length;
   renderPager({ total: ops.length, page: 1, pageSize: Math.max(ops.length, 1) });
   if (!ops.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing is waiting to be sent.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing is waiting to be sent.', icon: 'send' }));
     return;
   }
   ul.innerHTML = '';
   for (const op of ops) {
     const d = describeOutboxOp(op);
     const li = document.createElement('li');
-    li.className = 'msg-row outbox-row' + (op.state === 'failed' ? ' outbox-failed' : '');
+    li.className = 'msg-row mr mr-x outbox-row' + (op.state === 'failed' ? ' outbox-failed' : '');
     li.dataset.key = String(op.id);
-    li.innerHTML = `
-      <span class="m-from">${d.icon} ${esc(d.title)}</span>
-      <span class="m-subject" data-no-i18n>${esc(d.detail || '')}</span>
-      <span class="m-date" title="${escAttr(fmtDate(op.at, { long: true }))}">${esc(fmtDate(op.at))}</span>
-      ${op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : ''}`;
-    const menu = (x, y) => openCtxMenu(outboxMenuItems(op), x, y);
+    li.innerHTML = specialRowHtml({
+      lead: iconLead(d.icon),
+      title: esc(d.title), translateTitle: true,
+      time: esc(fmtListTime(op.at)), timeTitle: fmtDate(op.at, { long: true }),
+      sub: esc(d.detail || ''),
+      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : '',
+    });
+    const menu = (x, y) => openCtxMenu(outboxMenuItems(op), x, y, { title: d.title, subtitle: d.detail || '' });
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
     li.addEventListener('click', (e) => menu(e.clientX, e.clientY));
     bindLongPress(li, menu);
@@ -3433,17 +4599,20 @@ function renderOutbox() {
 function outboxMenuItems(op) {
   const items = [];
   if (Connection.isOnline()) {
-    items.push({ label: I18n.t('Try again now'), onClick: () => Outbox.retry(op.id) });
+    items.push({ icon: 'send', label: I18n.t('Try again now'), onClick: () => Outbox.retry(op.id) });
   }
   if (op.type === 'send' || op.type === 'draft') {
     // Back into the composer with everything it was written with — the same
     // door a cancelled scheduled message comes back through (compose.js).
     items.push({
+      icon: 'compose',
       label: I18n.t('Edit'),
       onClick: async () => { await Outbox.drop(op.id); Compose.reopen(op.payload?.payload || {}); },
     });
   }
+  items.push({ divider: true });
   items.push({
+    icon: 'trash',
     label: I18n.t('Discard'),
     danger: true,
     onClick: async () => {
@@ -3462,12 +4631,7 @@ function outboxMenuItems(op) {
  *  sidebar from state. */
 function paintScheduledBadge() {
   const li = $(`#folder-list li[data-path="${SCHEDULED_FOLDER}"]`);
-  if (!li) return; // sidebar not built yet — appendScheduledRow paints it from state
-  const span = $('.f-count', li);
-  if (state.scheduledCount) {
-    if (span) span.textContent = state.scheduledCount;
-    else li.insertAdjacentHTML('beforeend', `<span class="f-count">${state.scheduledCount}</span>`);
-  } else span?.remove();
+  if (li) setCount(li, state.scheduledCount || 0); // not built yet: appendScheduledRow paints it from state
 }
 
 let scheduledDueTimer = null;
@@ -3529,14 +4693,13 @@ function applyScheduledChrome(on) {
   // msg-list-header included for the same reason: its three columns are sort
   // buttons, and sorting a send queue by sender isn't a thing paintScheduled
   // knows how to do, so they would click and do nothing.
-  for (const id of ['btn-select-mode', 'btn-unread-only', 'btn-starred-only', 'btn-layout', 'msg-list-header']) {
+  // The filter chips go with them, and the View menu leaves out what does
+  // not apply (see showViewMenu, which reads listChromeOff).
+  state.listChromeOff = on;
+  for (const id of ['list-chips', 'msg-list-header']) {
     const el = $('#' + id);
     if (el) el.hidden = on;
   }
-  const muted = $('#btn-show-muted');
-  // Only the unified view ever shows this one, and loadFolders owns that
-  // decision — hide it here, never un-hide it.
-  if (muted && on) muted.hidden = true;
   // The move-to dropdown lives in the select toolbar, which is already
   // unreachable once select mode is off and its button is gone.
 }
@@ -3547,7 +4710,7 @@ async function renderScheduled(preloaded) {
   let list = preloaded;
   if (!list) {
     try { list = await API.scheduled(); }
-    catch (e) { ul.innerHTML = `<li style="padding:20px;color:var(--danger)">Error: ${esc(e.message)}</li>`; return; }
+    catch (e) { ul.innerHTML = listErrorHtml(e.message); return; }
   }
   adoptScheduledList(list);
   state.messages = [];
@@ -3565,7 +4728,8 @@ function paintScheduled() {
   state.total = list.length;
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length) {
-    ul.innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Nothing scheduled yet.'))}</li>`;
+    ul.innerHTML = '';
+    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing scheduled yet.', icon: 'send' }));
     return;
   }
   ul.innerHTML = '';
@@ -3588,7 +4752,7 @@ function scheduledAccount(item) {
 
 function scheduledRow(item) {
   const li = document.createElement('li');
-  li.className = 'msg-row' + (state.openKey === item.id ? ' selected' : '');
+  li.className = 'msg-row mr mr-x' + (state.openKey === item.id ? ' selected' : '');
   li.dataset.key = item.id;
   // "Due in the past" means the runner is working on it (or is about to) — not
   // that anything is wrong, unless it has been failing, which lastError shows.
@@ -3597,20 +4761,17 @@ function scheduledRow(item) {
   const when = unresolved ? I18n.t('May have been sent')
     : late ? I18n.t('Sending…')
     : fmtDate(item.sendAt, { long: true });
-  // .m-date, not a column of its own: that is the cell all five list layouts
-  // already reserve for a time — the Date column in the table layout, the
-  // bottom-right corner of the card in the other four. .m-when only adds the
-  // status colouring on top.
-  const status = `<span class="m-date m-when${late || unresolved ? ' late' : ''}" title="${escAttr(when)}">${esc(when)}</span>`;
   const a = scheduledAccount(item);
-  const chip = a
-    ? `<span class="acct-chip acct-chip-static" style="--chip:${escAttr(a.color)}" title="${escAttr(I18n.t('Sends from') + ': ' + a.label)}">${esc(acctInitials(a.label))}</span>`
-    : '';
-  li.innerHTML = `
-    ${chip}<span class="m-from">${esc(I18n.t('To') + ': ' + (item.to || '—'))}</span>
-    <span class="m-subject">${esc(item.subject || '(no subject)')}</span>
-    ${item.attachmentCount ? '<span class="m-attach" title="Has attachment">📎</span>' : ''}
-    ${status}`;
+  // The account dot says which account the message will go out through — it
+  // is not a read/unread toggle (an unsent message has no read state).
+  li.innerHTML = specialRowHtml({
+    lead: avatarLead(item.to || '', item.to || ''),
+    title: esc(I18n.t('To') + ': ' + (item.to || '—')),
+    time: esc(when), timeTitle: when, timeClass: 'm-when' + (late || unresolved ? ' late' : ''),
+    sub: esc(item.subject || I18n.t('(no subject)')),
+    marks: item.attachmentCount ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : '',
+    tag: a ? acctTagHtml(a).replace('title="', `title="${escAttr(I18n.t('Sends from'))}: `) : '',
+  });
   if (item.lastError) li.title = `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`;
   // Same gesture split as a real message row (buildRow): open it on a plain
   // click, actions on right-click / long-press.
@@ -3640,10 +4801,14 @@ async function openScheduledPreview(item) {
   }
   view.classList.add('mv-placeholder');
   view.innerHTML = `<p style="color:var(--text-dim)">${esc(I18n.t('Loading message…'))}</p>`;
+  // The phone's star and ⋯ belong to the message that was here; the queue has
+  // its own ⋯ (renderScheduledPreview).
+  view.__row = null;
+  syncReadingChrome();
   let data;
   try { data = await API.scheduledItem(item.id); }
   catch (e) {
-    view.innerHTML = `<p style="color:var(--danger)">Error: ${esc(e.message)}</p>`;
+    view.innerHTML = `<p class="mv-error">${iconHtml('alert')}<span>${esc('Error: ' + e.message)}</span></p>`;
     return;
   }
   // The runner may have sent it, or another tab cancelled it, between the click
@@ -3667,41 +4832,50 @@ function renderScheduledPreview(view, data, item) {
   const late = data.sendAt < Date.now() - 60e3;
   const unresolved = data.state === 'unresolved';
   const prio = data.priority && data.priority !== 'normal'
-    ? `<span class="${data.priority === 'high' ? 'mv-priority-high' : ''}" title="Priority">${data.priority === 'high' ? '❗ High priority' : '⬇ Low priority'}</span>` : '';
+    ? `<span class="mv-prio${data.priority === 'high' ? ' mv-priority-high' : ''}" title="${escAttr(I18n.t('Priority'))}">${iconHtml(data.priority === 'high' ? 'alert' : 'chevron-down')}${esc(I18n.t(data.priority === 'high' ? 'High priority' : 'Low priority'))}</span>` : '';
   const fromLine = ident?.name && ident?.email
     ? `${esc(ident.name)} <span class="mv-from-addr">&lt;${esc(ident.email)}&gt;</span>`
     : esc(ident?.email || a?.label || '');
+  const avName = ident?.name || a?.label || '';
+  const avAddr = ident?.email || '';
   const toLine = esc(I18n.t('To') + ': ' + (data.to || '—')) +
     (data.cc ? ' · Cc: ' + esc(data.cc) : '') +
     (data.bcc ? ' · Bcc: ' + esc(data.bcc) : '');
   const due = unresolved ? I18n.t('May have been sent')
     : late ? I18n.t('Sending…')
     : `${I18n.t('Will send')} ${fmtDate(data.sendAt, { long: true })}`;
-  let banner = `<div class="mv-banner">🕗 ${esc(due)}${a ? ' — ' + esc(a.label) : ''}</div>`;
+  let banner = `<div class="mv-banner">${iconHtml('send', 'mv-banner-icon')}<span>${esc(due)}${a ? ' — ' + esc(a.label) : ''}</span></div>`;
   if (data.lastError) {
-    banner += `<div class="mv-banner">⚠ ${esc(`${I18n.t('attempt')} ${data.attempts}: ${data.lastError}`)}</div>`;
+    banner += `<div class="mv-banner mv-banner-danger">${iconHtml('alert', 'mv-banner-icon')}<span>${esc(`${I18n.t('attempt')} ${data.attempts}: ${data.lastError}`)}</span></div>`;
   }
 
   // Wrapped in the same .mv-card the real message renderer produces, so a
   // theme change rebuilds this frame too (see refreshOpenMessageTheme).
+  // Same chrome as a real message (mountReadingChrome) minus everything that
+  // needs a message on a server: the toolbar holds only the queue's ⋯.
+  view.__row = null;
   view.innerHTML = `
+    <div class="mv-toolbar mv-toolbar-queue mv-chrome" role="toolbar" aria-label="${escAttr(I18n.t('Message actions'))}">
+      <span class="mv-tb-gap"></span>
+      <button type="button" class="mv-tb-btn" id="mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
+    </div>
+    <h1 class="mv-title mv-chrome" data-no-i18n>${esc(data.subject || I18n.t('(no subject)'))}</h1>
     <article class="mv-card">
     <div class="mv-header-card">
-      <div class="mv-header-top">
-        <h1 class="mv-subject">${esc(data.subject || '(no subject)')}</h1>
-        <div class="mv-header-icons">
-          <button class="icon-btn" id="mv-more" title="More">⋯</button>
+      <div class="mv-sender">
+        <span class="mv-avatar" style="--av:${escAttr(avatarColor(avAddr || avName))}" aria-hidden="true">${esc(avatarInitials(avName, avAddr))}</span>
+        <div class="mv-sender-main">
+          <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${fromLine}</span>${prio}</div>
+          <div class="mv-to-line" data-no-i18n>${toLine}</div>
         </div>
       </div>
-      <div class="mv-from-line">${fromLine} ${prio}</div>
-      <div class="mv-to-line">${toLine}</div>
       ${banner}
     </div>
     <div class="mv-body mv-body-slot"></div>
     ${data.attachments.length ? `<div class="mv-attachments">${data.attachments.map((f) =>
-      // A span, not the .attach-chip anchor a real message uses: the bytes are
-      // in the queue file, not behind a URL, so there is nothing to link to.
-      `<span class="attach-chip attach-chip-static">📎 ${esc(f.filename)} <small>(${Math.round(f.size / 1024)} KB)</small></span>`).join('')}</div>` : ''}
+      // Static tiles: the bytes are in the queue file, not behind a URL, so
+      // there is nothing to link to.
+      attachmentTileHtml(f, null)).join('')}</div>` : ''}
     </article>`;
 
   const card = $('.mv-card', view);
@@ -3722,27 +4896,34 @@ function renderScheduledPreview(view, data, item) {
 async function openScheduled(item, x, y) {
   const unresolved = item.state === 'unresolved';
   const items = [];
-  items.push({ label: `👁 ${I18n.t('Open')}`, onClick: () => openScheduledPreview(item) });
+  items.push({ icon: 'eye', label: 'Open', onClick: () => openScheduledPreview(item) });
   // Moving the time never reopens the composer: re-sending a body through it to
   // change one timestamp risks the message coming back subtly different from
-  // the one that was approved.
-  if (!unresolved) items.push({ label: '🕗 Reschedule…', onClick: () => rescheduleScheduled(item, x, y) });
-  items.push({ label: '✏️ Cancel and edit', onClick: () => cancelScheduled(item, unresolved) });
+  // the one that was approved. A page of this menu, headed by the time it is
+  // set for — the same presets and date dialog Compose.pickSendTime offers.
+  if (!unresolved) {
+    items.push({ icon: 'snooze', label: 'Reschedule…', submenu: () => Compose.sendTimePage({ current: item.sendAt }, (at) => { if (at) rescheduleScheduledTo(item, at); }) });
+  }
+  items.push({ icon: 'compose', label: 'Cancel and edit', onClick: () => cancelScheduled(item, unresolved) });
+  if (item.lastError || unresolved) items.push({ divider: true });
   if (item.lastError) {
-    items.push({ label: `⚠ ${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`, disabled: true });
+    // The server's own error text, not ours: escaped, never looked up.
+    items.push({ icon: 'warning', label: `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`, plain: true, disabled: true });
   }
   if (unresolved) {
-    items.push({ label: `⚠ ${I18n.t('May have been sent')}`, disabled: true });
+    items.push({ icon: 'warning', label: 'May have been sent', disabled: true });
   }
-  openCtxMenu(items, x, y);
+  openCtxMenu(items, x, y, {
+    title: item.subject || I18n.t('(no subject)'),
+    subtitle: `${I18n.t('Will send')} ${fmtDate(item.sendAt, { long: true })}`,
+  });
 }
 
-async function rescheduleScheduled(item, x, y) {
-  // Seeded with the time already set: the menu heads with it and the date picker
-  // opens on it, so "reschedule" starts from what this message is actually set
-  // to rather than from a generic suggestion.
-  const at = await Compose.pickSendTime(x, y, { current: item.sendAt });
-  if (!at) return;
+/** The new time, picked on the Reschedule page of openScheduled's menu. That
+ *  page is seeded with the time already set: it heads the page and the date
+ *  picker opens on it, so "reschedule" starts from what this message is
+ *  actually set to rather than from a generic suggestion. */
+async function rescheduleScheduledTo(item, at) {
   try { await API.rescheduleScheduled(item.id, at); }
   catch (e) { return toast('Could not reschedule: ' + e.message, 5000); }
   await refreshScheduled();
@@ -3778,10 +4959,18 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0]
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
+
+/** What the server is asked for: the typed search plus the "With attachment"
+ *  chip, which is the search operator has:attachment rather than a filter of
+ *  its own — the server already answers it, in the cache and live. Kept out
+ *  of state.query so the search box keeps showing only what was typed. */
+function listQuery() {
+  return [state.query, state.attachOnly ? 'has:attachment' : ''].filter(Boolean).join(' ');
+}
 
 /**
  * Which mailboxes the view currently on screen covers, as {account, folder}
@@ -3852,7 +5041,7 @@ async function loadMessages() {
   // request has actually been in flight for a bit, and only if nothing newer
   // has superseded this call by then.
   const loadingTimer = setTimeout(() => {
-    if (seq === loadMessagesSeq) ul.innerHTML = '<li class="msg-list-loading">Loading…</li>';
+    if (seq === loadMessagesSeq) ul.innerHTML = listLoadingHtml();
   }, 150);
   if (state.currentFolder === SCHEDULED_FOLDER) {
     clearTimeout(loadingTimer);
@@ -3875,9 +5064,9 @@ async function loadMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
     }
   } catch (e) {
     // api.js has already tried the offline cache for this exact request; an
@@ -3889,14 +5078,14 @@ async function loadMessages() {
     if (e?.offline) {
       const local = await Offline.buildList({
         scopes: offlineScopes(), page: state.page, pageSize: state.settings.messagesPerPage || 50,
-        q: state.query, unread: state.unreadOnly, flagged: state.starredOnly,
+        q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly,
       });
       if (local && seq === loadMessagesSeq) { clearTimeout(loadingTimer); data = local; }
     }
     if (!data) {
       clearTimeout(loadingTimer);
       if (seq !== loadMessagesSeq) return; // superseded — a newer call already owns the view
-      ul.innerHTML = `<li style="padding:20px;color:var(--danger)">Error: ${esc(e.message)}</li>`;
+      ul.innerHTML = listErrorHtml(e.message);
       return;
     }
   }
@@ -4082,9 +5271,9 @@ async function reconcileMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly });
     }
   } catch {
     return; // offline / logged out — next poll retries
@@ -4129,28 +5318,25 @@ async function reconcileFolders() {
     await refreshFollowUps();
     if (state.currentFolder === FOLLOWUP_FOLDER && sig() !== before) paintFollowUps();
   }
-  if (state.currentAccount === 'all') { refreshUnread(); return; }
+  // The other accounts' open trees are numbers too; a short cache age keeps a
+  // poll from fetching the same lists twice in a row.
+  if (state.currentAccount === 'all') { refreshUnread(); refreshOpenStacks(); return; }
+  const forAccount = state.currentAccount;
   const seq = ++reconcileFoldersSeq;
   let folders;
   try { folders = await API.folders(); } catch { return; }
-  if (seq !== reconcileFoldersSeq) return; // superseded while in flight
+  if (seq !== reconcileFoldersSeq || state.currentAccount !== forAccount) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 2; return; }
   const sameShape = folders.length === state.folders.length && folders.every((f, i) => f.path === state.folders[i].path);
   if (!sameShape) return loadFolders();
   state.folders = folders;
+  folderCache.set(forAccount, folders);
+  folderLoadedAt.set(forAccount, Date.now());
   refreshUnread();
+  refreshOpenStacks();
+  // Same shape, so this only moves numbers (renderAccounts rebuilds nothing
+  // when the shape signature is unchanged).
   renderAccounts();
-  for (const li of $$('#folder-list li')) {
-    const f = folders.find((x) => x.path === li.dataset.path);
-    if (!f) continue;
-    const span = li.querySelector('.f-count');
-    if (f.unseen) {
-      if (span) span.textContent = f.unseen;
-      else li.insertAdjacentHTML('beforeend', `<span class="f-count">${f.unseen}</span>`);
-    } else if (span) {
-      span.remove();
-    }
-  }
 }
 
 async function pollSyncStatus() {
@@ -4317,6 +5503,7 @@ function updateConnIndicator(online) {
   el.classList.toggle('ok', online);
   el.classList.toggle('offline', !online);
   if (!online) el.title = I18n.t('No connection to the Hmelj server');
+  paintListTitle();
 }
 
 /* The transitions themselves are driven by js/connection.js, which decides
@@ -4505,17 +5692,13 @@ const OFFLINE_DISABLED = [
  * what is on screen.
  */
 function applyOfflineMarkers(online) {
-  const btn = $('#btn-refresh');
-  if (btn) {
-    btn.classList.toggle('offline', !online);
-    // A refresh that was in flight when the connection went is over, however it
-    // ends: nothing will come back to clear this, and .spinning also disables
-    // pointer events (see the CSS), which would leave the marker unpressable.
-    if (!online) btn.classList.remove('spinning');
-    btn.textContent = online ? '⟳' : '⊘';
-    if (btn.dataset.onlineTitle === undefined) btn.dataset.onlineTitle = btn.title || '';
-    btn.title = online ? btn.dataset.onlineTitle : I18n.t('Offline — showing saved mail');
-  }
+  // The list's marker is the connection dot beside the title now (see
+  // updateConnIndicator); it only shows when something is wrong and says
+  // what when pressed. A refresh that was in flight when the connection went
+  // is over, however it ends: nothing will come back to stop its spinner.
+  if (!online) { manualRefreshInFlight = false; updateRefreshSpin(); }
+  const dot = $('#conn-status');
+  if (dot && !online) dot.setAttribute('aria-label', I18n.t('Offline — showing saved mail'));
   const chip = $('#mv-offline-chip');
   if (chip) chip.hidden = online;
 }
@@ -4627,7 +5810,6 @@ function connectEvents() {
   // only in this browser's localStorage and the server's copy of them is stale
   // by design (see saveServerSettings).
   eventSource.addEventListener('settings-changed', async () => {
-    if (accountEditMode) return; // don't yank the list out from under an in-progress reorder
     try {
       const s = await API.settings();
       state.settings.accountOrder = s.accountOrder || [];
@@ -4998,7 +6180,11 @@ async function openMessageDeepLink(accountId, folder, uid) {
  * — no shared-state mutation, so no risk of racing a concurrent account switch. */
 function withMsgCtx(m, fn) {
   const folder = m.folder || state.currentFolder;
-  return fn(folder, m.account?.id);
+  // A row of a single account's list does not carry its account. Naming it here
+  // rather than leaving it to API.account matters to whoever keeps the pair: an
+  // Undo pressed after switching accounts would otherwise send this account's
+  // uids to the other one.
+  return fn(folder, m.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : undefined));
 }
 
 /** The same resolution as a plain pair, for callers that hold onto it rather
@@ -5157,7 +6343,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly, state.attachOnly].join('\u0000');
 }
 
 /**
@@ -5228,7 +6414,6 @@ function setSelectMode(on) {
   if (!on) { state.selected.clear(); state.selectAllList = null; }
   $('#msg-list-pane').classList.toggle('select-mode', on);
   $('#select-toolbar').hidden = !on;
-  $('#btn-select-mode').classList.toggle('active', on);
   updateSelectToolbar();
   renderList();
 }
@@ -5248,7 +6433,7 @@ function updateSelectToolbar() {
  *  on purpose — the list-wide selection spans every page. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
-    !!state.unreadOnly, !!state.starredOnly, !!state.showMuted]);
+    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted]);
 }
 
 /** Is there more of this list than the page on screen? */
@@ -5287,15 +6472,16 @@ function selectWhere(pick) {
 function showSelectMenu(btn) {
   const r = btn.getBoundingClientRect();
   openCtxMenu([
-    { label: 'All', onClick: () => selectWhere(null) },
+    { icon: 'select', label: 'All', onClick: () => selectWhere(null) },
     // "None" is already "Brez" (a settings choice) in Slovenian; a selection
     // menu wants "Nič", so it has a key of its own that English never sees.
-    { label: I18n.lang() === 'en' ? 'None' : I18n.t('None (select)'), onClick: () => selectWhere(() => false) },
-    { label: 'Read', onClick: () => selectWhere((m) => !rowUnread(m)) },
-    { label: 'Unread', onClick: () => selectWhere((m) => rowUnread(m)) },
-    { label: 'With star', onClick: () => selectWhere((m) => rowStarred(m)) },
-    { label: 'Without star', onClick: () => selectWhere((m) => !rowStarred(m)) },
-  ], r.left, r.bottom + 2);
+    { icon: 'close', label: I18n.lang() === 'en' ? 'None' : I18n.t('None (select)'), onClick: () => selectWhere(() => false) },
+    { divider: true },
+    { icon: 'mail-open', label: 'Read', onClick: () => selectWhere((m) => !rowUnread(m)) },
+    { icon: 'mail', label: 'Unread', onClick: () => selectWhere((m) => rowUnread(m)) },
+    { icon: 'star', label: 'With star', onClick: () => selectWhere((m) => rowStarred(m)) },
+    { icon: 'star', label: 'Without star', onClick: () => selectWhere((m) => !rowStarred(m)) },
+  ], r.left, r.bottom + 2, { anchor: btn, title: 'Select' });
 }
 
 /**
@@ -5313,7 +6499,7 @@ async function selectedKeys() {
   try {
     for (let page = 1; page <= Math.ceil(total / pageSize); page++) {
       toast(I18n.t('Collecting messages… {n} of {total}').replace('{n}', Math.min(page * pageSize, total).toLocaleString()).replace('{total}', total.toLocaleString()), 4000);
-      const opts = { page, pageSize, q: state.query, unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
+      const opts = { page, pageSize, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
       const data = state.currentAccount === 'all'
         ? await API.unified(state.currentFolder === '__SENT__' ? 'sent' : 'inbox', { ...opts, hideMuted: !state.showMuted })
         : await API.messages(state.currentFolder, opts);
@@ -5372,7 +6558,7 @@ function answerNoteHtml(listEntry, msg) {
   const answered = listEntry?.answered ?? has('\\answered');
   if (!forwarded && !answered) return '';
   const label = forwarded ? I18n.t('You forwarded this message') : I18n.t('You replied to this message');
-  return `<div class="mv-answered">${forwarded ? '↪' : '↩'} ${esc(label)}</div>`;
+  return `<div class="mv-answered">${iconHtml(forwarded ? 'forward' : 'reply')} ${esc(label)}</div>`;
 }
 
 /* Rendered INSIDE .m-subject, not as a sibling: the four grid layouts
@@ -5381,8 +6567,8 @@ function answerNoteHtml(listEntry, msg) {
  * subjects most in need of one. Leading the subject keeps it visible in all five
  * layouts and needs no layout rules at all. */
 function answerMarkHtml(m) {
-  if (m.forwarded) return `<span class="m-answered" title="${escAttr(I18n.t('Forwarded'))}">↪</span>`;
-  if (m.answered) return `<span class="m-answered" title="${escAttr(I18n.t('Replied to'))}">↩</span>`;
+  if (m.forwarded) return `<span class="m-answered" title="${escAttr(I18n.t('Forwarded'))}">${iconHtml('forward')}</span>`;
+  if (m.answered) return `<span class="m-answered" title="${escAttr(I18n.t('Replied to'))}">${iconHtml('reply')}</span>`;
   return '';
 }
 
@@ -5399,6 +6585,137 @@ function recipientsShort(names) {
   return names.slice(0, RECIPIENTS_SHOWN).join(', ') + ', …';
 }
 
+/* ---------- list rows: avatars, day groups, times (redesign) ---------- */
+
+/** The avatar palette. Fixed colours rather than theme variables on purpose:
+ *  a sender keeps the same colour in every theme, which is what makes it
+ *  recognisable at a glance — and white initials read on all seven. */
+const AVATAR_PALETTE = ['#3c6e8f', '#8a5a2b', '#4d7a3a', '#8a4a6b', '#5a5fa8', '#a0522d', '#2f7a72'];
+
+/** A stable colour for an address: the same sender is the same colour in the
+ *  list, in the reading pane and on every device, without storing anything. */
+function avatarColor(key) {
+  const s = String(key || '').toLowerCase();
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return AVATAR_PALETTE[h % AVATAR_PALETTE.length];
+}
+
+/** Up to two initials: first letters of the first two words of the name, or
+ *  of the address's local part when there is no name ("lena.berger@" → LB). */
+function avatarInitials(name, address) {
+  const src = String(name || '').trim() || String(address || '').split('@')[0];
+  const words = src.split(/[\s,._-]+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  if (!words.length) return '?';
+  return words.slice(0, 2).map((w) => [...w][0]).join('').toUpperCase();
+}
+
+/** The person a row is "about": the sender, or on an outgoing list the first
+ *  recipient — the avatar should show who the mail went to, not yourself. */
+function rowPerson(m, outgoing) {
+  const p = outgoing ? (m.to || [])[0] : m.from;
+  return { name: p?.name || '', address: p?.address || '' };
+}
+
+/** preview / preview-compact (the redesign's rows) versus the five classic
+ *  layouts. The two families draw different markup, so switching between them
+ *  repaints the list (see applyListLayout). */
+function isPreviewLayout() {
+  return String($('#msg-list-pane')?.dataset.layout || '').startsWith('preview');
+}
+
+/** Day headings ("Today", "Yesterday", "This week", "Older") only make sense
+ *  when the list IS in date order: sorted by sender they would repeat at random,
+ *  and with "Unread first" the list already has its own two headings. Only in
+ *  the preview layouts — the classic ones are dense on purpose.
+ *  settings.listGroupByDay (default on) is the switch for the View menu. */
+function dayGroupsActive() {
+  return isPreviewLayout() && state.settings?.listGroupByDay !== false &&
+    (state.settings?.sortBy || 'date') === 'date' && !unreadFirstActive();
+}
+
+/** Midnight at the start of the current week, honouring Settings › Week starts on. */
+function startOfWeek(now = new Date()) {
+  const d = new Date(now); d.setHours(0, 0, 0, 0);
+  const first = state.settings?.weekStart === 'sunday' ? 0 : 1;
+  d.setDate(d.getDate() - ((d.getDay() - first + 7) % 7));
+  return d;
+}
+
+/** Which day group a date falls in. Anything dated in the future (a clock
+ *  that is ahead) counts as today rather than getting a heading of its own. */
+function dayGroupOf(date) {
+  const t = new Date(date || 0).getTime();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  if (t >= today.getTime()) return 'today';
+  if (t >= today.getTime() - 864e5) return 'yesterday';
+  if (t >= startOfWeek().getTime()) return 'week';
+  return 'older';
+}
+const DAY_GROUP_LABEL = { today: 'Today', yesterday: 'Yesterday', week: 'This week', older: 'Older' };
+
+/** The locale the app's language implies, for the few things (weekday names)
+ *  the date settings do not spell out themselves. */
+function uiLocale() {
+  return { sl: 'sl-SI', de: 'de-DE', fr: 'fr-FR' }[I18n.lang()] || 'en-GB';
+}
+
+/**
+ * The time a preview row shows: the clock time for today (and for yesterday
+ * under its own heading), the weekday for the rest of this week, and a short
+ * date otherwise — in the order Settings › Date format asks for, with the year
+ * only when it is not this one. fmtDate keeps the long form for the tooltip.
+ */
+function fmtListTime(date) {
+  if (!date) return '';
+  const d = new Date(date);
+  const group = dayGroupOf(d);
+  if (group === 'today') return fmtDate(d);
+  // Under its own heading the clock time is enough; without headings (sorted
+  // by sender, say) a bare "17:20" would read as today.
+  if (group === 'yesterday') return dayGroupsActive() ? clockOf(d) : I18n.t('Yesterday');
+  if (group === 'week') return d.toLocaleDateString(uiLocale(), { weekday: 'short' }).replace(/\.$/, '');
+  const pad = (n) => String(n).padStart(2, '0');
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  switch (state.settings?.dateFormat) {
+    case 'MM/DD/YYYY': return sameYear ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())}` : `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`;
+    case 'YYYY-MM-DD': return sameYear ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    case 'D MMM YYYY': return `${d.getDate()} ${MONTHS.list[d.getMonth()]}${sameYear ? '' : ' ' + d.getFullYear()}`;
+    default: return sameYear ? `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.` : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+  }
+}
+
+/** Just the clock time of a date, in the chosen 12/24h format. */
+function clockOf(d) {
+  // fmtDate's long form always ends in the time ("… 17:20" or "… 5:20 PM").
+  return fmtDate(d, { long: true }).split(' ').slice(state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
+}
+
+/** The heading over one day group. Not a .msg-row: renderedRows(), the
+ *  keyboard cursor and Shift-range selection all walk .msg-row only. */
+function dayHeadRow(group) {
+  const li = document.createElement('li');
+  li.className = 'msg-day-head';
+  li.dataset.group = group;
+  li.setAttribute('role', 'presentation');
+  li.innerHTML = `<h2>${esc(I18n.t(DAY_GROUP_LABEL[group]))}</h2>`;
+  return li;
+}
+
+/** Everything a row DRAWS, as one string. patchList rebuilds a row whose
+ *  signature moved instead of patching individual bits of markup, which is
+ *  what kept going stale one forgotten field at a time. */
+function rowSig(m) {
+  return [m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
+    m.threadCount || 1, m.threadUnseen || 0, m.threadFlagged ? 1 : 0, m.subject || '', m.preview || '',
+    draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : ''].join('|');
+}
+
+/** One icon button on a row's hover strip. */
+function rowActBtn(act, icon, label) {
+  return `<button type="button" class="mr-act" data-act="${act}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}">${iconHtml(icon)}</button>`;
+}
+
 function buildRow(m) {
   const li = document.createElement('li');
   li.className = rowClassName(m);
@@ -5412,6 +6729,12 @@ function buildRow(m) {
     : (m.from?.name || m.from?.address || '(unknown)');
   // The whole list on hover, since the cell only ever shows the first few.
   const fromTitle = isOutgoing && toNames.length > RECIPIENTS_SHOWN ? toNames.join(', ') : '';
+  li.dataset.sig = rowSig(m);
+  if (isPreviewLayout()) {
+    fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle });
+    bindRowCommon(li, m);
+    return li;
+  }
   // The badge is drawn in a single-account view too now, not only in "All
   // inboxes" — it's a 20px tap target that toggles read/unread, which is worth
   // having everywhere, and it keeps rows aligned identically between the two
@@ -5431,7 +6754,7 @@ function buildRow(m) {
     ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
   li.innerHTML = `
     <label class="cb" title="Select"><input type="checkbox" ${state.selected.has(rowKey(m)) ? 'checked' : ''}></label>
-    <button class="m-star ${rowStarred(m) ? 'on' : ''}" title="Star">${rowStarred(m) ? '★' : '☆'}</button>
+    ${starBtnHtml(m)}
     ${chip}<span class="m-from"${fromTitle ? ` title="${escAttr(fromTitle)}"` : ''}>${esc(fromLabel)}</span>
     <!-- data-no-i18n: this span holds the user's MAIL, not the app's own words
          — a subject (or a shortened one, see below) that happened to match a
@@ -5443,24 +6766,8 @@ function buildRow(m) {
          (server/subjectRules.js), so hovering a shortened row still shows what
          the sender actually wrote. -->
     <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || m.subject || '')}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(m.subject)}</span>
-    ${m.hasAttachment ? '<span class="m-attach" title="Has attachment">📎</span>' : ''}
+    ${m.hasAttachment ? `<span class="m-attach" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
     <span class="m-date" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtDate(m.date))}</span>`;
-  li.querySelector('.m-star').addEventListener('click', async (e) => {
-    e.stopPropagation();
-    // A conversation row draws one star for the whole thread, so the click has
-    // to move the whole thread — otherwise unstarring a row it says is starred
-    // would leave it starred, because some OTHER message in it still is.
-    const on = !rowStarred(m);
-    try {
-      await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
-    } catch (err) {
-      toast('Could not star message: ' + err.message);
-      return;
-    }
-    m.flagged = on;
-    if (m.threadUids) m.threadFlagged = on;
-    renderList();
-  });
   // One tap on the account badge toggles read/unread — the fastest way to do
   // it on desktop (mirroring the mobile swipe gesture), and now available in
   // every view rather than only the unified one (see the `chip` var above).
@@ -5470,6 +6777,129 @@ function buildRow(m) {
     e.stopPropagation();
     quickToggleRead(m);
   });
+  bindRowCommon(li, m);
+  return li;
+}
+
+/** The star toggle, as an icon: outlined, or filled in --star when on. */
+function starBtnHtml(m) {
+  const on = rowStarred(m);
+  return `<button type="button" class="m-star ${on ? 'on' : ''}" title="${escAttr(I18n.t(on ? 'Unstar' : 'Star'))}" aria-label="${escAttr(I18n.t(on ? 'Unstar' : 'Star'))}" aria-pressed="${on}">${iconHtml(on ? 'star-filled' : 'star')}</button>`;
+}
+
+/** A row's star click — the whole conversation, see rowUids. */
+async function toggleRowStar(m) {
+  // A conversation row draws one star for the whole thread, so the click has
+  // to move the whole thread — otherwise unstarring a row it says is starred
+  // would leave it starred, because some OTHER message in it still is.
+  const on = !rowStarred(m);
+  try {
+    await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+  } catch (err) {
+    toast('Could not star message: ' + err.message);
+    return;
+  }
+  m.flagged = on;
+  if (m.threadUids) m.threadFlagged = on;
+  renderList();
+  syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
+}
+
+/** Tick or untick one row (all of its conversation), entering select mode
+ *  first if it is not on — the avatar's click, and Ctrl+click. */
+function toggleRowPicked(li, m) {
+  state.selectAnchorKey = rowKey(m);
+  const keys = rowKeys(m);
+  if (!state.selectMode) {
+    // Before setSelectMode, which is what re-renders the list — so the row
+    // this started from comes back already ticked.
+    for (const k of keys) state.selected.add(k);
+    setSelectMode(true);
+    return;
+  }
+  if (state.selected.has(rowKey(m))) for (const k of keys) state.selected.delete(k);
+  else for (const k of keys) state.selected.add(k);
+  li.className = rowClassName(m);
+  const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(rowKey(m));
+  const av = li.querySelector('.mr-av');
+  if (av) av.setAttribute('aria-pressed', String(state.selected.has(rowKey(m))));
+  updateSelectToolbar();
+}
+
+/**
+ * The redesign's row (Settings › Layout "preview" and "preview-compact"):
+ * avatar, sender and time; subject with its marks; the plain-text preview and,
+ * in a view over several accounts, which account it came from. The hover
+ * strip replaces the time with the row's quickest actions.
+ */
+function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
+  const person = rowPerson(m, isOutgoing);
+  const chipAccount = rowAccount(m);
+  if (chipAccount?.color) li.style.setProperty('--acct', chipAccount.color);
+  // A view over several accounts says which one each row is from (decision 4);
+  // inside one account that is what the folder column already says.
+  const multi = state.currentAccount === 'all' || !!m.account?.id;
+  const acctStyle = state.settings?.accountColorStyle || 'chip';
+  const acctLabel = chipAccount ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
+  const tag = chipAccount && multi && acctStyle !== 'label'
+    ? `<span class="mr-tag" title="${escAttr(chipAccount.label)}"><span class="mr-tag-dot" aria-hidden="true"></span><span class="mr-tag-name" data-no-i18n>${esc(chipAccount.label)}</span></span>` : '';
+  const picked = state.selected.has(rowKey(m));
+  const who = person.name || person.address || fromLabel;
+  const archive = refileFor(m, 'archive');
+  const snooze = snoozeMenuItems(m, 0, 0)[0];
+  const unread = rowUnread(m);
+  const acts = [
+    archive && !archive.here ? rowActBtn('archive', 'archive', 'Move to Archive') : '',
+    rowActBtn('delete', 'trash', 'Delete'),
+    rowActBtn('read', unread ? 'mail-open' : 'mail', unread ? 'Mark as read' : 'Mark as unread'),
+    snooze ? rowActBtn('snooze', 'snooze', snooze.label === 'Un-snooze' ? 'Un-snooze' : 'Snooze') : '',
+    rowActBtn('more', 'chevron-down', 'More'),
+  ].join('');
+  const preview = String(m.preview || '').trim();
+  li.classList.add('mr');
+  li.innerHTML = `
+    <span class="mr-dot" aria-hidden="true"></span>
+    <button type="button" class="mr-av" style="--av:${escAttr(avatarColor(person.address || person.name))}" aria-pressed="${picked}"
+      title="${escAttr(I18n.t('Select'))}" aria-label="${escAttr(I18n.t('Select'))}"><span class="mr-ini" data-no-i18n>${esc(avatarInitials(person.name, person.address))}</span>${iconHtml('check', 'mr-check')}</button>
+    <div class="mr-body">
+      <div class="mr-l1">
+        <span class="mr-from" data-no-i18n${fromTitle ? ` title="${escAttr(fromTitle)}"` : ''}>${esc(isOutgoing ? fromLabel : who)}</span>
+        <span class="mr-time" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtListTime(m.date))}</span>
+        <span class="mr-acts">${acts}</span>
+      </div>
+      <div class="mr-l2">
+        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || m.subject || '')}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(m.subject || I18n.t('(no subject)'))}</span>
+        ${isThreadRow(m) ? `<span class="m-thread mr-stack" title="${escAttr(I18n.t('Messages in this conversation'))}">${m.threadCount}</span>` : ''}
+        ${m.hasAttachment ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
+        ${starBtnHtml(m)}
+        ${tag ? `<span class="mr-tag-inline">${tag}</span>` : ''}
+      </div>
+      ${preview ? `<div class="mr-l3"><span class="mr-snip" data-no-i18n>${esc(preview)}</span>${tag}</div>` : ''}
+    </div>`;
+  // The tag is drawn twice on purpose: on the preview line, and inline after
+  // the subject for preview-compact (which hides that line) or a row without
+  // any preview. app.css shows exactly one, so switching between the two
+  // preview layouts needs no repaint.
+  li.querySelector('.mr-av').addEventListener('click', (e) => { e.stopPropagation(); toggleRowPicked(li, m); });
+  li.querySelector('.mr-acts').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    e.stopPropagation();
+    const r = b.getBoundingClientRect();
+    switch (b.dataset.act) {
+      case 'archive': quickRefile(m, 'archive'); break;
+      case 'delete': quickDelete(m); break;
+      case 'read': quickToggleRead(m); break;
+      case 'snooze': openSnoozeMenu(m, r.left, r.bottom + 4); break;
+      case 'more': showMessageMenu(m, r.left, r.bottom + 4); break;
+    }
+  });
+}
+
+/** What every message row does, whichever layout drew it: open on click,
+ *  Shift/Ctrl selection, the star, the context menu, long press and swipe. */
+function bindRowCommon(li, m) {
+  li.querySelector('.m-star')?.addEventListener('click', (e) => { e.stopPropagation(); toggleRowStar(m); });
   // The checkbox is only ever visible (see CSS) while state.selectMode is
   // on, so a click on it always means "toggle this row's selection" — no
   // separate listener needed, it's covered by the row-level one below via
@@ -5510,24 +6940,13 @@ function buildRow(m) {
     // gesture's space is now free for (see .msg-list's user-select in app.css).
     // Desktop only: a touch screen has no modifier key, and a long press
     // already means something else on these rows.
-    if (multiSelectClick(e) && !state.selectMode && !isMobileViewport()) {
-      // Before setSelectMode, which is what re-renders the list — so the row
-      // this started from comes back already ticked. It does not clear the set
-      // when turning select mode ON, only off.
-      for (const k of rowKeys(m)) state.selected.add(k);
-      setSelectMode(true);
-      return;
-    }
-    if (state.selectMode) {
-      // Every message of the conversation goes in or out together — state.selected
-      // is a flat set of row keys and every batch action reads it as one
-      // (batchOp), so nothing downstream needs to know threads exist.
-      const keys = rowKeys(m);
-      if (state.selected.has(rowKey(m))) for (const k of keys) state.selected.delete(k);
-      else for (const k of keys) state.selected.add(k);
-      li.className = rowClassName(m);
-      const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(rowKey(m));
-      updateSelectToolbar();
+    //
+    // In select mode a click ticks the row instead. Every message of the
+    // conversation goes in or out together — state.selected is a flat set of
+    // row keys and every batch action reads it as one (batchOp), so nothing
+    // downstream needs to know threads exist. toggleRowPicked does both.
+    if ((multiSelectClick(e) && !state.selectMode && !isMobileViewport()) || state.selectMode) {
+      toggleRowPicked(li, m);
       return;
     }
     openMessage(m);
@@ -5603,7 +7022,7 @@ function rowClassName(m) {
   // also selected or open.
   const key = rowKey(m);
   const cursor = state.cursorKey != null && state.cursorKey === key ? ' cursor' : '';
-  return 'msg-row' + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
+  return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
     (state.selectMode && state.selected.has(key) ? ' picked' : '') + cursor;
 }
 
@@ -5698,7 +7117,7 @@ function searchScopeRow() {
     // The sweep is a live SEARCH per folder and can genuinely take seconds, so
     // say so where the results are rather than leaving the old ones sitting
     // there looking current.
-    $('#msg-list').innerHTML = `<li class="msg-list-loading">${esc(I18n.t('Searching the server…'))}</li>`;
+    $('#msg-list').innerHTML = listLoadingHtml('Searching the server…');
     loadMessages();
   });
   return li;
@@ -5721,7 +7140,6 @@ function renderList() {
   const ul = $('#msg-list');
   ul.innerHTML = '';
   applyAccountColorStyle();
-  syncUnreadFirstButton();
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
   // These rows were assembled on this device out of saved message headers, not
@@ -5732,7 +7150,7 @@ function renderList() {
   if (state.listLocal) {
     const note = document.createElement('li');
     note.className = 'msg-list-note';
-    note.textContent = I18n.t('Offline — showing only mail saved on this device.');
+    note.innerHTML = `${iconHtml('offline')}<span>${esc(I18n.t('Offline — showing only mail saved on this device.'))}</span>`;
     ul.appendChild(note);
   }
   if (!state.messages.length) {
@@ -5740,26 +7158,60 @@ function renderList() {
     // Appended, not assigned: the offline note above it is part of the answer
     // — "nothing here" and "nothing here among what was saved" are different
     // sentences, and overwriting the list would leave only the first.
-    ul.insertAdjacentHTML('beforeend', '<li style="padding:28px;text-align:center;color:var(--text-dim)">No messages here. Enjoy the silence. 🌿</li>');
+    ul.appendChild(listEmptyRow());
     const emptyScopeRow = searchScopeRow();
     if (emptyScopeRow) ul.appendChild(emptyScopeRow); // "nothing found" is exactly when the wider search is worth offering
+    placePagerRow();
     updateSelectToolbar();
     return;
   }
   let group = null;
+  const byDay = dayGroupsActive();
   for (const m of sortMessages(state.messages)) {
     if (unreadFirstActive()) {
       const g = inUnreadGroup(m) ? 'unread' : 'read';
       if (g !== group) { ul.appendChild(groupHeadRow(g)); group = g; }
+    } else if (byDay) {
+      const g = dayGroupOf(m.date);
+      if (g !== group) { ul.appendChild(dayHeadRow(g)); group = g; }
     }
     ul.appendChild(buildRow(m));
   }
   const scopeRow = searchScopeRow();
   if (scopeRow) ul.appendChild(scopeRow);
+  placePagerRow();
   updateSelectToolbar();
+  listPainted = true;
   // The keyboard cursor is a class on a row and the list is rebuilt often —
   // shortcuts.js listens for this rather than renderList knowing about it.
   document.dispatchEvent(new CustomEvent('hmelj:list-rendered'));
+  syncReadingChrome();
+}
+
+/** "All done" — the empty list, with a check mark rather than a shrug. A
+ *  search that found nothing says that instead: "all done" would be a lie.
+ *  The special views (Snoozed, Scheduled, …) pass their own sentence. */
+function listEmptyRow({ title = null, text = null, icon = null } = {}) {
+  const searching = !!state.query;
+  const li = document.createElement('li');
+  li.className = 'list-empty';
+  const t = title ?? (text ? '' : (searching ? 'Nothing found' : 'All done'));
+  li.innerHTML = `${iconHtml(icon || (searching ? 'search' : 'check'), 'list-empty-icon')}
+    ${t ? `<div class="list-empty-title">${esc(I18n.t(t))}</div>` : ''}
+    <div class="list-empty-text">${esc(I18n.t(text || (searching ? 'No message matches this search.' : 'No messages here right now.')))}</div>`;
+  return li;
+}
+
+/** A list that could not be loaded: the reason, in the danger colour, where
+ *  the rows would be. */
+function listErrorHtml(message) {
+  return `<li class="list-error">${iconHtml('wifi-off')}<span>${esc('Error: ' + message)}</span></li>`;
+}
+
+/** The "Loading…" placeholder of the list, as one element so every view
+ *  shows the same thing while it waits. */
+function listLoadingHtml(text = 'Loading…') {
+  return `<li class="msg-list-loading"><span class="list-spinner" aria-hidden="true"></span><span>${esc(I18n.t(text))}</span></li>`;
 }
 
 /** Applies the chosen row-density layout (table/small/compact/comfort/wide)
@@ -5770,11 +7222,21 @@ function renderList() {
  * crossing of the mobile breakpoint (see the matchMedia listener below) so
  * resizing the window or rotating a device keeps this correct live. */
 function applyListLayout() {
-  const chosen = state.settings.listLayout || 'table';
+  const saved = state.settings.listLayout;
+  const chosen = LIST_LAYOUTS.some(([id]) => id === saved) ? saved : 'preview';
   const effective = (chosen === 'table' && isMobileViewport()) ? 'compact' : chosen;
-  $('#msg-list-pane').dataset.layout = effective;
-  for (const btn of $$('#layout-menu button')) btn.classList.toggle('active', btn.dataset.layout === chosen);
+  const pane = $('#msg-list-pane');
+  const before = pane.dataset.layout;
+  pane.dataset.layout = effective;
+  // The preview rows and the classic ones are different markup (buildRow), and
+  // so are their day headings — a switch between the two families has to
+  // repaint what is on screen. Not on the very first call (before anything was
+  // listed), which would paint an empty "All done" ahead of the real list.
+  const family = (l) => String(l || '').startsWith('preview');
+  if (before && listPainted && family(before) !== family(effective)) renderList();
 }
+/** Set once a list has been drawn at all — see applyListLayout. */
+let listPainted = false;
 matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) applyListLayout(); });
 
 /** Settings › accountColorStyle, as a data attribute app.css keys off. The
@@ -5792,14 +7254,22 @@ function groupHeadRow(group) {
   return li;
 }
 
-/** Mirrors settings.unreadFirst onto its toolbar button. */
-function syncUnreadFirstButton() {
-  const btn = $('#btn-unread-first');
-  if (!btn) return;
-  const on = !!state.settings?.unreadFirst;
-  btn.classList.toggle('active', on);
-  btn.setAttribute('aria-pressed', String(on));
+/** Mirrors the per-tab list filters onto their buttons, and onto the
+ *  sidebar, whose "Starred" row is the same filter seen from there. Needed
+ *  wherever the state changes without a click on the button itself (the
+ *  sidebar rows, opening a saved search). */
+function syncFilterButtons() {
+  const none = !state.unreadOnly && !state.starredOnly && !state.attachOnly;
+  for (const [id, on] of [['btn-filter-all', none], ['btn-unread-only', state.unreadOnly],
+    ['btn-starred-only', state.starredOnly], ['btn-attach-only', state.attachOnly]]) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.classList.toggle('active', !!on);
+    btn.setAttribute('aria-pressed', String(!!on));
+  }
+  paintSidebarActive();
 }
+
 
 /** Signature of {uid, seen, flagged, deleted} per message, order-sensitive —
  * used to detect "nothing actually changed" so a silent background refresh
@@ -5819,71 +7289,102 @@ function messagesSignature(list) {
  * present are removed, and only genuinely new rows get freshly built.
  * Nothing here should be visible as a flash for an unaffected row. */
 function patchList() {
-  // The group headings are not keyed rows, so the in-place diff below cannot
-  // move them; with "Unread first" on, repaint instead (still only when the
-  // signature says something changed — see reconcileMessages).
+  // The unread-first headings carry a count and move with every read/unread
+  // change; repaint instead (still only when the signature says something
+  // changed — see reconcileMessages).
   if (unreadFirstActive()) { renderList(); return; }
   const ul = $('#msg-list');
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
   const sorted = sortMessages(state.messages);
-  if (!sorted.length) { renderList(); return; }
+  if (!sorted.length || !listPainted) { renderList(); return; }
   const existing = new Map($$('#msg-list > li[data-key]').map((li) => [li.dataset.key, li]));
+  // Day headings are keyed by their group, so a heading that stays on screen
+  // is the same element and is moved rather than rebuilt.
+  const heads = new Map($$('#msg-list > li.msg-day-head').map((li) => [li.dataset.group, li]));
+  const byDay = dayGroupsActive();
   const kept = new Set();
+  const keptHeads = new Set();
   let prev = null;
+  let group = null;
+  const place = (li) => {
+    const want = prev ? prev.nextSibling : ul.firstChild;
+    if (want !== li) ul.insertBefore(li, want);
+    prev = li;
+  };
+  // The offline note leads the list, whatever is reordered under it.
+  const note = $('.msg-list-note', ul);
+  if (note) place(note);
   for (const m of sorted) {
+    if (byDay) {
+      const g = dayGroupOf(m.date);
+      if (g !== group) {
+        group = g;
+        keptHeads.add(g);
+        place(heads.get(g) || dayHeadRow(g));
+      }
+    }
     const key = rowKey(m);
     kept.add(key);
     let li = existing.get(key);
-    if (li) {
+    if (li && li.dataset.sig === rowSig(m)) {
+      // Nothing it draws has changed — only the row states that live in its
+      // class (open, picked, keyboard cursor) can have moved.
       li.className = rowClassName(m);
       const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(key);
-      const star = li.querySelector('.m-star');
-      if (star) { star.classList.toggle('on', rowStarred(m)); star.textContent = rowStarred(m) ? '★' : '☆'; }
-      // A conversation that just gained a message keeps its row, so the count
-      // has to be patched in place — nothing else here would repaint it.
-      const chip = li.querySelector('.m-thread');
-      const wantChip = isThreadRow(m);
-      if (chip && wantChip) chip.textContent = m.threadCount;
-      else if (chip || wantChip) {
-        // Gained (or lost) its conversation badge — rebuild the row rather
-        // than splicing markup into the middle of the subject cell. It stays
-        // in place; the reposition below still owns where it ends up.
-        const fresh = buildRow(m);
-        li.replaceWith(fresh);
-        li = fresh;
-      }
-      // The reply/forward marker changes on rows that are already on screen —
-      // you reply to the message you're looking at — and nothing else here
-      // repaints it, so a patched row would keep showing no arrow until the
-      // next full renderList().
-      const mark = li.querySelector('.m-answered');
-      const wantMark = answerMarkHtml(m);
-      if (!wantMark) mark?.remove();
-      else if (mark) mark.outerHTML = wantMark;
-      else li.querySelector('.m-subject')?.insertAdjacentHTML('afterbegin', wantMark);
     } else {
-      li = buildRow(m);
+      // New, or something it draws changed (read, star, a reply, the count of
+      // a conversation that just grew): rebuild just this row, in place.
+      const fresh = buildRow(m);
+      if (li) li.replaceWith(fresh);
+      li = fresh;
     }
-    const wantPrevSibling = prev ? prev.nextSibling : ul.firstChild;
-    if (wantPrevSibling !== li) ul.insertBefore(li, wantPrevSibling);
-    prev = li;
+    place(li);
   }
   for (const [key, li] of existing) if (!kept.has(key)) li.remove();
-  // The search footer isn't keyed by a row key, so the diff above leaves it alone —
-  // but it has to stay LAST once rows have been reordered around it.
+  for (const [g, li] of heads) if (!keptHeads.has(g)) li.remove();
+  // The search footer and the pager aren't keyed rows, so the diff above
+  // leaves them alone — but they have to stay LAST once rows have moved.
   const scopeRow = $('.search-scope-row', ul);
   if (scopeRow) ul.appendChild(scopeRow);
-  // Same for the offline note at the other end: the insert anchor above is
-  // ul.firstChild, so a reordering pass would otherwise leave the caveat
-  // stranded halfway down the results it is a caveat about.
-  const note = $('.msg-list-note', ul);
-  if (note) ul.insertBefore(note, ul.firstChild);
+  $('.list-empty', ul)?.remove();
+  $('.msg-list-loading', ul)?.remove();
+  placePagerRow();
   updateSelectToolbar();
+  syncReadingChrome();
+}
+
+/* ---------- the pager, as a quiet line at the end of the list ----------
+ * Decision 7 of the redesign: paging stays, but out of the header. The #pager
+ * element itself is kept (and kept alive across the list's innerHTML resets by
+ * holding on to it here) and moved into a row of its own after the last
+ * message, so everything that fills it — renderPager — is unchanged. */
+let pagerNode = null;
+function pagerEl() {
+  if (!pagerNode) {
+    pagerNode = $('#pager') || Object.assign(document.createElement('div'), { id: 'pager', className: 'pager' });
+  }
+  return pagerNode;
+}
+
+/** Puts the pager row at the end of #msg-list (once), if there is anything to
+ *  page — a list that fits on one page needs no "1–12 of 12". */
+function placePagerRow() {
+  const ul = $('#msg-list');
+  const pager = pagerEl();
+  if (!ul) return;
+  let row = pager.parentElement?.classList.contains('list-pager-row') ? pager.parentElement : null;
+  if (!row) {
+    row = document.createElement('li');
+    row.className = 'list-pager-row';
+    row.appendChild(pager);
+  }
+  row.hidden = !pager.dataset.show;
+  if (ul.lastElementChild !== row) ul.appendChild(row);
 }
 
 function renderPager(data) {
-  const pager = $('#pager');
+  const pager = pagerEl();
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
   const from = data.total ? (data.page - 1) * data.pageSize + 1 : 0;
   const to = Math.min(data.total, data.page * data.pageSize);
@@ -5895,18 +7396,22 @@ function renderPager(data) {
   // target instead, popping the detail up on demand rather than always.
   const showInfo = data.realTotal != null && data.realTotal > data.total;
   const totalHtml = showInfo
-    ? `<button class="pager-total" id="pager-total" title="${escAttr(I18n.t('Cached messages'))}">${data.total}</button>`
+    ? `<button type="button" class="pager-total" id="pager-total" title="${escAttr(I18n.t('Cached messages'))}">${data.total}</button>`
     : `${data.total}`;
-  pager.innerHTML = `<span>${from}–${to} of ${totalHtml}</span>
-    <button ${data.page <= 1 ? 'disabled' : ''} id="pg-prev">‹</button>
-    <button ${data.page >= pages ? 'disabled' : ''} id="pg-next">›</button>`;
-  $('#pg-prev')?.addEventListener('click', () => { state.page--; loadMessages(); });
-  $('#pg-next')?.addEventListener('click', () => { state.page++; loadMessages(); });
-  $('#pager-total')?.addEventListener('click', () => {
+  pager.innerHTML = `<span class="pager-range">${from}–${to} ${esc(I18n.t('of'))} ${totalHtml}</span>
+    <button type="button" class="pager-btn" ${data.page <= 1 ? 'disabled' : ''} id="pg-prev" title="${escAttr(I18n.t('Previous page'))}" aria-label="${escAttr(I18n.t('Previous page'))}">${iconHtml('chevron-left')}</button>
+    <button type="button" class="pager-btn" ${data.page >= pages ? 'disabled' : ''} id="pg-next" title="${escAttr(I18n.t('Next page'))}" aria-label="${escAttr(I18n.t('Next page'))}">${iconHtml('chevron-right')}</button>`;
+  // Shown only when there is a second page to go to, or the real total behind
+  // the cached one to explain — otherwise the line would only repeat the count.
+  pager.dataset.show = pages > 1 || showInfo ? '1' : '';
+  $('#pg-prev', pager)?.addEventListener('click', () => { state.page--; loadMessages(); });
+  $('#pg-next', pager)?.addEventListener('click', () => { state.page++; loadMessages(); });
+  $('#pager-total', pager)?.addEventListener('click', () => {
     const msg = I18n.t('{cached} messages are cached locally for fast browsing. {total} total on the mail server.')
       .replace('{cached}', data.total.toLocaleString()).replace('{total}', data.realTotal.toLocaleString());
     Dialog.alert(msg, { title: I18n.t('Cached messages') });
   });
+  placePagerRow();
 }
 
 /* ---------- installed PWA: hardware/gesture back button ----------
@@ -5974,6 +7479,9 @@ function navCollapseOneLevel() {
   // Levels are checked outermost-first — literally in front-to-back screen
   // order — so each press dismisses whatever is actually on top and leaves
   // everything it was covering exactly where it was.
+  //  0. An open menu — a submenu page first goes back to its parent, the
+  //     root page closes (ctxMenuBack), one press per level.
+  if (ctxMenu) { ctxMenuBack(); return true; }
   //  1. A Dialog.* confirm/prompt (dismissed as a cancel — never as an
   //     implicit OK, so back can't confirm a delete no one meant to confirm).
   //     Also covers compose's own close prompt, which is why compose sits
@@ -5999,20 +7507,32 @@ function navCollapseOneLevel() {
   //  4b. Mailbox analytics, likewise. A scan keeps running in the background
   //     if one is going; closing the page only stops watching it.
   if (Analytics.isOpen()) { Analytics.close(); return true; }
-  //  5. The user-menu bottom sheet.
-  if ($('#user-menu-backdrop').classList.contains('open')) { closeUserMenu(); return true; }
-  //  6. The mobile sidebar. Guarded on the viewport because outside the
+  //  5. The user menu — on a phone the More page, which Settings and
+  //     analytics open on top of, so they close first (above) and this second.
+  if (isUserMenuOpen()) { closeUserMenu(); return true; }
+  //  6. The phone's folder sheet. Guarded on the viewport because outside the
   //     mobile breakpoint the sidebar is permanently visible furniture, not
   //     an overlay anyone can back out of.
-  if (isMobileViewport() && !$('#sidebar').classList.contains('collapsed')) { setSidebarOpen(false); return true; }
-  //  7. …then in-page navigation proper.
+  if (isSidebarSheetOpen()) { setSidebarOpen(false); return true; }
+  //  7. …then in-page navigation proper: the open message, then a selection,
+  //     then the calendar (back to the mail it was opened from, the bottom
+  //     bar's other area), then a single account back to All inboxes.
   if (state.openKey) { closeMessage(); return true; }
+  if (state.selectMode) { setSelectMode(false); return true; }
+  if (inCalendar()) { openFolder('INBOX'); return true; }
   if (state.currentAccount !== 'all' && activeAccounts().length > 1) { switchAccount('all'); return true; }
   return false;
 }
+// Every press re-arms the trap, whether it closed something or not. Only some
+// levels push an entry of their own when they open (a message, an account); a
+// sheet, a menu or the More page does not, and if a press that closed one of
+// those were allowed to use up an entry, the press after it would have none
+// left to land on and would leave the app. One entry always stays in place,
+// so the app is only ever left through the OS's own app switcher.
 window.addEventListener('popstate', () => {
   if (!shouldTrapBackNav()) return;
-  if (!navCollapseOneLevel()) navPush();
+  navCollapseOneLevel();
+  navPush();
 });
 
 /**
@@ -6064,10 +7584,16 @@ window.__hmailHandleBack = window.__hmeljHandleBack;
 let mobileListScroll = 0;
 function isMobileViewport() { return matchMedia('(max-width: 900px)').matches; }
 
-/** Sidebar as a mobile overlay: hamburger opens it (with a dim backdrop),
- * tapping the backdrop or picking an account/folder closes it again. */
+/** The folder column on a phone: a sheet from the bottom edge (mobil-02),
+ * opened from the bottom bar's Folders or the list's title, closed by the
+ * backdrop, a drag on its head, Back, or picking a folder (openFolder). */
 function setSidebarOpen(open) {
-  $('#sidebar').classList.toggle('collapsed', !open);
+  const sb = $('#sidebar');
+  sb.classList.toggle('collapsed', !open);
+  // A shut sheet is only slid off screen (so it can animate), which would
+  // leave its rows in the tab order and in front of a screen reader.
+  sb.inert = !open && isMobileViewport();
+  if (open && isMobileViewport()) paintSidebarSheetHead();
   // Mirrors #sidebar's own toggle exactly (just `open`, no separate
   // isMobileViewport() re-check) — CSS alone already fully suppresses
   // .sidebar-backdrop outside the mobile breakpoint (unconditional
@@ -6077,16 +7603,267 @@ function setSidebarOpen(open) {
   // leaving the sidebar visibly open with no backdrop to catch an
   // outside-tap and close it again.
   $('#sidebar-backdrop').hidden = !open;
+  paintBottomNav();
 }
 function closeSidebarIfMobile() {
   if (isMobileViewport()) setSidebarOpen(false);
 }
+const isSidebarSheetOpen = () => isMobileViewport() && !$('#sidebar').classList.contains('collapsed');
+const isUserMenuOpen = () => $('#user-menu-backdrop').classList.contains('open');
 
-/** User menu: a bottom sheet holding everything that used to live in the top
- * bar (theme/settings/logout) plus the old sidebar-footer links. Toggled via
- * a class (not [hidden]) so the slide-up transform can actually transition. */
-function openUserMenu() { $('#user-menu-backdrop').classList.add('open'); }
-function closeUserMenu() { $('#user-menu-backdrop').classList.remove('open'); }
+/** The sheet's head says what the column holds right now: the folders, or —
+ *  with the calendar open — the calendars (calendar.js swaps the rows). */
+function paintSidebarSheetHead() {
+  const cal = inCalendar();
+  $('#sidebar-sheet-title').textContent = I18n.t(cal ? 'Calendars' : 'Folders');
+  $('#btn-tree-toggle-sheet').hidden = cal || hasNoAccounts();
+}
+
+function openFolderSheet() {
+  closeCtxMenu();
+  closeUserMenu();
+  setSidebarOpen(true);
+}
+
+/** The bottom bar's current area. Folders and More are lit while their sheet or
+ *  page is up; otherwise Calendar or Mail, whichever the content area shows. */
+function paintBottomNav() {
+  if (!$('#bottom-nav')) return;
+  const cur = isSidebarSheetOpen() ? 'folders'
+    : isMobileViewport() && isUserMenuOpen() ? 'more'
+      : inCalendar() ? 'calendar' : 'mail';
+  for (const k of ['mail', 'folders', 'calendar', 'more']) {
+    const b = $('#nav-' + k);
+    b.classList.toggle('active', k === cur);
+    if (k === cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  $('#nav-folders').setAttribute('aria-expanded', String(cur === 'folders'));
+  $('#nav-more').setAttribute('aria-expanded', String(cur === 'more'));
+}
+
+function bindBottomNav() {
+  $('#nav-mail').addEventListener('click', () => {
+    // Pressed again while the list is already what is showing: back to its top,
+    // as a phone's own tab bars do.
+    const home = !inCalendar() && !isSidebarSheetOpen() && !isUserMenuOpen();
+    closeUserMenu();
+    setSidebarOpen(false);
+    if (inCalendar()) openFolder('INBOX');
+    else if (home) $('#msg-list').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  $('#nav-folders').addEventListener('click', () => {
+    if (isSidebarSheetOpen()) setSidebarOpen(false); else openFolderSheet();
+  });
+  $('#nav-calendar').addEventListener('click', () => {
+    closeUserMenu();
+    setSidebarOpen(false);
+    if (!inCalendar()) openFolder(CALENDAR_FOLDER);
+  });
+  $('#nav-more').addEventListener('click', () => {
+    if (isUserMenuOpen()) { closeUserMenu(); return; }
+    setSidebarOpen(false);
+    openUserMenu();
+  });
+  // mobil-01: the title is how you change folder. The chevron beside it is the
+  // real control (a button, reachable by keyboard and named for a screen
+  // reader); the heading only forwards a tap to it.
+  $('#btn-title-folders').addEventListener('click', openFolderSheet);
+  $('#list-title').addEventListener('click', () => { if (isMobileViewport()) openFolderSheet(); });
+  $('#btn-tree-toggle-sheet').addEventListener('click', () => toggleWholeTree());
+  bindSheetDrag();
+  watchKeyboard();
+  // Crossing the breakpoint: the column is furniture on a desktop and a shut
+  // sheet on a phone, and the user menu changes from page to popover — so
+  // whatever was open in the old shape is put away rather than morphed.
+  matchMedia('(max-width: 900px)').addEventListener('change', (e) => {
+    closeUserMenu();
+    setSidebarOpen(!e.matches);
+  });
+}
+
+/** Dragging the sheet's head down puts it away, the way a sheet from the
+ *  bottom edge is expected to go. A short drag snaps back. */
+function bindSheetDrag() {
+  const head = $('#sidebar-sheet-head');
+  const sb = $('#sidebar');
+  let y0 = null, dy = 0;
+  head.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || e.target.closest('button')) { y0 = null; return; }
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  head.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    sb.style.transition = 'none';
+    sb.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (y0 === null) return;
+    y0 = null;
+    sb.style.transition = '';
+    sb.style.transform = '';
+    if (dy > 80) setSidebarOpen(false);
+  };
+  head.addEventListener('touchend', end);
+  head.addEventListener('touchcancel', () => { dy = 0; end(); });
+}
+
+/** body.kbd-open while the on-screen keyboard is up on a phone: the bottom bar
+ *  and the compose button step aside, or they would ride up on top of the
+ *  keyboard and cover the very field being typed into. Read from the visual
+ *  viewport shrinking under a focused field — a browser tab only shrinks that
+ *  one, the Android shell's WebView shrinks the window as well, and both show
+ *  up here as "noticeably less height than when nothing was focused". */
+function watchKeyboard() {
+  const vv = window.visualViewport;
+  let base = vv ? vv.height : innerHeight;
+  const check = () => {
+    const el = document.activeElement;
+    const typing = !!el && ((el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|range|color|file)$/.test(el.type))
+      || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    const h = vv ? vv.height : innerHeight;
+    if (!typing) base = h;
+    document.body.classList.toggle('kbd-open', isMobileViewport() && typing && h < base - 120);
+  };
+  vv?.addEventListener('resize', check);
+  addEventListener('resize', check);
+  document.addEventListener('focusin', () => setTimeout(check, 350));
+  document.addEventListener('focusout', () => setTimeout(check, 50));
+}
+
+/* ---------- the More page (phone) ----------
+ * The user menu, drawn as a page above the bottom bar (mobil-06): profile and
+ * Log out on top, then a field to narrow the page down, the menu's own tools,
+ * and every Settings page in the groups Settings itself uses. Built on open,
+ * from the tabs #settings-tabs carries at that moment — so a page Settings
+ * adds or hides (Admin for non-admins) is right here without this list being
+ * told. Pages it does not know sort into the first group. */
+const MORE_GROUPS = [
+  ['App', ['appearance', 'general', 'scheduler', 'security']],
+  ['Reading and writing', ['reading', 'compose', 'identities', 'templates']],
+  ['Organisation', ['folders', 'filters', 'subject', 'saved']],
+  ['Accounts and data', ['accounts', 'contacts', 'calendars', 'offline', 'storage']],
+  ['System', ['admin', 'log']],
+];
+const MORE_PAGES = {
+  appearance: ['Appearance', 'theme'], general: ['General', 'globe'], scheduler: ['Scheduler', 'bell'],
+  security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Writing', 'compose'],
+  identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
+  filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
+  accounts: ['Mail accounts', 'mail'], contacts: ['Contacts', 'contacts'], calendars: ['Calendars', 'calendar'],
+  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Admin', 'shield'], log: ['Log', 'list'],
+};
+// These three pages are also user-menu entries with their own guards and
+// handlers (#btn-folders-manage refuses without a mailbox, say): the page
+// entry presses that button rather than repeating what it does.
+const MORE_VIA_BUTTON = { accounts: 'btn-accounts-manage', folders: 'btn-folders-manage', contacts: 'btn-contacts' };
+
+function buildMorePage() {
+  const host = $('#more-settings');
+  if (!host) return;
+  const tabs = new Map($$('#settings-tabs [data-tab]').map((b) => [b.dataset.tab, b]));
+  const known = new Set(MORE_GROUPS.flatMap(([, keys]) => keys));
+  const extra = [...tabs.keys()].filter((k) => !known.has(k));
+  const shown = (k) => {
+    if (k === 'admin' && !state.isAdmin) return false;
+    // Settings' own tab strip decides when it is there; without one (not
+    // built yet) the pages this list knows stand in for it.
+    return tabs.size ? tabs.has(k) && !tabs.get(k).hidden : !!MORE_PAGES[k];
+  };
+  const label = (k) => {
+    if (MORE_PAGES[k]) return I18n.t(MORE_PAGES[k][0]);
+    const b = tabs.get(k).cloneNode(true);
+    b.querySelector('.tab-icon')?.remove();
+    return b.textContent.trim() || k;
+  };
+  host.innerHTML = MORE_GROUPS.map(([name, keys], i) => {
+    const list = (i === 0 ? [...extra, ...keys] : keys).filter(shown);
+    if (!list.length) return '';
+    return `<section class="more-group"><h2 class="more-heading">${esc(I18n.t(name))}</h2><div class="more-card">`
+      + list.map((k) => `<button type="button" class="sheet-item more-item" data-more-tab="${escAttr(k)}">`
+        + `${iconHtml(MORE_PAGES[k]?.[1] || 'settings')}<span>${esc(label(k))}</span></button>`).join('')
+      + '</div></section>';
+  }).join('');
+  for (const b of $$('.more-item', host)) {
+    b.addEventListener('click', () => {
+      const k = b.dataset.moreTab;
+      if (MORE_VIA_BUTTON[k]) $('#' + MORE_VIA_BUTTON[k]).click();
+      else Settings.open(k);
+    });
+  }
+  $('#more-search').value = '';
+  filterMorePage();
+}
+
+/** The field at the top of the More page: narrows the tools and the Settings
+ *  pages to those whose name contains what was typed. */
+function filterMorePage() {
+  const q = $('#more-search').value.trim().toLocaleLowerCase();
+  let any = false;
+  for (const b of $$('#user-menu-sheet .sheet-item')) {
+    if (b.id === 'btn-logout') continue;
+    const hit = !q || b.textContent.toLocaleLowerCase().includes(q);
+    b.classList.toggle('more-miss', !hit);
+    if (hit && !b.classList.contains('more-dup')) any = true;
+  }
+  for (const g of $$('#more-settings .more-group')) g.hidden = !$('.sheet-item:not(.more-miss)', g);
+  $('#more-empty').hidden = any;
+}
+
+/** User menu: everything that used to live in the top bar (theme/settings/
+ * logout) plus the old sidebar-footer links, styled like every other menu.
+ * Static markup in index.html rather than an openCtxMenu call, because
+ * Settings, the tests and the Android shell reach its buttons by id. Toggled
+ * via a class (not [hidden]) so it can transition. */
+let userMenuReturnFocus = null;
+function openUserMenu() {
+  closeCtxMenu();
+  const sheet = $('#user-menu-sheet');
+  // The head: who, and as what — the prototype's "Signed in as admin", or how
+  // many mailboxes this login has for everybody else.
+  const n = state.accounts.filter((a) => !a.disabled).length;
+  // The phone's More page (mobil-06) always names the accounts.
+  $('#user-menu-sub').textContent = state.isAdmin && !isMobileViewport()
+    ? I18n.t('Signed in as admin')
+    : I18n.t(n === 1 ? '1 account connected' : '{n} accounts connected').replace('{n}', n);
+  // The current theme, beside the entry that changes it.
+  const theme = THEMES.find((t) => t.id === (state.settings?.theme || 'system'));
+  $('#user-menu-theme').textContent = theme ? I18n.t(theme.label) : '';
+  if (!isMobileViewport()) {
+    // Beside a narrow trigger (the avatar at the foot of a rail), bottom edges
+    // level; above a wide one (a sidebar footer row), left edges level.
+    const r = $('#btn-user-menu').getBoundingClientRect();
+    const wide = r.width > 120;
+    sheet.style.left = Math.max(8, wide ? r.left : r.right + 8) + 'px';
+    sheet.style.bottom = Math.max(8, wide ? innerHeight - r.top + 6 : innerHeight - r.bottom) + 'px';
+  } else {
+    sheet.style.left = '';
+    sheet.style.bottom = '';
+  }
+  // On a phone this is the More page, which holds a search field and links as
+  // well as menu items — a page, not a menu, as far as assistive tech goes.
+  const page = isMobileViewport();
+  sheet.setAttribute('role', page ? 'dialog' : 'menu');
+  if (page) { buildMorePage(); sheet.scrollTop = 0; }
+  userMenuReturnFocus = document.activeElement;
+  $('#user-menu-backdrop').classList.add('open');
+  paintBottomNav();
+  // Same rule as openCtxMenu: opened from the keyboard, the first entry has
+  // the focus so the arrows work at once; opened by a click or a tap, the sheet
+  // itself has it — the arrows still work, without a ring on an entry nobody
+  // pointed at.
+  if (ctxLastInput === 'pointer') { sheet.tabIndex = -1; sheet.focus({ preventScroll: true }); }
+  else $$('.sheet-item:not(:disabled)', sheet).find((b) => b.offsetParent)?.focus({ preventScroll: true });
+}
+function closeUserMenu() {
+  const bd = $('#user-menu-backdrop');
+  if (!bd.classList.contains('open')) return;
+  bd.classList.remove('open');
+  paintBottomNav();
+  const back = userMenuReturnFocus;
+  userMenuReturnFocus = null;
+  if (back?.isConnected && $('#user-menu-sheet').contains(document.activeElement)) back.focus?.({ preventScroll: true });
+}
 
 function closeMessage() {
   clearMarkReadTimers();
@@ -6156,7 +7933,7 @@ function bindMessageSwipe() {
   view.addEventListener('touchstart', (e) => {
     g = null;
     if (!isMobileViewport() || e.touches.length !== 1) return;
-    if (!e.target.closest('.mv-header-card')) return;
+    if (!e.target.closest('.mv-header-card, .mv-title')) return;
     if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const t = e.touches[0];
     if (t.clientX < EDGE || t.clientX > innerWidth - EDGE) return;
@@ -6218,6 +7995,10 @@ async function openMessage(m, { stepped = false } = {}) {
   if (!stepped) navPush(); // hardware back closes this message instead of exiting — see the block above closeMessage()
   clearMarkReadTimers(); // whatever was open is being replaced — it no longer counts as "read for long enough"
   state.openKey = rowKey(m);
+  // The message being left must not answer for this one: replyFromRow takes
+  // state.openMessage when openKey is the row's, and until the new message has
+  // loaded (or for good, in a conversation) that would be the previous sender.
+  state.openMessage = null;
   // Unread first: hold this row in the unread half while it is being read.
   stickyOpen = unreadFirstActive() && rowUnread(m) ? { key: state.openKey, view: listView() } : null;
   renderList();
@@ -6241,8 +8022,10 @@ async function openMessage(m, { stepped = false } = {}) {
   // the top-left corner of an otherwise empty pane reads as a rendering glitch.
   // Dropped again the moment renderMessage() puts real content here.
   view.classList.add('mv-placeholder');
+  view.__row = null; // the phone's star and menu must not act on the message being left
   MessageFind.close(); // searching the message that was here, not the one arriving
-  view.innerHTML = '<p style="color:var(--text-dim)">Loading message…</p>';
+  view.innerHTML = `<p class="mv-loading"><span class="list-spinner" aria-hidden="true"></span><span>${esc(I18n.t('Loading message…'))}</span></p>`;
+  syncReadingChrome();
   // A conversation row opens as the whole conversation. Anything that isn't one
   // — a live (uncached) listing, a notification deep link, conversation view
   // simply being off — carries no thread count and falls straight through.
@@ -6285,7 +8068,7 @@ function accountOf(entry) {
 function offlineMessageCardHtml(m) {
   const from = m.from?.name || m.from?.address || I18n.t('(unknown)');
   return `<div class="mv-offline">
-    <div class="mv-offline-icon">📭</div>
+    <div class="mv-offline-icon">${iconHtml('offline')}</div>
     <h2 data-no-i18n>${esc(m.subject || I18n.t('(no subject)'))}</h2>
     <p class="mv-offline-meta" data-no-i18n>${esc(from)} · ${esc(fmtDate(m.date, { long: true }))}</p>
     <p>${esc(I18n.t('This message isn’t saved on this device, so it can’t be opened while offline. It will open normally once the connection is back.'))}</p>
@@ -6319,7 +8102,7 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
       view.innerHTML = offlineMessageCardHtml(m);
       return;
     }
-    view.innerHTML = `<p style="color:var(--danger)">Error: ${esc(e.message)}</p>`;
+    view.innerHTML = `<p class="mv-error">${iconHtml('alert')}<span>${esc('Error: ' + e.message)}</span></p>`;
     return;
   }
   if (state.openKey !== rowKey(m)) return; // something else was opened while this was in flight
@@ -6563,7 +8346,7 @@ function invitationHtml(msg) {
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
   const actionable = inv.method === 'REQUEST' && !cancelled;
   return `<div class="mv-invite${cancelled ? ' mv-invite-cancelled' : ''}">
-    <div class="mv-inv-kind">📅 ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
+    <div class="mv-inv-kind">${iconHtml('calendar')} ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
     <dl class="mv-inv-grid">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
     ${actionable ? `<div class="mv-inv-actions">
       <button class="btn-sm mv-inv-btn" data-action="accept">${esc(I18n.t('Accept'))}</button>
@@ -6616,7 +8399,7 @@ function bindInvitation(card, listEntry) {
       } else {
         // Still in the mailbox (the "keep answered requests" mailbox setting).
         // Replaced rather than left alone: the buttons would now be a lie.
-        box.innerHTML = `<div class="mv-inv-kind">📅 ${esc(said)}</div>`;
+        box.innerHTML = `<div class="mv-inv-kind">${iconHtml('calendar')} ${esc(said)}</div>`;
       }
       scheduleReconcile();
       loadFolders();
@@ -6640,10 +8423,10 @@ function bindInvitation(card, listEntry) {
     const action = btn.dataset.action;
     const r = e.currentTarget.getBoundingClientRect();
     openCtxMenu([
-      { label: 'Send the response now', onClick: () => answer(action, {}) },
-      { label: 'Edit the response first', onClick: () => editThenAnswer(action) },
-      { label: 'Do not send a response', onClick: () => answer(action, { sendResponse: false }) },
-    ], r.left, r.bottom + 4);
+      { icon: 'send', label: 'Send the response now', onClick: () => answer(action, {}) },
+      { icon: 'compose', label: 'Edit the response first', onClick: () => editThenAnswer(action) },
+      { icon: 'close', label: 'Do not send a response', onClick: () => answer(action, { sendResponse: false }) },
+    ], r.left, r.bottom + 4, { anchor: btn, title: btn.textContent.trim() });
   }));
 }
 
@@ -6661,13 +8444,18 @@ function bindInvitation(card, listEntry) {
  * everything it needs is in the data attributes, so the handler is bound once
  * per card rather than once per address.
  */
-function addrChip(p) {
+/** `show`: 'both' (name <address>), 'name' (the name, or the address when
+ *  there is none) or 'address'. Whatever is shown, the chip carries both, so
+ *  its menu (Copy address, New message) works the same on all three. */
+function addrChip(p, { show = 'both' } = {}) {
   const address = p?.address || '';
   const name = p?.name || '';
   if (!address && !name) return '';
-  const label = name && address
-    ? `${esc(name)} <span class="mv-addr-email">&lt;${esc(address)}&gt;</span>`
-    : esc(name || address);
+  const label = show === 'name' ? esc(name || address)
+    : show === 'address' ? esc(address || name)
+    : name && address
+      ? `${esc(name)} <span class="mv-addr-email">&lt;${esc(address)}&gt;</span>`
+      : esc(name || address);
   if (!address) return `<span class="mv-addr-plain">${label}</span>`;
   return `<span class="mv-addr" data-address="${escAttr(address)}" data-name="${escAttr(name)}"
     title="${escAttr(I18n.t('Right-click (or long-press) for options'))}">${label}</span>`;
@@ -6697,10 +8485,12 @@ function authChip(msg) {
     a.dkimDomain ? I18n.t('signed by') + ' ' + a.dkimDomain : '',
   ].filter(Boolean).join(' · ');
   if (a.verdict === 'fail') {
-    return `<span class="mv-auth mv-auth-fail" title="${escAttr(detail)}">⚠ ${esc(I18n.t('Failed sender checks'))}</span>`;
+    return `<span class="mv-auth mv-auth-fail" title="${escAttr(detail)}">${iconHtml('alert')}${esc(I18n.t('Failed sender checks'))}</span>`;
   }
   if (a.verdict === 'pass') {
-    return `<span class="mv-auth mv-auth-pass" title="${escAttr(detail)}">🔒 ${esc(I18n.t('Verified sender'))}</span>`;
+    // The redesign's "Verified" badge. Short on purpose; the tooltip says what
+    // was checked and by whom.
+    return `<span class="mv-auth mv-auth-pass" title="${escAttr(I18n.t('SPF, DKIM and DMARC passed') + (detail ? ' · ' + detail : ''))}">${iconHtml('check')}${esc(I18n.t('Verified'))}</span>`;
   }
   // 'partial' and 'none' get nothing. A mailing list breaks SPF by design and a
   // server that checks nothing is the default on plenty of small hosts; marking
@@ -6724,16 +8514,16 @@ function authBanner(msg) {
   const from = msg?.from?.[0];
   let out = '';
   if (a?.verdict === 'fail') {
-    out += `<div class="mv-banner mv-banner-danger">⚠ <b>${esc(I18n.t('This message failed its sender checks.'))}</b>
-      ${esc(I18n.t('It claims to be from a domain it is not authorised to send for. Treat links and attachments in it as untrusted.'))}</div>`;
+    out += `<div class="mv-banner mv-banner-danger">${iconHtml('alert', 'mv-banner-icon')}<span><b>${esc(I18n.t('This message failed its sender checks.'))}</b>
+      ${esc(I18n.t('It claims to be from a domain it is not authorised to send for. Treat links and attachments in it as untrusted.'))}</span></div>`;
   }
   const impersonated = from && authSpoofCheck(from);
   if (impersonated) {
     // Tagged with the address it is about: adding that address to the contacts
     // is what answers this banner, and addAddressToContacts removes it on the
     // spot rather than leaving a warning up that is no longer true.
-    out += `<div class="mv-banner mv-banner-danger mv-banner-spoof" data-addr="${escAttr(from.address || '')}">⚠ <b>${esc(I18n.t('The sender\'s name does not match their address.'))}</b>
-      ${esc(I18n.t('You know this name as {addr} — this message came from somewhere else.').replace('{addr}', impersonated))}
+    out += `<div class="mv-banner mv-banner-danger mv-banner-spoof" data-addr="${escAttr(from.address || '')}">${iconHtml('alert', 'mv-banner-icon')}<span><b>${esc(I18n.t('The sender\'s name does not match their address.'))}</b>
+      ${esc(I18n.t('You know this name as {addr} — this message came from somewhere else.').replace('{addr}', () => impersonated))}</span>
       <button class="link-btn mv-trust-sender">${esc(I18n.t('This sender is fine'))}</button></div>`;
   }
   return out;
@@ -6842,13 +8632,14 @@ function showAddressMenu(el, x, y) {
   if (!address) return;
   const name = el.dataset.name || '';
   openCtxMenu([
-    { label: 'Copy address', onClick: () => copyAddress(address) },
+    { icon: 'copy', label: 'Copy address', onClick: () => copyAddress(address) },
     // The display name rides along when there is one, so the composer shows
     // "Support Desk <support@example.com>" the way it would for a contact.
-    { label: 'New message', onClick: () => Compose.open({ to: name ? `${name} <${address}>` : address }) },
+    { icon: 'compose', label: 'New message', onClick: () => Compose.open({ to: name ? `${name} <${address}>` : address }) },
+    { divider: true },
     addToContactsItem(address, name),
     ...trustSenderItem(address),
-  ], x, y);
+  ], x, y, { title: name || address, subtitle: name ? address : '' });
 }
 
 /** Offered only where it would change something: on an address that IS being
@@ -6859,11 +8650,11 @@ function trustSenderItem(address) {
   const addr = String(address || '').trim().toLowerCase();
   if (!addr) return [];
   if ((state.trustedSenders || []).includes(addr)) {
-    return [{ label: 'Warn about this sender’s name again', onClick: () => untrustSenderAddress(addr) }];
+    return [{ icon: 'warning', label: 'Warn about this sender’s name again', onClick: () => untrustSenderAddress(addr) }];
   }
   const flagged = $$('.mv-banner-spoof').some((b) => (b.dataset.addr || '').toLowerCase() === addr);
   if (!flagged) return [];
-  return [{ label: 'Never warn about this sender’s name', onClick: () => trustSenderAddress(addr) }];
+  return [{ icon: 'shield', label: 'Never warn about this sender’s name', onClick: () => trustSenderAddress(addr) }];
 }
 
 async function untrustSenderAddress(addr) {
@@ -6889,10 +8680,10 @@ async function untrustSenderAddress(addr) {
  */
 function addToContactsItem(address, name) {
   const addr = address.toLowerCase();
-  if (isOwnAddress(addr)) return { label: 'This is your own address', disabled: true };
+  if (isOwnAddress(addr)) return { icon: 'user', label: 'This is your own address', disabled: true };
   const known = (state.contacts || []).some((c) => String(c?.email || '').trim().toLowerCase() === addr);
-  if (known) return { label: 'Already in contacts', disabled: true };
-  return { label: 'Add to contacts', onClick: () => addAddressToContacts(address, name) };
+  if (known) return { icon: 'contacts', label: 'Already in contacts', disabled: true };
+  return { icon: 'user-plus', label: 'Add to contacts', onClick: () => addAddressToContacts(address, name) };
 }
 
 /**
@@ -6990,8 +8781,8 @@ function folderChipHtml(msg) {
     || (path.includes('/') ? path.slice(path.lastIndexOf('/') + 1)
       : /^INBOX\./i.test(path) ? path.slice(path.lastIndexOf('.') + 1)
         : path);
-  const icon = known ? folderIcon(known) : '📁';
-  return `<span class="mv-folder" title="${escAttr(path)}">${icon} ${esc(leaf)}</span>`;
+  const icon = iconHtml(known ? folderIcon(known) : 'folder');
+  return `<span class="mv-folder" title="${escAttr(path)}">${icon}<span data-no-i18n>${esc(leaf)}</span></span>`;
 }
 
 /**
@@ -7016,30 +8807,26 @@ function iconHtml(name, cls = '') {
   return `<span class="app-icon${cls ? ' ' + cls : ''}" style="--icon:url(/images/${name}.svg)" aria-hidden="true"></span>`;
 }
 
-/** Reply / Reply all / Forward, on the message itself rather than two clicks
- *  into the ⋯ menu — they are most of what anybody does with an open message.
- *
- *  Icon-only, and on a row of their own under the To: line: sharing that line
- *  with the recipients meant three labelled buttons competing with a list of
- *  addresses for the same width, and the addresses lost — a two-recipient
- *  message wrapped to three lines. The name is on the tooltip and on the
- *  aria-label. */
-function messageActionsHtml(unsubBanner = '') {
-  const act = (cls, icon, label) =>
-    `<button class="icon-btn mv-act ${cls}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}">${iconHtml(icon)}</button>`;
-  // The unsubscribe offer shares this row, on the left — it used to sit on a
-  // line of its own above, which for a newsletter meant two rows of chrome
-  // between the recipients and the message. Left of a gap that pushes the
-  // buttons right, so the row reads the same with or without it.
-  return `<div class="mv-actions">
-    <div class="mv-actions-left">${unsubBanner}</div>
-    <div class="mv-actions-btns">
-      ${act('mv-act-reply', 'reply', 'Reply')}
-      ${act('mv-act-replyall', 'reply-all', 'Reply all')}
-      ${act('mv-act-forward', 'forward', 'Forward')}
-      ${act('mv-act-delete', 'delete', 'Delete')}
-    </div>
-  </div>`;
+/** The date in a message's sender block: "Today, 11:42", "Yesterday, 17:20",
+ *  otherwise the long date — the redesign's form, in the app's date settings. */
+function readerDate(date) {
+  if (!date) return '';
+  const d = new Date(date);
+  const group = dayGroupOf(d);
+  if (group === 'today') return I18n.t('Today, {time}').replace('{time}', clockOf(d));
+  if (group === 'yesterday') return I18n.t('Yesterday, {time}').replace('{time}', clockOf(d));
+  return fmtDate(d, { long: true });
+}
+
+/** The attachments of a message as tiles (icon, name, size). Shared by the
+ *  reading pane and the scheduled preview; `href` null draws a static tile for
+ *  a file that only exists in the send queue. */
+function attachmentTileHtml(a, href) {
+  const inner = `<span class="attach-ico">${iconHtml(attachIcon(a.filename))}</span>
+    <span class="attach-text"><span class="attach-name" data-no-i18n>${esc(a.filename)}</span><span class="attach-size">${esc(fmtBytes(a.size))}</span></span>`;
+  return href
+    ? `<a class="attach-chip" href="${escAttr(href)}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}" title="${escAttr(a.filename)}">${inner}</a>`
+    : `<span class="attach-chip attach-chip-static" title="${escAttr(a.filename)}">${inner}</span>`;
 }
 
 /**
@@ -7060,6 +8847,10 @@ function messageActionsHtml(unsubBanner = '') {
  * `inThread` says this card is one of a stack rather than the whole reading
  * pane, which is the only thing that decides whether the quoted half of a
  * reply opens collapsed — see the quote block in messageFrame.js.
+ *
+ * The subject, the toolbar and the reply bar are not part of the card: they
+ * belong to the pane as a whole (mountReadingChrome), once per conversation.
+ * Everything a single card can do is on its ⋯ menu (openCardMenu).
  */
 function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false } = {}) {
   const from = msg.from?.[0] || {};
@@ -7069,14 +8860,14 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   // messageFrame.js#buildDoc and the setting's note in server/store.js.
   const fontOverride = !!state.settings.messageFontOverride;
   const prio = msg.priority && msg.priority !== 'normal'
-    ? `<span class="${msg.priority === 'high' ? 'mv-priority-high' : ''}" title="Priority">${msg.priority === 'high' ? '❗ High priority' : '⬇ Low priority'}</span>` : '';
+    ? `<span class="mv-prio${msg.priority === 'high' ? ' mv-priority-high' : ''}" title="${escAttr(I18n.t('Priority'))}">${iconHtml(msg.priority === 'high' ? 'alert' : 'chevron-down')}${esc(I18n.t(msg.priority === 'high' ? 'High priority' : 'Low priority'))}</span>` : '';
   const authed = authChip(msg);
 
   let banner = authBanner(msg);
   if (msg.blockedRemote > 0) {
-    banner = `<div class="mv-banner">🖼 ${msg.blockedRemote} external image(s) blocked.
-      <button class="link-btn mv-show-images">Show images</button>
-      <button class="link-btn mv-trust-domain">Always trust ${esc(msg.senderDomain)}</button></div>`;
+    banner += `<div class="mv-banner">${iconHtml('image', 'mv-banner-icon')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
+      <span class="mv-banner-acts"><button class="btn-sm mv-show-images">${esc(I18n.t('Show images'))}</button>
+      <button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain || ''))}</button></span></div>`;
   }
   // A read receipt is never sent automatically or silently (see the route in
   // server/index.js for why) — the banner says who asked, and the button is the
@@ -7102,87 +8893,90 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
       ? I18n.t('Unsubscribe link found in this message')
       : unsub.method === 'open' ? I18n.t('Opens the sender\'s unsubscribe page')
         : unsub.method === 'mail' ? I18n.t('Sends an unsubscribe message') : I18n.t('Unsubscribes you in one step');
-    // Compact by default (settings.unsubscribeBannerCompact): the icon and the
-    // button, with the explanation folded away behind the icon. This banner
-    // appears above the first line of every newsletter, so at a large UI scale
-    // a full sentence of it costs more room than the message it introduces.
+    // Compact by default (settings.unsubscribeBannerCompact): one line, "This
+    // is a newsletter." and the button, with the explanation folded away
+    // behind the icon. It appears above the first line of every newsletter.
     const unsubMin = state.settings.unsubscribeBannerCompact !== false;
     // Already done once? Say so, with the date and where it went, instead of
-    // offering the button as though nothing had happened — which is what it did
-    // before: press Unsubscribe, open another message, come back, and the same
-    // button was sitting there with no trace of the first press. Recorded per
-    // SENDER, so every message from this newsletter says it (server/store.js).
-    // The button stays, worded as a repeat: a sender that keeps mailing you is
+    // offering the button as though nothing had happened. Recorded per SENDER,
+    // so every message from this newsletter says it (server/store.js). The
+    // button stays, worded as a repeat: a sender that keeps mailing you is
     // exactly when you want to press it again.
     const already = msg.unsubscribed;
     const said = already
       ? unsubSaid(already, already.at)
       : `${esc(I18n.t('Newsletter'))} — ${esc(what)} (${esc(unsub.label || '')}).`;
-    // Into its own variable, not onto `banner`: this one is rendered INSIDE the
-    // actions row (left of Reply/Forward/Delete) rather than on a line of its
-    // own. It is a small standing offer about the sender, not a warning about
-    // this message, so it belongs beside the buttons and not above them.
+    const lead = already ? I18n.t('Unsubscribed') : I18n.t('This is a newsletter.');
     unsubBanner = `<div class="mv-banner mv-unsub-banner${unsubMin ? ' mv-unsub-min' : ''}${already ? ' mv-unsub-done' : ''}">
-      <button class="mv-unsub-expand" title="${escAttr(I18n.t('Newsletter'))}" aria-expanded="${unsubMin ? 'false' : 'true'}">${already && already.method !== 'open' ? '✅' : '📭'}</button>
+      <button class="mv-unsub-expand" title="${escAttr(I18n.t('Newsletter'))}" aria-label="${escAttr(I18n.t('Newsletter'))}" aria-expanded="${unsubMin ? 'false' : 'true'}">${iconHtml(already && already.method !== 'open' ? 'check' : 'mail')}</button>
+      <span class="mv-unsub-lead">${esc(lead)}</span>
       <span class="mv-unsub-what">${said}</span>
-      <button class="link-btn mv-unsubscribe">${esc(I18n.t(already ? 'Unsubscribe again' : 'Unsubscribe'))}</button></div>`;
+      <button class="btn-sm mv-unsubscribe">${esc(I18n.t(already ? 'Unsubscribe again' : 'Unsubscribe'))}</button></div>`;
   }
   if (receiptTo && !listEntry?.flags?.includes?.('$MDNSent') && !msg.flags?.includes?.('$MDNSent')) {
-    banner += `<div class="mv-banner mv-receipt-banner">📬 ${esc(I18n.t('The sender asked to be told when you read this'))}
-      (${esc(receiptTo)}).
-      <button class="link-btn mv-send-receipt">${esc(I18n.t('Send receipt'))}</button></div>`;
+    banner += `<div class="mv-banner mv-receipt-banner">${iconHtml('mail', 'mv-banner-icon')}<span>${esc(I18n.t('The sender asked to be told when you read this'))}
+      (<span data-no-i18n>${esc(receiptTo)}</span>).</span>
+      <button class="btn-sm mv-send-receipt">${esc(I18n.t('Send receipt'))}</button></div>`;
   }
 
   const attach = msg.attachments.filter((a) => !a.inlineUsed);
 
-  const toLine = 'To: ' + (addrList(msg.to) || esc('me')) +
-    (msg.cc.length ? ' · Cc: ' + addrList(msg.cc) : '');
-  // Name + address, not just the name — shown as one selectable line so the
-  // address can be copied straight out of the header without opening a
-  // separate dialog. Address-only senders (no display name) just show once,
-  // not duplicated.
-  const fromLine = addrChip(from);
+  // "lena@berger.example to max@berger.example" (prototype): the sender's
+  // address, then who it went to — names where there are any, the address on
+  // hover and in each chip's menu.
+  const recipients = (msg.to || []).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
+  const toLine = esc(I18n.t('{from} to {to}'))
+    // In one pass, through a function: a name may contain "$&" or "{to}".
+    .replace(/\{(from|to)\}/g, (_, k) => (k === 'to' ? recipients : from.address ? addrChip(from, { show: 'address' }) : ''))
+    + (msg.cc.length ? ` · ${esc(I18n.t('Cc'))}: ${msg.cc.map((p) => addrChip(p, { show: 'name' })).join(', ')}` : '');
+  const person = { name: from.name || '', address: from.address || '' };
 
   // The header's collapsed/expanded position is remembered across messages
   // (settings.messageHeaderCollapsed) — `collapsed` overrides it for the older
   // messages of a conversation, which always start collapsed no matter what.
-  const startCollapsed = collapsed === null ? !!state.settings.messageHeaderCollapsed : collapsed;
-  // The one-line summary that stands in for the full header block. Deliberately
-  // still says who and when: those are the two things you scan a stack of
-  // messages for, and the subject above it is the same on every card of a
-  // conversation anyway.
-  const brief = `${esc(from.name || from.address || '')} · ${esc(fmtDate(msg.date, { long: false }))}`;
+  // Collapsed is the sender line alone: who and when, the two things you scan
+  // a stack of messages for.
+  // A phone opens with sender and time only and remembers its own position on
+  // the device, so it neither follows nor changes what the desktop shows.
+  const phone = isMobileViewport();
+  const startCollapsed = collapsed !== null ? collapsed
+    : phone ? localStorage.getItem('hmelj-phone-details') !== '1' : !!state.settings.messageHeaderCollapsed;
 
   const card = document.createElement('article');
   card.className = 'mv-card';
   card.innerHTML = `
-    <div class="mv-header-card${startCollapsed ? ' mv-head-collapsed' : ''}">
-      <div class="mv-header-top">
-        <h1 class="mv-subject">${esc(msg.subject)}</h1>
-        <div class="mv-header-icons">
-          <button class="icon-btn mv-star-btn ${listEntry?.flagged ? 'on' : ''}" title="Star">${listEntry?.flagged ? '★' : '☆'}</button>
-          <button class="icon-btn mv-head-toggle" title="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}">${startCollapsed ? '▾' : '▴'}</button>
-          <button class="icon-btn mv-more" title="More">⋯</button>
+    <div class="mv-header-card${startCollapsed ? ' mv-head-collapsed' : ''}${phone && collapsed === null ? ' mv-head-brief' : ''}">
+      <div class="mv-sender">
+        <span class="mv-avatar" style="--av:${escAttr(avatarColor(person.address || person.name))}" aria-hidden="true">${esc(avatarInitials(person.name, person.address))}</span>
+        <div class="mv-sender-main">
+          <div class="mv-from-line" data-no-i18n><span class="mv-from-name">${addrChip(from, { show: 'name' }) || esc(I18n.t('(unknown)'))}</span>${authed}${prio}</div>
+          <div class="mv-to-line" data-no-i18n>${toLine}</div>
+          <div class="mv-date mv-date-under" title="${escAttr(fmtDate(msg.date, { long: true }))}">${esc(readerDate(msg.date))}</div>
+        </div>
+        <div class="mv-sender-side">
+          <span class="mv-date" title="${escAttr(fmtDate(msg.date, { long: true }))}">${esc(readerDate(msg.date))}</span>
+          <div class="mv-header-icons">
+            <button type="button" class="icon-btn mv-head-toggle" aria-expanded="${startCollapsed ? 'false' : 'true'}" title="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}" aria-label="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}">${iconHtml(startCollapsed ? 'chevron-down' : 'chevron-up')}</button>
+            <button type="button" class="icon-btn mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
+          </div>
         </div>
       </div>
-      <div class="mv-head-brief">${brief}</div>
-      <div class="mv-from-line">${fromLine} ${prio} ${authed}</div>
-      <div class="mv-date">${esc(fmtDate(msg.date, { long: true }))}${folderChipHtml(msg)}</div>
-      <div class="mv-to-line">${toLine}</div>
-      ${messageActionsHtml(unsubBanner)}
+      ${folderChipHtml(msg) ? `<div class="mv-meta-chips">${folderChipHtml(msg)}</div>` : ''}
       ${answerNoteHtml(listEntry, msg)}
       ${banner}
+      ${unsubBanner}
     </div>
     ${invitationHtml(msg)}
     <div class="mv-body mv-body-slot"></div>
     ${attach.length ? `<div class="mv-attachments">${attach.map((a) =>
-      `<a class="attach-chip" href="${escAttr(API.attachmentUrl(msg.__folder, msg.uid, a.index, msg.__account))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}">📎 ${esc(a.filename)} <small>(${Math.round(a.size / 1024)} KB)</small></a>`).join('')}${
+      attachmentTileHtml(a, API.attachmentUrl(msg.__folder, msg.uid, a.index, msg.__account))).join('')}${
       // Only from two up: offering to bundle a single file is a longer way of
-      // doing what the chip beside it already does. `download` and a plain
+      // doing what the tile beside it already does. `download` and a plain
       // href, so this is the browser's own download rather than something this
       // app has to hold in memory and hand over.
       attach.length > 1 ? `<a class="attach-chip attach-chip-all" download href="${escAttr(API.attachmentsZipUrl(msg.__folder, msg.uid, msg.__account))}"
-        title="${escAttr(I18n.t('Download every attachment on this message as one .zip'))}">⤓ ${esc(I18n.t('Download all'))} <small>(${attach.length}, ${Math.round(attach.reduce((n, a) => n + (a.size || 0), 0) / 1024)} KB)</small></a>` : ''
+        title="${escAttr(I18n.t('Download every attachment on this message as one .zip'))}"><span class="attach-ico">${iconHtml('download')}</span>
+        <span class="attach-text"><span class="attach-name">${esc(I18n.t('Download all'))}</span><span class="attach-size">${attach.length} · ${esc(fmtBytes(attach.reduce((n, a) => n + (a.size || 0), 0)))}</span></span></a>` : ''
     }</div>` : ''}`;
 
   // Everything a rebuild of just the iframe needs (theme change) and everything
@@ -7203,12 +8997,12 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     AttachmentViewer.open({ url: a.href, filename: a.dataset.filename, contentType: a.dataset.contentType });
   }));
 
-  // Per message and not remembered: unfolding one banner says what this sender
-  // offers, not that the setting was wrong.
   // On the warning itself, which is the one place you are certainly looking when
   // you disagree with it. Same action as the address chip's menu entry.
   $('.mv-trust-sender', card)?.addEventListener('click', () =>
     trustSenderAddress(msg.from?.[0]?.address, msg.from?.[0]?.address));
+  // Per message and not remembered: unfolding one banner says what this sender
+  // offers, not that the setting was wrong.
   $('.mv-unsub-expand', card)?.addEventListener('click', (e) => {
     const b = e.currentTarget.closest('.mv-unsub-banner');
     const min = b.classList.toggle('mv-unsub-min');
@@ -7219,14 +9013,14 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   const unsubDone = (text) => {
     const b = $('.mv-unsub-banner', card);
     b.classList.remove('mv-unsub-min');
-    b.innerHTML = `📭 ${text}`;
+    b.innerHTML = `${iconHtml('check', 'mv-banner-icon')}<span>${text}</span>`;
   };
   $('.mv-unsubscribe', card)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const info = msg.headers.listUnsubscribe;
     const prompt = info.method === 'open'
-      ? I18n.t('Open the unsubscribe page at {x}?').replace('{x}', info.label)
-      : I18n.t('Send an unsubscribe request to {x}?').replace('{x}', info.label);
+      ? I18n.t('Open the unsubscribe page at {x}?').replace('{x}', () => info.label)
+      : I18n.t('Send an unsubscribe request to {x}?').replace('{x}', () => info.label);
     if (!await Dialog.confirm(prompt, { title: I18n.t('Unsubscribe'), okLabel: I18n.t('Unsubscribe') })) return;
     // An ordinary link is opened HERE, not by the server: it is a page for a
     // person to finish, and opening it inside the click keeps a pop-up blocker
@@ -7260,7 +9054,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
       const r = await withMsgCtx(listEntry, (folder, acct) => API.sendReceipt(folder, listEntry.uid, acct));
       // The banner is replaced rather than removed: "nothing happened" is
       // exactly what the old version looked like.
-      $('.mv-receipt-banner', card).innerHTML = `📬 ${esc(I18n.t('Read receipt sent'))} (${esc(r.to || '')}).`;
+      $('.mv-receipt-banner', card).innerHTML = `${iconHtml('check', 'mv-banner-icon')}<span>${esc(I18n.t('Read receipt sent'))} (<span data-no-i18n>${esc(r.to || '')}</span>).</span>`;
     } catch (err) {
       btn.disabled = false;
       toast('Could not send the receipt: ' + err.message);
@@ -7273,29 +9067,6 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     state.settings = await saveServerSettings({ trustedDomains: [...list] });
     reloadCard(card, {});
   });
-  async function mvToggleStar() {
-    const on = !listEntry.flagged;
-    try {
-      await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
-    } catch (err) { toast('Could not star message: ' + err.message); return; }
-    listEntry.flagged = on;
-    const btn = $('.mv-star-btn', card);
-    if (btn) { btn.classList.toggle('on', on); btn.textContent = on ? '★' : '☆'; }
-    // A conversation row draws one star for the whole thread, so starring any
-    // one of its messages has to be reflected there too.
-    const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
-    if (row && on) row.threadFlagged = true;
-    renderList();
-  }
-  async function mvToggleRead() {
-    const seen = !listEntry.seen;
-    try {
-      await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], seen ? ['\\Seen'] : [], seen ? [] : ['\\Seen'], acct)));
-    } catch (err) { toast('Could not update message: ' + err.message); return; }
-    listEntry.seen = seen;
-    noteMemberRead(listEntry, seen);
-    renderList(); loadFolders();
-  }
   /** Show/hide the full header block. Remembered as a setting, so the next
    *  message you open comes up the way you left the last one — that is the
    *  whole point of it being a persisted position rather than a per-message
@@ -7305,9 +9076,12 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     const head = $('.mv-header-card', card);
     head.classList.toggle('mv-head-collapsed', on);
     const btn = $('.mv-head-toggle', card);
-    btn.textContent = on ? '▾' : '▴';
+    btn.innerHTML = iconHtml(on ? 'chevron-down' : 'chevron-up');
     btn.title = I18n.t(on ? 'Show details' : 'Hide details');
-    if (remember && !!state.settings.messageHeaderCollapsed !== on) {
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-expanded', on ? 'false' : 'true');
+    if (remember && phone) localStorage.setItem('hmelj-phone-details', on ? '0' : '1');
+    else if (remember && !!state.settings.messageHeaderCollapsed !== on) {
       state.settings.messageHeaderCollapsed = on;
       // Fire-and-forget: this is a remembered position, not something to block
       // the click on, and a failed save just means the next message opens the
@@ -7324,55 +9098,215 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   $('.mv-header-card', card).addEventListener('click', (e) => {
     const head = e.currentTarget;
     if (!head.classList.contains('mv-head-collapsed')) return;
-    if (e.target.closest('button, a, .mv-banner')) return; // ★ / ⋯ / "show images" mean themselves
+    if (e.target.closest('button, a, .mv-banner, .mv-addr')) return; // ⋯ / "show images" / an address mean themselves
     setHeadCollapsed(false);
   });
-  $('.mv-star-btn', card).addEventListener('click', mvToggleStar);
-  $('.mv-act-reply', card).addEventListener('click', () => Compose.reply(msg, false));
-  $('.mv-act-replyall', card).addEventListener('click', () => Compose.reply(msg, true));
-  $('.mv-act-forward', card).addEventListener('click', () => Compose.forward(msg, msg.__folder));
-  $('.mv-act-delete', card).addEventListener('click', () => quickDelete(listEntry));
   $('.mv-more', card).addEventListener('click', (e) => {
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
-    openCtxMenu([
-      // Reply / Reply all / Forward are NOT here any more: they are buttons on
-      // the header itself (messageActionsHtml), which is where the three things
-      // people actually do with an open message belong. Keeping them in both
-      // places would have made this menu longer to say the same thing twice.
-      { label: listEntry?.seen ? 'Mark as unread' : 'Mark as read', onClick: mvToggleRead },
-      { label: 'Move', onClick: () => showMoveDialog(msg, listEntry) },
-      ...refileMenuItems(listEntry),
-      // The fetched message, not the list entry, for the sender and subject:
-      // it carries the original subject even where a subject rule shortened
-      // the one shown in the list (subjectOriginal).
-      ...filterLikeThisItems(listEntry, msg.from?.[0] || listEntry?.from)
-        .map((it) => ({ ...it, onClick: () => askFilterLikeThis(
-          listEntry?.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null),
-          msg.from?.[0] || listEntry?.from, listEntry?.subjectOriginal || msg.subject || '') })),
-      // Same bar Ctrl+F opens — the menu entry exists because a phone has no
-      // Ctrl key, and because a keyboard shortcut nobody is told about might
-      // as well not be there. Scoped to THIS message's frame: in a conversation
-      // the pane holds several, and "search in message" means the one whose
-      // menu was opened.
-      { label: 'Search in message', onClick: () => MessageFind.open($('iframe.mv-body-frame', card)) },
-      // "This needs to be in my calendar" is a thing people do with a message
-      // several times a week, and the alternative is retyping the subject into
-      // a form. Offered only where there is somewhere to put it — a read-only
-      // calendar cannot take one, and neither can no calendar at all.
-      ...(hasWritableCalendar() ? [{ label: 'Add to calendar', onClick: () => eventFromMessage(msg) }] : []),
-      { label: 'View headers', onClick: () => showHeadersDialog(msg) },
-      { label: 'Print', onClick: () => printMessage(msg) },
-      // Opening a whole new tab is an awkward, cramped gesture on a phone
-      // (and "New view" implies more screen real estate than a phone has to
-      // give it anyway) — desktop only, same width breakpoint every other
-      // mobile-vs-desktop UI difference in this app already uses.
-      ...(!isMobileViewport() ? [{ label: 'Open in new view', onClick: () => openMessageInNewView(msg) }] : []),
-      // Delete is a button on the header now (messageActionsHtml), beside the
-      // three it belongs with — same reasoning as Reply/Reply all/Forward.
-    ], r.right - 180, r.bottom + 4);
+    openCardMenu(card, r.right - 180, r.bottom + 4, { everything: true });
   });
   return card;
+}
+
+/** Star or unstar the message ONE card shows (the toolbar's star acts on the
+ *  whole conversation instead — see mountReadingChrome). */
+async function cardToggleStar(card) {
+  const listEntry = card.__listEntry;
+  const on = !listEntry.flagged;
+  try {
+    await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+  } catch (err) { toast('Could not star message: ' + err.message); return; }
+  listEntry.flagged = on;
+  // A conversation row draws one star for the whole thread, so starring any
+  // one of its messages has to be reflected there too.
+  const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
+  if (row && on) row.threadFlagged = true;
+  renderList();
+}
+
+async function cardToggleRead(card) {
+  const listEntry = card.__listEntry;
+  const seen = !listEntry.seen;
+  try {
+    await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], seen ? ['\\Seen'] : [], seen ? [] : ['\\Seen'], acct)));
+  } catch (err) { toast('Could not update message: ' + err.message); return; }
+  listEntry.seen = seen;
+  noteMemberRead(listEntry, seen);
+  renderList(); loadFolders();
+}
+
+/**
+ * The ⋯ menu of one message: "all the other actions" of the redesign.
+ *
+ * `everything` adds what the pane's toolbar and reply bar already offer
+ * (reply, forward, archive, delete, read, snooze, move, star). It is on for a
+ * card's own ⋯ and on a phone, where there is no toolbar; off for the
+ * desktop toolbar's ⋯, which would otherwise list its own buttons again.
+ * `icon` is read by the menu once it draws icons (CONTRACT-menu); before that
+ * it is ignored.
+ */
+function openCardMenu(card, x, y, { everything = false } = {}) {
+  const msg = card.__msg;
+  const listEntry = card.__listEntry;
+  const sender = msg.from?.[0] || listEntry?.from || {};
+  const items = [];
+  if (everything) items.push({ label: 'Reply', icon: 'reply', onClick: () => Compose.reply(msg, false) });
+  items.push({ label: 'Reply all', icon: 'reply-all', onClick: () => Compose.reply(msg, true) });
+  if (everything) {
+    items.push({ label: 'Forward', icon: 'forward', onClick: () => Compose.forward(msg, msg.__folder) });
+    items.push({ label: listEntry?.seen ? 'Mark as unread' : 'Mark as read', icon: listEntry?.seen ? 'mail' : 'mail-open', onClick: () => cardToggleRead(card) });
+    items.push(...snoozeMenuItems(listEntry, x, y).map((it) => ({ ...it, icon: 'snooze' })));
+    items.push({ label: 'Move', icon: 'move', onClick: () => showMoveDialog(msg, listEntry) });
+    items.push({ label: listEntry?.flagged ? 'Unstar' : 'Star', icon: 'star', onClick: () => cardToggleStar(card) });
+  }
+  // Archive is a toolbar button; Junk (and "out of Archive") are not.
+  items.push(...refileMenuItems(listEntry)
+    .filter((it) => everything || !/^Move to Archive$/.test(it.label))
+    .map((it) => ({ icon: /spam/i.test(it.label) ? 'spam' : 'archive', ...it })));
+  // The fetched message, not the list entry, for the sender and subject:
+  // it carries the original subject even where a subject rule shortened
+  // the one shown in the list (subjectOriginal).
+  items.push(...filterLikeThisItems(listEntry, msg.from?.[0] || listEntry?.from)
+    .map((it) => ({ ...it, icon: 'filter', onClick: () => askFilterLikeThis(
+      listEntry?.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null),
+      msg.from?.[0] || listEntry?.from, listEntry?.subjectOriginal || msg.subject || '') })));
+  // Same bar Ctrl+F opens — the menu entry exists because a phone has no Ctrl
+  // key. Scoped to THIS message's frame: in a conversation the pane holds
+  // several, and "search in message" means the one whose menu was opened.
+  items.push({ label: 'Search in message', icon: 'search', onClick: () => MessageFind.open($('iframe.mv-body-frame', card)) });
+  // Offered only where there is somewhere to put it — a read-only calendar
+  // cannot take one, and neither can no calendar at all.
+  if (hasWritableCalendar()) items.push({ label: 'Add to calendar', icon: 'calendar', onClick: () => eventFromMessage(msg) });
+  items.push({ label: 'View headers', icon: 'file', onClick: () => showHeadersDialog(msg) });
+  items.push({ label: 'Print', icon: 'file', onClick: () => printMessage(msg) });
+  // Opening a whole new tab is an awkward gesture on a phone — desktop only.
+  if (!isMobileViewport()) items.push({ label: 'Open in new view', icon: 'open-with', onClick: () => openMessageInNewView(msg) });
+  if (everything) items.push({ label: 'Delete', icon: 'trash', danger: true, onClick: () => quickDelete(listEntry) });
+  openCtxMenu(items, x, y, { title: sender.name || sender.address || '', subtitle: msg.subject || '' });
+}
+
+/* ---------- the reading pane's own chrome (redesign) ----------
+ * Toolbar on top, the subject under it, the reply bar at the bottom. One set
+ * per pane rather than per card: a conversation is one thing to archive,
+ * delete or star — the same as its row in the list, whose functions these
+ * call (quickRefile, quickDelete, quickToggleRead, toggleRowStar). The
+ * message-level ones (move, reply, the ⋯) go to the newest card, which is the
+ * one being read.
+ */
+
+/** The newest real card in the pane — what reply and ⋯ act on. */
+function primaryCard(view = $('#message-view')) {
+  const cards = $$('.mv-card:not(.mv-stub)', view);
+  return cards[cards.length - 1] || null;
+}
+
+/** The opened row as the list knows it NOW (a reload replaces the objects). */
+function openRow(view = $('#message-view')) {
+  const row = view?.__row;
+  if (!row) return null;
+  const key = rowKey(row);
+  return state.messages.find((x) => rowKey(x) === key) || row;
+}
+
+function mountReadingChrome(view, row, subject) {
+  view.querySelectorAll(':scope > .mv-chrome').forEach((el) => el.remove());
+  view.__row = row;
+  const btn = (act, icon, label, extra = '') =>
+    `<button type="button" class="mv-tb-btn" data-act="${act}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}"${extra}>${iconHtml(icon)}</button>`;
+  const bar = document.createElement('div');
+  bar.className = 'mv-toolbar mv-chrome';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', I18n.t('Message actions'));
+  bar.innerHTML = `${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('read', 'mail', 'Mark as unread')}${btn('snooze', 'snooze', 'Snooze')}${btn('move', 'move', 'Move')}${btn('star', 'star', 'Star', ' aria-pressed="false"')}
+    <span class="mv-tb-gap"></span>${btn('more', 'more', 'More actions', ' aria-haspopup="menu"')}`;
+  const title = document.createElement('h1');
+  title.className = 'mv-title mv-chrome';
+  title.setAttribute('data-no-i18n', '');
+  title.textContent = subject || I18n.t('(no subject)');
+  const reply = document.createElement('div');
+  reply.className = 'mv-replybar mv-chrome';
+  reply.innerHTML = `<button type="button" class="mv-reply-btn" data-act="reply">${iconHtml('reply')}<span class="mv-reply-long"></span><span class="mv-reply-short">${esc(I18n.t('Reply'))}</span></button>
+    <button type="button" class="mv-forward-btn" data-act="forward" title="${escAttr(I18n.t('Forward'))}" aria-label="${escAttr(I18n.t('Forward'))}">${iconHtml('forward')}<span>${esc(I18n.t('Forward'))}</span></button>
+    <span class="mv-replybar-icons">${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('snooze', 'snooze', 'Snooze')}</span>`;
+  view.prepend(title);
+  view.prepend(bar);
+  view.append(reply);
+  const onAct = (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    e.stopPropagation();
+    readingAct(b.dataset.act, b);
+  };
+  bar.addEventListener('click', onAct);
+  reply.addEventListener('click', onAct);
+  syncReadingChrome();
+}
+
+/** One of the chrome's buttons (toolbar, reply bar, phone top row). */
+async function readingAct(act, anchor) {
+  const view = $('#message-view');
+  const row = openRow(view);
+  const card = primaryCard(view);
+  const r = anchor.getBoundingClientRect();
+  // Archive and delete take the whole conversation with them, so a pane that
+  // still shows what is left of it afterwards (dropOpenCard only removes the
+  // newest card) is closed — the same as when it was a single message.
+  const listed = row && state.messages.includes(row);
+  const closeIfGone = () => {
+    if (listed && !state.messages.includes(row) && state.openKey === rowKey(row)) closeMessage();
+  };
+  switch (act) {
+    case 'archive': if (row) { quickRefile(row, 'archive'); closeIfGone(); } break;
+    case 'delete': if (row) { await quickDelete(row); closeIfGone(); } break;
+    case 'read': if (row) quickToggleRead(row); break;
+    case 'snooze': if (row) openSnoozeMenu(row, r.left, r.bottom + 4); break;
+    case 'move': if (card) showMoveDialog(card.__msg, card.__listEntry, { x: r.left, y: r.bottom + 4 }); break;
+    case 'star': if (row) toggleRowStar(row); break;
+    case 'more': if (card) openCardMenu(card, r.right - 220, r.bottom + 4, { everything: isMobileViewport() }); break;
+    case 'reply': if (card) Compose.reply(card.__msg, false); break;
+    case 'forward': if (card) Compose.forward(card.__msg, card.__msg.__folder); break;
+  }
+}
+
+/** Brings the chrome's state (read, starred, what applies here) in line with
+ *  the row — after every list paint, since that is when any of it changes. */
+function syncReadingChrome() {
+  const view = $('#message-view');
+  const top = $('#mv-top-actions');
+  const open = view && !view.hidden && view.__row && view.querySelector(':scope > .mv-toolbar');
+  if (top) top.hidden = !open;
+  if (!open) return;
+  const row = openRow(view);
+  const card = primaryCard(view);
+  const unread = rowUnread(row);
+  const starred = rowStarred(row);
+  const archive = refileFor(row, 'archive');
+  const canSnooze = snoozeMenuItems(row, 0, 0)[0];
+  const set = (sel, fn) => $$(sel).forEach(fn);
+  set('#message-view .mv-chrome [data-act="archive"]', (b) => { b.hidden = !archive || archive.here; });
+  set('#message-view .mv-chrome [data-act="snooze"]', (b) => {
+    b.hidden = !canSnooze;
+    if (canSnooze) { const l = I18n.t(canSnooze.label === 'Un-snooze' ? 'Un-snooze' : 'Snooze'); b.title = l; b.setAttribute('aria-label', l); }
+  });
+  set('#message-view .mv-chrome [data-act="read"]', (b) => {
+    const l = I18n.t(unread ? 'Mark as read' : 'Mark as unread');
+    b.innerHTML = iconHtml(unread ? 'mail-open' : 'mail'); b.title = l; b.setAttribute('aria-label', l);
+  });
+  set('#message-view .mv-chrome [data-act="move"], #message-view .mv-chrome [data-act="more"]', (b) => { b.hidden = !card; });
+  set('#message-view .mv-chrome [data-act="star"], #btn-mv-star', (b) => {
+    const l = I18n.t(starred ? 'Unstar' : 'Star');
+    b.innerHTML = iconHtml(starred ? 'star-filled' : 'star'); b.title = l; b.setAttribute('aria-label', l);
+    b.setAttribute('aria-pressed', String(starred)); b.classList.toggle('on', starred);
+  });
+  const reply = $('#message-view > .mv-replybar');
+  if (reply) {
+    reply.hidden = !card;
+    const from = card?.__msg?.from?.[0] || {};
+    const first = String(from.name || from.address || '').trim().split(/[\s@]/)[0];
+    const long = $('.mv-reply-long', reply);
+    if (long) long.textContent = I18n.t('Write a reply to {name}').replace('{name}', () => first);
+  }
 }
 
 /** Re-fetches one card's message and swaps it in place — the two things that
@@ -7428,6 +9362,11 @@ function noteMemberRead(entry, seen) {
 function renderMessage(view, msg, listEntry) {
   view.innerHTML = '';
   view.appendChild(buildMessageCard(msg, listEntry));
+  mountReadingChrome(view, listEntry, msg.subject);
+  // A newly opened message starts at its subject, not wherever the previous
+  // one was scrolled to.
+  const pane = view.closest('.reading-pane');
+  if (pane) pane.scrollTop = 0;
 }
 
 /* ---------- conversation (threaded) reading pane ---------- */
@@ -7482,6 +9421,7 @@ async function openThread(m) {
     // Its body didn't load. Leave a line that can be clicked to try again
     // rather than an empty pane or a placeholder that says "Loading…" forever.
     view.appendChild(buildThreadStub(newest));
+    mountReadingChrome(view, m, newest.subject || m.subject);
     toast('Could not open the newest message in this conversation');
     return;
   }
@@ -7489,6 +9429,7 @@ async function openThread(m) {
   newestMsg.__account = accountOf(newest);
   const card = buildMessageCard(newestMsg, newest, { inThread: true });
   view.appendChild(card);
+  mountReadingChrome(view, m, newestMsg.subject);
   // Same read-marking rule as opening a single message — per message, as it is
   // opened, rather than marking a whole conversation read for having glanced at
   // the end of it.
@@ -7501,7 +9442,13 @@ async function openThread(m) {
   const rest = state.settings.conversationExpandAll
     ? freezeWhileLoading(view, members.length, (onProgress) => expandAllStubs(view, onProgress))
     : null;
-  stickCardToTop(card, rest);
+  // A short stack above the newest message (the subject and a few collapsed
+  // lines) stays in view, the way the redesign shows a conversation; only a
+  // long one — or one that is about to grow — gets the newest pinned to the top.
+  const pane = view.closest('.reading-pane');
+  const above = card.offsetTop - view.offsetTop;
+  if (rest || !pane || above > pane.clientHeight / 2) stickCardToTop(card, rest);
+  else pane.scrollTop = 0;
 }
 
 /**
@@ -7614,11 +9561,13 @@ async function expandAllStubs(view, onProgress) {
 function buildThreadStub(entry) {
   const el = document.createElement('div');
   el.className = 'mv-card mv-stub' + (entry.seen ? '' : ' unread');
-  const who = entry.from?.name || entry.from?.address || '(unknown)';
-  el.innerHTML = `
-    <span class="mv-stub-from">${esc(who)}</span>
-    <span class="mv-stub-marks">${entry.flagged ? '★' : ''}${entry.hasAttachment ? '📎' : ''}</span>
-    <span class="mv-stub-date">${esc(fmtDate(entry.date))}</span>`;
+  const who = entry.from?.name || entry.from?.address || I18n.t('(unknown)');
+  // A real button inside, so the line is reachable and operable by keyboard.
+  el.innerHTML = `<button type="button" class="mv-stub-btn" aria-expanded="false">
+    <strong class="mv-stub-from" data-no-i18n>${esc(who)}</strong>
+    <span class="mv-stub-snip" data-no-i18n>${esc(String(entry.preview || entry.subject || '').trim())}</span>
+    <span class="mv-stub-marks">${entry.flagged ? iconHtml('star-filled', 'mv-stub-star') : ''}${entry.hasAttachment ? iconHtml('attachment') : ''}</span>
+    <span class="mv-stub-date" title="${escAttr(fmtDate(entry.date, { long: true }))}">${esc(fmtListTime(entry.date))}</span></button>`;
   el.title = I18n.t('Show this message');
   el.__listEntry = entry; // so dropOpenCard can find it if it is deleted or moved
   el.addEventListener('click', () => expandThreadStub(el, entry, { collapsed: true }));
@@ -7654,7 +9603,10 @@ async function expandThreadStub(stub, entry, { collapsed = true } = {}) {
 function scrollCardToTop(card) {
   const pane = card.closest('.reading-pane');
   if (!pane) { card.scrollIntoView({ block: 'start' }); return; }
-  pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  // Under the pane's sticky toolbar (and the phone's top row), not behind it.
+  const covered = (pane.querySelector('#message-view > .mv-toolbar')?.offsetHeight || 0)
+    + (pane.querySelector('.mv-top-row')?.offsetHeight || 0);
+  pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top - covered;
 }
 
 /**
@@ -7735,29 +9687,226 @@ function stickCardToTop(card, done) {
   setTimeout(() => { fo?.disconnect(); stop(); }, 60000);
 }
 
-/** "Move" from the message view's Open-menu — no per-message move existed
- * outside select-mode's batch action before this. */
-async function showMoveDialog(msg, listEntry) {
-  let folders;
-  try { folders = await API.folders(msg.__account || undefined); }
-  catch (e) { toast('Cannot load folders: ' + e.message); return; }
-  const options = folders.filter((f) => f.path !== msg.__folder && !f.hidden && !f.system);
-  if (!options.length) { toast('No other folders to move to'); return; }
-  const bodyHtml = `<label class="dialog-label">${I18n.t('Move to folder')}</label>
-    <select class="dialog-input" id="mv-move-target">
-      ${options.map((f) => `<option value="${escAttr(f.path)}">${esc(f.path)}</option>`).join('')}
-    </select>`;
-  const target = await Dialog.form(I18n.t('Move'), bodyHtml, {
-    okLabel: I18n.t('Move'),
-    getValue: (root) => root.querySelector('#mv-move-target').value,
+/* ---------- moving: the folder tree as a menu ----------
+ * Moving a message (its menu, the reading pane's ⋯, select mode) and moving a
+ * folder all pick a destination from the same tree: the account's folders in
+ * their real nesting, indented by depth, with a search field on top. It used
+ * to be a <select> of bare paths, which is unreadable once folders nest.
+ */
+
+/** The icon a folder wears in a menu: the account's special folders by role,
+ *  everything else a plain folder. */
+function menuFolderIcon(f, account) {
+  if (String(f.path).toUpperCase() === 'INBOX' || f.specialUse === '\\Inbox') return 'inbox';
+  const a = account || {};
+  if (f.specialUse === '\\Drafts' || f.path === a.draftsFolder) return 'compose';
+  if (f.specialUse === '\\Sent' || f.path === a.sentFolder) return 'send';
+  if (f.specialUse === '\\Junk' || f.path === a.junkFolder) return 'spam';
+  if (f.specialUse === '\\Trash' || f.path === a.trashFolder) return 'trash';
+  if (f.specialUse === '\\Archive' || f.path === a.archiveFolder) return 'archive';
+  return 'folder';
+}
+
+/**
+ * One menu entry per folder, in tree order (the server sends depth-first, see
+ * server/folderTree.js), indented by DISPLAY depth — `parent`, to any depth.
+ *
+ * Hmelj's own machinery (`system`, today the Snoozed folder) is never a
+ * destination: a message filed in there by hand has no record to bring it
+ * back. Hidden folders are left out like in the sidebar, but their children
+ * stay — they hang one level higher, under the nearest folder that is shown.
+ *
+ * `disabled(f)` greys out the ones that cannot be picked (the folder a message
+ * is already in), which keeps the tree's shape intact where leaving them out
+ * would leave a child without its parent.
+ */
+function folderTreeItems(folders, { account = null, onPick, disabled = () => false } = {}) {
+  const shown = folders.filter((f) => !f.system && !f.hidden);
+  const byPath = new Map(folders.map((f) => [f.path, f]));
+  const shownPaths = new Set(shown.map((f) => f.path));
+  const depthOf = (f) => {
+    let depth = 0;
+    const seen = new Set([f.path]);
+    for (let p = f.parent; p && byPath.has(p) && !seen.has(p); p = byPath.get(p).parent) {
+      seen.add(p);
+      if (shownPaths.has(p)) depth++;
+    }
+    return depth;
+  };
+  const inbox = shown.find((f) => String(f.path).toUpperCase() === 'INBOX');
+  return shown.map((f) => ({
+    icon: menuFolderIcon(f, account),
+    label: folderLabel(f) || f.path,
+    plain: true,
+    indent: depthOf(f),
+    // The account's name beside its Inbox, as in the prototype; while
+    // searching, the full path says where a match lives.
+    hint: f === inbox && account?.label ? account.label : '',
+    searchHint: f.path !== (f.name || f.path) ? f.path : (account?.label || ''),
+    searchText: f.path,
+    disabled: !!disabled(f),
+    onClick: () => onPick(f),
+  }));
+}
+
+/** The Move page for one row (or the open message): the row's own account,
+ *  never another one — a message cannot move between accounts. */
+async function moveMenuPage(m, { title = 'Move' } = {}) {
+  const { folder } = msgCtx(m);
+  const acc = accountOf(m);
+  const account = state.accounts.find((a) => a.id === acc) || null;
+  const folders = await API.folders(acc || undefined);
+  const items = folderTreeItems(folders, {
+    account,
+    disabled: (f) => f.path === folder,
+    onPick: (f) => moveRowTo(m, f.path),
   });
-  if (!target) return;
+  return {
+    title,
+    subtitle: 'Choose a destination folder',
+    search: {
+      placeholder: 'Find folder',
+      // Nothing matched: offer to make it. Not on a shared-in account, whose
+      // folders belong to whoever shared it (the server would refuse anyway).
+      empty: (q) => (account?.shared || !q ? null : {
+        icon: 'plus',
+        label: `${I18n.t('Create folder')} “${esc(q)}”`,
+        onClick: async () => {
+          try {
+            await API.createFolder(q, acc || undefined);
+          } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + e.message, 6000); return; }
+          if (!acc || acc === state.currentAccount) loadFolders();
+          moveRowTo(m, q);
+        },
+      }),
+    },
+    items,
+  };
+}
+
+/**
+ * Moves one row — a conversation as a whole, like every row action — and
+ * offers to take it back. The move route answers with the uids the messages
+ * got in the destination, so the undo is real (offerUndoSelection) and is
+ * simply not offered when a server does not say.
+ */
+async function moveRowTo(m, target) {
+  const { folder, accountId } = msgCtx(m);
+  if (target === folder) return;
+  const uids = rowUids(m);
+  let res;
   try {
-    await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.move(folder, [listEntry.uid], target, acct)));
-    toast('Moved to ' + target);
-    if (!dropOpenCard(listEntry)) closeMessage();
-    loadMessages(); loadFolders();
-  } catch (e) { toast('Move failed: ' + e.message); }
+    res = await trackMutation(withMsgCtx(m, (f, acct) => API.move(f, uids, target, acct)));
+  } catch (e) { toast('Move failed: ' + e.message); return; }
+  const idx = state.messages.indexOf(m);
+  if (idx !== -1) state.messages.splice(idx, 1);
+  if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
+  renderList();
+  loadMessages(); loadFolders();
+  offerUndoSelection([{ folder, account: accountId, uids, res: res && { ...res, destination: res.destination || target } }],
+    `${I18n.t('Moved to')} ${target}`);
+}
+
+/** "Move" from the reading pane's ⋯ menu: the same tree, opened where that
+ *  menu was. Was a dialog with a <select> of bare paths. */
+async function showMoveDialog(msg, listEntry, point = null) {
+  let page;
+  try { page = await moveMenuPage(listEntry || { uid: msg.uid, folder: msg.__folder, account: msg.__account ? { id: msg.__account } : null }); }
+  catch (e) { toast('Cannot load folders: ' + e.message); return; }
+  const at = point || ctxMenuLastPoint || { x: innerWidth / 2 - 144, y: 120 };
+  openCtxMenu(page.items, at.x, at.y, { title: page.title, subtitle: page.subtitle, search: page.search });
+}
+
+/** Select mode's Move: every selected message to one folder of the current
+ *  account. The batch logic is the one the old <select> ran on `change`. */
+async function moveSelectionTo(target) {
+  const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
+  let results;
+  try { results = await batchOp(keys, (folder, u, acct) => API.move(folder, u, target, acct)); } catch (e) { return toast('Action failed: ' + e.message, 4000); }
+  setSelectMode(false); closeMessage(); loadMessages(); loadFolders();
+  // The move route answers {destination, uidMap} like a delete into Trash
+  // does, so the same undo works for it.
+  offerUndoSelection((results || []).map((g) => ({ ...g, res: g.res && { ...g.res, destination: g.res.destination || target } })), `${I18n.t('Moved to')} ${target}`);
+}
+
+function showSelectionMoveMenu(btn) {
+  // In "All inboxes" the selection can span accounts with different trees, so
+  // there is no one list to offer — hidden there, as the <select> was.
+  const account = acct();
+  if (!account) return;
+  const items = folderTreeItems(state.folders || [], {
+    account,
+    disabled: (f) => f.path === state.currentFolder,
+    onPick: (f) => moveSelectionTo(f.path),
+  });
+  openCtxMenu(items, 0, 0, {
+    anchor: btn, title: 'Move', subtitle: 'Choose a destination folder',
+    search: { placeholder: 'Find folder' },
+  });
+}
+
+/* ---------- moving a folder ----------
+ * "Move to…" in the folder menu: a new parent for the folder, by renaming it
+ * to a path under that parent — the same route as Rename, which every protocol
+ * implements as a move when the parent changes (see renameFolder in
+ * imapClient/ewsClient/graphClient/jmapClient).
+ */
+function folderMoveMenuPage(path, accountId = state.currentAccount) {
+  const account = acctById(accountId);
+  const folders = foldersOf(accountId) || [];
+  const self = folders.find((f) => f.path === path);
+  const d = self?.delimiter || folderDelimiter(accountId);
+  const { parent, leaf } = splitFolderPath(path, accountId);
+  const realParent = parent ? parent.slice(0, -d.length) : '';
+  // Never into itself or anything below it. By path — what the server will
+  // actually nest — and by the display tree as well, which can differ.
+  const below = new Set([path]);
+  for (const f of folders) {
+    if (String(f.path).startsWith(path + d)) below.add(f.path);
+  }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const f of folders) if (f.parent && below.has(f.parent) && !below.has(f.path)) { below.add(f.path); grew = true; }
+  }
+  const items = [
+    // The mailbox root has no folder row of its own to click, so it is an
+    // entry of its own. Not offered as a no-op for a folder already there.
+    { icon: 'folder', label: 'Top level', hint: account?.label || '', disabled: !realParent,
+      onClick: () => moveFolderTo(path, '', d, leaf, accountId) },
+    { divider: true },
+    ...folderTreeItems(folders, {
+      account,
+      disabled: (f) => below.has(f.path) || f.path === realParent,
+      onPick: (f) => moveFolderTo(path, f.path, d, leaf, accountId),
+    }),
+  ];
+  return {
+    title: 'Move to…',
+    subtitle: self?.name || leaf,
+    search: { placeholder: 'Find folder' },
+    items,
+  };
+}
+
+async function moveFolderTo(path, newParent, d, leaf, accountId = state.currentAccount) {
+  const target = newParent ? newParent + d + leaf : leaf;
+  if (target === path) return;
+  if ((foldersOf(accountId) || []).some((f) => f.path === target)) {
+    toast(I18n.t('There already is a folder with that name there'), 5000);
+    return;
+  }
+  try {
+    await API.renameFolder(path, target, accountId);
+  } catch (e) { toast(I18n.t('Could not move the folder') + ': ' + e.message, 6000); return; }
+  toast(`${I18n.t('Moved to')} ${newParent || I18n.t('Top level')}`);
+  await reloadFoldersOf(accountId);
+  if (accountId !== state.currentAccount) return;
+  // Same reason Rename follows the folder: the old path is gone, and a list
+  // still pointed at it (or at a folder inside it) would sit there empty.
+  const cur = state.currentFolder;
+  if (cur === path) openFolder(target);
+  else if (String(cur).startsWith(path + d)) openFolder(target + cur.slice(path.length));
 }
 
 /* ---------- view headers dialog ---------- */
@@ -8020,7 +10169,7 @@ function offerUndoSelection(results, doneText) {
 
 function bindToolbar() {
   bindMessageSwipe();
-  $('#btn-select-mode').addEventListener('click', () => { if (requireAccount()) setSelectMode(!state.selectMode); });
+  $('#btn-view').addEventListener('click', (e) => showViewMenu(e.currentTarget));
   $('#sel-exit').addEventListener('click', () => setSelectMode(false));
   // The count opens the selection menu (All / None / Read / Unread / starred).
   $('#select-count').addEventListener('click', (e) => showSelectMenu(e.currentTarget));
@@ -8048,71 +10197,31 @@ function bindToolbar() {
     if (!await runBatch(keys, (folder, u, acct) => API.flags(folder, u, [], ['\\Seen'], acct), +1)) return;
     setSelectMode(false); loadMessages(); scheduleReconcile(2);
   });
-  $('#sel-move-target').addEventListener('change', async (e) => {
-    const target = e.target.value; e.target.value = '';
-    if (!target) return;
-    const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
-    let results;
-    try { results = await batchOp(keys, (folder, u, acct) => API.move(folder, u, target, acct)); } catch (e) { return toast('Action failed: ' + e.message, 4000); }
-    setSelectMode(false); closeMessage(); loadMessages(); loadFolders();
-    // The move route answers {destination, uidMap} like a delete into Trash
-    // does, so the same undo works for it.
-    offerUndoSelection((results || []).map((g) => ({ ...g, res: g.res && { ...g.res, destination: g.res.destination || target } })), 'Moved to ' + target);
-  });
-  // Checked/unchecked icon buttons, not native checkboxes — toggling one flips
-  // .active (see .icon-btn.active in app.css) and aria-pressed together so the
-  // pressed-look and the accessible state never drift apart.
-  // Persisted, unlike the two filters below: it is a way of reading the list,
-  // not a narrowing of it.
-  $('#btn-unread-first').addEventListener('click', async () => {
-    try {
-      state.settings = await saveServerSettings({ unreadFirst: !state.settings.unreadFirst });
-    } catch (err) {
-      toast('Save failed: ' + err.message);
-      return;
-    }
-    syncUnreadFirstButton();
-    state.page = 1;
-    loadMessages();
-  });
-  $('#btn-unread-only').addEventListener('click', (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.unreadOnly = pressed;
-    state.page = 1;
-    loadMessages();
-  });
-  // Not persisted (see state.starredOnly) — a filter that hides most of the mailbox
+  $('#sel-move-target').addEventListener('click', (e) => showSelectionMoveMenu(e.currentTarget));
+  // The filter chips: one at a time, as in the design — "All" is none of
+  // them, and pressing the chip that is on goes back to All. Per tab, not
+  // stored (see state.starredOnly): a filter that hides most of the mailbox
   // shouldn't outlive the tab that asked for it.
-  $('#btn-starred-only').addEventListener('click', (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.starredOnly = pressed;
+  const setFilter = (which) => {
+    const was = { unread: state.unreadOnly, starred: state.starredOnly, attach: state.attachOnly }[which];
+    state.unreadOnly = which === 'unread' && !was;
+    state.starredOnly = which === 'starred' && !was;
+    state.attachOnly = which === 'attach' && !was;
+    syncFilterButtons();
     state.page = 1;
     loadMessages();
+  };
+  $('#btn-filter-all').addEventListener('click', () => setFilter(null));
+  syncFilterButtons();
+  $('#btn-unread-only').addEventListener('click', () => setFilter('unread'));
+  $('#btn-starred-only').addEventListener('click', () => setFilter('starred'));
+  $('#btn-attach-only').addEventListener('click', () => setFilter('attach'));
+  // The dot only shows when something is wrong; pressed offline, it says what
+  // that means for what is on screen.
+  $('#conn-status').addEventListener('click', () => {
+    if (!Connection.isOnline()) explainOffline();
+    else toast($('#conn-status').title);
   });
-  $('#btn-show-muted').addEventListener('click', async (e) => {
-    const pressed = e.currentTarget.classList.toggle('active');
-    e.currentTarget.setAttribute('aria-pressed', String(pressed));
-    state.showMuted = pressed;
-    state.page = 1;
-    loadMessages();
-    // Persisted, not per-tab: the badges are summed server-side from this same
-    // preference (see server/unread.js), including for a device with no page
-    // open. refreshUnread() then repaints them with the new number — without it
-    // the list would change while every count sat at the old total.
-    try { await saveServerSettings({ showMuted: pressed }); } catch { /* offline — the list still filtered locally */ }
-    refreshUnread();
-  });
-  $('#btn-layout').addEventListener('click', (e) => { e.stopPropagation(); $('#layout-menu').classList.toggle('open'); });
-  $('#layout-menu').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-layout]'); if (!btn) return;
-    state.settings = await saveServerSettings({ listLayout: btn.dataset.layout });
-    applyListLayout();
-    $('#layout-menu').classList.remove('open');
-  });
-  document.addEventListener('click', (e) => { if (!e.target.closest('.layout-menu-wrap')) $('#layout-menu').classList.remove('open'); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#layout-menu').classList.remove('open'); });
   $('#btn-refresh').addEventListener('click', async () => {
     // Offline this button is the offline marker (see applyOfflineMarkers), and
     // pressing it asks a question rather than starting a sync there is no
@@ -8211,6 +10320,8 @@ function bindToolbar() {
   $('#btn-menu').addEventListener('click', () => setSidebarOpen($('#sidebar').classList.contains('collapsed')));
   $('#sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false));
   $('#btn-mv-back').addEventListener('click', () => closeMessage());
+  $('#btn-mv-star')?.addEventListener('click', (e) => readingAct('star', e.currentTarget));
+  $('#btn-mv-more')?.addEventListener('click', (e) => readingAct('more', e.currentTarget));
   // A real sibling button in the same row (see .mv-top-row), so it needs no
   // event juggling to avoid also triggering Back, and Enter/Space reach it for
   // free.
@@ -8218,11 +10329,32 @@ function bindToolbar() {
 
   $('#btn-user-menu').addEventListener('click', openUserMenu);
   $('#user-menu-backdrop').addEventListener('mousedown', (e) => { if (e.target === $('#user-menu-backdrop')) closeUserMenu(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(); });
+  // Not while something opened FROM the More page sits on top of it (Settings,
+  // analytics, a dialog): Escape belongs to that one.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (Settings.isOpen() || Analytics.isOpen() || $('.dialog-backdrop') || $('#theme-picker-backdrop')) return;
+    closeUserMenu();
+  });
   // Every item's own handler (theme/settings/accounts/.../logout) is wired
   // elsewhere and does its thing regardless of where it lives — this just
-  // closes the sheet afterward without having to touch each one individually.
-  $('#user-menu-sheet').addEventListener('click', (e) => { if (e.target.closest('.sheet-item')) closeUserMenu(); });
+  // closes the popover afterward without having to touch each one
+  // individually. The More page on a phone stays: Settings or analytics open
+  // full screen on top of it, and Back returns to it, as in the prototype.
+  $('#user-menu-sheet').addEventListener('click', (e) => { if (e.target.closest('.sheet-item') && !isMobileViewport()) closeUserMenu(); });
+  $('#more-search').addEventListener('input', filterMorePage);
+  // Arrow keys walk the entries, as in every openCtxMenu menu.
+  $('#user-menu-sheet').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    if (e.target.id === 'more-search') return;
+    const items = $$('#user-menu-sheet .sheet-item:not(:disabled)').filter((b) => b.offsetParent);
+    const at = items.indexOf(document.activeElement);
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+      : at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1)
+      : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    e.preventDefault();
+    items[to]?.focus();
+  });
   $('#btn-theme').addEventListener('click', showThemePicker);
   $('#btn-analytics').addEventListener('click', () => { if (requireAccount()) Analytics.open(); });
   $('#btn-run-filters').addEventListener('click', async () => {
@@ -8240,23 +10372,32 @@ function bindToolbar() {
     loadMessages(); loadFolders();
   });
   $('#btn-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
-  // Toggles the account list into reorder mode and, on the way back out,
-  // saves the new order to the server (see setAccountEditMode).
-  $('#btn-accounts-edit').addEventListener('click', () => setAccountEditMode(!accountEditMode));
+  // Folds the whole sidebar open or shut in one go (see toggleWholeTree).
+  $('#btn-tree-toggle')?.addEventListener('click', () => toggleWholeTree());
+  $('#btn-saved-toggle')?.addEventListener('click', () => {
+    setOpenFlags([[SAVED_OPEN_KEY, $('#saved-list').hidden]]);
+    renderSavedSearches();
+  });
   // Mobile-only FAB — same action as the sidebar's own Compose button;
   // visibility (list view only) is handled entirely in CSS, see app.css's
-  // mobile media query.
+  // "Redesign: phone shell".
   $('#btn-fab-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
-  // "Hmelj" brand row doubles as a manual reload — see the CSS comment on
-  // .sidebar-brand for why this matters specifically for a backgrounded/
-  // resumed WebView install. keydown covers this being a plain div with
-  // role="button" (not a real <button>, to match the existing div-based
-  // clickable-row convention already used for accounts/folders/messages),
-  // which needs its own Enter/Space handling for keyboard users.
+  bindBottomNav();
+  // The logo on the rail doubles as a manual reload: a WebView-wrapped install
+  // left running in the background never gets a fresh page load on its own
+  // (resuming isn't relaunching), so the new-version check that runs on every
+  // load never fires until the app is killed. Pressing this is that reload.
   $('#btn-reload-app').addEventListener('click', () => location.reload());
-  $('#btn-reload-app').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); location.reload(); }
+  $('#btn-more-reload').addEventListener('click', () => location.reload());
+  // The rail. Mail and Calendar are places; Contacts and Settings open the
+  // same dialogs the user menu does.
+  $('#rail-mail').addEventListener('click', () => {
+    if (inCalendar()) openFolder('INBOX');
+    else if (isMobileViewport()) setSidebarOpen(false);
   });
+  $('#rail-calendar').addEventListener('click', () => { if (!inCalendar()) openFolder(CALENDAR_FOLDER); else closeSidebarIfMobile(); });
+  $('#rail-contacts').addEventListener('click', () => { closeSidebarIfMobile(); Settings.open('contacts'); });
+  $('#rail-settings').addEventListener('click', () => { closeSidebarIfMobile(); Settings.open(); });
   $('#btn-settings').addEventListener('click', () => Settings.open());
   $('#btn-accounts-manage').addEventListener('click', () => Settings.open('accounts'));
   $('#btn-folders-manage').addEventListener('click', () => { if (requireAccount()) Settings.open('folders'); });
@@ -8445,7 +10586,14 @@ async function boot() {
     location.replace(/^https?:\/\//.test(out?.redirect || '') ? out.redirect : '/login.html');
   });
   applyUsername();
-  if (session.version) $('#brand-version').textContent = 'v' + session.version;
+  if (session.version) {
+    $('#brand-version').textContent = 'v' + session.version;
+    $('#user-menu-version').textContent = 'Hmelj v' + session.version;
+    // The version used to sit next to the name in the sidebar; the rail has
+    // only the logo, so it rides on the logo's tooltip.
+    const logo = $('#btn-reload-app');
+    logo.title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
+  }
 
   state.settings = await API.settings();
   applyDeviceSettings();
@@ -8455,6 +10603,7 @@ async function boot() {
     state.settings = await saveServerSettings({ language: loginLang }).catch(() => state.settings);
   }
   localStorage.removeItem('hmelj-lang');
+  await migrateUiRevision();
   await I18n.init(state.settings.language);
   // Before applyUiFont() — migrateFontValue() (used there) needs to already
   // know the custom-font list to correctly keep a custom family selected
@@ -8470,7 +10619,6 @@ async function boot() {
   applyReadingPane();
   applyColumnWidths();
   applyListLayout();
-  syncUnreadFirstButton();
   initColumnResizers();
   initListHeader();
   bindToolbar();
@@ -8483,10 +10631,10 @@ async function boot() {
   // modules above, and its guard asks each of them whether it is open.
   Shortcuts.init();
   Settings.setAdmin(!!session.isAdmin);
-  // Sidebar starts closed (overlay) on mobile, open on desktop; keep it sane
-  // across viewport changes (e.g. rotating a tablet past the breakpoint).
+  state.isAdmin = !!session.isAdmin; // the user menu's head says so
+  // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the
+  // breakpoint later (a tablet rotated past it) is bindBottomNav's listener.
   setSidebarOpen(!isMobileViewport());
-  addEventListener('resize', () => { if (!isMobileViewport()) setSidebarOpen(true); });
   // Re-probes safe-area insets (see index.html's __applyInsets) on rotation/
   // chrome changes — but NOT on a keyboard-driven resize: an on-screen
   // keyboard opening also fires 'resize', and probing while it's open/
@@ -8718,8 +10866,15 @@ async function maybePromptNotifications() {
 /* ---------- resizable columns ---------- */
 function applyColumnWidths() {
   const s = state.settings;
-  document.documentElement.style.setProperty('--folder-col', (s.folderColWidth || 232) + 'px');
-  document.documentElement.style.setProperty('--list-col', (s.listColWidth || 420) + 'px');
+  // Defaults are the design's widths (folder column 272 + its padding, list
+  // card 416); a width the user dragged to is kept. The old defaults (232 and
+  // 420) count as "never dragged": saving ANY setting writes every default
+  // into the stored settings (store.saveSettings merges over them), so nearly
+  // everybody has those two numbers stored without ever having chosen them.
+  const folderCol = s.folderColWidth && s.folderColWidth !== 232 ? s.folderColWidth : 296;
+  const listCol = s.listColWidth && s.listColWidth !== 420 ? s.listColWidth : 416;
+  document.documentElement.style.setProperty('--folder-col', folderCol + 'px');
+  document.documentElement.style.setProperty('--list-col', listCol + 'px');
   document.documentElement.style.setProperty('--col-from', (s.listColFrom || 170) + 'px');
   document.documentElement.style.setProperty('--col-date', (s.listColDate || 92) + 'px');
 }
@@ -8735,7 +10890,9 @@ function makeColumnDragger() {
       el.setPointerCapture(e.pointerId);
       el.classList.add('dragging');
       const startX = e.clientX;
-      const startW = state.settings[settingKey] || parseInt(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || min;
+      // From what is on screen, not the stored setting: applyColumnWidths may
+      // be showing a default in place of a stored old default (see there).
+      const startW = parseInt(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || state.settings[settingKey] || min;
       const move = (ev) => {
         const w = Math.min(max, Math.max(min, startW + sign * (ev.clientX - startX)));
         state.settings[settingKey] = w;
@@ -8756,7 +10913,9 @@ function makeColumnDragger() {
 
 function initColumnResizers() {
   const drag = makeColumnDragger();
-  drag($('#resizer-sidebar'), '--folder-col', 160, 420, 'folderColWidth');
+  // 220 at the least: below that an account card's name and address no
+  // longer fit beside its avatar and count.
+  drag($('#resizer-sidebar'), '--folder-col', 220, 440, 'folderColWidth');
   drag($('#resizer-list'), '--list-col', 280, 720, 'listColWidth');
 }
 

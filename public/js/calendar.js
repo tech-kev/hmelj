@@ -90,17 +90,22 @@ const Calendar = (() => {
       default: {
         const first = addMonths(anchor, 0);
         const gridFrom = startOfWeek(first);
-        // Six rows always. A month grid that is five rows tall in one month and
-        // six in the next jumps every time you page through it.
-        const gridTo = addDays(gridFrom, 42);
+        // As many weeks as the month touches, like the design: a sixth row that
+        // only holds the next month costs every other cell a line of events.
+        const last = addDays(addMonths(first, 1), -1);
+        const gridTo = addDays(startOfWeek(last), 7);
         return { from: gridFrom, to: gridTo, fetchFrom: addDays(gridFrom, -7), fetchTo: addDays(gridTo, 7) };
       }
     }
   }
 
+  /** Intl in the app's language, which need not be the browser's. */
+  const intl = (d, opts) => new Intl.DateTimeFormat(I18n.lang(), opts).format(d);
+  const capital = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
   function periodLabel() {
-    const m = I18n.months ? I18n.months() : null;
-    const monthName = (d) => (m ? m[d.getMonth()] : d.toLocaleString(undefined, { month: 'long' }));
+    // Beside the arrows on a phone a day or a span has no room for long names.
+    const monthName = (d) => intl(d, { month: isNarrow() && ['day', 'week'].includes(view) ? 'short' : 'long' });
     switch (view) {
       case 'day': return `${anchor.getDate()}. ${monthName(anchor)} ${anchor.getFullYear()}`;
       case 'week': {
@@ -110,8 +115,10 @@ const Calendar = (() => {
           ? `${a.getDate()}.–${b.getDate()}. ${monthName(a)} ${a.getFullYear()}`
           : `${a.getDate()}. ${monthName(a)} – ${b.getDate()}. ${monthName(b)} ${b.getFullYear()}`;
       }
-      case 'agenda': return `${I18n.t('Next 30 days')}`;
-      default: return `${monthName(anchor)} ${anchor.getFullYear()}`;
+      // The agenda starts with the anchor's month; the ones it runs on into get
+      // a heading of their own (renderAgenda). A phone has no room for the year.
+      case 'agenda': if (isNarrow()) return capital(monthName(anchor)); // falls through
+      default: return `${capital(monthName(anchor))} ${anchor.getFullYear()}`;
     }
   }
 
@@ -155,7 +162,10 @@ const Calendar = (() => {
   function byDay(from, to) {
     const map = new Map();
     for (let d = new Date(from); d < to; d = addDays(d, 1)) map.set(dayKeyOf(d), []);
+    const hidden = new Set(calendars.filter((c) => !c.visible).map((c) => c.id));
     for (const ev of events) {
+      // Switched off in the sidebar since the last fetch.
+      if (hidden.has(ev.calendarId)) continue;
       // A multi-day event belongs to every day it covers, not only the one it
       // starts on — otherwise a week-long holiday shows on Monday and vanishes.
       //
@@ -195,6 +205,21 @@ const Calendar = (() => {
    */
   const colorOf = (ev) => ev.color || calendars.find((c) => c.id === ev.calendarId)?.color || 'var(--accent)';
 
+  /** Text on a filled event: white or near-black, whichever contrasts more. The
+   *  colour is the user's own, so neither can be assumed — white on a yellow
+   *  calendar is unreadable. */
+  function inkOn(color) {
+    const hex = /^#([0-9a-f]{6})/i.exec(color)?.[1];
+    if (!hex) return 'var(--on-accent)';
+    const [r, g, b] = [0, 2, 4].map((i) => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.055 ? '#fff' : '#111';
+  }
+  const colorVars = (ev) => { const c = colorOf(ev); return `--c:${c};--on-c:${inkOn(c)}`; };
+
   /* The colours the event form offers. Deliberately a small fixed set rather
    * than a free colour input: these are picked at a glance against a list of
    * other events, and a palette that is legible in both themes is worth more
@@ -217,6 +242,10 @@ const Calendar = (() => {
 
   function render() {
     el('cal-period').textContent = periodLabel();
+    // The design's quiet "Heute, Mittwoch 23." — here it is also the way back.
+    const now = new Date();
+    el('cal-today').textContent = isNarrow() ? I18n.t('Today')
+      : `${I18n.t('Today')}, ${intl(now, { weekday: 'long' })} ${now.getDate()}.`;
     for (const b of el('cal-views').querySelectorAll('button')) {
       b.classList.toggle('active', b.dataset.view === view);
     }
@@ -230,7 +259,7 @@ const Calendar = (() => {
 
   function renderEmptyState() {
     body().innerHTML = `<div class="cal-empty">
-      <div class="cal-empty-glyph">📅</div>
+      <div class="cal-empty-glyph">${iconHtml('calendar')}</div>
       <h2>${esc(I18n.t('No calendars yet'))}</h2>
       <p>${esc(I18n.t('Add a CalDAV server, or turn calendar sync on for a mail account you already have.'))}</p>
       <p><button class="send-btn" id="cal-add">${esc(I18n.t('Set up a calendar'))}</button></p>
@@ -247,7 +276,9 @@ const Calendar = (() => {
     // cells leaves about 45px of width, and a truncated title in that space is
     // noise. Tapping a day opens it.
     const compact = isNarrow();
-    let html = `<div class="cal-month${compact ? ' compact' : ''}">
+    const weeks = Math.round((r.to - r.from) / (7 * 86400000));
+    const fit = compact ? 0 : chipsPerCell(weeks);
+    let html = `<div class="cal-month${compact ? ' compact' : ''}" style="--weeks:${weeks}">
       <div class="cal-dow">${dow.map((d) => `<span>${esc(d)}</span>`).join('')}</div>
       <div class="cal-grid">`;
     for (let d = new Date(r.from); d < r.to; d = addDays(d, 1)) {
@@ -262,8 +293,9 @@ const Calendar = (() => {
         html += `<div class="cal-dots">${list.slice(0, 4).map((ev) =>
           `<span class="cal-dot" style="--c:${escAttr(colorOf(ev))}"></span>`).join('')}</div>`;
       } else {
-        html += list.slice(0, 4).map((ev) => chip(ev)).join('');
-        if (list.length > 4) html += `<button type="button" class="cal-more" data-day="${key}">+${list.length - 4} ${esc(I18n.t('more'))}</button>`;
+        const n = list.length > fit ? Math.max(0, fit - 1) : fit;
+        html += list.slice(0, n).map((ev) => chip(ev)).join('');
+        if (list.length > n) html += `<button type="button" class="cal-more" data-day="${key}">+${list.length - n} ${esc(I18n.t('more'))}</button>`;
       }
       html += '</div>';
     }
@@ -271,11 +303,20 @@ const Calendar = (() => {
     bindCells();
   }
 
+  /** How many event lines a month cell has room for at its current height: the
+   *  grid shares the pane's height out, and a chip cut in half reads as a bug.
+   *  At least two, which the cell's minimum height always holds. */
+  function chipsPerCell(weeks) {
+    const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+    const cell = (body().clientHeight - 48 - 6 * weeks) / weeks;
+    return Math.max(2, Math.floor((cell - 16 - 26) / (6 + 18.2 * scale + 4)));
+  }
+
   function chip(ev) {
-    const time = ev.allDay || ev.continued ? '' : `<span class="cal-chip-time">${esc(timeLabel(ev.start))}</span> `;
+    const time = ev.allDay || ev.continued ? '' : `<span class="cal-chip-time">${esc(timeLabel(ev.start))}</span>`;
     return `<button type="button" class="cal-chip${ev.allDay ? ' all-day' : ''}" data-event="${escAttr(ev.id)}"
-      style="--c:${escAttr(colorOf(ev))}" title="${escAttr(ev.summary || I18n.t('(no title)'))}">
-      ${time}<span class="cal-chip-title">${esc(ev.summary || I18n.t('(no title)'))}</span></button>`;
+      style="${escAttr(colorVars(ev))}" title="${escAttr(ev.summary || I18n.t('(no title)'))}">
+      <span class="cal-chip-title" data-no-i18n>${esc(ev.summary || I18n.t('(no title)'))}</span>${time}</button>`;
   }
 
   /** Week and Day share one time grid — Day is a week of one column, which is
@@ -380,20 +421,26 @@ const Calendar = (() => {
   function renderAgenda(r) {
     const groups = byDay(r.from, r.to);
     const today = dayKeyOf(new Date());
-    const m = I18n.months ? I18n.months() : null;
+    const dow = I18n.t('Mon Tue Wed Thu Fri Sat Sun').split(' ');
     const rows = [];
+    let month = r.from.getMonth(); // the first month is the title itself
     for (const [key, list] of groups) {
       if (!list.length) continue;
       const d = new Date(key + 'T12:00:00');
-      const label = `${d.getDate()}. ${m ? m[d.getMonth()] : d.toLocaleString(undefined, { month: 'short' })}`;
+      if (d.getMonth() !== month) {
+        month = d.getMonth();
+        rows.push(`<h3 class="cal-agenda-month">${esc(capital(intl(d, { month: 'long' })))}</h3>`);
+      }
       rows.push(`<div class="cal-agenda-day${key === today ? ' today' : ''}">
-        <div class="cal-agenda-date"><span class="cal-agenda-dow">${esc(I18n.t('Mon Tue Wed Thu Fri Sat Sun').split(' ')[(d.getDay() + 6) % 7])}</span>
-          <span class="cal-agenda-num">${esc(label)}</span></div>
+        <button type="button" class="cal-agenda-date" data-day="${key}" aria-label="${escAttr(intl(d, { weekday: 'long', day: 'numeric', month: 'long' }))}">
+          <span class="cal-agenda-num">${d.getDate()}</span>
+          <span class="cal-agenda-dow">${esc(dow[(d.getDay() + 6) % 7])}</span></button>
         <div class="cal-agenda-events">${list.map((ev) => `
-          <button type="button" class="cal-agenda-row" data-event="${escAttr(ev.id)}" style="--c:${escAttr(colorOf(ev))}">
-            <span class="cal-agenda-time">${ev.allDay ? esc(I18n.t('All day')) : esc(timeLabel(ev.start))}</span>
-            <span class="cal-agenda-title">${esc(ev.summary || I18n.t('(no title)'))}</span>
-            ${ev.location ? `<span class="cal-agenda-loc">${esc(ev.location)}</span>` : ''}
+          <button type="button" class="cal-agenda-row" data-event="${escAttr(ev.id)}" style="${escAttr(colorVars(ev))}">
+            <span class="cal-dot" aria-hidden="true"></span>
+            <span class="cal-agenda-text" data-no-i18n><span class="cal-agenda-title">${esc(ev.summary || I18n.t('(no title)'))}</span>
+            ${ev.location ? `<span class="cal-agenda-loc">${esc(ev.location)}</span>` : ''}</span>
+            ${ev.allDay || ev.continued ? '' : `<span class="cal-agenda-time">${esc(timeLabel(ev.start))}</span>`}
           </button>`).join('')}</div>
       </div>`);
     }
@@ -407,7 +454,7 @@ const Calendar = (() => {
     for (const b of body().querySelectorAll('[data-event]')) {
       b.addEventListener('click', (e) => { e.stopPropagation(); openEvent(b.dataset.event); });
     }
-    for (const b of body().querySelectorAll('.cal-more, .cal-daycol-head')) {
+    for (const b of body().querySelectorAll('.cal-more, .cal-daycol-head, .cal-agenda-date')) {
       b.addEventListener('click', () => { anchor = new Date(b.dataset.day + 'T12:00:00'); setView('day'); });
     }
     // On a phone the month grid shows dots, so the cell itself is the way in.
@@ -643,7 +690,7 @@ const Calendar = (() => {
     const swatches = EVENT_COLORS.map((c) => `<button type="button" class="ce-swatch${c === current ? ' on' : ''}"
       data-color="${escAttr(c)}" style="--c:${escAttr(c || 'transparent')}"
       title="${escAttr(c ? c : I18n.t('Same as the calendar'))}"
-      aria-label="${escAttr(c ? c : I18n.t('Same as the calendar'))}">${c ? '' : '✕'}</button>`).join('');
+      aria-label="${escAttr(c ? c : I18n.t('Same as the calendar'))}">${c ? '' : iconHtml('close')}</button>`).join('');
     // Wrapped, because the whole row is hidden and shown as the CALENDAR
     // dropdown moves (bindRepeatPicker) — Microsoft and Exchange calendars
     // cannot store a per-event colour, and offering the strip for one is how a
@@ -964,16 +1011,16 @@ const Calendar = (() => {
       if (g) g.items.push(c);
       else bySource.push({ id: c.sourceId, label: c.sourceLabel, items: [c] });
     }
-    const heading = (text) => `<li class="folder-section">${esc(text)}</li>`;
+    const heading = (text, cls = '') => `<li class="folder-section${cls}">${esc(text)}</li>`;
 
-    host.innerHTML = (bySource.length > 1 ? '' : heading(I18n.t('Calendars')))
+    host.innerHTML = (bySource.length > 1 ? '' : heading(I18n.t('Calendars'), ' cal-all'))
       + bySource.map((g) => (bySource.length > 1 ? heading(g.label) : '')
-        + g.items.map((c) => `<li class="cal-toggle${c.visible ? '' : ' off'}" data-cal="${escAttr(c.id)}"
-          title="${escAttr(c.lastError || `${c.sourceLabel} · ${c.displayName}`)}">
+        + g.items.map((c) => `<li><button type="button" class="cal-toggle${c.visible ? '' : ' off'}" data-cal="${escAttr(c.id)}"
+          aria-pressed="${!!c.visible}" title="${escAttr(c.lastError || `${c.sourceLabel} · ${c.displayName}`)}">
           <span class="cal-swatch" style="--c:${escAttr(c.color)}"></span>
-          <span class="cal-name">${esc(c.displayName)}</span>
-          ${c.lastError ? '<span class="cal-warn" title="' + escAttr(c.lastError) + '">⚠</span>' : ''}
-        </li>`).join('')).join('');
+          <span class="cal-name" data-no-i18n>${esc(c.displayName)}</span>
+          ${c.lastError ? '<span class="cal-warn" title="' + escAttr(c.lastError) + '">' + iconHtml('warning') + '</span>' : ''}
+        </button></li>`).join('')).join('');
     for (const li of host.querySelectorAll('.cal-toggle')) {
       li.addEventListener('click', () => toggleCalendar(li.dataset.cal));
     }
@@ -987,12 +1034,7 @@ const Calendar = (() => {
     // Repaint from what we already hold rather than refetching: hiding a
     // calendar is a filter over events already on screen, and a round trip for
     // it would make the toggle feel broken.
-    const hidden = new Set(calendars.filter((c) => !c.visible).map((c) => c.id));
     render();
-    body().querySelectorAll('[data-event]').forEach((b) => {
-      const ev = events.find((e) => e.id === b.dataset.event);
-      if (ev && hidden.has(ev.calendarId)) b.remove();
-    });
     try { await API.setCalendarVisible(id, cal.visible); } catch { /* the next load corrects it */ }
   }
 
@@ -1085,7 +1127,6 @@ const Calendar = (() => {
     el('cal-refresh').addEventListener('click', () => load({ quiet: true }));
     el('cal-new').addEventListener('click', () => newEventHere());
     el('cal-period').addEventListener('click', () => setView(view === 'month' ? 'agenda' : 'month'));
-    el('btn-cal-menu').addEventListener('click', () => document.getElementById('btn-menu')?.click());
     for (const b of el('cal-views').querySelectorAll('button')) {
       b.addEventListener('click', () => setView(b.dataset.view));
     }
@@ -1124,8 +1165,14 @@ const Calendar = (() => {
     // A phone rotated into landscape crosses the narrow threshold, and the
     // month grid has to switch between dots and titles when it does.
     let wasNarrow = isNarrow();
+    let refit = 0;
     window.addEventListener('resize', () => {
-      if (!opened || isNarrow() === wasNarrow) return;
+      if (!opened) return;
+      if (isNarrow() === wasNarrow) {
+        // How many events a month cell holds follows the window's height.
+        if (view === 'month' && !wasNarrow) { clearTimeout(refit); refit = setTimeout(render, 150); }
+        return;
+      }
       wasNarrow = isNarrow();
       // Re-fetch as well as repaint: crossing the threshold changes how many
       // days the week view covers, and therefore the window itself.

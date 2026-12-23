@@ -161,8 +161,8 @@ export const DEFAULT_SETTINGS = {
   requestReadReceipt: false,
   messagesPerPage: 50,
   runFiltersOnLoad: false,
-  folderColWidth: 232,   // px, user-resizable
-  listColWidth: 420,     // px, user-resizable (right reading pane mode)
+  folderColWidth: 296,   // px, user-resizable (the redesign's folder column: 272 + padding)
+  listColWidth: 416,     // px, user-resizable (right reading pane mode; the redesign's list card)
   sortBy: 'date',        // date | sender | subject
   sortDir: 'desc',       // asc | desc
   // How strongly a row shows which account it belongs to, in the list:
@@ -176,7 +176,17 @@ export const DEFAULT_SETTINGS = {
   unreadFirst: false,
   listColFrom: 170,      // px, in-row "sender" column width, user-resizable
   listColDate: 92,       // px, in-row "date" column width, user-resizable
-  listLayout: 'table',   // table | small | compact | comfort | wide
+  // preview | preview-compact (the redesign's rows, with avatar and a preview
+  // line) | table | small | compact | comfort | wide (the classic five).
+  listLayout: 'preview',
+  // Day headings (Today / Yesterday / This week / Older) over a date-sorted
+  // list in the preview layouts. The View menu's switch.
+  listGroupByDay: true,
+  // Which one-off UI migrations this user has been through. Deliberately NOT
+  // defaulted to the current number: the merge with DEFAULT_SETTINGS would then
+  // make every existing user look migrated already. 2 = the redesign moved the
+  // list layout to 'preview' once (app.js#migrateUiRevision).
+  uiRevision: 0,
   // Group a folder's messages into conversations: one row per thread, opened
   // as a stack of its messages (see server/threading.js, cache.js#pageThreads,
   // app.js#openThread). Off by default — it changes what a list row MEANS, and

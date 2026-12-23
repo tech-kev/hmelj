@@ -16,37 +16,37 @@
 <link rel="stylesheet" href="/css/app.css">
 <style>
   .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); }
-  .login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
-    padding: 40px 36px; width: min(400px, 92vw); box-shadow: 0 4px 24px rgba(0,0,0,.08); }
+  .login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+    padding: 40px 36px; width: min(400px, 92vw); box-shadow: var(--shadow-pop); }
   .login-card .logo { text-align: center; line-height: 0; }
   .login-card .logo img { width: 64px; height: 64px; }
-  .login-card h1 { font-size: 22px; font-weight: 500; text-align: center; margin: 8px 0 4px; color: var(--text); }
-  .login-card .sub { text-align: center; color: var(--text-muted); font-size: 13px; margin-bottom: 24px; }
-  .login-card label { display: block; font-size: 13px; color: var(--text-muted); margin: 14px 0 4px; }
-  .login-card input { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: 15px;
-    border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+  .login-card h1 { font-size: calc(22px * var(--ui-scale)); font-weight: 600; letter-spacing: -.01em; text-align: center; margin: 8px 0 4px; color: var(--text); }
+  .login-card .sub { text-align: center; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); margin-bottom: 24px; }
+  .login-card label { display: block; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); margin: 14px 0 4px; }
+  .login-card input { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: calc(15px * var(--ui-scale));
+    border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); }
   .login-card input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-  .login-card button { width: 100%; margin-top: 22px; padding: 12px; font-size: 15px; font-weight: 500;
+  .login-card button { width: 100%; margin-top: 22px; padding: 12px; font-size: calc(15px * var(--ui-scale)); font-weight: 500;
     background: var(--accent); color: var(--on-accent, #fff); border: 0; border-radius: 24px; cursor: pointer; }
   .login-card button:disabled { opacity: .6; cursor: default; }
-  .login-error { color: var(--danger); font-size: 13px; margin-top: 14px; text-align: center; min-height: 18px; }
+  .login-error { color: var(--danger); font-size: calc(13px * var(--ui-scale)); margin-top: 14px; text-align: center; min-height: 18px; }
   .lang-row { display: flex; justify-content: flex-end; }
-  .lang-row select { font-size: 12.5px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+  .lang-row select { font-size: calc(12.5px * var(--ui-scale)); padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
   /* flex, not text-align: the two-step screen shows two of these side by side
      ("Use a recovery code" and "Back") and they would otherwise run together. */
   .login-alt { display: flex; gap: 14px; justify-content: center; margin-top: 16px; }
-  .login-alt .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13.5px; }
-  .remember-row { display: flex; align-items: center; gap: 7px; margin: 16px 0 0; font-size: 13px; color: var(--text-muted); cursor: pointer; }
+  .login-alt .link-btn { background: none; border: none; color: var(--accent-ink); cursor: pointer; font-size: calc(13.5px * var(--ui-scale)); }
+  .remember-row { display: flex; align-items: center; gap: 7px; margin: 16px 0 0; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); cursor: pointer; }
   .remember-row input { width: auto; padding: 0; }
   .offline-banner { display: flex; align-items: center; gap: 8px; background: var(--danger-bg, rgba(217,48,37,.1));
-    color: var(--danger); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 18px; }
+    color: var(--danger); border-radius: 8px; padding: 10px 12px; font-size: calc(13px * var(--ui-scale)); margin-bottom: 18px; }
   .offline-banner[hidden] { display: none; }
   /* Sign in with OpenID Connect (server/oidc.js). Outlined while the password
      form is the main way in, a normal button when it is the only one. */
-  .login-or { display: flex; align-items: center; gap: 10px; margin-top: 18px; color: var(--text-muted); font-size: 12.5px; }
+  .login-or { display: flex; align-items: center; gap: 10px; margin-top: 18px; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
   .login-or[hidden] { display: none; }
   .login-or::before, .login-or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
-  .login-card button.secondary { margin-top: 14px; background: none; color: var(--accent); border: 1px solid var(--border); }
+  .login-card button.secondary { margin-top: 14px; background: none; color: var(--accent-ink); border: 1px solid var(--border); }
 </style>
 </head>
 <body>
@@ -56,7 +56,7 @@
     <div class="logo"><img src="/icons/icon-mark.svg" alt="Hmelj" width="64" height="64"></div>
     <h1 id="mode-title">Sign in to Hmelj</h1>
     <div class="sub" id="mode-sub"></div>
-    <div class="offline-banner" id="offline-banner" hidden>📶 <span id="offline-banner-text">Offline — waiting for a connection</span></div>
+    <div class="offline-banner" id="offline-banner" hidden><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span> <span id="offline-banner-text">Offline — waiting for a connection</span></div>
     <div id="step-password">
       <div id="password-fields">
         <label for="username">Username or e-mail</label>

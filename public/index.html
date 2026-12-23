@@ -48,7 +48,12 @@
       ? theme
       : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     var root = document.documentElement.style;
-    if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? 'system-ui' : ("'" + d.uiFont + "', system-ui, sans-serif"));
+    // Mirrors uiFontCss() in app.js: 'system-ui' is the bundled Instrument Sans,
+    // 'os-ui' the real OS font, generic keywords stay unquoted.
+    var GEN = { serif: 1, 'sans-serif': 1, monospace: 1, cursive: 1 };
+    if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? "'Instrument Sans', system-ui, sans-serif"
+      : d.uiFont === 'os-ui' ? "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+      : GEN[d.uiFont] ? d.uiFont : ("'" + d.uiFont + "', system-ui, sans-serif"));
     if (d.uiFontSize) root.setProperty('--ui-scale', d.uiFontSize / 14);
     if (d.uiFontWeight) root.setProperty('--ui-weight', d.uiFontWeight);
   } catch (e) { /* ignore — boot() applies the real values shortly regardless */ }
@@ -163,82 +168,112 @@
        A layout child rather than an overlay, so it pushes the app down instead
        of covering the toolbar it's warning you about. -->
   <div class="offline-bar" id="offline-banner" hidden>
-    <span class="offline-bar-icon">📶</span>
+    <span class="offline-bar-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></span>
     <span class="offline-bar-text">No connection to the Hmelj server — mail can’t be loaded or sent until it’s back.</span>
     <button type="button" class="btn-sm" id="offline-banner-retry">Retry</button>
   </div>
 
   <div class="main">
-    <!-- Sidebar -->
-    <nav class="sidebar" id="sidebar">
-      <div class="sidebar-brand" id="btn-reload-app" title="Reload" role="button" tabindex="0">
-        <img class="brand-icon" src="/icons/icon.svg" alt="">
-        <span class="brand-name">Hmelj</span>
-        <span class="brand-version" id="brand-version"></span>
+    <!-- The rail: the app's areas (mail, calendar, contacts), settings and the
+         user menu. The logo doubles as a manual reload (see app.js). -->
+    <nav class="rail" id="rail" aria-label="Areas">
+      <button type="button" class="rail-logo" id="btn-reload-app" title="Reload" aria-label="Reload">
+        <img src="/images/logo-hopfen.svg" alt="">
+        <span class="brand-version" id="brand-version" hidden></span>
+      </button>
+      <div class="rail-areas">
+        <button type="button" class="rail-btn" id="rail-mail" title="Mail" aria-label="Mail" aria-current="page"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span></button>
+        <button type="button" class="rail-btn" id="rail-calendar" title="Calendar" aria-label="Calendar"><span class="app-icon" style="--icon:url(/images/calendar.svg)" aria-hidden="true"></span></button>
+        <button type="button" class="rail-btn" id="rail-contacts" title="Contacts" aria-label="Contacts"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span></button>
+      </div>
+      <span class="rail-spacer"></span>
+      <button type="button" class="rail-btn" id="rail-settings" title="Settings" aria-label="Settings"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span></button>
+      <button type="button" class="rail-user" id="btn-user-menu" title="User menu" aria-haspopup="menu">
+        <span class="user-avatar" id="user-avatar"></span>
+        <span class="user-menu-label" id="user-menu-label"></span>
+      </button>
+    </nav>
+    <!-- Folder column -->
+    <nav class="sidebar" id="sidebar" aria-label="Folders">
+      <!-- Phone only: the folder column is a sheet from the bottom edge there
+           (mobil-02), and this is its head — grip, title and the fold-everything
+           switch as a labelled button. The grip and title also drag it shut. -->
+      <div class="sidebar-sheet-head" id="sidebar-sheet-head">
+        <span class="ctx-grip" aria-hidden="true"></span>
+        <div class="sidebar-sheet-row">
+          <h2 class="sidebar-sheet-title" id="sidebar-sheet-title">Folders</h2>
+          <button type="button" class="sheet-link-btn" id="btn-tree-toggle-sheet"></button>
+        </div>
       </div>
       <div class="sidebar-actions">
-        <button class="compose-btn" id="btn-compose">✏️&nbsp; Compose</button>
-        <button class="icon-btn" id="btn-accounts-edit" title="Reorder accounts"><span class="app-icon" style="--icon:url(/images/reorder.svg)" aria-hidden="true"></span></button>
+        <button type="button" class="compose-btn" id="btn-compose"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span><span>New message</span></button>
       </div>
       <div class="sidebar-scroll">
-        <ul class="account-list" id="account-list"></ul>
-        <ul class="folder-list" id="folder-list"></ul>
+        <!-- The fixed views (All inboxes, Starred, Snoozed, …) on top, then one
+             stack per account with its folder tree, then the saved searches. -->
+        <ul class="folder-list smart-list" id="folder-list"></ul>
+        <div class="accounts-head" id="accounts-head">
+          <span class="accounts-head-label">Accounts</span>
+          <button type="button" class="icon-btn" id="btn-tree-toggle" title="Collapse everything" aria-label="Collapse everything"></button>
+        </div>
+        <div class="account-list" id="account-list"></div>
+        <div class="saved-section" id="saved-section" hidden>
+          <button type="button" class="saved-head" id="btn-saved-toggle" aria-expanded="false" aria-controls="saved-list">
+            <span class="saved-head-label">Saved searches</span>
+            <span class="saved-chev" aria-hidden="true"></span>
+          </button>
+          <ul class="folder-list saved-list" id="saved-list" hidden></ul>
+        </div>
         <!-- Which calendars are drawn. Its own list rather than rows inside
              #folder-list: these are not folders, they toggle visibility rather
              than navigating, and #folder-list is hidden outright when there is
              no mail account — which a calendar does not need. -->
         <ul class="folder-list calendar-list" id="calendar-list" hidden></ul>
       </div>
-      <div class="sidebar-footer">
-        <button class="user-menu-trigger" id="btn-user-menu">
-          <span class="user-avatar" id="user-avatar"></span>
-          <span class="user-menu-label" id="user-menu-label"></span>
-          <span class="user-menu-arrow">▾</span>
-        </button>
-      </div>
     </nav>
     <div class="col-resizer" id="resizer-sidebar" title="Drag to resize"></div>
 
     <!-- Content: list + reading pane -->
     <div class="content" id="content">
-      <section class="msg-list-pane" id="msg-list-pane" data-layout="table">
-        <div class="list-search-bar">
-          <button class="icon-btn" id="btn-menu" title="Toggle sidebar">☰</button>
-          <div class="search">
-            <input id="search-input" type="search" placeholder="Search mail (subject, from, to)" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
-            <button class="icon-btn small" id="btn-search-clear" title="Clear search" hidden>✕</button>
-            <button class="icon-btn" id="btn-search" title="Search">🔍</button>
-          </div>
-          <span id="conn-status" class="conn" title="Connection status">●</span>
-          <button class="icon-btn" id="btn-refresh" title="Refresh">⟳</button>
-        </div>
-        <div class="list-toolbar">
-          <button class="icon-btn" id="btn-select-mode" title="Select messages"><span class="app-icon" style="--icon:url(/images/select.svg)" aria-hidden="true"></span></button>
-          <div class="layout-menu-wrap">
-            <button class="icon-btn" id="btn-layout" title="Layout"><span class="app-icon" style="--icon:url(/images/layout.svg)" aria-hidden="true"></span></button>
-            <div class="layout-menu" id="layout-menu">
-              <button data-layout="table">☰ <span>Table</span></button>
-              <button data-layout="small">▁ <span>Small</span></button>
-              <button data-layout="compact">▂ <span>Compact</span></button>
-              <button data-layout="comfort">▄ <span>Comfort</span></button>
-              <button data-layout="wide">▆ <span>Wide</span></button>
+      <section class="msg-list-pane" id="msg-list-pane" data-layout="preview">
+        <div class="list-head">
+          <div class="list-search-bar">
+            <button class="icon-btn" id="btn-menu" title="Toggle sidebar" aria-label="Toggle sidebar"><span class="app-icon" style="--icon:url(/images/sidebar.svg)" aria-hidden="true"></span></button>
+            <div class="search">
+              <button class="icon-btn" id="btn-search" title="Search" aria-label="Search"><span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span></button>
+              <input id="search-input" type="search" placeholder="Search mail" aria-label="Search mail" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
+              <button class="icon-btn small" id="btn-search-clear" title="Clear search" aria-label="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
             </div>
           </div>
-          <button type="button" class="icon-btn small" id="btn-unread-first" title="Unread first" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/unread-first.svg)" aria-hidden="true"></span></button>
-          <button type="button" class="icon-btn small" id="btn-unread-only" title="Show only unread messages" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
-          <button type="button" class="icon-btn small" id="btn-show-muted" title="Also show (and count) messages hidden by the notification scheduler" aria-pressed="false" hidden><span class="app-icon" style="--icon:url(/images/mute.svg)" aria-hidden="true"></span></button>
-          <button type="button" class="icon-btn small" id="btn-starred-only" title="Show only starred messages" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/star.svg)" aria-hidden="true"></span></button>
-          <span class="spacer"></span>
-          <span id="pager" class="pager"></span>
-        </div>
-        <div class="select-toolbar" id="select-toolbar" hidden>
-          <button class="select-count" id="select-count" title="Select…" aria-haspopup="menu">0 selected</button>
-          <span class="spacer"></span>
-          <button class="icon-btn" id="sel-read" title="Mark read"><span class="app-icon" style="--icon:url(/images/read.svg)" aria-hidden="true"></span></button>
-          <button class="icon-btn" id="sel-unread" title="Mark unread"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
-          <button class="icon-btn" id="sel-delete" title="Delete"><span class="app-icon" style="--icon:url(/images/delete.svg)" aria-hidden="true"></span></button>
-          <select id="sel-move-target" title="Move selected to…"><option value="">Move to…</option></select>
-          <button class="icon-btn" id="sel-exit" title="Exit selection"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+          <!-- Title row: where the list is, how much is unread, and the View
+               menu. The connection dot and the refresh spinner only show up
+               when there is something to say. -->
+          <div class="list-title-row" id="list-title-row">
+            <h1 class="list-title" id="list-title" data-no-i18n></h1>
+            <!-- Phone only: the title opens the folders (mobil-01); this chevron
+                 is the real button for it, the title itself only forwards taps. -->
+            <button type="button" class="icon-btn list-title-chev" id="btn-title-folders" title="Switch folder" aria-label="Switch folder" aria-haspopup="dialog"><span class="app-icon" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span></button>
+            <span class="list-sub" id="list-sub"></span>
+            <button type="button" id="conn-status" class="conn" title="Connection status" aria-label="Connection status"></button>
+            <button type="button" class="icon-btn list-spin" id="btn-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn" id="btn-view" title="View" aria-label="View" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/view.svg)" aria-hidden="true"></span></button>
+          </div>
+          <div class="list-chips" id="list-chips" role="group" aria-label="Filter">
+            <button type="button" class="list-chip" id="btn-filter-all" aria-pressed="true">All</button>
+            <button type="button" class="list-chip" id="btn-unread-only" aria-pressed="false">Unread</button>
+            <button type="button" class="list-chip" id="btn-starred-only" aria-pressed="false">Starred</button>
+            <button type="button" class="list-chip" id="btn-attach-only" aria-pressed="false">With attachment</button>
+          </div>
+          <div class="select-toolbar" id="select-toolbar" hidden>
+            <button class="select-count" id="select-count" title="Select…" aria-haspopup="menu">0 selected</button>
+            <span class="spacer"></span>
+            <button class="icon-btn" id="sel-read" title="Mark read" aria-label="Mark read"><span class="app-icon" style="--icon:url(/images/read.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-unread" title="Mark unread" aria-label="Mark unread"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-delete" title="Delete" aria-label="Delete"><span class="app-icon" style="--icon:url(/images/delete.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-move-target" title="Move selected to…" aria-label="Move selected to…" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/move.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-exit" title="Exit selection" aria-label="Exit selection"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+          </div>
         </div>
         <div class="select-all-banner" id="select-all-banner" hidden></div>
         <div class="msg-list-header" id="msg-list-header">
@@ -258,6 +293,8 @@
           </button>
         </div>
         <ul class="msg-list" id="msg-list"></ul>
+        <!-- Paging, quietly under the list rather than in the header. -->
+        <div class="list-foot" id="list-foot"><span id="pager" class="pager"></span></div>
       </section>
 
       <!-- Calendar (see js/calendar.js). A peer of the mailbox rather than a
@@ -268,20 +305,19 @@
            works the same way it does everywhere else. -->
       <section class="calendar-pane" id="calendar-view" hidden>
         <div class="cal-bar">
-          <button class="icon-btn" id="btn-cal-menu" title="Toggle sidebar">☰</button>
-          <button type="button" class="btn-sm" id="cal-today">Today</button>
-          <button type="button" class="icon-btn" id="cal-prev" title="Previous">‹</button>
-          <button type="button" class="icon-btn" id="cal-next" title="Next">›</button>
-          <button type="button" class="cal-period" id="cal-period"></button>
+          <button type="button" class="cal-period" id="cal-period" data-no-i18n></button>
           <span class="spacer"></span>
+          <button type="button" class="cal-today" id="cal-today" title="Today" data-no-i18n></button>
+          <button type="button" class="icon-btn" id="cal-prev" title="Previous" aria-label="Previous"><span class="app-icon" style="--icon:url(/images/chevron-left.svg)" aria-hidden="true"></span></button>
+          <button type="button" class="icon-btn" id="cal-next" title="Next" aria-label="Next"><span class="app-icon" style="--icon:url(/images/chevron-right.svg)" aria-hidden="true"></span></button>
           <div class="cal-views" id="cal-views">
             <button type="button" data-view="month">Month</button>
             <button type="button" data-view="week">Week</button>
             <button type="button" data-view="day">Day</button>
             <button type="button" data-view="agenda">Agenda</button>
           </div>
-          <button type="button" class="icon-btn" id="cal-new" title="New event">＋</button>
-          <button type="button" class="icon-btn" id="cal-refresh" title="Refresh">⟳</button>
+          <button type="button" class="icon-btn" id="cal-new" title="New event" aria-label="New event"><span class="app-icon" style="--icon:url(/images/plus.svg)" aria-hidden="true"></span></button>
+          <button type="button" class="icon-btn" id="cal-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
         </div>
         <div class="cal-body" id="cal-body"></div>
       </section>
@@ -294,44 +330,66 @@
              row — a focusable chip nested inside a button element is invalid
              HTML and unreachable by keyboard. -->
         <div class="mv-top-row">
-          <button class="mv-back-btn" id="btn-mv-back" title="Back">← <span>Back</span></button>
+          <button type="button" class="mv-back-btn" id="btn-mv-back" title="Back" aria-label="Back"><span class="app-icon" style="--icon:url(/images/chevron-left.svg)" aria-hidden="true"></span></button>
           <!-- The offline marker for the one screen the toolbar's own marker
                cannot reach: on a phone, opening a message hides the whole list
                pane (and with it #btn-refresh and #conn-status), so without this
                there is nothing left saying the mail on screen is a saved copy.
                Pressing it explains, exactly as the toolbar button does. -->
-          <button type="button" class="mv-offline-chip" id="mv-offline-chip" hidden>⊘ Offline</button>
+          <button type="button" class="mv-offline-chip" id="mv-offline-chip" hidden><span class="app-icon" style="--icon:url(/images/offline.svg)" aria-hidden="true"></span> Offline</button>
+          <!-- Star and the message menu, for the open message (mobil-04); the
+               desktop toolbar inside #message-view carries the same two.
+               Shown by app.js#syncReadingChrome while a message is open. -->
+          <span class="mv-top-actions" id="mv-top-actions" hidden>
+            <button type="button" class="icon-btn" id="btn-mv-star" title="Star" aria-label="Star" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/star.svg)" aria-hidden="true"></span></button>
+            <button type="button" class="icon-btn" id="btn-mv-more" title="More actions" aria-label="More actions" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/more.svg)" aria-hidden="true"></span></button>
+          </span>
         </div>
         <div class="empty-state" id="empty-state">
-          <div class="empty-glyph">🌿</div>
+          <div class="empty-glyph"><span class="app-icon" style="--icon:url(/images/mail-open.svg)" aria-hidden="true"></span></div>
           <p>Select a message to read it here.</p>
         </div>
         <div class="message-view" id="message-view" hidden></div>
       </section>
     </div>
   </div>
+  <!-- Phone only (≤900px): the app's areas along the bottom edge (mobil-01),
+       standing in for the rail. Mail is the list, Folders the folder sheet,
+       Calendar the calendar and More the user menu as a page (mobil-06).
+       Hidden while a message, the composer or Settings fill the screen, and
+       while the on-screen keyboard is up — see app.js#paintBottomNav. -->
+  <nav class="bottom-nav" id="bottom-nav" aria-label="Areas">
+    <button type="button" class="bottom-nav-btn" id="nav-mail"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail</span></button>
+    <button type="button" class="bottom-nav-btn" id="nav-folders" aria-haspopup="dialog" aria-expanded="false"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Folders</span></button>
+    <button type="button" class="bottom-nav-btn" id="nav-calendar"><span class="app-icon" style="--icon:url(/images/calendar.svg)" aria-hidden="true"></span><span>Calendar</span></button>
+    <button type="button" class="bottom-nav-btn" id="nav-more" aria-expanded="false"><span class="app-icon" style="--icon:url(/images/list.svg)" aria-hidden="true"></span><span>More</span></button>
+  </nav>
   <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
 
-  <!-- Mobile-only floating compose button — see the mobile media query in
-       app.css for exactly when it's hidden (viewing a message, Settings
-       open, Compose itself already open, or the sidebar drawer pulled out,
-       which already has its own Compose button visible). -->
-  <button class="fab-compose" id="btn-fab-compose" title="Compose">+</button>
+  <!-- Mobile-only floating compose button, above the bottom bar — see the
+       mobile media query in app.css for exactly when it's hidden (a message
+       open, Settings open, Compose itself already open, the folder sheet or
+       the More page up, or the on-screen keyboard showing). -->
+  <button class="fab-compose" id="btn-fab-compose" title="New message" aria-label="New message"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span></button>
 
-  <!-- Compose window (floating, Gmail-style) -->
-  <div class="compose-window" id="compose-window" hidden>
+  <!-- Compose window. Desktop: a 600px card docked bottom-right; enlarge and
+       maximize grow it. Up to 900px it is the whole screen (open() forces
+       .large there), with Send moved into the head by app.css. -->
+  <div class="compose-window" id="compose-window" role="dialog" aria-labelledby="compose-title" hidden>
     <div class="compose-titlebar" id="compose-titlebar">
-      <span id="compose-title">New message</span>
-      <span class="spacer"></span>
+      <span class="compose-title" id="compose-title">New message</span>
       <span class="draft-status" id="draft-status"></span>
-      <button class="icon-btn small" id="btn-compose-min" title="Minimize">—</button>
-      <button class="icon-btn small" id="btn-compose-enlarge" title="Enlarge">⤢</button>
-      <button class="icon-btn small" id="btn-compose-close" title="Close">✕</button>
+      <button class="icon-btn small" id="btn-compose-min" title="Minimize" aria-label="Minimize"><span class="app-icon" style="--icon:url(/images/minimize.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn small" id="btn-compose-enlarge" title="Enlarge" aria-label="Enlarge"><span class="app-icon" style="--icon:url(/images/enlarge.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn small" id="btn-compose-close" title="Close" aria-label="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
     </div>
     <div class="compose-body" id="compose-body">
-      <div class="compose-row">
-        <label>From</label>
+      <div class="compose-row c-from-row">
+        <label for="c-identity">From</label>
+        <!-- The account colour of the selected identity (compose.js#syncFromDot). -->
+        <span class="c-from-dot" id="c-from-dot" aria-hidden="true"></span>
         <select id="c-identity"></select>
+        <span class="app-icon c-from-caret" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span>
         <!-- Only for an identity with a catch-all domain (Settings → Identities):
              the part before the @ of the address this message goes out from.
              Hidden for every other identity — see compose.js#syncFromAlias. -->
@@ -342,19 +400,27 @@
         </span>
       </div>
       <div class="compose-row">
-        <label>To</label>
-        <textarea id="c-to" rows="1" placeholder="recipient@example.com, …"></textarea>
+        <label for="c-to">To</label>
+        <textarea id="c-to" rows="1" placeholder="Name or address"></textarea>
         <!-- Out of the tab sequence (tabindex="-1", also on the toolbar below):
              Tab from To goes straight to Subject, and from Subject into the
              message body, instead of stopping on chrome nobody tabs to on
              purpose. Still fully clickable; the Cc/Bcc inputs it reveals are
              normal tab stops once shown. -->
-        <button class="link-btn" id="btn-cc-toggle" tabindex="-1" aria-expanded="false">Cc/Bcc</button>
+        <button class="link-btn c-cc-toggle" id="btn-cc-toggle" tabindex="-1" aria-expanded="false">Cc/Bcc</button>
       </div>
-      <div class="compose-row cc-row" hidden><label>Cc</label><textarea id="c-cc" rows="1"></textarea></div>
-      <div class="compose-row cc-row" hidden><label>Bcc</label><textarea id="c-bcc" rows="1"></textarea></div>
-      <div class="compose-row"><label>Subject</label><input id="c-subject"></div>
+      <div class="compose-row cc-row" hidden><label for="c-cc">Cc</label><textarea id="c-cc" rows="1"></textarea></div>
+      <div class="compose-row cc-row" hidden><label for="c-bcc">Bcc</label><textarea id="c-bcc" rows="1"></textarea></div>
+      <div class="compose-row c-subject-row"><label for="c-subject">Subject</label><input id="c-subject" placeholder="What is it about?"></div>
 
+      <div id="c-editor" class="compose-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message text"></div>
+      <textarea id="c-editor-plain" class="compose-editor-plain" placeholder="Write your message" aria-label="Message text" hidden></textarea>
+    </div>
+    <!-- The formatting bar sits behind the Format button in the footer (the
+         design's "T"), shown and hidden by compose.js#setFormatBar and
+         remembered per device. Just above the footer, so the button that
+         opens it and the bar itself are next to each other. -->
+    <div class="compose-format" id="compose-format" hidden>
       <!-- Every control here is tabindex="-1" on purpose: Tab from Subject
            must land in the message body, not on Bold. Bold/Italic/Underline
            still have their native Ctrl+B/I/U in the contenteditable, and
@@ -378,8 +444,6 @@
         <button id="c-lang" class="pf-lang pf-lang-auto" title="Spell-check language" tabindex="-1" hidden>AUTO</button>
         <label class="mini-toggle" title="Plain text mode"><input type="checkbox" id="c-plain" tabindex="-1"> Plain</label>
       </div>
-      <div id="c-editor" class="compose-editor" contenteditable="true"></div>
-      <textarea id="c-editor-plain" class="compose-editor-plain" hidden></textarea>
     </div>
     <!-- Outside .compose-body on purpose, so it never scrolls away: it used to
          sit under the message, which on a reply to a long thread meant under
@@ -388,74 +452,79 @@
          files than fit; empty, it takes no space at all. -->
     <div class="attach-list" id="c-attach-list"></div>
     <div class="compose-footer">
+      <!-- Send with "Send later" hung on its right. On a full-screen phone
+           composer app.css lifts this pair into the head, where the design has
+           it, and the arrow becomes a clock. -->
       <span class="send-split">
         <button class="send-btn" id="btn-send">Send</button>
-        <button class="send-btn send-later" id="btn-send-later" title="Send later" aria-label="Send later">▾</button>
+        <button class="send-btn send-later" id="btn-send-later" title="Send later" aria-label="Send later" aria-haspopup="menu"><span class="app-icon sl-arrow" style="--icon:url(/images/chevron-up.svg)" aria-hidden="true"></span><span class="app-icon sl-clock" style="--icon:url(/images/snooze.svg)" aria-hidden="true"></span></button>
       </span>
       <input type="file" id="c-file" multiple hidden>
-      <button class="icon-btn" id="btn-attach" title="Attach files">📎</button>
-      <!-- A button rather than a <select>: three choices that are worth SEEING at
-           a glance, and a select can only ever show them as words. The glyph and
-           its colour say which one is set (compose.js#setPriority); `value` is
-           still where the answer lives, which is why payload() reads it exactly
-           as it did when this was a select. -->
-      <button id="c-priority" class="icon-btn prio-btn" value="normal" data-priority="normal" title="Priority" data-no-i18n>≡</button>
-      <label class="mini-toggle" title="Request read receipt"><input type="checkbox" id="c-receipt"> Receipt</label>
+      <button class="icon-btn" id="btn-format" title="Formatting" aria-label="Formatting" aria-expanded="false" aria-controls="compose-format"><span class="app-icon" style="--icon:url(/images/format.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn" id="btn-attach" title="Attach files" aria-label="Attach files"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></button>
+      <!-- Templates, signature, priority, read receipt, reminder, plain text and
+           Save draft (compose.js#openComposeMenu). -->
+      <button class="icon-btn" id="btn-compose-more" title="Templates, signature and more" aria-label="Templates, signature and more" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/plus.svg)" aria-hidden="true"></span></button>
+      <!-- The three per-message options below live in the + menu. Each one also
+           shows here, as a chip, while it is set to something other than its
+           default — so it is visible before Send that a message goes out as
+           high priority, asks for a receipt or arms a reminder. A click on the
+           chip changes it again.
+           Priority is a button rather than a <select>: `value` is still where
+           the answer lives, which is why payload() reads it exactly as it did
+           when this was a select (compose.js#setPriority). -->
+      <button id="c-priority" class="icon-btn prio-btn" value="normal" data-priority="normal" title="Priority" aria-haspopup="menu" data-no-i18n><span class="app-icon" style="--icon:url(/images/minus.svg)" aria-hidden="true"></span></button>
+      <label class="mini-toggle receipt-chip" title="Request read receipt"><input type="checkbox" id="c-receipt"><span class="app-icon" style="--icon:url(/images/receipt.svg)" aria-hidden="true"></span></label>
       <!-- Follow-up reminder (server/followUps.js). Shows the chosen number of
-           days while one is set, so it is visible before Send that a reminder
-           is armed — the reason this is a footer button and not an entry in
-           the Send ▾ menu. -->
-      <button id="c-followup" class="icon-btn followup-btn" title="Remind me if nobody replies" data-no-i18n>⏰</button>
+           days while one is set. -->
+      <button id="c-followup" class="icon-btn followup-btn" title="Remind me if nobody replies" aria-haspopup="menu" data-no-i18n><span class="app-icon" style="--icon:url(/images/bell.svg)" aria-hidden="true"></span></button>
       <span class="spacer"></span>
-      <button class="icon-btn" id="btn-draft-save" title="Save draft now">💾</button>
-      <button class="icon-btn" id="btn-compose-discard" title="Discard draft">🗑</button>
+      <!-- Reached from the + menu (compose.js#openComposeMenu); kept as the one
+           element the explicit save is wired to. -->
+      <button class="icon-btn" id="btn-draft-save" title="Save draft now" aria-label="Save draft now" hidden><span class="app-icon" style="--icon:url(/images/save.svg)" aria-hidden="true"></span></button>
+      <button class="icon-btn c-discard" id="btn-compose-discard" title="Discard draft" aria-label="Discard draft"><span class="app-icon" style="--icon:url(/images/trash.svg)" aria-hidden="true"></span></button>
     </div>
   </div>
 
-  <!-- Settings modal -->
+  <!-- Settings modal. Two panes, as in the redesign prototype: a grouped,
+       searchable navigation on the left and the open page on the right. The
+       navigation buttons are built by settings.js (renderNav) from its TABS
+       list, which is also what the settings search reads. Up to 900px wide it
+       is one pane at a time: the navigation as a list, then a page with Back
+       (see .set-show-page in app.css). There is no dialog-wide Save any more:
+       simple fields save as they change, and the editors that keep a draft
+       (identities, filters, subject rules, saved searches, templates,
+       contacts) carry their own Save button on their page. -->
   <div class="modal-backdrop" id="settings-modal" hidden>
-    <div class="modal">
-      <div class="modal-header">
-        <h2>Settings</h2>
-        <div class="modal-header-actions">
-          <!-- Mobile only (see app.css's mobile media query) — Save shares the
-               title row instead of its own full-width bar, which used to push
-               the tab strip down and waste vertical space. Hidden on desktop,
-               where Save stays in .modal-footer as it always has. -->
-          <span id="settings-status-mobile" class="mobile-save-status"></span>
-          <button class="send-btn mobile-save-btn" id="btn-settings-save-mobile">Save</button>
-          <button class="icon-btn" id="btn-settings-close">✕</button>
+    <div class="modal set-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <nav class="set-nav" aria-labelledby="settings-title">
+        <div class="set-nav-head">
+          <h2 id="settings-title">Settings</h2>
+          <button type="button" class="icon-btn set-nav-close" id="btn-settings-close-nav" aria-label="Close" title="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
         </div>
-      </div>
-      <div class="modal-nav-body">
-        <div class="modal-tabs" id="settings-tabs">
-          <button data-tab="general" class="active"><span class="tab-icon">⚙️</span><span>General</span></button>
-          <button data-tab="reading"><span class="tab-icon">📖</span><span>Reading</span></button>
-          <button data-tab="compose"><span class="tab-icon">✏️</span><span>Compose</span></button>
-          <button data-tab="identities"><span class="tab-icon">👤</span><span>Identities</span></button>
-          <button data-tab="filters"><span class="tab-icon">🧹</span><span>Filters</span></button>
-          <button data-tab="subject"><span class="tab-icon">✂️</span><span>Subject</span></button>
-          <button data-tab="saved"><span class="tab-icon">🔎</span><span>Saved searches</span></button>
-          <button data-tab="templates"><span class="tab-icon">📋</span><span>Templates</span></button>
-          <button data-tab="folders"><span class="tab-icon">📁</span><span>Folders</span></button>
-          <button data-tab="scheduler"><span class="tab-icon">🔔</span><span>Scheduler</span></button>
-          <button data-tab="offline"><span class="tab-icon">💾</span><span>Offline</span></button>
-          <button data-tab="storage"><span class="tab-icon">🗄️</span><span>Storage</span></button>
-          <button data-tab="contacts"><span class="tab-icon">👥</span><span>Contacts</span></button>
-          <button data-tab="calendars"><span class="tab-icon">📅</span><span>Calendars</span></button>
-          <button data-tab="accounts"><span class="tab-icon">✉️</span><span>Accounts</span></button>
-          <button data-tab="security"><span class="tab-icon">🔑</span><span>Login</span></button>
-          <button data-tab="admin" id="tab-admin" hidden><span class="tab-icon">🛡️</span><span>Admin</span></button>
-          <button data-tab="log"><span class="tab-icon">📜</span><span>Log</span></button>
-        </div>
-        <div class="modal-content-col">
-          <div class="modal-body" id="settings-body"></div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <span id="settings-status"></span>
-        <button class="send-btn" id="btn-settings-save">Save</button>
-      </div>
+        <label class="set-search">
+          <span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span>
+          <input type="search" id="settings-search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false">
+          <button type="button" class="set-search-clear" id="settings-search-clear" aria-label="Clear search" title="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+        </label>
+        <div class="set-tabs" id="settings-tabs"></div>
+        <div class="set-results" id="settings-results" role="list" aria-live="polite" hidden></div>
+      </nav>
+      <section class="set-page" aria-labelledby="settings-page-title">
+        <header class="set-page-head">
+          <button type="button" class="icon-btn set-back" id="btn-settings-back" aria-label="Back" title="Back"><span class="app-icon" style="--icon:url(/images/chevron-left.svg)" aria-hidden="true"></span></button>
+          <div class="set-page-titles">
+            <h2 id="settings-page-title"></h2>
+            <p id="settings-page-sub"></p>
+          </div>
+          <button type="button" class="icon-btn set-close" id="btn-settings-close" aria-label="Close" title="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+        </header>
+        <div class="modal-body" id="settings-body"></div>
+        <footer class="set-foot">
+          <span class="app-icon set-foot-ok" style="--icon:url(/images/check.svg)" aria-hidden="true"></span>
+          <span id="settings-status" role="status"></span>
+        </footer>
+      </section>
     </div>
   </div>
 
@@ -474,15 +543,15 @@
           <select id="an-account" title="Account"></select>
           <button class="btn-sm" id="btn-an-scan">Scan</button>
         </div>
-        <button class="icon-btn" id="btn-an-close" title="Close">✕</button>
+        <button class="icon-btn" id="btn-an-close" title="Close" aria-label="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
       </div>
       <div class="modal-nav-body">
         <div class="modal-tabs" id="an-tabs">
-          <button class="active" data-tab="overview"><span class="tab-icon">📊</span> Overview</button>
-          <button data-tab="senders"><span class="tab-icon">👤</span> Senders</button>
-          <button data-tab="largest"><span class="tab-icon">📦</span> Largest</button>
-          <button data-tab="subs"><span class="tab-icon">📰</span> Subscriptions</button>
-          <button data-tab="cleanup"><span class="tab-icon">🧹</span> Search &amp; clean up</button>
+          <button class="active" data-tab="overview"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span></span> Overview</button>
+          <button data-tab="senders"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/user.svg)" aria-hidden="true"></span></span> Senders</button>
+          <button data-tab="largest"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/storage.svg)" aria-hidden="true"></span></span> Largest</button>
+          <button data-tab="subs"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span></span> Subscriptions</button>
+          <button data-tab="cleanup"><span class="tab-icon"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span></span> Search &amp; clean up</button>
         </div>
         <div class="modal-content-col">
           <div class="an-scanbar" id="an-scanbar" hidden>
@@ -496,26 +565,53 @@
     </div>
   </div>
 
-  <!-- User menu (bottom sheet) -->
+  <!-- User menu: a popover beside the avatar on a desktop. On a phone it is the
+       More page (mobil-06) above the bottom bar: the profile head with Log out
+       in its corner, a field that narrows the page down, the menu's own tools
+       and then every Settings page, grouped as in Settings. The entries marked
+       .more-dup step aside there, because the Settings groups below carry the
+       same destinations (and click these very buttons — app.js#buildMorePage). -->
   <div class="sheet-backdrop" id="user-menu-backdrop">
-    <div class="bottom-sheet" id="user-menu-sheet">
+    <div class="bottom-sheet" id="user-menu-sheet" role="menu" aria-labelledby="user-menu-username">
+      <span class="ctx-grip" aria-hidden="true"></span>
       <div class="bottom-sheet-header">
-        <span class="user-avatar" id="user-menu-avatar-lg"></span>
-        <span id="user-menu-username"></span>
+        <span class="user-avatar" id="user-menu-avatar-lg" aria-hidden="true"></span>
+        <div class="user-menu-who">
+          <div id="user-menu-username" data-no-i18n></div>
+          <div class="user-menu-sub" id="user-menu-sub"></div>
+        </div>
       </div>
-      <button class="sheet-item" id="btn-accounts-manage"><span class="app-icon" style="--icon:url(/images/mail-accounts.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
-      <button class="sheet-item" id="btn-folders-manage"><img class="app-icon-img" src="/images/manage-folders.svg" alt="" aria-hidden="true"><span>Manage folders</span></button>
-      <button class="sheet-item" id="btn-contacts"><img class="app-icon-img" src="/images/contacts.svg" alt="" aria-hidden="true"><span>Contacts</span></button>
-      <button class="sheet-item" id="btn-run-filters"><img class="app-icon-img" src="/images/run-filters.svg" alt="" aria-hidden="true"><span>Run filters</span></button>
-      <button class="sheet-item" id="btn-analytics"><img class="app-icon-img" src="/images/analytics.svg" alt="" aria-hidden="true"><span>Mailbox analytics</span></button>
-      <div class="sheet-divider"></div>
-      <button class="sheet-item" id="btn-theme"><img class="app-icon-img" src="/images/theme.svg" alt="" aria-hidden="true"><span>Theme</span></button>
-      <button class="sheet-item" id="btn-settings"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
-      <button class="sheet-item danger" id="btn-logout"><img class="app-icon-img" src="/images/logout.svg" alt="" aria-hidden="true"><span>Log out</span></button>
+      <label class="more-search" id="more-search-wrap">
+        <span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span>
+        <input type="search" id="more-search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off">
+      </label>
+      <!-- Phone only: every Settings page, filled by app.js#buildMorePage. -->
+      <div class="more-settings" id="more-settings"></div>
+      <div class="sheet-sec">
+        <button class="sheet-item more-dup" id="btn-accounts-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/mail.svg)" aria-hidden="true"></span><span>Mail accounts</span></button>
+        <button class="sheet-item more-dup" id="btn-folders-manage" role="menuitem"><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>Manage folders</span></button>
+        <button class="sheet-item more-dup" id="btn-contacts" role="menuitem"><span class="app-icon" style="--icon:url(/images/contacts.svg)" aria-hidden="true"></span><span>Contacts</span></button>
+      </div>
+      <div class="sheet-sec">
+        <button class="sheet-item" id="btn-run-filters" role="menuitem"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span><span>Run filters</span></button>
+        <button class="sheet-item" id="btn-analytics" role="menuitem"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span><span>Mailbox analytics</span></button>
+      </div>
+      <div class="sheet-sec">
+        <button class="sheet-item" id="btn-theme" role="menuitem" aria-haspopup="dialog"><span class="app-icon" style="--icon:url(/images/theme.svg)" aria-hidden="true"></span><span>Theme</span><span class="sheet-hint" id="user-menu-theme"></span><span class="app-icon sheet-more" style="--icon:url(/images/chevron-right.svg)" aria-hidden="true"></span></button>
+        <button class="sheet-item more-dup" id="btn-settings" role="menuitem"><span class="app-icon" style="--icon:url(/images/settings.svg)" aria-hidden="true"></span><span>Settings</span></button>
+        <!-- Phone only: the rail's logo reloads the app, but there is no rail
+             on a phone, and an installed app has no browser reload either. -->
+        <button class="sheet-item more-only" id="btn-more-reload" role="menuitem"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span><span>Reload</span></button>
+      </div>
+      <div class="sheet-sec sheet-sec-logout">
+        <button class="sheet-item danger" id="btn-logout" role="menuitem" aria-label="Log out"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
+      </div>
+      <p class="more-empty" id="more-empty" hidden>Nothing matches</p>
+      <div class="user-menu-version" id="user-menu-version" data-no-i18n></div>
     </div>
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </div>
 
 <!-- Boot-time offline screen. #app stays hidden until a session is confirmed, so
@@ -525,7 +621,7 @@
      being unreachable is not being signed out. -->
 <div id="boot-offline" class="boot-offline" hidden>
   <div class="boot-offline-card">
-    <div class="boot-offline-icon">📶</div>
+    <div class="boot-offline-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></div>
     <h1>No connection to the Hmelj server</h1>
     <p>Hmelj keeps your mail on the server, so it needs that connection to show anything at all. This screen will disappear on its own as soon as the server can be reached again.</p>
     <button type="button" class="btn-sm" id="boot-offline-retry">Retry now</button>

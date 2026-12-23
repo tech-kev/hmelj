@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-20261221101';
+const VERSION = 'hmelj-20261223205';
 const SHELL = [
   '/',
   '/index.html',
@@ -59,39 +59,32 @@ const SHELL = [
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/app.js',
-  // Icons drawn into the app's own chrome (see app.js#iconHtml). They are in
-  // the shell rather than left to runtime caching because they are on the
-  // message header, which is one of the first things an offline app draws — a
-  // runtime-cached file is only there after it has been fetched once, and the
-  // first fetch would be the one that fails. Add new ones here as they arrive.
-  '/images/reply.svg',
-  '/images/reply-all.svg',
-  '/images/forward.svg',
-  '/images/delete.svg',
-  // The message list's own toolbar — select, layout, unread-only, show-muted,
-  // starred-only. These are in the HTML rather than built by iconHtml(), and
-  // the list is the first thing the app draws, offline included.
-  '/images/select.svg',
-  '/images/layout.svg',
-  '/images/unread.svg',
-  '/images/unread-first.svg',
-  '/images/mute.svg',
-  '/images/star.svg',
-  // Select mode's own toolbar (unread.svg and delete.svg above serve it too).
-  '/images/read.svg',
-  '/images/close.svg',
-  '/images/download.svg',
-  '/images/open-with.svg',
-  '/images/reorder.svg',
-  // The user menu, which is reachable offline like everything else here.
-  '/images/mail-accounts.svg',
-  '/images/manage-folders.svg',
-  '/images/contacts.svg',
-  '/images/run-filters.svg',
-  '/images/analytics.svg',
-  '/images/theme.svg',
-  '/images/settings.svg',
-  '/images/logout.svg',
+  // Every icon in public/images. They are in the shell rather than left to
+  // runtime caching because a runtime-cached file is only there after it has
+  // been fetched once, and offline that first fetch is the one that fails —
+  // the rail, the folder column, the list, the menus, the composer and
+  // Settings are all reachable offline, and a missing mask is a blank square.
+  // ONE list, each name once: cache.addAll() rejects the whole install when a
+  // URL appears twice, which would leave every client on the old version
+  // without a word (test/client-scripts-load-test.mjs checks both).
+  ...[
+     'alert', 'align-center', 'align-left', 'align-right', 'all-inboxes', 'analytics', 'archive',
+     'arrow-down', 'arrow-up', 'attachment', 'bell', 'bell-off', 'calendar', 'check', 'chevron-down',
+     'chevron-left', 'chevron-right', 'chevron-up', 'close', 'cloud', 'code', 'collapse-all', 'compose',
+     'contacts', 'copy', 'delete', 'download', 'enlarge', 'eraser', 'expand-all', 'external', 'eye', 'file',
+     'filter', 'folder', 'folder-plus', 'format', 'forward', 'globe', 'image', 'inbox', 'indent', 'key',
+     'layout', 'link', 'list', 'list-bullet', 'list-numbered', 'logout', 'mail', 'mail-open', 'maximize',
+     'minimize', 'minus', 'more', 'move', 'mute', 'offline', 'open-with', 'outbox', 'outdent', 'plain-text',
+     'plus', 'quote', 'read', 'reading', 'receipt', 'refresh', 'reply', 'reply-all', 'restore', 'save',
+     'search', 'select', 'send', 'settings', 'shield', 'sidebar', 'signature', 'smile', 'snooze', 'spam',
+     'star', 'star-filled', 'storage', 'subject-rules', 'sun', 'text-size', 'theme', 'trash', 'unread',
+     'unread-first', 'user', 'user-plus', 'view', 'warning', 'wifi-off',
+  ].map((n) => `/images/${n}.svg`),
+  // The bundled UI font. Without it an offline start falls back to the OS
+  // font for the whole session and the layout shifts once the network returns.
+  '/fonts/instrument-sans-latin-wght-normal.woff2',
+  '/fonts/instrument-sans-latin-ext-wght-normal.woff2',
+  '/images/logo-hopfen.svg',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   // The transparent logo variant — the login card and the no-mailbox empty
