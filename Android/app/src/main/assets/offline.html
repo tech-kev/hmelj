@@ -11,14 +11,15 @@
   this app usually points at a plain-http LAN address, which is not a secure
   context, so there's no service worker and no cached shell to fall back on.
 
-  Nothing here is fetched: the font is the app's own resource, the icon is inline,
+  Nothing here is fetched: the font is the app's own (res/font, packaged as an
+  asset too, see app/build.gradle), the icon is inline,
   the texts are below. The colours are the light and dark tokens of
   public/css/app.css, the card is the one of public/login.html.
 -->
 <style>
-  @font-face { font-family: 'Instrument Sans'; font-weight: 400; src: url(file:///android_res/font/instrument_sans_regular.ttf); }
-  @font-face { font-family: 'Instrument Sans'; font-weight: 500; src: url(file:///android_res/font/instrument_sans_medium.ttf); }
-  @font-face { font-family: 'Instrument Sans'; font-weight: 600; src: url(file:///android_res/font/instrument_sans_semibold.ttf); }
+  @font-face { font-family: 'Instrument Sans'; font-weight: 400; src: url(instrument_sans_regular.ttf); }
+  @font-face { font-family: 'Instrument Sans'; font-weight: 500; src: url(instrument_sans_medium.ttf); }
+  @font-face { font-family: 'Instrument Sans'; font-weight: 600; src: url(instrument_sans_semibold.ttf); }
   :root {
     color-scheme: light dark;
     --bg: #ecefe6; --surface: #ffffff; --text: #1a221b; --text-dim: #566056; --border: #dee3d6;

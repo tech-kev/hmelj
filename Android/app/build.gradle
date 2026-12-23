@@ -58,6 +58,15 @@ android {
         buildConfig = true
     }
 
+    // The fonts in res/font once more as assets, for assets/offline.html. A page
+    // cannot use the resource itself: file:///android_res/ looks it up through the
+    // R class, which R8 removes from a release build.
+    sourceSets {
+        main {
+            assets.srcDirs += 'src/main/res/font'
+        }
+    }
+
     defaultConfig {
         applicationId "com.hmelj.app"
         minSdk 26
