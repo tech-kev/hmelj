@@ -1294,6 +1294,7 @@ function paintRail() {
     b.classList.toggle('active', on);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
+  paintBottomNav();
 }
 
 /** The list's heading: where it is, and under it how much is unread there —
@@ -1473,15 +1474,24 @@ async function toggleWholeTree() {
 }
 
 function paintTreeToggle() {
-  const btn = $('#btn-tree-toggle');
-  if (!btn) return;
   const collapse = anyTreeOpen();
-  if (btn.dataset.mode === (collapse ? 'collapse' : 'expand')) return;
-  btn.dataset.mode = collapse ? 'collapse' : 'expand';
+  const mode = collapse ? 'collapse' : 'expand';
   const label = I18n.t(collapse ? 'Collapse everything' : 'Expand everything');
-  btn.innerHTML = iconHtml(collapse ? 'collapse-all' : 'expand-all');
-  btn.title = label;
-  btn.setAttribute('aria-label', label);
+  const icon = iconHtml(collapse ? 'collapse-all' : 'expand-all');
+  const btn = $('#btn-tree-toggle');
+  if (btn && btn.dataset.mode !== mode) {
+    btn.dataset.mode = mode;
+    btn.innerHTML = icon;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  // The phone's folder sheet carries the same switch in its head, with the
+  // words beside the icon (mobil-02, mobil-12).
+  const sheetBtn = $('#btn-tree-toggle-sheet');
+  if (sheetBtn && sheetBtn.dataset.mode !== mode) {
+    sheetBtn.dataset.mode = mode;
+    sheetBtn.innerHTML = `${icon}<span>${esc(label)}</span>`;
+  }
 }
 
 /** Opening a folder unfolds the way to it: its account's stack and every
@@ -4089,13 +4099,58 @@ function bindSwipe(li, m) {
 
 /** Fires fn(x, y) after a ~550ms press-and-hold on a touch device; cancels on move/lift. */
 function bindLongPress(el, fn) {
-  let timer = null;
+  let timer = null, fired = false;
   el.addEventListener('touchstart', (e) => {
     const t = e.touches[0];
-    timer = setTimeout(() => fn(t.clientX, t.clientY), 550);
+    fired = false;
+    timer = setTimeout(() => {
+      timer = null;
+      fired = true;
+      // The finger is still down on what is now the menu's backdrop: the
+      // browser's own long-press contextmenu, and the mouse events it makes up
+      // when the finger lifts, would land there and shut the menu again.
+      longPressHoldUntil = Infinity;
+      fn(t.clientX, t.clientY);
+    }, 550);
   }, { passive: true });
-  el.addEventListener('touchend', () => clearTimeout(timer));
-  el.addEventListener('touchmove', () => clearTimeout(timer));
+  const stop = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (fired) { fired = false; longPressHoldUntil = Date.now() + 450; }
+  };
+  el.addEventListener('touchend', stop);
+  el.addEventListener('touchcancel', stop);
+  el.addEventListener('touchmove', () => { if (!fired) { clearTimeout(timer); timer = null; } });
+  // The browser's own long-press contextmenu got here first and the element's
+  // contextmenu handler has already opened the menu: don't open it twice (for
+  // a folder of another account that would also switch account twice).
+  // Its lift is then held back the same way.
+  el.addEventListener('contextmenu', () => {
+    if (!timer || fired) return;
+    clearTimeout(timer);
+    timer = null;
+    fired = true;
+    longPressHoldUntil = Infinity;
+  });
+}
+// See bindLongPress: until then, the leftovers of the press that opened a menu
+// are swallowed — before they reach the menu's backdrop (which would close it)
+// or one of its entries (a sheet can come up under the finger, and lifting it
+// there is not a choice).
+let longPressHoldUntil = 0;
+for (const type of ['contextmenu', 'mousedown', 'click']) {
+  document.addEventListener(type, (e) => {
+    if (Date.now() >= longPressHoldUntil) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}
+// Also when the pressed element was redrawn away under the finger and never
+// hears its own touchend.
+for (const type of ['touchend', 'touchcancel']) {
+  document.addEventListener(type, () => {
+    if (longPressHoldUntil === Infinity) longPressHoldUntil = Date.now() + 450;
+  }, true);
 }
 
 // Which folders count toward an account's unread badge is decided
@@ -7395,20 +7450,32 @@ function navCollapseOneLevel() {
   //  4b. Mailbox analytics, likewise. A scan keeps running in the background
   //     if one is going; closing the page only stops watching it.
   if (Analytics.isOpen()) { Analytics.close(); return true; }
-  //  5. The user-menu bottom sheet.
-  if ($('#user-menu-backdrop').classList.contains('open')) { closeUserMenu(); return true; }
-  //  6. The mobile sidebar. Guarded on the viewport because outside the
+  //  5. The user menu — on a phone the More page, which Settings and
+  //     analytics open on top of, so they close first (above) and this second.
+  if (isUserMenuOpen()) { closeUserMenu(); return true; }
+  //  6. The phone's folder sheet. Guarded on the viewport because outside the
   //     mobile breakpoint the sidebar is permanently visible furniture, not
   //     an overlay anyone can back out of.
-  if (isMobileViewport() && !$('#sidebar').classList.contains('collapsed')) { setSidebarOpen(false); return true; }
-  //  7. …then in-page navigation proper.
+  if (isSidebarSheetOpen()) { setSidebarOpen(false); return true; }
+  //  7. …then in-page navigation proper: the open message, then a selection,
+  //     then the calendar (back to the mail it was opened from, the bottom
+  //     bar's other area), then a single account back to All inboxes.
   if (state.openKey) { closeMessage(); return true; }
+  if (state.selectMode) { setSelectMode(false); return true; }
+  if (inCalendar()) { openFolder('INBOX'); return true; }
   if (state.currentAccount !== 'all' && activeAccounts().length > 1) { switchAccount('all'); return true; }
   return false;
 }
+// Every press re-arms the trap, whether it closed something or not. Only some
+// levels push an entry of their own when they open (a message, an account); a
+// sheet, a menu or the More page does not, and if a press that closed one of
+// those were allowed to use up an entry, the press after it would have none
+// left to land on and would leave the app. One entry always stays in place,
+// so the app is only ever left through the OS's own app switcher.
 window.addEventListener('popstate', () => {
   if (!shouldTrapBackNav()) return;
-  if (!navCollapseOneLevel()) navPush();
+  navCollapseOneLevel();
+  navPush();
 });
 
 /**
@@ -7460,10 +7527,16 @@ window.__hmailHandleBack = window.__hmeljHandleBack;
 let mobileListScroll = 0;
 function isMobileViewport() { return matchMedia('(max-width: 900px)').matches; }
 
-/** Sidebar as a mobile overlay: hamburger opens it (with a dim backdrop),
- * tapping the backdrop or picking an account/folder closes it again. */
+/** The folder column on a phone: a sheet from the bottom edge (mobil-02),
+ * opened from the bottom bar's Folders or the list's title, closed by the
+ * backdrop, a drag on its head, Back, or picking a folder (openFolder). */
 function setSidebarOpen(open) {
-  $('#sidebar').classList.toggle('collapsed', !open);
+  const sb = $('#sidebar');
+  sb.classList.toggle('collapsed', !open);
+  // A shut sheet is only slid off screen (so it can animate), which would
+  // leave its rows in the tab order and in front of a screen reader.
+  sb.inert = !open && isMobileViewport();
+  if (open && isMobileViewport()) paintSidebarSheetHead();
   // Mirrors #sidebar's own toggle exactly (just `open`, no separate
   // isMobileViewport() re-check) — CSS alone already fully suppresses
   // .sidebar-backdrop outside the mobile breakpoint (unconditional
@@ -7473,9 +7546,211 @@ function setSidebarOpen(open) {
   // leaving the sidebar visibly open with no backdrop to catch an
   // outside-tap and close it again.
   $('#sidebar-backdrop').hidden = !open;
+  paintBottomNav();
 }
 function closeSidebarIfMobile() {
   if (isMobileViewport()) setSidebarOpen(false);
+}
+const isSidebarSheetOpen = () => isMobileViewport() && !$('#sidebar').classList.contains('collapsed');
+const isUserMenuOpen = () => $('#user-menu-backdrop').classList.contains('open');
+
+/** The sheet's head says what the column holds right now: the folders, or —
+ *  with the calendar open — the calendars (calendar.js swaps the rows). */
+function paintSidebarSheetHead() {
+  const cal = inCalendar();
+  $('#sidebar-sheet-title').textContent = I18n.t(cal ? 'Calendars' : 'Folders');
+  $('#btn-tree-toggle-sheet').hidden = cal || hasNoAccounts();
+}
+
+function openFolderSheet() {
+  closeCtxMenu();
+  closeUserMenu();
+  setSidebarOpen(true);
+}
+
+/** The bottom bar's current area. Folders and More are lit while their sheet or
+ *  page is up; otherwise Calendar or Mail, whichever the content area shows. */
+function paintBottomNav() {
+  if (!$('#bottom-nav')) return;
+  const cur = isSidebarSheetOpen() ? 'folders'
+    : isMobileViewport() && isUserMenuOpen() ? 'more'
+      : inCalendar() ? 'calendar' : 'mail';
+  for (const k of ['mail', 'folders', 'calendar', 'more']) {
+    const b = $('#nav-' + k);
+    b.classList.toggle('active', k === cur);
+    if (k === cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  $('#nav-folders').setAttribute('aria-expanded', String(cur === 'folders'));
+  $('#nav-more').setAttribute('aria-expanded', String(cur === 'more'));
+}
+
+function bindBottomNav() {
+  $('#nav-mail').addEventListener('click', () => {
+    // Pressed again while the list is already what is showing: back to its top,
+    // as a phone's own tab bars do.
+    const home = !inCalendar() && !isSidebarSheetOpen() && !isUserMenuOpen();
+    closeUserMenu();
+    setSidebarOpen(false);
+    if (inCalendar()) openFolder('INBOX');
+    else if (home) $('#msg-list').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  $('#nav-folders').addEventListener('click', () => {
+    if (isSidebarSheetOpen()) setSidebarOpen(false); else openFolderSheet();
+  });
+  $('#nav-calendar').addEventListener('click', () => {
+    closeUserMenu();
+    setSidebarOpen(false);
+    if (!inCalendar()) openFolder(CALENDAR_FOLDER);
+  });
+  $('#nav-more').addEventListener('click', () => {
+    if (isUserMenuOpen()) { closeUserMenu(); return; }
+    setSidebarOpen(false);
+    openUserMenu();
+  });
+  // mobil-01: the title is how you change folder. The chevron beside it is the
+  // real control (a button, reachable by keyboard and named for a screen
+  // reader); the heading only forwards a tap to it.
+  $('#btn-title-folders').addEventListener('click', openFolderSheet);
+  $('#list-title').addEventListener('click', () => { if (isMobileViewport()) openFolderSheet(); });
+  $('#btn-tree-toggle-sheet').addEventListener('click', () => toggleWholeTree());
+  bindSheetDrag();
+  watchKeyboard();
+  // Crossing the breakpoint: the column is furniture on a desktop and a shut
+  // sheet on a phone, and the user menu changes from page to popover — so
+  // whatever was open in the old shape is put away rather than morphed.
+  matchMedia('(max-width: 900px)').addEventListener('change', (e) => {
+    closeUserMenu();
+    setSidebarOpen(!e.matches);
+  });
+}
+
+/** Dragging the sheet's head down puts it away, the way a sheet from the
+ *  bottom edge is expected to go. A short drag snaps back. */
+function bindSheetDrag() {
+  const head = $('#sidebar-sheet-head');
+  const sb = $('#sidebar');
+  let y0 = null, dy = 0;
+  head.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || e.target.closest('button')) { y0 = null; return; }
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  head.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    sb.style.transition = 'none';
+    sb.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (y0 === null) return;
+    y0 = null;
+    sb.style.transition = '';
+    sb.style.transform = '';
+    if (dy > 80) setSidebarOpen(false);
+  };
+  head.addEventListener('touchend', end);
+  head.addEventListener('touchcancel', () => { dy = 0; end(); });
+}
+
+/** body.kbd-open while the on-screen keyboard is up on a phone: the bottom bar
+ *  and the compose button step aside, or they would ride up on top of the
+ *  keyboard and cover the very field being typed into. Read from the visual
+ *  viewport shrinking under a focused field — a browser tab only shrinks that
+ *  one, the Android shell's WebView shrinks the window as well, and both show
+ *  up here as "noticeably less height than when nothing was focused". */
+function watchKeyboard() {
+  const vv = window.visualViewport;
+  let base = vv ? vv.height : innerHeight;
+  const check = () => {
+    const el = document.activeElement;
+    const typing = !!el && ((el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|range|color|file)$/.test(el.type))
+      || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    const h = vv ? vv.height : innerHeight;
+    if (!typing) base = h;
+    document.body.classList.toggle('kbd-open', isMobileViewport() && typing && h < base - 120);
+  };
+  vv?.addEventListener('resize', check);
+  addEventListener('resize', check);
+  document.addEventListener('focusin', () => setTimeout(check, 350));
+  document.addEventListener('focusout', () => setTimeout(check, 50));
+}
+
+/* ---------- the More page (phone) ----------
+ * The user menu, drawn as a page above the bottom bar (mobil-06): profile and
+ * Log out on top, then a field to narrow the page down, the menu's own tools,
+ * and every Settings page in the groups Settings itself uses. Built on open,
+ * from the tabs #settings-tabs carries at that moment — so a page Settings
+ * adds or hides (Admin for non-admins) is right here without this list being
+ * told. Pages it does not know sort into the first group. */
+const MORE_GROUPS = [
+  ['App', ['appearance', 'general', 'scheduler', 'security']],
+  ['Reading and writing', ['reading', 'compose', 'identities', 'templates']],
+  ['Organisation', ['folders', 'filters', 'subject', 'saved']],
+  ['Accounts and data', ['accounts', 'contacts', 'calendars', 'offline', 'storage']],
+  ['System', ['admin', 'log']],
+];
+const MORE_PAGES = {
+  appearance: ['Appearance', 'theme'], general: ['General', 'globe'], scheduler: ['Scheduler', 'bell'],
+  security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Compose', 'compose'],
+  identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
+  filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
+  accounts: ['Mail accounts', 'mail'], contacts: ['Contacts', 'contacts'], calendars: ['Calendars', 'calendar'],
+  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Admin', 'shield'], log: ['Log', 'list'],
+};
+// These three pages are also user-menu entries with their own guards and
+// handlers (#btn-folders-manage refuses without a mailbox, say): the page
+// entry presses that button rather than repeating what it does.
+const MORE_VIA_BUTTON = { accounts: 'btn-accounts-manage', folders: 'btn-folders-manage', contacts: 'btn-contacts' };
+
+function buildMorePage() {
+  const host = $('#more-settings');
+  if (!host) return;
+  const tabs = new Map($$('#settings-tabs [data-tab]').map((b) => [b.dataset.tab, b]));
+  const known = new Set(MORE_GROUPS.flatMap(([, keys]) => keys));
+  const extra = [...tabs.keys()].filter((k) => !known.has(k));
+  const shown = (k) => {
+    if (k === 'admin' && !state.isAdmin) return false;
+    // Settings' own tab strip decides when it is there; without one (not
+    // built yet) the pages this list knows stand in for it.
+    return tabs.size ? tabs.has(k) && !tabs.get(k).hidden : !!MORE_PAGES[k];
+  };
+  const label = (k) => {
+    if (MORE_PAGES[k]) return I18n.t(MORE_PAGES[k][0]);
+    const b = tabs.get(k).cloneNode(true);
+    b.querySelector('.tab-icon')?.remove();
+    return b.textContent.trim() || k;
+  };
+  host.innerHTML = MORE_GROUPS.map(([name, keys], i) => {
+    const list = (i === 0 ? [...extra, ...keys] : keys).filter(shown);
+    if (!list.length) return '';
+    return `<section class="more-group"><h2 class="more-heading">${esc(I18n.t(name))}</h2><div class="more-card">`
+      + list.map((k) => `<button type="button" class="sheet-item more-item" data-more-tab="${escAttr(k)}">`
+        + `${iconHtml(MORE_PAGES[k]?.[1] || 'settings')}<span>${esc(label(k))}</span></button>`).join('')
+      + '</div></section>';
+  }).join('');
+  for (const b of $$('.more-item', host)) {
+    b.addEventListener('click', () => {
+      const k = b.dataset.moreTab;
+      if (MORE_VIA_BUTTON[k]) $('#' + MORE_VIA_BUTTON[k]).click();
+      else Settings.open(k);
+    });
+  }
+  $('#more-search').value = '';
+  filterMorePage();
+}
+
+/** The field at the top of the More page: narrows the tools and the Settings
+ *  pages to those whose name contains what was typed. */
+function filterMorePage() {
+  const q = $('#more-search').value.trim().toLocaleLowerCase();
+  let any = false;
+  for (const b of $$('#user-menu-sheet .sheet-item')) {
+    if (b.id === 'btn-logout') continue;
+    const hit = !q || b.textContent.toLocaleLowerCase().includes(q);
+    b.classList.toggle('more-miss', !hit);
+    if (hit && !b.classList.contains('more-dup')) any = true;
+  }
+  for (const g of $$('#more-settings .more-group')) g.hidden = !$('.sheet-item:not(.more-miss)', g);
+  $('#more-empty').hidden = any;
 }
 
 /** User menu: everything that used to live in the top bar (theme/settings/
@@ -7507,19 +7782,26 @@ function openUserMenu() {
     sheet.style.left = '';
     sheet.style.bottom = '';
   }
+  // On a phone this is the More page, which holds a search field and links as
+  // well as menu items — a page, not a menu, as far as assistive tech goes.
+  const page = isMobileViewport();
+  sheet.setAttribute('role', page ? 'dialog' : 'menu');
+  if (page) { buildMorePage(); sheet.scrollTop = 0; }
   userMenuReturnFocus = document.activeElement;
   $('#user-menu-backdrop').classList.add('open');
+  paintBottomNav();
   // Same rule as openCtxMenu: opened from the keyboard, the first entry has
   // the focus so the arrows work at once; opened by a click or a tap, the sheet
   // itself has it — the arrows still work, without a ring on an entry nobody
   // pointed at.
   if (ctxLastInput === 'pointer') { sheet.tabIndex = -1; sheet.focus({ preventScroll: true }); }
-  else $('.sheet-item:not(:disabled)', sheet)?.focus({ preventScroll: true });
+  else $$('.sheet-item:not(:disabled)', sheet).find((b) => b.offsetParent)?.focus({ preventScroll: true });
 }
 function closeUserMenu() {
   const bd = $('#user-menu-backdrop');
   if (!bd.classList.contains('open')) return;
   bd.classList.remove('open');
+  paintBottomNav();
   const back = userMenuReturnFocus;
   userMenuReturnFocus = null;
   if (back?.isConnected && $('#user-menu-sheet').contains(document.activeElement)) back.focus?.({ preventScroll: true });
@@ -9977,15 +10259,25 @@ function bindToolbar() {
 
   $('#btn-user-menu').addEventListener('click', openUserMenu);
   $('#user-menu-backdrop').addEventListener('mousedown', (e) => { if (e.target === $('#user-menu-backdrop')) closeUserMenu(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(); });
+  // Not while something opened FROM the More page sits on top of it (Settings,
+  // analytics, a dialog): Escape belongs to that one.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (Settings.isOpen() || Analytics.isOpen() || $('.dialog-backdrop') || $('#theme-picker-backdrop')) return;
+    closeUserMenu();
+  });
   // Every item's own handler (theme/settings/accounts/.../logout) is wired
   // elsewhere and does its thing regardless of where it lives — this just
-  // closes the sheet afterward without having to touch each one individually.
-  $('#user-menu-sheet').addEventListener('click', (e) => { if (e.target.closest('.sheet-item')) closeUserMenu(); });
+  // closes the popover afterward without having to touch each one
+  // individually. The More page on a phone stays: Settings or analytics open
+  // full screen on top of it, and Back returns to it, as in the prototype.
+  $('#user-menu-sheet').addEventListener('click', (e) => { if (e.target.closest('.sheet-item') && !isMobileViewport()) closeUserMenu(); });
+  $('#more-search').addEventListener('input', filterMorePage);
   // Arrow keys walk the entries, as in every openCtxMenu menu.
   $('#user-menu-sheet').addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
-    const items = $$('#user-menu-sheet .sheet-item:not(:disabled)');
+    if (e.target.id === 'more-search') return;
+    const items = $$('#user-menu-sheet .sheet-item:not(:disabled)').filter((b) => b.offsetParent);
     const at = items.indexOf(document.activeElement);
     const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
       : at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1)
@@ -10018,13 +10310,15 @@ function bindToolbar() {
   });
   // Mobile-only FAB — same action as the sidebar's own Compose button;
   // visibility (list view only) is handled entirely in CSS, see app.css's
-  // mobile media query.
+  // "Redesign: phone shell".
   $('#btn-fab-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
+  bindBottomNav();
   // The logo on the rail doubles as a manual reload: a WebView-wrapped install
   // left running in the background never gets a fresh page load on its own
   // (resuming isn't relaunching), so the new-version check that runs on every
   // load never fires until the app is killed. Pressing this is that reload.
   $('#btn-reload-app').addEventListener('click', () => location.reload());
+  $('#btn-more-reload').addEventListener('click', () => location.reload());
   // The rail. Mail and Calendar are places; Contacts and Settings open the
   // same dialogs the user menu does.
   $('#rail-mail').addEventListener('click', () => {
@@ -10268,10 +10562,9 @@ async function boot() {
   Shortcuts.init();
   Settings.setAdmin(!!session.isAdmin);
   state.isAdmin = !!session.isAdmin; // the user menu's head says so
-  // Sidebar starts closed (overlay) on mobile, open on desktop; keep it sane
-  // across viewport changes (e.g. rotating a tablet past the breakpoint).
+  // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the
+  // breakpoint later (a tablet rotated past it) is bindBottomNav's listener.
   setSidebarOpen(!isMobileViewport());
-  addEventListener('resize', () => { if (!isMobileViewport()) setSidebarOpen(true); });
   // Re-probes safe-area insets (see index.html's __applyInsets) on rotation/
   // chrome changes — but NOT on a keyboard-driven resize: an on-screen
   // keyboard opening also fires 'resize', and probing while it's open/

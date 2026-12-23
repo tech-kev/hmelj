@@ -694,8 +694,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 /* The account badge on a scheduled row says which account the message will go
    out through — it is not the read/unread toggle .acct-chip is everywhere else
    (an unsent message has no read state), so it must not look clickable. */
-.acct-chip.acct-chip-static { cursor: default; }
-.acct-chip.acct-chip-static:hover { background: color-mix(in srgb, var(--chip) 20%, transparent); }
 .msg-row.deleted { text-decoration: line-through; opacity: .55; }
 
 /* Selection control — a round checkmark button (not a bare native
@@ -1169,8 +1167,6 @@ button.mr-av:hover { filter: brightness(1.08); }
 @media (prefers-reduced-motion: reduce) {
   .mv-loading-rest.flash { animation: none; border-color: var(--accent); }
 }
-.mv-stub-loading { cursor: default; opacity: .7; }
-.mv-stub-loading:hover { background: transparent; }
 
 /* The line under a search's results (app.js#searchScopeRow) explaining what was
    actually searched, and offering the whole-account sweep. Not a message row —
@@ -1234,17 +1230,6 @@ button.mr-av:hover { filter: brightness(1.08); }
   background-color: currentColor;
   -webkit-mask: var(--icon) center / contain no-repeat;
   mask: var(--icon) center / contain no-repeat;
-}
-/* The other kind: an icon that IS its own picture, drawn with a real <img> so
-   its colours survive. A mask keeps only the shape, which is right for a
-   toolbar — one file that follows the theme, hover, and a pressed state — and
-   wrong for the user menu, where the icons are illustrations and the colour is
-   most of what tells them apart at a glance.
-   Sized rather than left at its intrinsic size: these files range from 24px to
-   800px square and would otherwise each land at a different size. */
-.app-icon-img {
-  display: inline-block; width: 1em; height: 1em; object-fit: contain;
-  vertical-align: -0.125em; flex: 0 0 auto;
 }
 
 .mv-from-line { margin-top: 3px; font-size: calc(13px * var(--ui-scale)); user-select: text; }
@@ -2056,7 +2041,6 @@ button.mr-av:hover { filter: brightness(1.08); }
 .modal-tabs .tab-icon { font-size: calc(15px * var(--ui-scale)); line-height: 1; flex: 0 0 auto; }
 .modal-content-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .modal-body { padding: 16px 22px; overflow-y: auto; flex: 1; }
-.modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); }
 
 /* ---------- mailbox analytics (see js/analytics.js) ----------
    Reuses the Settings modal shell (.modal / .modal-tabs / .modal-body), so
@@ -2985,31 +2969,8 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   /* Long folder names, short screen. */
   .mv-folder { max-width: 22ch; }
 
-  /* ---- sidebar as an overlay, closed by default (app.js sets this) ---- */
-  /* #sidebar (not .sidebar) so this reliably beats the desktop resizable-
-     column rule further down (.sidebar { width: var(--folder-col) }) — same
-     specificity would otherwise let source order pick the wrong one on a
-     phone whose --folder-col was left wide from a desktop resize. */
-  /* top:0/height:100% — used to offset below the old top bar (56px), which
-     no longer exists now that search/refresh moved into the message list
-     pane and the sidebar is the only thing left above the fold. */
-  #sidebar {
-    position: fixed; top: 0; left: 0; z-index: 40;
-    background: var(--bg); height: 100%; box-shadow: var(--shadow);
-    width: min(280px, 84vw); transition: transform .18s ease;
-    /* Fixed to the screen's own left edge, so it sits OUTSIDE .main's side
-       padding and has to carry the left inset itself — that is the edge a
-       landscape phone puts its camera cutout on. The base rule's 12px left
-       padding, plus whatever the cutout needs. */
-    padding-left: calc(12px + var(--sal));
-  }
-  /* Override the desktop display:none toggle — slide via transform instead,
-     so the open/close has an actual animation instead of popping. */
-  #sidebar.collapsed { display: flex; transform: translateX(-100%); }
-  .sidebar-backdrop {
-    display: block; position: fixed; inset: 0; z-index: 39;
-    background: rgba(0,0,0,.4);
-  }
+  /* The sidebar is a sheet from the bottom edge here, and the rail gives way
+     to a bottom bar — see "Redesign: phone shell" at the end of the file. */
   .col-resizer { display: none; }        /* drag-resize is a desktop affordance */
   .col-resize { display: none; }
   .wiz-grid { grid-template-columns: 1fr; }
@@ -3311,38 +3272,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   .compose-popover .pop-row { padding: 11px 12px; }
   .emoji-cell { font-size: 22px; padding: 6px 0; }
 
-  /* Floating Compose button — visible only over the message list itself.
-     Safe-area aware (bottom nav gesture bar) via the same --sab variable
-     the rest of the app already uses for this. */
-  .fab-compose {
-    display: flex; align-items: center; justify-content: center;
-    position: fixed; right: calc(20px + var(--sar, 0px)); bottom: calc(20px + var(--sab, 0px)); z-index: 40;
-    width: 56px; height: 56px; border-radius: 50%; border: none;
-    /* Translucent background (not the plain solid accent color) — lets
-       whatever's underneath (the last message row or two) stay at least
-       partly visible instead of the button fully blocking it. The "+"
-       glyph itself stays fully opaque (its own `color`, not part of this
-       mix) so it's always clearly legible regardless. */
-    background: color-mix(in srgb, var(--accent) 62%, transparent);
-    color: #fff; font-size: 28px; line-height: 1; font-weight: 400;
-    box-shadow: 0 4px 12px rgba(0,0,0,.25);
-  }
-  .fab-compose:active { filter: brightness(1.1); }
-  /* #app is the common ancestor "hub" for all of these — :has() reaches
-     across the DOM regardless of nesting, unlike a sibling combinator,
-     which #content (nested inside .main) and .fab-compose (a sibling of
-     .main, not of #content) can't use directly. Every condition here is
-     already-existing state (nothing new tracked just for this button):
-     showing a message instead of the list, Settings open, Compose itself
-     already open (it occupies this same corner), or the sidebar drawer
-     pulled out (its own Compose button is already visible then). */
-  #app:has(#content.mobile-show-message) .fab-compose,
-  #app:has(#settings-modal:not([hidden])) .fab-compose,
-  #app:has(#analytics-modal:not([hidden])) .fab-compose,
-  #app:has(#compose-window:not([hidden])) .fab-compose,
-  #app:has(#sidebar-backdrop:not([hidden])) .fab-compose {
-    display: none;
-  }
+  /* The floating Compose button: "Redesign: phone shell" at the end. */
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -4147,7 +4077,6 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 #msg-list .today-head .app-icon { font-size: calc(15px * var(--ui-scale)); }
 #msg-list .today-empty { list-style: none; padding: 4px 14px 8px; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
-.today-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .today-dim { color: var(--text-dim); }
 
 /* ---------- Attachments (app.js#paintAttachments) ---------- */
@@ -4490,31 +4419,275 @@ body.calendar-mode #account-list, body.calendar-mode #saved-section { display: n
 body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts #list-foot { display: none !important; }
 
 @media (max-width: 900px) {
-  /* The rail rides along with the drawer: both slide in from the left edge
-     and out together, so the areas, settings and the user menu are where the
-     sidebar footer used to put them. */
-  .rail {
-    position: fixed; top: 0; bottom: 0; left: 0; z-index: 41; width: calc(64px + var(--sal)); padding-left: var(--sal);
-    transition: transform .18s ease;
-  }
-  .main:has(#sidebar.collapsed) .rail { transform: translateX(-100%); }
-  .rail-btn, .rail-logo, .rail-user { width: 48px; height: 48px; }
-  .rail-logo img { width: 36px; height: 36px; }
-  #sidebar { left: calc(64px + var(--sal)); width: min(296px, calc(100vw - 64px - var(--sal) - 24px)); padding: calc(12px + var(--sat)) 8px 0 12px; }
-  .main:has(#sidebar.collapsed) #sidebar { transform: translateX(calc(-100% - 64px - var(--sal))); }
+  /* The rail is gone on a phone; its areas are the bottom bar ("Redesign:
+     phone shell" below). */
   .content { padding: 0; }
   .msg-list-pane, .reading-pane, .calendar-pane { border-radius: 0; }
-  .list-head { padding: calc(8px + var(--sat)) 10px 6px; gap: 8px; }
+  /* The list's head itself (mobil-01) is in "Redesign: phone shell". */
   .list-head .list-search-bar { padding: 0; }
   .list-head .list-search-bar > .icon-btn, .list-head .search #btn-search, .list-title-row #btn-view,
   .list-head .select-toolbar .icon-btn { width: 44px; height: 44px; }
-  .list-head .search { height: 44px; }
   .list-title-row .conn { width: 44px; height: 44px; }
-  .list-chip { height: 36px; }
   .list-head .select-toolbar { min-height: 0; flex-wrap: wrap; }
 }
+
+/* ===== Redesign: phone shell (Etappe 9) =====
+   Up to 900px (prototyp/mobil.html, mobil-01/02/06/12/13): a bottom bar with
+   Mail, Folders, Calendar and More in place of the rail; the folder column as
+   a sheet from the bottom edge with four tiles and the account stacks; the
+   user menu as the More page; the compose button floating above the bar; the
+   list's head as title, search and a sideways-scrolling row of chips. Sizes
+   are the prototype's: .nav 56px, .fr 48px, .ib 44px, chips 44px, .mi 50px,
+   sheets 26px, the compose button 60px/20px at 88px from the bottom. */
+.bottom-nav, .sidebar-sheet-head, .list-title-chev, .more-search, .more-settings, .more-empty { display: none; }
+#user-menu-sheet .sheet-item.more-only { display: none; }
+/* The pager lives inside the list (app.js#placePagerRow), which leaves its old
+   foot row empty — and its padding was still a strip under the list. */
+.list-foot:empty { display: none; }
+
+@media (max-width: 900px) {
+  /* The bar's own height, safe area included — what the page leaves free
+     under itself while the bar is showing. */
+  :root { --bnav-h: calc(73px + var(--sab)); }
+  .rail { display: none; }
+
+  /* --- bottom bar --- */
+  /* Fixed rather than the last row of #app: #app is 100lvh tall, which in a
+     browser tab is taller than the screen while the browser's own bar shows,
+     and an in-flow bar would sit underneath that. */
+  .bottom-nav {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 46;
+    padding: 6px calc(12px + var(--sar)) calc(10px + var(--sab)) calc(12px + var(--sal));
+    background: var(--surface); border-top: 1px solid var(--border);
+  }
+  .bottom-nav-btn {
+    flex: 1; min-width: 0; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; border-radius: 14px; color: var(--text-dim);
+    font-size: calc(12px * var(--ui-scale)); font-weight: 600; line-height: 1.2;
+  }
+  .bottom-nav-btn .app-icon { font-size: calc(24px * var(--ui-scale)); }
+  .bottom-nav-btn > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bottom-nav-btn.active { color: var(--accent); }
+  .bottom-nav-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .main { padding-bottom: var(--bnav-h); }
+  /* Gone while a message, the composer, Settings or analytics fill the screen
+     (they bring their own bottom rows), and while the keyboard is up. */
+  #app:has(#content.mobile-show-message) .bottom-nav,
+  #app:has(#compose-window:not([hidden])) .bottom-nav,
+  #app:has(#settings-modal:not([hidden])) .bottom-nav,
+  #app:has(#analytics-modal:not([hidden])) .bottom-nav,
+  body.kbd-open .bottom-nav { display: none; }
+  #app:has(#content.mobile-show-message) .main,
+  #app:has(#compose-window:not([hidden])) .main,
+  body.kbd-open .main { padding-bottom: 0; }
+
+  /* --- floating compose button --- */
+  .fab-compose {
+    display: grid; place-items: center; position: fixed; z-index: 40;
+    right: calc(16px + var(--sar)); bottom: calc(88px + var(--sab));
+    width: 60px; height: 60px; border-radius: 20px; padding: 0;
+    background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-pop);
+    font-size: calc(24px * var(--ui-scale));
+  }
+  .fab-compose:active { filter: brightness(1.08); }
+  .fab-compose:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  /* Only over the list: not with a message, Settings, analytics, the composer,
+     the folder sheet or the More page up, not in the calendar (calendar.css
+     part above), and not above the keyboard. */
+  #app:has(#content.mobile-show-message) .fab-compose,
+  #app:has(#settings-modal:not([hidden])) .fab-compose,
+  #app:has(#analytics-modal:not([hidden])) .fab-compose,
+  #app:has(#compose-window:not([hidden])) .fab-compose,
+  #app:has(#sidebar-backdrop:not([hidden])) .fab-compose,
+  #app:has(#user-menu-backdrop.open) .fab-compose,
+  body.kbd-open .fab-compose { display: none; }
+  /* A minimized composer docks at the bottom edge; on a phone that is above
+     the bar, not behind it. */
+  .compose-window.minimized { bottom: var(--bnav-h); }
+
+  /* --- list head (mobil-01): title, then search, then chips --- */
+  .msg-list-pane { background: var(--bg); }
+  .list-head { padding: calc(16px + var(--sat)) calc(16px + var(--sar)) 10px calc(16px + var(--sal)); gap: 12px; }
+  .list-head .list-title-row { order: 0; min-height: 48px; padding-left: 0; gap: 4px; }
+  .list-head .select-toolbar { order: 0; }
+  .list-head .list-search-bar { order: 1; }
+  .list-head .list-chips { order: 2; }
+  /* The folders are the bottom bar's (and the title's) now. */
+  #btn-menu { display: none; }
+  .list-title { font-size: calc(26px * var(--ui-scale)); line-height: 48px; cursor: pointer; }
+  .list-title-chev {
+    display: grid; place-items: center; flex: 0 0 auto; width: 32px; height: 44px; margin-left: -2px;
+    color: var(--text-dim); font-size: calc(20px * var(--ui-scale));
+  }
+  .list-sub { font-size: calc(14px * var(--ui-scale)); }
+  .list-head .search { height: 48px; border-radius: 16px; background: var(--surface); padding: 0 6px 0 2px; gap: 4px; }
+  .list-head .search #btn-search { color: var(--text-dim); font-size: calc(20px * var(--ui-scale)); }
+  .list-head .search input { font-size: calc(16px * var(--ui-scale)); }
+  /* Chips run edge to edge and scroll sideways when they don't fit, instead
+     of wrapping into a second row. The list's rows don't listen to this
+     strip, so the swipe on a row and this scroll never compete. */
+  .list-chips {
+    margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));
+    padding: 0 calc(16px + var(--sar)) 0 calc(16px + var(--sal));
+    gap: 8px; overscroll-behavior-x: contain; touch-action: pan-x;
+  }
+  /* A touch darker than --text-dim: the chips sit on the page background here,
+     and in the Green theme dim-on-surface-2 came out just under 4.5:1. */
+  .list-chip { height: 44px; padding: 0 16px; border-radius: 22px; font-size: calc(14px * var(--ui-scale)); }
+  .list-chip:not(.active) { color: color-mix(in srgb, var(--text-dim) 75%, var(--text)); }
+  /* The list is a card that starts under the chips, rounded at the top, with
+     room at its end so the last row scrolls clear of the compose button. */
+  #msg-list { background: var(--surface); border-radius: 22px 22px 0 0; }
+  #msg-list-pane .msg-list { padding-bottom: calc(96px + var(--sab)); }
+  .msg-list-pane .msg-list-header, .msg-list-pane .select-all-banner { background: var(--surface); }
+
+  /* --- folder sheet (mobil-02, mobil-12) --- */
+  #sidebar {
+    position: fixed; left: 0; right: 0; bottom: 0; top: calc(96px + var(--sat)); z-index: 48;
+    width: auto; height: auto; display: flex; gap: 0;
+    padding: 0 calc(16px + var(--sar)) 0 calc(16px + var(--sal));
+    background: var(--bg); border-radius: 26px 26px 0 0; box-shadow: var(--shadow-pop);
+    transition: transform .22s ease-out;
+  }
+  #sidebar.collapsed { display: flex; transform: translateY(105%); visibility: hidden; transition: transform .2s ease-in, visibility 0s linear .2s; }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 47; background: var(--scrim); }
+  .sidebar-sheet-head { display: block; flex: 0 0 auto; padding: 0 0 8px; }
+  .sidebar-sheet-head .ctx-grip { margin: 10px auto 4px; }
+  .sidebar-sheet-row { display: flex; align-items: center; gap: 8px; padding-left: 4px; }
+  .sidebar-sheet-title { flex: 1; min-width: 0; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; }
+  .sheet-link-btn {
+    flex: 0 0 auto; height: 44px; padding: 0 10px; margin-right: -6px; border-radius: 12px;
+    display: flex; align-items: center; gap: 6px;
+    color: var(--accent-ink); font-size: calc(15px * var(--ui-scale)); font-weight: 600;
+  }
+  .sheet-link-btn .app-icon { font-size: calc(18px * var(--ui-scale)); }
+  .sheet-link-btn:hover { background: var(--hover); }
+  /* The composer is the floating button's; the fold switch sits in the head. */
+  .sidebar-actions, #accounts-head { display: none; }
+  .sidebar-scroll { padding: 0 0 calc(28px + var(--sab)); overscroll-behavior: contain; }
+
+  /* The four fixed views as tiles, two by two; the further ones (Today, All
+     sent, Attachments, Follow up, Outbox) as full rows under them. */
+  #folder-list.smart-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
+  #folder-list > li { grid-column: 1 / -1; padding: 0; }
+  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) {
+    grid-column: auto; position: relative; min-height: 72px; padding: 0;
+    border-radius: 16px; background: var(--surface); color: var(--text);
+  }
+  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) .tree-main {
+    height: auto; min-height: 72px; flex-direction: column; align-items: flex-start; justify-content: space-between;
+    gap: 8px; padding: 12px 14px; border-radius: 16px; font-weight: 600;
+  }
+  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) .tree-main .f-icon { font-size: calc(20px * var(--ui-scale)); }
+  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) .tree-name { width: 100%; }
+  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) > .f-count {
+    position: absolute; top: 12px; right: 14px; margin: 0; padding: 0; height: 20px; line-height: 20px;
+    background: none; font-size: calc(18px * var(--ui-scale)); font-weight: 700; pointer-events: none;
+  }
+  #folder-list > li.active:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) {
+    background: var(--accent-soft); color: var(--accent-ink);
+  }
+  #folder-list > li:not(:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"])) .tree-main { padding-left: 14px; }
+  /* The grid's gap is for the tiles; the rows under them sit flush. */
+  #folder-list > li:not(:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]))
+    + li:not(:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"])) { margin-top: -8px; }
+
+  /* Rows 48px, the account head 56px with a 36px avatar (prototype .fr). */
+  .sidebar .tree-row, .sidebar .tree-chev { min-height: 48px; }
+  .sidebar .tree-main { height: 48px; gap: 12px; font-size: calc(16px * var(--ui-scale)); }
+  .sidebar .tree-main .f-icon { font-size: calc(20px * var(--ui-scale)); }
+  .sidebar .tree-row { border-radius: 12px; }
+  .sidebar .tree-chev { width: 40px; height: 48px; }
+  .sidebar .tree-chev .app-icon { font-size: calc(18px * var(--ui-scale)); }
+  .sidebar .tree-guide { width: 21px; }
+  .sidebar .f-count { height: 24px; line-height: 24px; border-radius: 12px; padding: 0 9px; font-size: calc(14px * var(--ui-scale)); }
+  .acct-card { border-radius: 18px; }
+  .acct-stack.shut::before { left: 8px; right: 8px; bottom: -5px; height: 24px; border-radius: 16px; }
+  .acct-stack.shut::after { left: 16px; right: 16px; bottom: -10px; height: 24px; border-radius: 14px; clip-path: inset(14px 0 0 0); }
+  .acct-head, .acct-toggle { min-height: 56px; }
+  .acct-toggle { gap: 12px; padding-left: 8px; }
+  .acct-avatar { width: 36px; height: 36px; border-radius: 12px; font-size: calc(15px * var(--ui-scale)); }
+  .acct-mail { font-size: calc(13px * var(--ui-scale)); }
+  .acct-chev { margin-right: 10px; }
+  .acct-chev .app-icon { font-size: calc(18px * var(--ui-scale)); }
+
+  /* --- More page (mobil-06): the user menu, as a page above the bar --- */
+  .sheet-backdrop { z-index: 45; }
+  .sheet-backdrop.open { background: transparent; }
+  #user-menu-sheet {
+    top: 0; bottom: var(--bnav-h); left: 0; right: 0; width: auto; max-width: none; max-height: none;
+    border: 0; border-radius: 0; box-shadow: none; background: var(--bg);
+    padding: calc(20px + var(--sat)) calc(16px + var(--sar)) 24px calc(16px + var(--sal));
+    font-size: calc(16px * var(--ui-scale));
+    opacity: 0; transform: none; transition: opacity .15s ease, visibility 0s linear .15s;
+  }
+  .sheet-backdrop.open #user-menu-sheet { opacity: 1; }
+  #user-menu-sheet .ctx-grip { display: none; }
+  #user-menu-sheet .bottom-sheet-header { padding: 0 52px 16px 0; gap: 14px; }
+  #user-menu-username { font-size: calc(21px * var(--ui-scale)); line-height: 1.2; }
+  /* Log out is the head's corner button (an icon, still named). */
+  #user-menu-sheet .sheet-sec-logout {
+    position: absolute; top: calc(24px + var(--sat)); right: calc(16px + var(--sar)); padding: 0; margin: 0;
+    background: none; border: 0;
+  }
+  #btn-logout { width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; color: var(--text-dim); }
+  #btn-logout > span:nth-child(2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #btn-logout::before, #btn-logout::after { content: none; }
+  .more-search {
+    display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; margin-bottom: 4px;
+    border-radius: 16px; background: var(--surface); color: var(--text-dim);
+  }
+  .more-search .app-icon { font-size: calc(20px * var(--ui-scale)); flex: none; }
+  .more-search input {
+    flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; outline: none;
+    color: var(--text); font-size: calc(16px * var(--ui-scale));
+  }
+  .more-search:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .more-search input::-webkit-search-cancel-button { display: none; }
+  /* The menu's own tools and the Settings pages as cards of 50px rows, each
+     with its icon on a soft tile and a chevron (prototype setNav). */
+  .more-settings { display: block; }
+  .more-heading { margin: 0; padding: 20px 12px 8px; font-size: calc(14px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
+  #user-menu-sheet .sheet-sec:not(.sheet-sec-logout), .more-card { margin-top: 12px; padding: 4px; border-radius: 18px; background: var(--surface); border: 0; }
+  .more-card { margin-top: 0; }
+  #user-menu-sheet .sheet-sec + .sheet-sec { border-top: 0; }
+  #user-menu-sheet .sheet-item.more-only { display: flex; }
+  #user-menu-sheet .sheet-item.more-dup, #user-menu-sheet .sheet-item.more-miss { display: none; }
+  #user-menu-sheet .sheet-sec:not(.sheet-sec-logout):not(:has(.sheet-item:not(.more-dup):not(.more-miss))) { display: none; }
+  #user-menu-sheet .sheet-item:not(#btn-logout) { position: relative; min-height: 50px; gap: 14px; padding: 0 12px 0 20px; color: var(--text); }
+  #user-menu-sheet .sheet-item:not(#btn-logout)::before {
+    content: ''; position: absolute; left: 12px; top: 50%; width: 34px; height: 34px; margin-top: -17px;
+    border-radius: 11px; background: var(--accent-soft);
+  }
+  #user-menu-sheet .sheet-item:not(#btn-logout) > .app-icon:first-child {
+    position: relative; font-size: calc(18px * var(--ui-scale)); margin-right: 8px; color: var(--accent-ink);
+  }
+  #user-menu-sheet .sheet-item:not(#btn-logout)::after {
+    content: ''; flex: none; width: 16px; height: 16px; background: currentColor; opacity: .6;
+    -webkit-mask: url(/images/chevron-right.svg) center / contain no-repeat; mask: url(/images/chevron-right.svg) center / contain no-repeat;
+  }
+  #user-menu-sheet .sheet-item .sheet-more { display: none; }
+  .more-empty { display: block; margin: 24px 12px; text-align: center; color: var(--text-dim); }
+  .user-menu-version { padding: 20px 12px 0; text-align: center; }
+
+  /* --- calendar (mobil-13) --- */
+  /* Its own sidebar button opened the drawer; the bottom bar's Folders does
+     the same now, which shows the calendar list in the sheet. */
+  body.calendar-mode .calendar-pane { background: var(--bg); }
+}
+/* Between a phone and the desktop layout (a tablet held upright, a small
+   window) one column the full width would stretch every row to 900px: the
+   list, the message and the calendar keep to a 720px column in the middle,
+   and the bar's four areas and the compose button stay near it. */
+@media (min-width: 601px) and (max-width: 900px) {
+  .content { padding-left: max(0px, calc((100% - 720px) / 2)); padding-right: max(0px, calc((100% - 720px) / 2)); }
+  .bottom-nav { padding-left: max(calc(12px + var(--sal)), calc((100% - 560px) / 2)); padding-right: max(calc(12px + var(--sar)), calc((100% - 560px) / 2)); }
+  .fab-compose { right: max(calc(16px + var(--sar)), calc((100vw - 720px) / 2 + 16px)); }
+  #sidebar, #user-menu-sheet { left: max(0px, calc((100vw - 720px) / 2)); right: max(0px, calc((100vw - 720px) / 2)); }
+  #sidebar { border-radius: 26px 26px 0 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .rail { transition: none; }
+  #sidebar, #user-menu-sheet { transition: none; }
 }
 
 /* ===== Redesign: settings (#settings-modal, settings.js) =====
