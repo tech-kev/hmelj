@@ -1756,7 +1756,18 @@
     "Compact preview": "Aperçu compact",
     "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.": "Rien à relancer. Choisissez un rappel lors de l’envoi : le message apparaîtra ici si personne ne répond à temps.",
     "No attachments yet": "Pas encore de pièces jointes",
-    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "Elles apparaissent ici au fur et à mesure que Hmelj télécharge votre courrier : les messages les plus récents de chaque dossier synchronisé et tout ce que vous ouvrez."
+    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "Elles apparaissent ici au fur et à mesure que Hmelj télécharge votre courrier : les messages les plus récents de chaque dossier synchronisé et tout ce que vous ouvrez.",
+    "Today, {time}": "Aujourd’hui, {time}",
+    "Yesterday, {time}": "Hier, {time}",
+    "{from} to {to}": "{from} à {to}",
+    "Verified": "Vérifié",
+    "SPF, DKIM and DMARC passed": "SPF, DKIM et DMARC validés",
+    "More actions": "Plus d’actions",
+    "Message actions": "Actions du message",
+    "Write a reply to {name}": "Répondre à {name}",
+    "This is a newsletter.": "Ceci est une newsletter.",
+    "{n} external image(s) blocked.": "Images externes bloquées : {n}.",
+    "Always trust {domain}": "Toujours faire confiance à {domain}"
   },
   "prefixes": [
     [

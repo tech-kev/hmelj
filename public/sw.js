@@ -117,6 +117,8 @@ const SHELL = [
   '/images/calendar.svg',
   '/images/bell.svg',
   '/images/send.svg',
+  '/images/alert.svg',
+  '/images/chevron-up.svg',
   // The bundled UI font. Without it an offline start falls back to the OS
   // font for the whole session and the layout shifts once the network returns.
   '/fonts/instrument-sans-latin-wght-normal.woff2',

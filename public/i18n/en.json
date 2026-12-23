@@ -1756,7 +1756,18 @@
     "Compact preview": "Compact preview",
     "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.": "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.",
     "No attachments yet": "No attachments yet",
-    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open."
+    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.",
+    "Today, {time}": "Today, {time}",
+    "Yesterday, {time}": "Yesterday, {time}",
+    "{from} to {to}": "{from} to {to}",
+    "Verified": "Verified",
+    "SPF, DKIM and DMARC passed": "SPF, DKIM and DMARC passed",
+    "More actions": "More actions",
+    "Message actions": "Message actions",
+    "Write a reply to {name}": "Write a reply to {name}",
+    "This is a newsletter.": "This is a newsletter.",
+    "{n} external image(s) blocked.": "{n} external image(s) blocked.",
+    "Always trust {domain}": "Always trust {domain}"
   },
   "prefixes": [
     [

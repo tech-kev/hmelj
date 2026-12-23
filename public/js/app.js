@@ -1340,7 +1340,7 @@ function openCtxMenu(items, x, y, { onClose = null } = {}) {
  * hundreds/thousands unread, since server/index.js's markAccountRead has to
  * touch every in-scope folder. This flips every currently-LOADED unread
  * message matching `matches(m)` to read immediately (same instant feel as
- * marking one message read — see mvToggleRead), then fires `apiCall()` in
+ * marking one message read — see cardToggleRead), then fires `apiCall()` in
  * the background rather than blocking on it.
  *
  * `apiCall()` must resolve to `{ marked, failedFolders, failedAccounts }`
@@ -3733,7 +3733,7 @@ async function openScheduledPreview(item) {
   let data;
   try { data = await API.scheduledItem(item.id); }
   catch (e) {
-    view.innerHTML = `<p style="color:var(--danger)">Error: ${esc(e.message)}</p>`;
+    view.innerHTML = `<p class="mv-error">${iconHtml('alert')}<span>${esc('Error: ' + e.message)}</span></p>`;
     return;
   }
   // The runner may have sent it, or another tab cancelled it, between the click
@@ -3757,41 +3757,50 @@ function renderScheduledPreview(view, data, item) {
   const late = data.sendAt < Date.now() - 60e3;
   const unresolved = data.state === 'unresolved';
   const prio = data.priority && data.priority !== 'normal'
-    ? `<span class="${data.priority === 'high' ? 'mv-priority-high' : ''}" title="Priority">${data.priority === 'high' ? '❗ High priority' : '⬇ Low priority'}</span>` : '';
+    ? `<span class="mv-prio${data.priority === 'high' ? ' mv-priority-high' : ''}" title="${escAttr(I18n.t('Priority'))}">${iconHtml(data.priority === 'high' ? 'alert' : 'chevron-down')}${esc(I18n.t(data.priority === 'high' ? 'High priority' : 'Low priority'))}</span>` : '';
   const fromLine = ident?.name && ident?.email
     ? `${esc(ident.name)} <span class="mv-from-addr">&lt;${esc(ident.email)}&gt;</span>`
     : esc(ident?.email || a?.label || '');
+  const avName = ident?.name || a?.label || '';
+  const avAddr = ident?.email || '';
   const toLine = esc(I18n.t('To') + ': ' + (data.to || '—')) +
     (data.cc ? ' · Cc: ' + esc(data.cc) : '') +
     (data.bcc ? ' · Bcc: ' + esc(data.bcc) : '');
   const due = unresolved ? I18n.t('May have been sent')
     : late ? I18n.t('Sending…')
     : `${I18n.t('Will send')} ${fmtDate(data.sendAt, { long: true })}`;
-  let banner = `<div class="mv-banner">🕗 ${esc(due)}${a ? ' — ' + esc(a.label) : ''}</div>`;
+  let banner = `<div class="mv-banner">${iconHtml('send', 'mv-banner-icon')}<span>${esc(due)}${a ? ' — ' + esc(a.label) : ''}</span></div>`;
   if (data.lastError) {
-    banner += `<div class="mv-banner">⚠ ${esc(`${I18n.t('attempt')} ${data.attempts}: ${data.lastError}`)}</div>`;
+    banner += `<div class="mv-banner mv-banner-danger">${iconHtml('alert', 'mv-banner-icon')}<span>${esc(`${I18n.t('attempt')} ${data.attempts}: ${data.lastError}`)}</span></div>`;
   }
 
   // Wrapped in the same .mv-card the real message renderer produces, so a
   // theme change rebuilds this frame too (see refreshOpenMessageTheme).
+  // Same chrome as a real message (mountReadingChrome) minus everything that
+  // needs a message on a server: the toolbar holds only the queue's ⋯.
+  view.__row = null;
   view.innerHTML = `
+    <div class="mv-toolbar mv-chrome" role="toolbar" aria-label="${escAttr(I18n.t('Message actions'))}">
+      <span class="mv-tb-gap"></span>
+      <button type="button" class="mv-tb-btn" id="mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
+    </div>
+    <h1 class="mv-title mv-chrome" data-no-i18n>${esc(data.subject || I18n.t('(no subject)'))}</h1>
     <article class="mv-card">
     <div class="mv-header-card">
-      <div class="mv-header-top">
-        <h1 class="mv-subject">${esc(data.subject || '(no subject)')}</h1>
-        <div class="mv-header-icons">
-          <button class="icon-btn" id="mv-more" title="More">⋯</button>
+      <div class="mv-sender">
+        <span class="mv-avatar" style="--av:${escAttr(avatarColor(avAddr || avName))}" aria-hidden="true">${esc(avatarInitials(avName, avAddr))}</span>
+        <div class="mv-sender-main">
+          <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${fromLine}</span>${prio}</div>
+          <div class="mv-to-line" data-no-i18n>${toLine}</div>
         </div>
       </div>
-      <div class="mv-from-line">${fromLine} ${prio}</div>
-      <div class="mv-to-line">${toLine}</div>
       ${banner}
     </div>
     <div class="mv-body mv-body-slot"></div>
     ${data.attachments.length ? `<div class="mv-attachments">${data.attachments.map((f) =>
-      // A span, not the .attach-chip anchor a real message uses: the bytes are
-      // in the queue file, not behind a URL, so there is nothing to link to.
-      `<span class="attach-chip attach-chip-static">📎 ${esc(f.filename)} <small>(${Math.round(f.size / 1024)} KB)</small></span>`).join('')}</div>` : ''}
+      // Static tiles: the bytes are in the queue file, not behind a URL, so
+      // there is nothing to link to.
+      attachmentTileHtml(f, null)).join('')}</div>` : ''}
     </article>`;
 
   const card = $('.mv-card', view);
@@ -5462,7 +5471,7 @@ function answerNoteHtml(listEntry, msg) {
   const answered = listEntry?.answered ?? has('\\answered');
   if (!forwarded && !answered) return '';
   const label = forwarded ? I18n.t('You forwarded this message') : I18n.t('You replied to this message');
-  return `<div class="mv-answered">${forwarded ? '↪' : '↩'} ${esc(label)}</div>`;
+  return `<div class="mv-answered">${iconHtml(forwarded ? 'forward' : 'reply')} ${esc(label)}</div>`;
 }
 
 /* Rendered INSIDE .m-subject, not as a sibling: the four grid layouts
@@ -6089,6 +6098,7 @@ function renderList() {
   // The keyboard cursor is a class on a row and the list is rebuilt often —
   // shortcuts.js listens for this rather than renderList knowing about it.
   document.dispatchEvent(new CustomEvent('hmelj:list-rendered'));
+  syncReadingChrome();
 }
 
 /** "All done" — the empty list, with a check mark rather than a shrug. A
@@ -6248,6 +6258,7 @@ function patchList() {
   $('.msg-list-loading', ul)?.remove();
   placePagerRow();
   updateSelectToolbar();
+  syncReadingChrome();
 }
 
 /* ---------- the pager, as a quiet line at the end of the list ----------
@@ -6643,7 +6654,7 @@ async function openMessage(m, { stepped = false } = {}) {
   // Dropped again the moment renderMessage() puts real content here.
   view.classList.add('mv-placeholder');
   MessageFind.close(); // searching the message that was here, not the one arriving
-  view.innerHTML = '<p style="color:var(--text-dim)">Loading message…</p>';
+  view.innerHTML = `<p class="mv-loading"><span class="list-spinner" aria-hidden="true"></span><span>${esc(I18n.t('Loading message…'))}</span></p>`;
   // A conversation row opens as the whole conversation. Anything that isn't one
   // — a live (uncached) listing, a notification deep link, conversation view
   // simply being off — carries no thread count and falls straight through.
@@ -6686,7 +6697,7 @@ function accountOf(entry) {
 function offlineMessageCardHtml(m) {
   const from = m.from?.name || m.from?.address || I18n.t('(unknown)');
   return `<div class="mv-offline">
-    <div class="mv-offline-icon">📭</div>
+    <div class="mv-offline-icon">${iconHtml('offline')}</div>
     <h2 data-no-i18n>${esc(m.subject || I18n.t('(no subject)'))}</h2>
     <p class="mv-offline-meta" data-no-i18n>${esc(from)} · ${esc(fmtDate(m.date, { long: true }))}</p>
     <p>${esc(I18n.t('This message isn’t saved on this device, so it can’t be opened while offline. It will open normally once the connection is back.'))}</p>
@@ -6720,7 +6731,7 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
       view.innerHTML = offlineMessageCardHtml(m);
       return;
     }
-    view.innerHTML = `<p style="color:var(--danger)">Error: ${esc(e.message)}</p>`;
+    view.innerHTML = `<p class="mv-error">${iconHtml('alert')}<span>${esc('Error: ' + e.message)}</span></p>`;
     return;
   }
   if (state.openKey !== rowKey(m)) return; // something else was opened while this was in flight
@@ -6964,7 +6975,7 @@ function invitationHtml(msg) {
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
   const actionable = inv.method === 'REQUEST' && !cancelled;
   return `<div class="mv-invite${cancelled ? ' mv-invite-cancelled' : ''}">
-    <div class="mv-inv-kind">📅 ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
+    <div class="mv-inv-kind">${iconHtml('calendar')} ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
     <dl class="mv-inv-grid">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
     ${actionable ? `<div class="mv-inv-actions">
       <button class="btn-sm mv-inv-btn" data-action="accept">${esc(I18n.t('Accept'))}</button>
@@ -7017,7 +7028,7 @@ function bindInvitation(card, listEntry) {
       } else {
         // Still in the mailbox (the "keep answered requests" mailbox setting).
         // Replaced rather than left alone: the buttons would now be a lie.
-        box.innerHTML = `<div class="mv-inv-kind">📅 ${esc(said)}</div>`;
+        box.innerHTML = `<div class="mv-inv-kind">${iconHtml('calendar')} ${esc(said)}</div>`;
       }
       scheduleReconcile();
       loadFolders();
@@ -7062,13 +7073,18 @@ function bindInvitation(card, listEntry) {
  * everything it needs is in the data attributes, so the handler is bound once
  * per card rather than once per address.
  */
-function addrChip(p) {
+/** `show`: 'both' (name <address>), 'name' (the name, or the address when
+ *  there is none) or 'address'. Whatever is shown, the chip carries both, so
+ *  its menu (Copy address, New message) works the same on all three. */
+function addrChip(p, { show = 'both' } = {}) {
   const address = p?.address || '';
   const name = p?.name || '';
   if (!address && !name) return '';
-  const label = name && address
-    ? `${esc(name)} <span class="mv-addr-email">&lt;${esc(address)}&gt;</span>`
-    : esc(name || address);
+  const label = show === 'name' ? esc(name || address)
+    : show === 'address' ? esc(address || name)
+    : name && address
+      ? `${esc(name)} <span class="mv-addr-email">&lt;${esc(address)}&gt;</span>`
+      : esc(name || address);
   if (!address) return `<span class="mv-addr-plain">${label}</span>`;
   return `<span class="mv-addr" data-address="${escAttr(address)}" data-name="${escAttr(name)}"
     title="${escAttr(I18n.t('Right-click (or long-press) for options'))}">${label}</span>`;
@@ -7098,10 +7114,12 @@ function authChip(msg) {
     a.dkimDomain ? I18n.t('signed by') + ' ' + a.dkimDomain : '',
   ].filter(Boolean).join(' · ');
   if (a.verdict === 'fail') {
-    return `<span class="mv-auth mv-auth-fail" title="${escAttr(detail)}">⚠ ${esc(I18n.t('Failed sender checks'))}</span>`;
+    return `<span class="mv-auth mv-auth-fail" title="${escAttr(detail)}">${iconHtml('alert')}${esc(I18n.t('Failed sender checks'))}</span>`;
   }
   if (a.verdict === 'pass') {
-    return `<span class="mv-auth mv-auth-pass" title="${escAttr(detail)}">🔒 ${esc(I18n.t('Verified sender'))}</span>`;
+    // The redesign's "Verified" badge. Short on purpose; the tooltip says what
+    // was checked and by whom.
+    return `<span class="mv-auth mv-auth-pass" title="${escAttr(I18n.t('SPF, DKIM and DMARC passed') + (detail ? ' · ' + detail : ''))}">${iconHtml('check')}${esc(I18n.t('Verified'))}</span>`;
   }
   // 'partial' and 'none' get nothing. A mailing list breaks SPF by design and a
   // server that checks nothing is the default on plenty of small hosts; marking
@@ -7125,16 +7143,16 @@ function authBanner(msg) {
   const from = msg?.from?.[0];
   let out = '';
   if (a?.verdict === 'fail') {
-    out += `<div class="mv-banner mv-banner-danger">⚠ <b>${esc(I18n.t('This message failed its sender checks.'))}</b>
-      ${esc(I18n.t('It claims to be from a domain it is not authorised to send for. Treat links and attachments in it as untrusted.'))}</div>`;
+    out += `<div class="mv-banner mv-banner-danger">${iconHtml('alert', 'mv-banner-icon')}<span><b>${esc(I18n.t('This message failed its sender checks.'))}</b>
+      ${esc(I18n.t('It claims to be from a domain it is not authorised to send for. Treat links and attachments in it as untrusted.'))}</span></div>`;
   }
   const impersonated = from && authSpoofCheck(from);
   if (impersonated) {
     // Tagged with the address it is about: adding that address to the contacts
     // is what answers this banner, and addAddressToContacts removes it on the
     // spot rather than leaving a warning up that is no longer true.
-    out += `<div class="mv-banner mv-banner-danger mv-banner-spoof" data-addr="${escAttr(from.address || '')}">⚠ <b>${esc(I18n.t('The sender\'s name does not match their address.'))}</b>
-      ${esc(I18n.t('You know this name as {addr} — this message came from somewhere else.').replace('{addr}', impersonated))}
+    out += `<div class="mv-banner mv-banner-danger mv-banner-spoof" data-addr="${escAttr(from.address || '')}">${iconHtml('alert', 'mv-banner-icon')}<span><b>${esc(I18n.t('The sender\'s name does not match their address.'))}</b>
+      ${esc(I18n.t('You know this name as {addr} — this message came from somewhere else.').replace('{addr}', impersonated))}</span>
       <button class="link-btn mv-trust-sender">${esc(I18n.t('This sender is fine'))}</button></div>`;
   }
   return out;
@@ -7391,8 +7409,7 @@ function folderChipHtml(msg) {
     || (path.includes('/') ? path.slice(path.lastIndexOf('/') + 1)
       : /^INBOX\./i.test(path) ? path.slice(path.lastIndexOf('.') + 1)
         : path);
-  const icon = known ? folderIcon(known) : '📁';
-  return `<span class="mv-folder" title="${escAttr(path)}">${icon} ${esc(leaf)}</span>`;
+  return `<span class="mv-folder" title="${escAttr(path)}">${iconHtml('folder')}<span data-no-i18n>${esc(leaf)}</span></span>`;
 }
 
 /**
@@ -7417,30 +7434,26 @@ function iconHtml(name, cls = '') {
   return `<span class="app-icon${cls ? ' ' + cls : ''}" style="--icon:url(/images/${name}.svg)" aria-hidden="true"></span>`;
 }
 
-/** Reply / Reply all / Forward, on the message itself rather than two clicks
- *  into the ⋯ menu — they are most of what anybody does with an open message.
- *
- *  Icon-only, and on a row of their own under the To: line: sharing that line
- *  with the recipients meant three labelled buttons competing with a list of
- *  addresses for the same width, and the addresses lost — a two-recipient
- *  message wrapped to three lines. The name is on the tooltip and on the
- *  aria-label. */
-function messageActionsHtml(unsubBanner = '') {
-  const act = (cls, icon, label) =>
-    `<button class="icon-btn mv-act ${cls}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}">${iconHtml(icon)}</button>`;
-  // The unsubscribe offer shares this row, on the left — it used to sit on a
-  // line of its own above, which for a newsletter meant two rows of chrome
-  // between the recipients and the message. Left of a gap that pushes the
-  // buttons right, so the row reads the same with or without it.
-  return `<div class="mv-actions">
-    <div class="mv-actions-left">${unsubBanner}</div>
-    <div class="mv-actions-btns">
-      ${act('mv-act-reply', 'reply', 'Reply')}
-      ${act('mv-act-replyall', 'reply-all', 'Reply all')}
-      ${act('mv-act-forward', 'forward', 'Forward')}
-      ${act('mv-act-delete', 'delete', 'Delete')}
-    </div>
-  </div>`;
+/** The date in a message's sender block: "Today, 11:42", "Yesterday, 17:20",
+ *  otherwise the long date — the redesign's form, in the app's date settings. */
+function readerDate(date) {
+  if (!date) return '';
+  const d = new Date(date);
+  const group = dayGroupOf(d);
+  if (group === 'today') return I18n.t('Today, {time}').replace('{time}', clockOf(d));
+  if (group === 'yesterday') return I18n.t('Yesterday, {time}').replace('{time}', clockOf(d));
+  return fmtDate(d, { long: true });
+}
+
+/** The attachments of a message as tiles (icon, name, size). Shared by the
+ *  reading pane and the scheduled preview; `href` null draws a static tile for
+ *  a file that only exists in the send queue. */
+function attachmentTileHtml(a, href) {
+  const inner = `<span class="attach-ico">${iconHtml(attachIcon(a.filename))}</span>
+    <span class="attach-text"><span class="attach-name" data-no-i18n>${esc(a.filename)}</span><span class="attach-size">${esc(fmtBytes(a.size))}</span></span>`;
+  return href
+    ? `<a class="attach-chip" href="${escAttr(href)}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}" title="${escAttr(a.filename)}">${inner}</a>`
+    : `<span class="attach-chip attach-chip-static" title="${escAttr(a.filename)}">${inner}</span>`;
 }
 
 /**
@@ -7461,6 +7474,10 @@ function messageActionsHtml(unsubBanner = '') {
  * `inThread` says this card is one of a stack rather than the whole reading
  * pane, which is the only thing that decides whether the quoted half of a
  * reply opens collapsed — see the quote block in messageFrame.js.
+ *
+ * The subject, the toolbar and the reply bar are not part of the card: they
+ * belong to the pane as a whole (mountReadingChrome), once per conversation.
+ * Everything a single card can do is on its ⋯ menu (openCardMenu).
  */
 function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false } = {}) {
   const from = msg.from?.[0] || {};
@@ -7470,14 +7487,14 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   // messageFrame.js#buildDoc and the setting's note in server/store.js.
   const fontOverride = !!state.settings.messageFontOverride;
   const prio = msg.priority && msg.priority !== 'normal'
-    ? `<span class="${msg.priority === 'high' ? 'mv-priority-high' : ''}" title="Priority">${msg.priority === 'high' ? '❗ High priority' : '⬇ Low priority'}</span>` : '';
+    ? `<span class="mv-prio${msg.priority === 'high' ? ' mv-priority-high' : ''}" title="${escAttr(I18n.t('Priority'))}">${iconHtml(msg.priority === 'high' ? 'alert' : 'chevron-down')}${esc(I18n.t(msg.priority === 'high' ? 'High priority' : 'Low priority'))}</span>` : '';
   const authed = authChip(msg);
 
   let banner = authBanner(msg);
   if (msg.blockedRemote > 0) {
-    banner = `<div class="mv-banner">🖼 ${msg.blockedRemote} external image(s) blocked.
-      <button class="link-btn mv-show-images">Show images</button>
-      <button class="link-btn mv-trust-domain">Always trust ${esc(msg.senderDomain)}</button></div>`;
+    banner += `<div class="mv-banner">${iconHtml('image', 'mv-banner-icon')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
+      <span class="mv-banner-acts"><button class="btn-sm mv-show-images">${esc(I18n.t('Show images'))}</button>
+      <button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain || ''))}</button></span></div>`;
   }
   // A read receipt is never sent automatically or silently (see the route in
   // server/index.js for why) — the banner says who asked, and the button is the
@@ -7503,87 +7520,86 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
       ? I18n.t('Unsubscribe link found in this message')
       : unsub.method === 'open' ? I18n.t('Opens the sender\'s unsubscribe page')
         : unsub.method === 'mail' ? I18n.t('Sends an unsubscribe message') : I18n.t('Unsubscribes you in one step');
-    // Compact by default (settings.unsubscribeBannerCompact): the icon and the
-    // button, with the explanation folded away behind the icon. This banner
-    // appears above the first line of every newsletter, so at a large UI scale
-    // a full sentence of it costs more room than the message it introduces.
+    // Compact by default (settings.unsubscribeBannerCompact): one line, "This
+    // is a newsletter." and the button, with the explanation folded away
+    // behind the icon. It appears above the first line of every newsletter.
     const unsubMin = state.settings.unsubscribeBannerCompact !== false;
     // Already done once? Say so, with the date and where it went, instead of
-    // offering the button as though nothing had happened — which is what it did
-    // before: press Unsubscribe, open another message, come back, and the same
-    // button was sitting there with no trace of the first press. Recorded per
-    // SENDER, so every message from this newsletter says it (server/store.js).
-    // The button stays, worded as a repeat: a sender that keeps mailing you is
+    // offering the button as though nothing had happened. Recorded per SENDER,
+    // so every message from this newsletter says it (server/store.js). The
+    // button stays, worded as a repeat: a sender that keeps mailing you is
     // exactly when you want to press it again.
     const already = msg.unsubscribed;
     const said = already
       ? unsubSaid(already, already.at)
       : `${esc(I18n.t('Newsletter'))} — ${esc(what)} (${esc(unsub.label || '')}).`;
-    // Into its own variable, not onto `banner`: this one is rendered INSIDE the
-    // actions row (left of Reply/Forward/Delete) rather than on a line of its
-    // own. It is a small standing offer about the sender, not a warning about
-    // this message, so it belongs beside the buttons and not above them.
+    const lead = already ? I18n.t('Unsubscribed') : I18n.t('This is a newsletter.');
     unsubBanner = `<div class="mv-banner mv-unsub-banner${unsubMin ? ' mv-unsub-min' : ''}${already ? ' mv-unsub-done' : ''}">
-      <button class="mv-unsub-expand" title="${escAttr(I18n.t('Newsletter'))}" aria-expanded="${unsubMin ? 'false' : 'true'}">${already && already.method !== 'open' ? '✅' : '📭'}</button>
+      <button class="mv-unsub-expand" title="${escAttr(I18n.t('Newsletter'))}" aria-label="${escAttr(I18n.t('Newsletter'))}" aria-expanded="${unsubMin ? 'false' : 'true'}">${iconHtml(already && already.method !== 'open' ? 'check' : 'mail')}</button>
+      <span class="mv-unsub-lead">${esc(lead)}</span>
       <span class="mv-unsub-what">${said}</span>
-      <button class="link-btn mv-unsubscribe">${esc(I18n.t(already ? 'Unsubscribe again' : 'Unsubscribe'))}</button></div>`;
+      <button class="btn-sm mv-unsubscribe">${esc(I18n.t(already ? 'Unsubscribe again' : 'Unsubscribe'))}</button></div>`;
   }
   if (receiptTo && !listEntry?.flags?.includes?.('$MDNSent') && !msg.flags?.includes?.('$MDNSent')) {
-    banner += `<div class="mv-banner mv-receipt-banner">📬 ${esc(I18n.t('The sender asked to be told when you read this'))}
-      (${esc(receiptTo)}).
-      <button class="link-btn mv-send-receipt">${esc(I18n.t('Send receipt'))}</button></div>`;
+    banner += `<div class="mv-banner mv-receipt-banner">${iconHtml('mail', 'mv-banner-icon')}<span>${esc(I18n.t('The sender asked to be told when you read this'))}
+      (<span data-no-i18n>${esc(receiptTo)}</span>).</span>
+      <button class="btn-sm mv-send-receipt">${esc(I18n.t('Send receipt'))}</button></div>`;
   }
 
   const attach = msg.attachments.filter((a) => !a.inlineUsed);
 
-  const toLine = 'To: ' + (addrList(msg.to) || esc('me')) +
-    (msg.cc.length ? ' · Cc: ' + addrList(msg.cc) : '');
-  // Name + address, not just the name — shown as one selectable line so the
-  // address can be copied straight out of the header without opening a
-  // separate dialog. Address-only senders (no display name) just show once,
-  // not duplicated.
-  const fromLine = addrChip(from);
+  // "lena@berger.example to max@berger.example" (prototype): the sender's
+  // address, then who it went to — names where there are any, the address on
+  // hover and in each chip's menu.
+  const recipients = (msg.to || []).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
+  const toLine = esc(I18n.t('{from} to {to}'))
+    .replace('{from}', from.address ? addrChip(from, { show: 'address' }) : '')
+    .replace('{to}', recipients)
+    + (msg.cc.length ? ` · ${esc(I18n.t('Cc'))}: ${msg.cc.map((p) => addrChip(p, { show: 'name' })).join(', ')}` : '');
+  const person = { name: from.name || '', address: from.address || '' };
 
   // The header's collapsed/expanded position is remembered across messages
   // (settings.messageHeaderCollapsed) — `collapsed` overrides it for the older
   // messages of a conversation, which always start collapsed no matter what.
+  // Collapsed is the sender line alone: who and when, the two things you scan
+  // a stack of messages for.
   const startCollapsed = collapsed === null ? !!state.settings.messageHeaderCollapsed : collapsed;
-  // The one-line summary that stands in for the full header block. Deliberately
-  // still says who and when: those are the two things you scan a stack of
-  // messages for, and the subject above it is the same on every card of a
-  // conversation anyway.
-  const brief = `${esc(from.name || from.address || '')} · ${esc(fmtDate(msg.date, { long: false }))}`;
 
   const card = document.createElement('article');
   card.className = 'mv-card';
   card.innerHTML = `
     <div class="mv-header-card${startCollapsed ? ' mv-head-collapsed' : ''}">
-      <div class="mv-header-top">
-        <h1 class="mv-subject">${esc(msg.subject)}</h1>
-        <div class="mv-header-icons">
-          <button class="icon-btn mv-star-btn ${listEntry?.flagged ? 'on' : ''}" title="Star">${listEntry?.flagged ? '★' : '☆'}</button>
-          <button class="icon-btn mv-head-toggle" title="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}">${startCollapsed ? '▾' : '▴'}</button>
-          <button class="icon-btn mv-more" title="More">⋯</button>
+      <div class="mv-sender">
+        <span class="mv-avatar" style="--av:${escAttr(avatarColor(person.address || person.name))}" aria-hidden="true">${esc(avatarInitials(person.name, person.address))}</span>
+        <div class="mv-sender-main">
+          <div class="mv-from-line" data-no-i18n><span class="mv-from-name">${addrChip(from, { show: 'name' }) || esc(I18n.t('(unknown)'))}</span>${authed}${prio}</div>
+          <div class="mv-to-line" data-no-i18n>${toLine}</div>
+          <div class="mv-date mv-date-under" title="${escAttr(fmtDate(msg.date, { long: true }))}">${esc(readerDate(msg.date))}</div>
+        </div>
+        <div class="mv-sender-side">
+          <span class="mv-date" title="${escAttr(fmtDate(msg.date, { long: true }))}">${esc(readerDate(msg.date))}</span>
+          <div class="mv-header-icons">
+            <button type="button" class="icon-btn mv-head-toggle" aria-expanded="${startCollapsed ? 'false' : 'true'}" title="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}" aria-label="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}">${iconHtml(startCollapsed ? 'chevron-down' : 'chevron-up')}</button>
+            <button type="button" class="icon-btn mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
+          </div>
         </div>
       </div>
-      <div class="mv-head-brief">${brief}</div>
-      <div class="mv-from-line">${fromLine} ${prio} ${authed}</div>
-      <div class="mv-date">${esc(fmtDate(msg.date, { long: true }))}${folderChipHtml(msg)}</div>
-      <div class="mv-to-line">${toLine}</div>
-      ${messageActionsHtml(unsubBanner)}
+      ${folderChipHtml(msg) ? `<div class="mv-meta-chips">${folderChipHtml(msg)}</div>` : ''}
       ${answerNoteHtml(listEntry, msg)}
       ${banner}
+      ${unsubBanner}
     </div>
     ${invitationHtml(msg)}
     <div class="mv-body mv-body-slot"></div>
     ${attach.length ? `<div class="mv-attachments">${attach.map((a) =>
-      `<a class="attach-chip" href="${escAttr(API.attachmentUrl(msg.__folder, msg.uid, a.index, msg.__account))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}">📎 ${esc(a.filename)} <small>(${Math.round(a.size / 1024)} KB)</small></a>`).join('')}${
+      attachmentTileHtml(a, API.attachmentUrl(msg.__folder, msg.uid, a.index, msg.__account))).join('')}${
       // Only from two up: offering to bundle a single file is a longer way of
-      // doing what the chip beside it already does. `download` and a plain
+      // doing what the tile beside it already does. `download` and a plain
       // href, so this is the browser's own download rather than something this
       // app has to hold in memory and hand over.
       attach.length > 1 ? `<a class="attach-chip attach-chip-all" download href="${escAttr(API.attachmentsZipUrl(msg.__folder, msg.uid, msg.__account))}"
-        title="${escAttr(I18n.t('Download every attachment on this message as one .zip'))}">⤓ ${esc(I18n.t('Download all'))} <small>(${attach.length}, ${Math.round(attach.reduce((n, a) => n + (a.size || 0), 0) / 1024)} KB)</small></a>` : ''
+        title="${escAttr(I18n.t('Download every attachment on this message as one .zip'))}"><span class="attach-ico">${iconHtml('download')}</span>
+        <span class="attach-text"><span class="attach-name">${esc(I18n.t('Download all'))}</span><span class="attach-size">${attach.length} · ${esc(fmtBytes(attach.reduce((n, a) => n + (a.size || 0), 0)))}</span></span></a>` : ''
     }</div>` : ''}`;
 
   // Everything a rebuild of just the iframe needs (theme change) and everything
@@ -7604,12 +7620,12 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     AttachmentViewer.open({ url: a.href, filename: a.dataset.filename, contentType: a.dataset.contentType });
   }));
 
-  // Per message and not remembered: unfolding one banner says what this sender
-  // offers, not that the setting was wrong.
   // On the warning itself, which is the one place you are certainly looking when
   // you disagree with it. Same action as the address chip's menu entry.
   $('.mv-trust-sender', card)?.addEventListener('click', () =>
     trustSenderAddress(msg.from?.[0]?.address, msg.from?.[0]?.address));
+  // Per message and not remembered: unfolding one banner says what this sender
+  // offers, not that the setting was wrong.
   $('.mv-unsub-expand', card)?.addEventListener('click', (e) => {
     const b = e.currentTarget.closest('.mv-unsub-banner');
     const min = b.classList.toggle('mv-unsub-min');
@@ -7620,7 +7636,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   const unsubDone = (text) => {
     const b = $('.mv-unsub-banner', card);
     b.classList.remove('mv-unsub-min');
-    b.innerHTML = `📭 ${text}`;
+    b.innerHTML = `${iconHtml('check', 'mv-banner-icon')}<span>${text}</span>`;
   };
   $('.mv-unsubscribe', card)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -7661,7 +7677,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
       const r = await withMsgCtx(listEntry, (folder, acct) => API.sendReceipt(folder, listEntry.uid, acct));
       // The banner is replaced rather than removed: "nothing happened" is
       // exactly what the old version looked like.
-      $('.mv-receipt-banner', card).innerHTML = `📬 ${esc(I18n.t('Read receipt sent'))} (${esc(r.to || '')}).`;
+      $('.mv-receipt-banner', card).innerHTML = `${iconHtml('check', 'mv-banner-icon')}<span>${esc(I18n.t('Read receipt sent'))} (<span data-no-i18n>${esc(r.to || '')}</span>).</span>`;
     } catch (err) {
       btn.disabled = false;
       toast('Could not send the receipt: ' + err.message);
@@ -7674,29 +7690,6 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     state.settings = await saveServerSettings({ trustedDomains: [...list] });
     reloadCard(card, {});
   });
-  async function mvToggleStar() {
-    const on = !listEntry.flagged;
-    try {
-      await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
-    } catch (err) { toast('Could not star message: ' + err.message); return; }
-    listEntry.flagged = on;
-    const btn = $('.mv-star-btn', card);
-    if (btn) { btn.classList.toggle('on', on); btn.textContent = on ? '★' : '☆'; }
-    // A conversation row draws one star for the whole thread, so starring any
-    // one of its messages has to be reflected there too.
-    const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
-    if (row && on) row.threadFlagged = true;
-    renderList();
-  }
-  async function mvToggleRead() {
-    const seen = !listEntry.seen;
-    try {
-      await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], seen ? ['\\Seen'] : [], seen ? [] : ['\\Seen'], acct)));
-    } catch (err) { toast('Could not update message: ' + err.message); return; }
-    listEntry.seen = seen;
-    noteMemberRead(listEntry, seen);
-    renderList(); loadFolders();
-  }
   /** Show/hide the full header block. Remembered as a setting, so the next
    *  message you open comes up the way you left the last one — that is the
    *  whole point of it being a persisted position rather than a per-message
@@ -7706,8 +7699,10 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
     const head = $('.mv-header-card', card);
     head.classList.toggle('mv-head-collapsed', on);
     const btn = $('.mv-head-toggle', card);
-    btn.textContent = on ? '▾' : '▴';
+    btn.innerHTML = iconHtml(on ? 'chevron-down' : 'chevron-up');
     btn.title = I18n.t(on ? 'Show details' : 'Hide details');
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-expanded', on ? 'false' : 'true');
     if (remember && !!state.settings.messageHeaderCollapsed !== on) {
       state.settings.messageHeaderCollapsed = on;
       // Fire-and-forget: this is a remembered position, not something to block
@@ -7725,55 +7720,215 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   $('.mv-header-card', card).addEventListener('click', (e) => {
     const head = e.currentTarget;
     if (!head.classList.contains('mv-head-collapsed')) return;
-    if (e.target.closest('button, a, .mv-banner')) return; // ★ / ⋯ / "show images" mean themselves
+    if (e.target.closest('button, a, .mv-banner, .mv-addr')) return; // ⋯ / "show images" / an address mean themselves
     setHeadCollapsed(false);
   });
-  $('.mv-star-btn', card).addEventListener('click', mvToggleStar);
-  $('.mv-act-reply', card).addEventListener('click', () => Compose.reply(msg, false));
-  $('.mv-act-replyall', card).addEventListener('click', () => Compose.reply(msg, true));
-  $('.mv-act-forward', card).addEventListener('click', () => Compose.forward(msg, msg.__folder));
-  $('.mv-act-delete', card).addEventListener('click', () => quickDelete(listEntry));
   $('.mv-more', card).addEventListener('click', (e) => {
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
-    openCtxMenu([
-      // Reply / Reply all / Forward are NOT here any more: they are buttons on
-      // the header itself (messageActionsHtml), which is where the three things
-      // people actually do with an open message belong. Keeping them in both
-      // places would have made this menu longer to say the same thing twice.
-      { label: listEntry?.seen ? 'Mark as unread' : 'Mark as read', onClick: mvToggleRead },
-      { label: 'Move', onClick: () => showMoveDialog(msg, listEntry) },
-      ...refileMenuItems(listEntry),
-      // The fetched message, not the list entry, for the sender and subject:
-      // it carries the original subject even where a subject rule shortened
-      // the one shown in the list (subjectOriginal).
-      ...filterLikeThisItems(listEntry, msg.from?.[0] || listEntry?.from)
-        .map((it) => ({ ...it, onClick: () => askFilterLikeThis(
-          listEntry?.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null),
-          msg.from?.[0] || listEntry?.from, listEntry?.subjectOriginal || msg.subject || '') })),
-      // Same bar Ctrl+F opens — the menu entry exists because a phone has no
-      // Ctrl key, and because a keyboard shortcut nobody is told about might
-      // as well not be there. Scoped to THIS message's frame: in a conversation
-      // the pane holds several, and "search in message" means the one whose
-      // menu was opened.
-      { label: 'Search in message', onClick: () => MessageFind.open($('iframe.mv-body-frame', card)) },
-      // "This needs to be in my calendar" is a thing people do with a message
-      // several times a week, and the alternative is retyping the subject into
-      // a form. Offered only where there is somewhere to put it — a read-only
-      // calendar cannot take one, and neither can no calendar at all.
-      ...(hasWritableCalendar() ? [{ label: 'Add to calendar', onClick: () => eventFromMessage(msg) }] : []),
-      { label: 'View headers', onClick: () => showHeadersDialog(msg) },
-      { label: 'Print', onClick: () => printMessage(msg) },
-      // Opening a whole new tab is an awkward, cramped gesture on a phone
-      // (and "New view" implies more screen real estate than a phone has to
-      // give it anyway) — desktop only, same width breakpoint every other
-      // mobile-vs-desktop UI difference in this app already uses.
-      ...(!isMobileViewport() ? [{ label: 'Open in new view', onClick: () => openMessageInNewView(msg) }] : []),
-      // Delete is a button on the header now (messageActionsHtml), beside the
-      // three it belongs with — same reasoning as Reply/Reply all/Forward.
-    ], r.right - 180, r.bottom + 4);
+    openCardMenu(card, r.right - 180, r.bottom + 4, { everything: true });
   });
   return card;
+}
+
+/** Star or unstar the message ONE card shows (the toolbar's star acts on the
+ *  whole conversation instead — see mountReadingChrome). */
+async function cardToggleStar(card) {
+  const listEntry = card.__listEntry;
+  const on = !listEntry.flagged;
+  try {
+    await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+  } catch (err) { toast('Could not star message: ' + err.message); return; }
+  listEntry.flagged = on;
+  // A conversation row draws one star for the whole thread, so starring any
+  // one of its messages has to be reflected there too.
+  const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
+  if (row && on) row.threadFlagged = true;
+  renderList();
+}
+
+async function cardToggleRead(card) {
+  const listEntry = card.__listEntry;
+  const seen = !listEntry.seen;
+  try {
+    await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.flags(folder, [listEntry.uid], seen ? ['\\Seen'] : [], seen ? [] : ['\\Seen'], acct)));
+  } catch (err) { toast('Could not update message: ' + err.message); return; }
+  listEntry.seen = seen;
+  noteMemberRead(listEntry, seen);
+  renderList(); loadFolders();
+}
+
+/**
+ * The ⋯ menu of one message: "all the other actions" of the redesign.
+ *
+ * `everything` adds what the pane's toolbar and reply bar already offer
+ * (reply, forward, archive, delete, read, snooze, move, star). It is on for a
+ * card's own ⋯ and on a phone, where there is no toolbar; off for the
+ * desktop toolbar's ⋯, which would otherwise list its own buttons again.
+ * `icon` is read by the menu once it draws icons (CONTRACT-menu); before that
+ * it is ignored.
+ */
+function openCardMenu(card, x, y, { everything = false } = {}) {
+  const msg = card.__msg;
+  const listEntry = card.__listEntry;
+  const sender = msg.from?.[0] || listEntry?.from || {};
+  const items = [];
+  if (everything) items.push({ label: 'Reply', icon: 'reply', onClick: () => Compose.reply(msg, false) });
+  items.push({ label: 'Reply all', icon: 'reply-all', onClick: () => Compose.reply(msg, true) });
+  if (everything) {
+    items.push({ label: 'Forward', icon: 'forward', onClick: () => Compose.forward(msg, msg.__folder) });
+    items.push({ label: listEntry?.seen ? 'Mark as unread' : 'Mark as read', icon: listEntry?.seen ? 'mail' : 'mail-open', onClick: () => cardToggleRead(card) });
+    items.push(...snoozeMenuItems(listEntry, x, y).map((it) => ({ ...it, icon: 'snooze' })));
+    items.push({ label: 'Move', icon: 'move', onClick: () => showMoveDialog(msg, listEntry) });
+    items.push({ label: listEntry?.flagged ? 'Unstar' : 'Star', icon: 'star', onClick: () => cardToggleStar(card) });
+  }
+  // Archive is a toolbar button; Junk (and "out of Archive") are not.
+  items.push(...refileMenuItems(listEntry)
+    .filter((it) => everything || !/^Move to Archive$/.test(it.label))
+    .map((it) => ({ icon: /spam/i.test(it.label) ? 'spam' : 'archive', ...it })));
+  // The fetched message, not the list entry, for the sender and subject:
+  // it carries the original subject even where a subject rule shortened
+  // the one shown in the list (subjectOriginal).
+  items.push(...filterLikeThisItems(listEntry, msg.from?.[0] || listEntry?.from)
+    .map((it) => ({ ...it, icon: 'filter', onClick: () => askFilterLikeThis(
+      listEntry?.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null),
+      msg.from?.[0] || listEntry?.from, listEntry?.subjectOriginal || msg.subject || '') })));
+  // Same bar Ctrl+F opens — the menu entry exists because a phone has no Ctrl
+  // key. Scoped to THIS message's frame: in a conversation the pane holds
+  // several, and "search in message" means the one whose menu was opened.
+  items.push({ label: 'Search in message', icon: 'search', onClick: () => MessageFind.open($('iframe.mv-body-frame', card)) });
+  // Offered only where there is somewhere to put it — a read-only calendar
+  // cannot take one, and neither can no calendar at all.
+  if (hasWritableCalendar()) items.push({ label: 'Add to calendar', icon: 'calendar', onClick: () => eventFromMessage(msg) });
+  items.push({ label: 'View headers', icon: 'file', onClick: () => showHeadersDialog(msg) });
+  items.push({ label: 'Print', icon: 'file', onClick: () => printMessage(msg) });
+  // Opening a whole new tab is an awkward gesture on a phone — desktop only.
+  if (!isMobileViewport()) items.push({ label: 'Open in new view', icon: 'open-with', onClick: () => openMessageInNewView(msg) });
+  if (everything) items.push({ label: 'Delete', icon: 'trash', danger: true, onClick: () => quickDelete(listEntry) });
+  openCtxMenu(items, x, y, { title: sender.name || sender.address || '', subtitle: msg.subject || '' });
+}
+
+/* ---------- the reading pane's own chrome (redesign) ----------
+ * Toolbar on top, the subject under it, the reply bar at the bottom. One set
+ * per pane rather than per card: a conversation is one thing to archive,
+ * delete or star — the same as its row in the list, whose functions these
+ * call (quickRefile, quickDelete, quickToggleRead, toggleRowStar). The
+ * message-level ones (move, reply, the ⋯) go to the newest card, which is the
+ * one being read.
+ */
+
+/** The newest real card in the pane — what reply and ⋯ act on. */
+function primaryCard(view = $('#message-view')) {
+  const cards = $$('.mv-card:not(.mv-stub)', view);
+  return cards[cards.length - 1] || null;
+}
+
+/** The opened row as the list knows it NOW (a reload replaces the objects). */
+function openRow(view = $('#message-view')) {
+  const row = view?.__row;
+  if (!row) return null;
+  const key = rowKey(row);
+  return state.messages.find((x) => rowKey(x) === key) || row;
+}
+
+function mountReadingChrome(view, row, subject) {
+  view.querySelectorAll(':scope > .mv-chrome').forEach((el) => el.remove());
+  view.__row = row;
+  const btn = (act, icon, label, extra = '') =>
+    `<button type="button" class="mv-tb-btn" data-act="${act}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}"${extra}>${iconHtml(icon)}</button>`;
+  const bar = document.createElement('div');
+  bar.className = 'mv-toolbar mv-chrome';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', I18n.t('Message actions'));
+  bar.innerHTML = `${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('read', 'mail', 'Mark as unread')}${btn('snooze', 'snooze', 'Snooze')}${btn('move', 'move', 'Move')}${btn('star', 'star', 'Star', ' aria-pressed="false"')}
+    <span class="mv-tb-gap"></span>${btn('more', 'more', 'More actions', ' aria-haspopup="menu"')}`;
+  const title = document.createElement('h1');
+  title.className = 'mv-title mv-chrome';
+  title.setAttribute('data-no-i18n', '');
+  title.textContent = subject || I18n.t('(no subject)');
+  const reply = document.createElement('div');
+  reply.className = 'mv-replybar mv-chrome';
+  reply.innerHTML = `<button type="button" class="mv-reply-btn" data-act="reply">${iconHtml('reply')}<span class="mv-reply-long"></span><span class="mv-reply-short">${esc(I18n.t('Reply'))}</span></button>
+    <button type="button" class="mv-forward-btn" data-act="forward">${iconHtml('forward')}<span>${esc(I18n.t('Forward'))}</span></button>
+    <span class="mv-replybar-icons">${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('snooze', 'snooze', 'Snooze')}</span>`;
+  view.prepend(title);
+  view.prepend(bar);
+  view.append(reply);
+  const onAct = (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    e.stopPropagation();
+    readingAct(b.dataset.act, b);
+  };
+  bar.addEventListener('click', onAct);
+  reply.addEventListener('click', onAct);
+  syncReadingChrome();
+}
+
+/** One of the chrome's buttons (toolbar, reply bar, phone top row). */
+async function readingAct(act, anchor) {
+  const view = $('#message-view');
+  const row = openRow(view);
+  const card = primaryCard(view);
+  const r = anchor.getBoundingClientRect();
+  // Archive and delete take the whole conversation with them, so a pane that
+  // still shows what is left of it afterwards (dropOpenCard only removes the
+  // newest card) is closed — the same as when it was a single message.
+  const listed = row && state.messages.includes(row);
+  const closeIfGone = () => {
+    if (listed && !state.messages.includes(row) && state.openKey === rowKey(row)) closeMessage();
+  };
+  switch (act) {
+    case 'archive': if (row) { quickRefile(row, 'archive'); closeIfGone(); } break;
+    case 'delete': if (row) { await quickDelete(row); closeIfGone(); } break;
+    case 'read': if (row) quickToggleRead(row); break;
+    case 'snooze': if (row) snoozeMenuItems(row, r.left, r.bottom + 4)[0]?.onClick(); break;
+    case 'move': if (card) showMoveDialog(card.__msg, card.__listEntry); break;
+    case 'star': if (row) toggleRowStar(row); break;
+    case 'more': if (card) openCardMenu(card, r.right - 220, r.bottom + 4, { everything: isMobileViewport() }); break;
+    case 'reply': if (card) Compose.reply(card.__msg, false); break;
+    case 'forward': if (card) Compose.forward(card.__msg, card.__msg.__folder); break;
+  }
+}
+
+/** Brings the chrome's state (read, starred, what applies here) in line with
+ *  the row — after every list paint, since that is when any of it changes. */
+function syncReadingChrome() {
+  const view = $('#message-view');
+  const top = $('#mv-top-actions');
+  const open = view && !view.hidden && view.__row && view.querySelector(':scope > .mv-toolbar');
+  if (top) top.hidden = !open;
+  if (!open) return;
+  const row = openRow(view);
+  const card = primaryCard(view);
+  const unread = rowUnread(row);
+  const starred = rowStarred(row);
+  const archive = refileFor(row, 'archive');
+  const canSnooze = snoozeMenuItems(row, 0, 0)[0];
+  const set = (sel, fn) => $$(sel).forEach(fn);
+  set('#message-view .mv-chrome [data-act="archive"]', (b) => { b.hidden = !archive || archive.here; });
+  set('#message-view .mv-chrome [data-act="snooze"]', (b) => {
+    b.hidden = !canSnooze;
+    if (canSnooze) { const l = I18n.t(canSnooze.label === 'Un-snooze' ? 'Un-snooze' : 'Snooze'); b.title = l; b.setAttribute('aria-label', l); }
+  });
+  set('#message-view .mv-chrome [data-act="read"]', (b) => {
+    const l = I18n.t(unread ? 'Mark as read' : 'Mark as unread');
+    b.innerHTML = iconHtml(unread ? 'mail-open' : 'mail'); b.title = l; b.setAttribute('aria-label', l);
+  });
+  set('#message-view .mv-chrome [data-act="move"], #message-view .mv-chrome [data-act="more"]', (b) => { b.hidden = !card; });
+  set('#message-view .mv-chrome [data-act="star"], #btn-mv-star', (b) => {
+    const l = I18n.t(starred ? 'Unstar' : 'Star');
+    b.innerHTML = iconHtml(starred ? 'star-filled' : 'star'); b.title = l; b.setAttribute('aria-label', l);
+    b.setAttribute('aria-pressed', String(starred)); b.classList.toggle('on', starred);
+  });
+  const reply = $('#message-view > .mv-replybar');
+  if (reply) {
+    reply.hidden = !card;
+    const from = card?.__msg?.from?.[0] || {};
+    const first = String(from.name || from.address || '').trim().split(/[\s@]/)[0];
+    const long = $('.mv-reply-long', reply);
+    if (long) long.textContent = I18n.t('Write a reply to {name}').replace('{name}', first);
+  }
 }
 
 /** Re-fetches one card's message and swaps it in place — the two things that
@@ -7829,6 +7984,11 @@ function noteMemberRead(entry, seen) {
 function renderMessage(view, msg, listEntry) {
   view.innerHTML = '';
   view.appendChild(buildMessageCard(msg, listEntry));
+  mountReadingChrome(view, listEntry, msg.subject);
+  // A newly opened message starts at its subject, not wherever the previous
+  // one was scrolled to.
+  const pane = view.closest('.reading-pane');
+  if (pane) pane.scrollTop = 0;
 }
 
 /* ---------- conversation (threaded) reading pane ---------- */
@@ -7883,6 +8043,7 @@ async function openThread(m) {
     // Its body didn't load. Leave a line that can be clicked to try again
     // rather than an empty pane or a placeholder that says "Loading…" forever.
     view.appendChild(buildThreadStub(newest));
+    mountReadingChrome(view, m, newest.subject || m.subject);
     toast('Could not open the newest message in this conversation');
     return;
   }
@@ -7890,6 +8051,7 @@ async function openThread(m) {
   newestMsg.__account = accountOf(newest);
   const card = buildMessageCard(newestMsg, newest, { inThread: true });
   view.appendChild(card);
+  mountReadingChrome(view, m, newestMsg.subject);
   // Same read-marking rule as opening a single message — per message, as it is
   // opened, rather than marking a whole conversation read for having glanced at
   // the end of it.
@@ -7902,7 +8064,13 @@ async function openThread(m) {
   const rest = state.settings.conversationExpandAll
     ? freezeWhileLoading(view, members.length, (onProgress) => expandAllStubs(view, onProgress))
     : null;
-  stickCardToTop(card, rest);
+  // A short stack above the newest message (the subject and a few collapsed
+  // lines) stays in view, the way the redesign shows a conversation; only a
+  // long one — or one that is about to grow — gets the newest pinned to the top.
+  const pane = view.closest('.reading-pane');
+  const above = card.offsetTop - view.offsetTop;
+  if (rest || !pane || above > pane.clientHeight / 2) stickCardToTop(card, rest);
+  else pane.scrollTop = 0;
 }
 
 /**
@@ -8015,11 +8183,13 @@ async function expandAllStubs(view, onProgress) {
 function buildThreadStub(entry) {
   const el = document.createElement('div');
   el.className = 'mv-card mv-stub' + (entry.seen ? '' : ' unread');
-  const who = entry.from?.name || entry.from?.address || '(unknown)';
-  el.innerHTML = `
-    <span class="mv-stub-from">${esc(who)}</span>
-    <span class="mv-stub-marks">${entry.flagged ? '★' : ''}${entry.hasAttachment ? '📎' : ''}</span>
-    <span class="mv-stub-date">${esc(fmtDate(entry.date))}</span>`;
+  const who = entry.from?.name || entry.from?.address || I18n.t('(unknown)');
+  // A real button inside, so the line is reachable and operable by keyboard.
+  el.innerHTML = `<button type="button" class="mv-stub-btn" aria-expanded="false">
+    <strong class="mv-stub-from" data-no-i18n>${esc(who)}</strong>
+    <span class="mv-stub-snip" data-no-i18n>${esc(String(entry.preview || entry.subject || '').trim())}</span>
+    <span class="mv-stub-marks">${entry.flagged ? iconHtml('star-filled', 'mv-stub-star') : ''}${entry.hasAttachment ? iconHtml('attachment') : ''}</span>
+    <span class="mv-stub-date" title="${escAttr(fmtDate(entry.date, { long: true }))}">${esc(fmtListTime(entry.date))}</span></button>`;
   el.title = I18n.t('Show this message');
   el.__listEntry = entry; // so dropOpenCard can find it if it is deleted or moved
   el.addEventListener('click', () => expandThreadStub(el, entry, { collapsed: true }));
@@ -8055,7 +8225,10 @@ async function expandThreadStub(stub, entry, { collapsed = true } = {}) {
 function scrollCardToTop(card) {
   const pane = card.closest('.reading-pane');
   if (!pane) { card.scrollIntoView({ block: 'start' }); return; }
-  pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  // Under the pane's sticky toolbar (and the phone's top row), not behind it.
+  const covered = (pane.querySelector('#message-view > .mv-toolbar')?.offsetHeight || 0)
+    + (pane.querySelector('.mv-top-row')?.offsetHeight || 0);
+  pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top - covered;
 }
 
 /**
@@ -8612,6 +8785,8 @@ function bindToolbar() {
   $('#btn-menu').addEventListener('click', () => setSidebarOpen($('#sidebar').classList.contains('collapsed')));
   $('#sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false));
   $('#btn-mv-back').addEventListener('click', () => closeMessage());
+  $('#btn-mv-star')?.addEventListener('click', (e) => readingAct('star', e.currentTarget));
+  $('#btn-mv-more')?.addEventListener('click', (e) => readingAct('more', e.currentTarget));
   // A real sibling button in the same row (see .mv-top-row), so it needs no
   // event juggling to avoid also triggering Back, and Enter/Space reach it for
   // free.

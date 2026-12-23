@@ -301,16 +301,23 @@
              row — a focusable chip nested inside a button element is invalid
              HTML and unreachable by keyboard. -->
         <div class="mv-top-row">
-          <button class="mv-back-btn" id="btn-mv-back" title="Back">← <span>Back</span></button>
+          <button type="button" class="mv-back-btn" id="btn-mv-back" title="Back" aria-label="Back"><span class="app-icon" style="--icon:url(/images/chevron-left.svg)" aria-hidden="true"></span></button>
           <!-- The offline marker for the one screen the toolbar's own marker
                cannot reach: on a phone, opening a message hides the whole list
                pane (and with it #btn-refresh and #conn-status), so without this
                there is nothing left saying the mail on screen is a saved copy.
                Pressing it explains, exactly as the toolbar button does. -->
-          <button type="button" class="mv-offline-chip" id="mv-offline-chip" hidden>⊘ Offline</button>
+          <button type="button" class="mv-offline-chip" id="mv-offline-chip" hidden><span class="app-icon" style="--icon:url(/images/offline.svg)" aria-hidden="true"></span> Offline</button>
+          <!-- Star and the message menu, for the open message (mobil-04); the
+               desktop toolbar inside #message-view carries the same two.
+               Shown by app.js#syncReadingChrome while a message is open. -->
+          <span class="mv-top-actions" id="mv-top-actions" hidden>
+            <button type="button" class="icon-btn" id="btn-mv-star" title="Star" aria-label="Star" aria-pressed="false"><span class="app-icon" style="--icon:url(/images/star.svg)" aria-hidden="true"></span></button>
+            <button type="button" class="icon-btn" id="btn-mv-more" title="More actions" aria-label="More actions" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/more.svg)" aria-hidden="true"></span></button>
+          </span>
         </div>
         <div class="empty-state" id="empty-state">
-          <div class="empty-glyph">🌿</div>
+          <div class="empty-glyph"><span class="app-icon" style="--icon:url(/images/mail-open.svg)" aria-hidden="true"></span></div>
           <p>Select a message to read it here.</p>
         </div>
         <div class="message-view" id="message-view" hidden></div>

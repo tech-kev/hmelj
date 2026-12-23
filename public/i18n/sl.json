@@ -1756,7 +1756,18 @@
     "Compact preview": "Strnjen predogled",
     "Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.": "Ničesar za opomniti. Ob pošiljanju izberi opomnik in sporočilo se prikaže tukaj, če nihče ne odgovori pravočasno.",
     "No attachments yet": "Še ni prilog",
-    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "Prikažejo se tukaj, ko Hmelj prenaša tvojo pošto: najnovejša sporočila vsake sinhronizirane mape in vse, kar odpreš."
+    "They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.": "Prikažejo se tukaj, ko Hmelj prenaša tvojo pošto: najnovejša sporočila vsake sinhronizirane mape in vse, kar odpreš.",
+    "Today, {time}": "Danes, {time}",
+    "Yesterday, {time}": "Včeraj, {time}",
+    "{from} to {to}": "{from} za {to}",
+    "Verified": "Preverjeno",
+    "SPF, DKIM and DMARC passed": "SPF, DKIM in DMARC uspešni",
+    "More actions": "Več dejanj",
+    "Message actions": "Dejanja sporočila",
+    "Write a reply to {name}": "Napiši odgovor za {name}",
+    "This is a newsletter.": "To je novičnik.",
+    "{n} external image(s) blocked.": "Blokirane zunanje slike: {n}.",
+    "Always trust {domain}": "Vedno zaupaj {domain}"
   },
   "prefixes": [
     [

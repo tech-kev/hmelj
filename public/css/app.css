@@ -1271,13 +1271,6 @@ button.mr-av:hover { filter: brightness(1.08); }
 .message-view.mv-placeholder { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; padding: var(--gap, 12px); }
 .empty-glyph { font-size: calc(56px * var(--ui-scale)); opacity: .4; }
 
-/* Deliberately compact everywhere (not just mobile) — an AquaMail-style
-   summary (subject, sender, date, divider, recipient) rather than the
-   avatar + full address + wrapping action-button block this used to be.
-   The list you came from already told you who it's from; this shouldn't
-   compete with the actual message for screen space, especially on a phone
-   where the old version ran to a third of the viewport before you'd even
-   reached the body. */
 /* ---------- icons from public/images (see app.js#iconHtml) ----------
  *
  * A MASK, not an <img>. The files are authored with fill="currentColor", and an
@@ -1314,12 +1307,6 @@ button.mr-av:hover { filter: brightness(1.08); }
   vertical-align: -0.125em; flex: 0 0 auto;
 }
 
-.mv-header-card { margin: 14px 20px 0; padding: 12px 16px; background: var(--surface-2); border-radius: var(--radius); }
-.mv-body { padding: 12px 26px 20px; }
-.mv-header-top { display: flex; align-items: flex-start; gap: 8px; }
-.mv-subject { flex: 1; min-width: 0; font-size: calc(16px * var(--ui-scale)); font-weight: 600; margin: 0; }
-.mv-header-icons { display: flex; gap: 2px; flex: 0 0 auto; margin: -6px -6px 0 0; }
-.mv-star-btn.on { color: #f4b400; }
 .mv-from-line { margin-top: 3px; font-size: calc(13px * var(--ui-scale)); user-select: text; }
 .mv-from-addr { color: var(--text-dim); font-weight: 400; }
 /* A person in a message header (From, To, Cc) — right-click or long-press for
@@ -1350,48 +1337,6 @@ button.mr-av:hover { filter: brightness(1.08); }
   margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
   color: var(--text-dim); font-size: calc(12px * var(--ui-scale));
 }
-/* Reply / Reply all / Forward, on a row of their own under the recipients.
-   They shared that line to begin with, and three buttons and a list of
-   addresses competing for one width meant the addresses wrapped to three lines
-   on a two-recipient message. Right-aligned, out of the way of the reading. */
-.mv-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-/* The four buttons travel together: with an unsubscribe offer beside them there
-   may not be room for both on one line, and half the set wrapping while the
-   other half stays put is worse than the whole group moving down. */
-.mv-actions-btns { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-/* Takes the slack, which is what pushes the buttons to the right — and holds
-   the unsubscribe offer when there is one. min-width:0 so a long expanded
-   banner wraps inside it instead of shoving the buttons off the edge. */
-.mv-actions-left { flex: 1; min-width: 0; display: flex; align-items: center; }
-.mv-actions-left:empty { display: block; }
-/* No padding override: .icon-btn is a fixed 36px box, so padding only takes
-   room away from the icon (see .app-icon). Size it with the box itself. */
-.mv-actions .mv-act { width: 34px; height: 34px; font-size: calc(17px * var(--ui-scale)); color: var(--text-dim); }
-.mv-actions .mv-act:hover { color: var(--accent); }
-/* The one on this row that cannot be undone by pressing it again. */
-.mv-actions .mv-act-delete:hover { color: var(--danger); }
-/* Collapsing the header hides the details, not the actions: "less header" must
-   not also mean "no way to reply". Without the To line above it the row carries
-   the separator itself. */
-.mv-header-card.mv-head-collapsed .mv-actions {
-  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
-}
-/* Collapsed header (the ▾ button; remembered in settings.messageHeaderCollapsed).
-   Four lines of header — subject, sender+address, long date, To/Cc — become
-   two: the subject, and one dim "who · when" line. The banners deliberately
-   stay visible: "N images blocked" is an action, not detail. */
-.mv-head-brief { display: none; margin-top: 2px; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
-.mv-header-card.mv-head-collapsed { padding: 8px 16px; cursor: pointer; }
-.mv-header-card.mv-head-collapsed .mv-head-brief { display: block; }
-.mv-header-card.mv-head-collapsed .mv-from-line,
-.mv-header-card.mv-head-collapsed .mv-date,
-.mv-header-card.mv-head-collapsed .mv-to-line,
-.mv-header-card.mv-head-collapsed .mv-answered { display: none; }
-.mv-header-card.mv-head-collapsed .mv-subject { font-size: calc(14.5px * var(--ui-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The toggle is chrome, not content — visible on hover/focus, always visible on
-   a touch screen where there is no hover to reveal it (see the media query). */
-.mv-head-toggle { color: var(--text-dim); opacity: .45; }
-.mv-card:hover .mv-head-toggle, .mv-head-toggle:focus-visible { opacity: 1; }
 .mv-banner {
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 12px; margin: 10px 0 0; font-size: calc(13px * var(--ui-scale)); display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
@@ -1481,6 +1426,240 @@ button.mr-av:hover { filter: brightness(1.08); }
 .attach-chip.attach-chip-static { cursor: default; color: var(--text-dim); }
 .attach-chip.attach-chip-static:hover { background: transparent; }
 .mv-priority-high { color: var(--danger); font-weight: 600; }
+
+/* ===== Redesign: reading pane (Etappe 5) ======================================
+   Toolbar, subject, older messages as stacked boxes, sender block with avatar
+   and the "Verified" badge, banners, attachment tiles and the reply bar
+   (app.js#buildMessageCard, #mountReadingChrome). The message body itself is
+   untouched: it stays in the sandboxed frame with the user's message font.
+   Selectors start at #message-view where they replace an older rule above. */
+#message-view:not(.mv-placeholder):not([hidden]) { min-height: 100%; display: flex; flex-direction: column; }
+#message-view > .mv-title,
+#message-view > .mv-card,
+#message-view > .mv-stub {
+  width: min(720px, calc(100% - 72px)); margin-inline: auto; box-sizing: border-box;
+}
+#message-view > .mv-card:first-of-type { margin-top: 0; }
+
+.mv-toolbar {
+  position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 2px;
+  padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.mv-tb-gap { flex: 1; }
+.mv-tb-btn {
+  width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: 0 0 auto;
+  color: var(--text-dim); font-size: calc(19px * var(--ui-scale));
+}
+.mv-tb-btn:hover { background: var(--hover); color: var(--text); }
+.mv-tb-btn[data-act="delete"]:hover { color: var(--danger); }
+.mv-tb-btn.on, .mv-tb-btn.on:hover { color: var(--star); }
+.mv-tb-btn[hidden] { display: none; }
+
+#message-view > .mv-title {
+  margin-top: 28px; margin-bottom: 20px; font-size: calc(26px * var(--ui-scale)); line-height: 1.2;
+  font-weight: 700; color: var(--text); overflow-wrap: anywhere; user-select: text;
+}
+
+/* Older messages of a conversation (prototype .ol). */
+#message-view > .mv-stub {
+  display: block; padding: 0; margin-top: 0; margin-bottom: 6px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--surface-2); color: var(--text-dim); cursor: pointer;
+}
+#message-view > .mv-stub:hover { background: var(--surface-2) linear-gradient(var(--hover), var(--hover)); }
+.mv-stub-btn {
+  display: flex; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 14px;
+  text-align: left; color: inherit; font-size: calc(14px * var(--ui-scale)); border-radius: 14px;
+}
+.mv-stub-btn .mv-stub-from {
+  flex: 0 1 auto; max-width: 35%; color: var(--text); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mv-stub-btn .mv-stub-snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-stub-btn .mv-stub-marks { display: inline-flex; gap: 4px; font-size: calc(14px * var(--ui-scale)); }
+.mv-stub-btn .mv-stub-star { color: var(--star); }
+.mv-stub-btn .mv-stub-date { flex: 0 0 auto; font-size: calc(13px * var(--ui-scale)); white-space: nowrap; }
+.mv-stub.unread .mv-stub-btn .mv-stub-from { font-weight: 700; }
+/* Two open messages of one conversation: a rule between them. */
+#message-view > .mv-card:not(.mv-stub) + .mv-card:not(.mv-stub) { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 24px; }
+#message-view > .mv-card:not(.mv-stub) + .mv-stub,
+#message-view > .mv-stub + .mv-card:not(.mv-stub) { margin-top: 14px; border-top: 0; padding-top: 0; }
+
+/* Sender block (prototype .snd). */
+#message-view .mv-header-card { margin: 0 0 20px; padding: 0; background: none; border-radius: 0; }
+#message-view .mv-header-card.mv-head-collapsed { margin-bottom: 12px; cursor: pointer; }
+.mv-sender { display: flex; align-items: center; gap: 14px; }
+.mv-avatar {
+  flex: 0 0 46px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--av, var(--accent)); color: #fff; font-size: calc(17px * var(--ui-scale)); font-weight: 600;
+}
+.mv-sender-main { flex: 1; min-width: 0; }
+#message-view .mv-from-line {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; margin: 0;
+  font-size: calc(16px * var(--ui-scale)); font-weight: 600; color: var(--text);
+}
+.mv-from-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#message-view .mv-to-line {
+  margin: 2px 0 0; padding: 0; border: 0; font-size: calc(14px * var(--ui-scale)); color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#message-view .mv-sender .mv-date { margin: 0; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); white-space: nowrap; }
+#message-view .mv-date-under { display: none; }
+.mv-sender-side { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; align-self: flex-start; margin-top: 4px; }
+.mv-header-icons { display: flex; margin-right: -8px; }
+.mv-header-icons .icon-btn { width: 32px; height: 32px; border-radius: 10px; font-size: calc(17px * var(--ui-scale)); color: var(--text-dim); }
+.mv-header-icons .icon-btn:hover { color: var(--text); }
+/* Collapsed (an older message, or the remembered "Hide details"): who and when. */
+#message-view .mv-head-collapsed .mv-to-line,
+#message-view .mv-head-collapsed .mv-meta-chips,
+#message-view .mv-head-collapsed .mv-answered { display: none; }
+.mv-meta-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 60px; }
+#message-view .mv-folder {
+  display: inline-flex; align-items: center; gap: 5px; margin: 0; padding: 2px 10px;
+  border-radius: 10px; font-size: calc(12px * var(--ui-scale));
+}
+#message-view .mv-answered { display: flex; align-items: center; gap: 6px; margin: 10px 0 0 60px; font-size: calc(13px * var(--ui-scale)); }
+
+/* "Verified" (prototype .ok) and its failing counterpart. */
+#message-view .mv-auth {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 6px; border-radius: 10px;
+  font-size: calc(12px * var(--ui-scale)); font-weight: 600; white-space: nowrap; line-height: 1.5;
+}
+#message-view .mv-auth-pass { color: var(--accent-ink); background: var(--accent-soft); }
+#message-view .mv-auth-fail { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+#message-view .mv-prio {
+  display: inline-flex; align-items: center; gap: 4px; font-size: calc(12px * var(--ui-scale));
+  font-weight: 600; color: var(--text-dim);
+}
+#message-view .mv-prio.mv-priority-high { color: var(--danger); }
+
+/* Notices between the header and the body. */
+#message-view .mv-banner {
+  margin: 14px 0 0; padding: 10px 10px 10px 16px; border: 0; border-radius: 12px;
+  background: var(--surface-2); font-size: calc(14px * var(--ui-scale)); gap: 8px 12px;
+}
+#message-view .mv-banner > span:not(.app-icon):not(.mv-banner-acts):not(.mv-unsub-lead):not(.mv-unsub-what) { flex: 1 1 14em; min-width: 0; }
+#message-view .mv-banner-danger { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--text); }
+#message-view .mv-banner-danger .mv-banner-icon { color: var(--danger); }
+.mv-banner-icon { font-size: calc(18px * var(--ui-scale)); flex: 0 0 auto; color: var(--text-dim); }
+.mv-banner-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+#message-view .mv-banner .btn-sm,
+#message-view .mv-unsubscribe {
+  height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-weight: 600; font-size: calc(13px * var(--ui-scale));
+}
+#message-view .mv-banner .btn-sm:hover { background: var(--surface) linear-gradient(var(--hover), var(--hover)); }
+/* Newsletter (prototype .nl): "This is a newsletter." and Unsubscribe. */
+#message-view .mv-unsub-banner { display: flex; align-items: center; font-size: calc(14px * var(--ui-scale)); }
+#message-view .mv-unsub-banner .mv-unsubscribe { margin-left: auto; }
+.mv-unsub-expand {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; flex: 0 0 auto;
+  color: var(--text-dim); font-size: calc(17px * var(--ui-scale)); margin-left: -6px;
+}
+.mv-unsub-expand:hover { background: var(--hover); color: var(--text); }
+#message-view .mv-unsub-what { flex: 1 1 14em; min-width: 0; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+#message-view .mv-unsub-lead { flex: 1 1 auto; }
+#message-view .mv-unsub-banner:not(.mv-unsub-min) .mv-unsub-lead,
+#message-view .mv-unsub-banner.mv-unsub-min .mv-unsub-what { display: none; }
+#message-view .mv-unsub-done .mv-unsub-expand { color: var(--accent); }
+
+/* Invitation, body, attachments. */
+#message-view .mv-invite { margin: 0 0 20px; border-radius: 14px; border-left-width: 1px; border-color: var(--border); background: var(--surface-2); padding: 14px 16px; }
+#message-view .mv-inv-kind { display: flex; align-items: center; gap: 8px; }
+#message-view .mv-body { padding: 0; }
+#message-view .mv-attachments {
+  display: flex; flex-wrap: wrap; gap: 10px; margin: 24px 0 0; padding: 0 0 8px; border: 0;
+}
+#message-view .attach-chip,
+.attach-chip {
+  display: inline-flex; align-items: center; gap: 12px; max-width: 100%; box-sizing: border-box;
+  padding: 10px 16px 10px 10px; border: 1px solid var(--border); border-radius: 14px;
+  color: var(--text); text-decoration: none; font-size: calc(14px * var(--ui-scale));
+}
+.attach-chip:hover { background: var(--hover); }
+.attach-ico {
+  flex: 0 0 40px; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-ink); font-size: calc(20px * var(--ui-scale));
+}
+.attach-text { display: flex; flex-direction: column; min-width: 0; }
+.attach-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+.attach-size { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+.attach-chip.attach-chip-all { border-style: dashed; }
+.attach-chip.attach-chip-all .attach-ico { background: var(--surface-2); color: var(--text-dim); }
+
+/* Reply bar (prototype .rb): sticks to the bottom of the pane. */
+.mv-replybar {
+  position: sticky; bottom: 0; z-index: 2; margin-top: auto;
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px max(36px, calc((100% - 720px) / 2)) 24px; background: var(--surface);
+}
+.mv-replybar[hidden] { display: none; }
+.mv-reply-btn {
+  flex: 1; min-width: 0; height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 18px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2);
+  color: var(--text-dim); font-size: calc(15px * var(--ui-scale)); text-align: left;
+}
+.mv-reply-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-reply-btn:hover { color: var(--text); background: var(--surface-2) linear-gradient(var(--hover), var(--hover)); }
+.mv-reply-btn .app-icon, .mv-forward-btn .app-icon { font-size: calc(19px * var(--ui-scale)); }
+.mv-reply-short { display: none; }
+.mv-forward-btn {
+  flex: 0 0 auto; height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 18px;
+  border: 1px solid var(--border); border-radius: 14px; font-weight: 600; color: var(--text);
+  font-size: calc(15px * var(--ui-scale));
+}
+.mv-forward-btn:hover { background: var(--hover); }
+.mv-replybar-icons { display: none; }
+
+/* Empty pane, loading and errors. */
+.empty-state .empty-glyph { font-size: calc(48px * var(--ui-scale)); opacity: 1; color: var(--accent); margin-bottom: 8px; }
+.empty-state p { font-size: calc(16px * var(--ui-scale)); }
+.mv-loading, .mv-error { display: flex; align-items: center; gap: 10px; font-size: calc(14px * var(--ui-scale)); color: var(--text-dim); }
+.mv-error { color: var(--danger); }
+.mv-offline-icon { font-size: calc(40px * var(--ui-scale)); color: var(--accent); }
+.mv-loading-rest { top: 74px; }
+
+/* The pop-out window (message.html): the same column, on its own page. */
+.message-popout { max-width: 900px; margin: 0 auto; background: var(--surface); min-height: 100vh; padding-bottom: 32px; box-sizing: border-box; }
+/* The pop-out is usually narrower than the phone breakpoint, but it is not a
+   phone: it keeps the recipients line and a proper top margin. */
+#message-view.message-popout .mv-to-line { display: block; }
+#message-view.message-popout > .mv-title { margin-top: 24px; }
+
+/* Bottom pane: less height, so a tighter header. */
+.content.pane-bottom #message-view > .mv-title { margin-top: 18px; margin-bottom: 14px; }
+
+/* Phone (mobil-04): the top row replaces the toolbar; the reply bar becomes
+   the green Reply button plus archive, delete and snooze. */
+@media (max-width: 900px) {
+  #message-view > .mv-toolbar { display: none; }
+  #message-view > .mv-title,
+  #message-view > .mv-card,
+  #message-view > .mv-stub { width: calc(100% - 40px); }
+  #message-view > .mv-title { margin-top: 4px; }
+  #message-view > .mv-stub { border-radius: 16px; }
+  .mv-stub-btn { height: 52px; font-size: calc(15px * var(--ui-scale)); }
+  .mv-sender { gap: 12px; }
+  #message-view .mv-header-card { margin-bottom: 20px; }
+  #message-view .mv-to-line { display: none; }
+  #message-view .mv-date-under { display: block; font-size: calc(14px * var(--ui-scale)); }
+  #message-view .mv-sender-side .mv-date { display: none; }
+  .mv-header-icons .icon-btn { width: 44px; height: 44px; font-size: calc(20px * var(--ui-scale)); }
+  .mv-meta-chips, #message-view .mv-answered { margin-left: 0; }
+  #message-view .attach-chip { width: 100%; }
+  .attach-name { max-width: none; }
+  #message-view .mv-attachments { flex-direction: column; }
+  #message-view .mv-unsubscribe, #message-view .mv-banner .btn-sm { height: 44px; }
+  .mv-replybar { padding: 10px 10px calc(16px + var(--sab)) 16px; border-top: 1px solid var(--border); gap: 4px; }
+  .mv-reply-btn {
+    flex: 1; height: 52px; justify-content: center; border: 0; border-radius: 16px;
+    background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: calc(16px * var(--ui-scale));
+  }
+  .mv-reply-btn:hover { background: var(--accent); color: var(--on-accent); }
+  .mv-reply-long, .mv-forward-btn { display: none; }
+  .mv-reply-short { display: inline; }
+  .mv-replybar-icons { display: flex; margin-left: 8px; }
+  .mv-replybar-icons .mv-tb-btn { width: 48px; height: 52px; font-size: calc(22px * var(--ui-scale)); }
+}
 
 /* ---------- compose ---------- */
 .compose-window {
@@ -2602,12 +2781,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .mv-top-row { display: none; }
 
 @media (max-width: 900px) {
-  /* A finger is not a pointer: 44px is the smallest target worth aiming at, and
-     the icon inside grows with it. Set on the BOX — padding on a fixed-width
-     .icon-btn shrinks the icon instead of enlarging the button. */
-  .mv-actions { gap: 6px; }
-  .mv-actions .mv-act { width: 44px; height: 44px; font-size: calc(22px * var(--ui-scale)); }
-  .mv-actions-btns { gap: 6px; }
   /* Long folder names, short screen. */
   .mv-folder { max-width: 22ch; }
 
@@ -2663,22 +2836,23 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      reading pane IS the screen, so this sticky row is what sits under the
      status bar. Back is the main control on it; the offline chip joins it at
      the far end whenever there is no connection. */
+  /* mobil-04: back on the left, star and ⋯ on the right, no rule under it —
+     the subject below is what starts the page. */
   .mv-top-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 12px 14px; padding-top: calc(12px + var(--sat));
-    border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); z-index: 1;
+    display: flex; align-items: center; gap: 4px;
+    padding: 8px 8px 4px; padding-top: calc(8px + var(--sat));
+    position: sticky; top: 0; background: var(--surface); z-index: 4;
   }
   .mv-back-btn {
-    display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0;
-    font-size: calc(14px * var(--ui-scale)); font-weight: 600; color: var(--text);
-    text-align: left;
+    display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px;
+    font-size: calc(24px * var(--ui-scale)); color: var(--text);
   }
-  .mv-header-card { margin: 12px 16px 0; padding: 12px 14px; }
-  .mv-stub { margin-left: 16px; margin-right: 16px; padding: 10px 14px; }
-  /* No hover on a touch screen — the collapse toggle can't be hover-revealed. */
-  .mv-head-toggle { opacity: 1; }
-  .mv-body { padding: 12px 16px 24px; }
-  .mv-attachments { margin-left: 16px; margin-right: 16px; }
+  .mv-back-btn:hover { background: var(--hover); }
+  .mv-top-row .mv-offline-chip { margin-right: auto; }
+  .mv-top-actions { display: flex; gap: 4px; margin-left: auto; }
+  .mv-top-actions[hidden] { display: none; }
+  .mv-top-actions .icon-btn { width: 44px; height: 44px; font-size: calc(22px * var(--ui-scale)); color: var(--text-dim); }
+  .mv-top-actions .icon-btn.on { color: var(--star); }
   /* The reading pane *is* the whole screen on mobile (see
      #content.mobile-show-message above) — never let it pick up its own
      horizontal scrollbar (from a long unbroken header line, say). The
