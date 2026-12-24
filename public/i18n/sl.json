@@ -2104,7 +2104,8 @@
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
     "No contact with an e-mail address in that file": "V tej datoteki ni stika z e-poštnim naslovom",
-    "1 row": "1 vrstica"
+    "1 row": "1 vrstica",
+    "Stop syncing {name}?": "Ustaviti sinhronizacijo za {name}?"
   },
   "prefixes": [
     [
@@ -2508,6 +2509,42 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Odgovor o odsotnosti za $1 ni uspel"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "Strežnik je zavrnil uporabniško ime ali geslo ($1). Pri dvostopenjskem preverjanju (iCloud, Fastmail, Nextcloud) tukaj deluje samo geslo za aplikacije iz nastavitev ponudnika."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "Strežnik je sprejel prijavo, vendar je zavrnil dostop do $1. Običajno zbirka pripada drugemu računu."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 na strežniku ne obstaja. Preverite naslov oziroma ali je bila zbirka izbrisana ali preimenovana."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 je videti kot navadna spletna stran, ne naslov CalDAV/CardDAV."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "Ta vnos je bil medtem spremenjen drugje. Vaša sprememba ni bila shranjena, prikazana je različica s strežnika."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "Strežniku je zmanjkalo prostora ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 se ne odziva ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 je odgovoril z napako $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Manjka uporabniško ime ali geslo"
     ]
   ]
 }

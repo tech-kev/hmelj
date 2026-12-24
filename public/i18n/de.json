@@ -1095,8 +1095,8 @@
     "unchanged": "unverändert",
     "If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.": "Wenn dein Anbieter Zwei-Faktor-Authentifizierung verwendet, muss das ein App-Passwort sein, das du in den Einstellungen des Anbieters erzeugst – das Kontopasswort wird immer abgelehnt.",
     "Direction": "Richtung",
-    "Read only — never change anything on the server": "Nur lesen – auf dem Server wird nie etwas geändert",
-    "Two-way — edits here are written back": "Beidseitig – Änderungen hier werden zurückgeschrieben",
+    "Read only — never change anything on the server": "Nur lesen – Server bleibt unverändert",
+    "Two-way — edits here are written back": "Beidseitig – Änderungen auch am Server",
     "Continue": "Weiter",
     "Address books": "Adressbücher",
     "Looking for address books…": "Suche nach Adressbüchern…",
@@ -2104,7 +2104,8 @@
     "This is the last message": "Das ist die letzte Nachricht",
     "This is the first message": "Das ist die erste Nachricht",
     "No contact with an e-mail address in that file": "Kein Kontakt mit E-Mail-Adresse in dieser Datei",
-    "1 row": "1 Zeile"
+    "1 row": "1 Zeile",
+    "Stop syncing {name}?": "„{name}“ nicht mehr synchronisieren?"
   },
   "prefixes": [
     [
@@ -2508,6 +2509,42 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Abwesenheitsantwort an $1 fehlgeschlagen"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "Der Server hat Benutzername oder Passwort abgelehnt ($1). Bei Zwei-Faktor-Anmeldung (iCloud, Fastmail, Nextcloud) geht hier nur ein App-Passwort aus den Einstellungen des Anbieters."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "Der Server hat die Anmeldung angenommen, aber den Zugriff auf $1 verweigert. Meist gehört die Sammlung zu einem anderen Konto."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 gibt es auf dem Server nicht. Prüfe die Adresse, oder ob die Sammlung gelöscht oder umbenannt wurde."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 ist wohl eine gewöhnliche Webseite, keine CalDAV-/CardDAV-Adresse."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "Dieser Eintrag wurde inzwischen woanders geändert. Deine Änderung wurde nicht gespeichert, gezeigt wird der Stand vom Server."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "Der Server hat keinen Speicherplatz mehr ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 antwortet nicht ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 antwortete mit Fehler $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Benutzername oder Passwort fehlt"
     ]
   ]
 }

@@ -368,8 +368,15 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
       });
     } catch { /* no session context (an unauthenticated route) — nothing to attribute it to */ }
   }
-  res.status(e.status || 500).json({ error: e.message });
+  res.status(failStatus(e)).json({ error: e.message });
 });
+
+/** The status a failed request answers with. Never 401: to the browser that means
+ *  exactly one thing, "you are not signed in to Hmelj", and it goes to the login
+ *  page (public/js/api.js). The errors carrying a 401 here come from SOMEBODY
+ *  ELSE's server — a mistyped CardDAV password, a Microsoft sign-in that ran out —
+ *  and threw the user out of Hmelj without ever showing the message. */
+function failStatus(e, fallback = 500) { return e.status === 401 ? 424 : e.status || fallback; }
 
 /** A rough bucket for the Log tab's grouping, from the route that failed. The
  *  client turns these into translated labels; anything unrecognised falls back
@@ -993,7 +1000,7 @@ app.post('/api/oauth/start', wrap(async (req, res) => {
       redirectUri: oauth.redirectUriFrom(req),
     }));
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    res.status(failStatus(e, 400)).json({ error: e.message });
   }
 }));
 
@@ -1036,7 +1043,7 @@ app.post('/api/oauth/attach', requireOwnAccountBody, wrap(async (req, res) => {
     sync.reschedule();
     res.json({ ok: true, email: t.email, migrated: migrating });
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    res.status(failStatus(e, 400)).json({ error: e.message });
   }
 }));
 

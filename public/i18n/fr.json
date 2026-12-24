@@ -2104,7 +2104,8 @@
     "This is the last message": "C’est le dernier message",
     "This is the first message": "C’est le premier message",
     "No contact with an e-mail address in that file": "Aucun contact avec une adresse e-mail dans ce fichier",
-    "1 row": "1 ligne"
+    "1 row": "1 ligne",
+    "Stop syncing {name}?": "Arrêter la synchronisation de {name} ?"
   },
   "prefixes": [
     [
@@ -2508,6 +2509,42 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Échec de la réponse d'absence à $1"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "Le serveur a refusé le nom d'utilisateur ou le mot de passe ($1). Avec l'authentification à deux facteurs (iCloud, Fastmail, Nextcloud), seul un mot de passe d'application créé chez le fournisseur fonctionne ici."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "Le serveur a accepté la connexion mais refuse l'accès à $1. En général, la collection appartient à un autre compte."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 n'existe pas sur le serveur. Vérifiez l'adresse, ou si la collection a été supprimée ou renommée."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 semble être une page web ordinaire, pas une adresse CalDAV/CardDAV."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "Cette entrée a été modifiée ailleurs entre-temps. Votre modification n'a pas été enregistrée, la version du serveur est affichée."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "Le serveur n'a plus d'espace de stockage ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 ne répond pas ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 a répondu par l'erreur $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Le nom d'utilisateur ou le mot de passe manque"
     ]
   ]
 }

@@ -120,7 +120,7 @@ const API = {
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(msg), { status: res.status });
+      throw Object.assign(new Error(API._say(msg)), { status: res.status });
     }
     const data = await res.json();
     // Remember it, so the same question can be answered with no server. Not
@@ -129,6 +129,11 @@ const API = {
     if (method === 'GET') window.Offline?.remember?.(url, data);
     return data;
   },
+
+  /** A server message in the user's language. Here and not at the toast: most
+   *  callers glue it to a prefix they have already translated, and I18n only
+   *  recognises the two halves while both are still English. */
+  _say: (msg) => (typeof I18n === 'undefined' ? msg : I18n.t(msg)),
 
   /**
    * A 5xx that did not come from Hmelj.
@@ -653,7 +658,7 @@ const API = {
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(msg), { status: res.status });
+      throw Object.assign(new Error(API._say(msg)), { status: res.status });
     }
     return res.json();
   },

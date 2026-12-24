@@ -2104,7 +2104,8 @@
     "This is the last message": "This is the last message",
     "This is the first message": "This is the first message",
     "No contact with an e-mail address in that file": "No contact with an e-mail address in that file",
-    "1 row": "1 row"
+    "1 row": "1 row",
+    "Stop syncing {name}?": "Stop syncing {name}?"
   },
   "prefixes": [
     [
@@ -2508,6 +2509,42 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Out-of-office reply to $1 failed"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "The server rejected the username or password ($1). With two-factor authentication (iCloud, Fastmail, Nextcloud) only an app-specific password from that provider's own settings works here."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "The server accepted the sign-in but refused access to $1. Usually the collection belongs to another account."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 does not exist on the server. Check the address, or whether the collection was deleted or renamed."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 looks like an ordinary web page, not a CalDAV/CardDAV address."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "This entry was changed elsewhere in the meantime. Your change was not saved, the server's version is shown."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "The server is out of storage ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 does not answer ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 answered with error $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Username or password is missing"
     ]
   ]
 }

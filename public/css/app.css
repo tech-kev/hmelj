@@ -5511,3 +5511,8 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 }
 /* The matches in a group's "add people" dialog read as a list, not a poster. */
 .cg-editor .cg-pick { text-align: left; }
+/* Settings fields used in a dialog: the label belongs to its own input, not to
+   the one above it. */
+.dialog .set-row { margin-bottom: 12px; }
+.dialog .set-row-text { margin-bottom: 6px; }
+.dialog-error { margin: 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }

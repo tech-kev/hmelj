@@ -4702,11 +4702,11 @@ const Settings = (() => {
     host.querySelectorAll('.ct-book').forEach((b) => b.addEventListener('change', () => toggleContactBook(b.dataset.src, b.dataset.book, b.checked)));
   }
 
-  /** Add or edit one source. Discovery runs from inside the dialog, so a
-   *  mistyped password is corrected there instead of leaving a broken source
+  /** Add or edit one source. Discovery runs before anything is saved, so a
+   *  mistyped password is corrected in the form instead of leaving a broken source
    *  saved behind — which is what happens with a save-then-discover flow, and
    *  it is the common case when adding one. */
-  async function editContactSource(existing, kind = null) {
+  async function editContactSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'carddav';
     const meta = ctSourceKinds[k] || {};
     const accounts = ctAccountsFor(k);
@@ -4715,18 +4715,19 @@ const Settings = (() => {
       return;
     }
     const body = `
-      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || meta.label || '')}">`)}
+      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(typed?.label ?? existing?.label ?? meta.label ?? '')}">`)}
       ${k === 'carddav' ? `
-        ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(existing?.url || '')}">`,
+        ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(typed?.url ?? existing?.url ?? '')}">`,
           I18n.t('The server, or the address book itself if you already have its URL. Hmelj works the rest out.'))}
-        ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(existing?.username || '')}">`)}
-        ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
+        ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(typed?.username ?? existing?.username ?? '')}">`)}
+        ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" value="${escAttr(typed?.password || '')}" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
           I18n.t('If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.'))}
-      ` : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}
+      ` : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), typed?.accountId || existing?.accountId || accounts[0]?.id))}
       ${field(I18n.t('Direction'), sel('cs-direction', [
         ['pull', I18n.t('Read only — never change anything on the server')],
         ['two-way', I18n.t('Two-way — edits here are written back')],
-      ], existing?.direction || 'pull'))}`;
+      ], typed?.direction || existing?.direction || 'pull'))}
+      ${typed?.error ? `<p class="dialog-error" role="alert">${esc(typed.error)}</p>` : ''}`;
 
     const vals = await Dialog.form(existing ? I18n.t('Edit address book source') : I18n.t('Add address book source'), body, {
       okLabel: I18n.t('Continue'),
@@ -4756,12 +4757,13 @@ const Settings = (() => {
       toast(I18n.t('Looking for address books…'), 2500);
       found = await API.discoverContactSource(draft);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      // Back to the form with everything still in it, and the reason under it
+      // (a toast would lie dimmed behind the dialog): one mistyped password is
+      // not a reason to enter the address and the name again.
+      return editContactSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no address books this account can see.'), 8000);
-      return;
+      return editContactSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no address books this account can see.') });
     }
 
     // Which books to sync, chosen against what the server actually reported —
@@ -4794,7 +4796,7 @@ const Settings = (() => {
   async function removeContactSource(id) {
     const src = ctSources.find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop syncing')} ${src?.label || ''}? ${I18n.t('Its contacts are removed from Hmelj. Nothing is deleted on the server, and your own contacts are untouched.')}`,
+      `${I18n.t('Stop syncing {name}?').replace('{name}', () => src?.label || '')} ${I18n.t('Its contacts are removed from Hmelj. Nothing is deleted on the server, and your own contacts are untouched.')}`,
       { title: I18n.t('Stop syncing'), okLabel: I18n.t('Stop syncing'), danger: true })) return;
     try {
       await API.deleteContactSource(id);
@@ -4828,7 +4830,7 @@ const Settings = (() => {
         added: a.added + (b.added || 0), updated: a.updated + (b.updated || 0), removed: a.removed + (b.removed || 0),
       }), { added: 0, updated: 0, removed: 0 });
       const failed = (r.books || []).find((b) => b.error);
-      if (failed) toast(`${I18n.t('Sync failed')}: ${failed.error}`, 8000);
+      if (failed) toast(`${I18n.t('Sync failed')}: ${I18n.t(failed.error)}`, 8000);
       else if (totals.added || totals.updated || totals.removed) {
         toast(`${I18n.t('Synced')}: +${totals.added} ~${totals.updated} -${totals.removed}`);
       } else toast(I18n.t('Already up to date'));
@@ -6694,7 +6696,7 @@ const Settings = (() => {
   async function removeCalendarSource(id) {
     const src = calSources.find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop syncing')} ${src?.label || ''}? ${I18n.t('Its events are removed from Hmelj. Nothing is deleted on the server.')}`,
+      `${I18n.t('Stop syncing {name}?').replace('{name}', () => src?.label || '')} ${I18n.t('Its events are removed from Hmelj. Nothing is deleted on the server.')}`,
       { title: I18n.t('Stop syncing'), okLabel: I18n.t('Stop syncing'), danger: true })) return;
     try {
       await API.deleteCalendarSource(id);
@@ -6727,7 +6729,7 @@ const Settings = (() => {
     try {
       const r = await API.syncCalendarSource(id);
       const failed = (r.calendars || []).find((c) => c.error);
-      if (failed) toast(`${I18n.t('Sync failed')}: ${failed.error}`, 8000);
+      if (failed) toast(`${I18n.t('Sync failed')}: ${I18n.t(failed.error)}`, 8000);
       else {
         const n = (r.calendars || []).reduce((a, c) => a + (c.added || 0), 0);
         toast(n ? `${I18n.t('Synced')}: ${n} ${I18n.t('events')}` : I18n.t('Already up to date'));
