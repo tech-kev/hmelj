@@ -154,6 +154,21 @@ export { escapeText, foldLine };
  *  without having to find and skip them. */
 const ENVELOPE = new Set(['BEGIN', 'END', 'VERSION']);
 
+/** vCard 2.1 wraps a long quoted-printable value the way mail does: `=` at the
+ *  end of the line, and the next line starts WITHOUT a space — so the ordinary
+ *  unfolding never sees it and the rest of the name was lost. Only for a
+ *  property that declares the encoding; a trailing `=` elsewhere is data. */
+function joinSoftBreaks(text) {
+  const out = [];
+  let open = false;
+  for (const line of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+    if (open) out[out.length - 1] = out[out.length - 1].slice(0, -1) + line;
+    else out.push(line);
+    open = line.endsWith('=') && (open || /^[^:]*QUOTED-PRINTABLE[^:]*:/i.test(line));
+  }
+  return out.join('\n');
+}
+
 /**
  * Every vCard in a stream. A CardDAV multiget returns one card per response
  * href, but a pasted .vcf or an exported address book is routinely hundreds in
@@ -164,7 +179,7 @@ const ENVELOPE = new Set(['BEGIN', 'END', 'VERSION']);
  * from `parseCards`' second return value.
  */
 export function parseCards(text) {
-  const src = unfold(text);
+  const src = unfold(joinSoftBreaks(text));
   const cards = [];
   let cur = null;
   let skipped = 0;

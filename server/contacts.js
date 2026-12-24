@@ -66,7 +66,7 @@ export function addContacts(rows) {
     const addr = String(email || '').trim();
     const key = addr.toLowerCase();
     if (!addr.includes('@') || existing.has(key)) continue;
-    contacts.push({ id: crypto.randomUUID(), name: String(name || '').trim(), email: addr });
+    contacts.push({ id: crypto.randomUUID(), name: String(name || '').replace(/\s+/g, ' ').trim(), email: addr });
     existing.add(key);
     added++;
   }

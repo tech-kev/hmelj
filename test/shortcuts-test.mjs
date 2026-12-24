@@ -198,6 +198,7 @@ for (const [why, opts, init] of [
   ['the caret is in a contenteditable', { activeTag: 'CE' }, { key: 'r' }],
   ['Alt is held (a menu accelerator)', {}, { key: 'r', altKey: true }],
   ['Meta is held (the OS owns it)', {}, { key: 'r', metaKey: true }],
+  ['something else has already answered it (Enter in a dialog)', {}, { key: 'r', defaultPrevented: true }],
 ]) {
   const { calls, fire } = makeCtx({ messages: MSGS, openUid: 2, open: { uid: 2 }, ...opts });
   fire(init);
@@ -212,6 +213,14 @@ console.log('\nkeys pressed inside the message body are forwarded, not lost');
   // whose activeElement this side cannot see — so the busy() guard is skipped.
   ctx.__frameKey({ key: 'r', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
   ok(calls.reply?.uid === 2, 'a key from inside the body still acts', calls.error);
+}
+
+console.log('\nthe open user menu has the keyboard to itself');
+{
+  const { calls, ctx, fire } = makeCtx({ messages: MSGS, openUid: 2, open: { uid: 2 } });
+  ctx.document.querySelector = (sel) => (sel === '#user-menu-backdrop.open' ? {} : null);
+  fire('Delete');
+  ok(!calls.del.length, 'Delete does not reach the mail behind it', calls.del.join());
 }
 
 console.log('\nevery binding is reachable and documented');

@@ -767,9 +767,7 @@ export async function accessTokenFor(acc, ownerKey) {
 
   const inflight = (async () => {
     try {
-      const tokens = await refresh(acc, ownerKey);
-      tokenCache.set(key, { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt });
-      return tokens.accessToken;
+      return (await refresh(acc, ownerKey)).accessToken; // refresh caches it
     } catch (e) {
       tokenCache.delete(key);
       throw e;
@@ -819,6 +817,7 @@ export async function refresh(acc, ownerKey) {
     scope: tokens.scope,
     needsReauth: false,
   });
+  tokenCache.set(`${ownerKey}:${acc.id}`, { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt });
   olog.debug(`${acc.label || acc.email}: access token refreshed`);
   return tokens;
 }

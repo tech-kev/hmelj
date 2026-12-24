@@ -13,7 +13,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { config } from './config.js';
-import { parseSearchQuery, queryNeedsBodySearch } from './searchQuery.js';
+import { parseSearchQuery, queryNeedsBodySearch, parseSize, dateWindow, fold } from './searchQuery.js';
 import { log } from './log.js';
 
 const clog = log.scope('cache');
@@ -612,6 +612,19 @@ export function correspondents(userKey, accountList = []) {
 // only as a literal substring, not silently matching more broadly than intended.
 function likeEscape(s) { return String(s).replace(/[%_\\]/g, '\\$&'); }
 
+// SQLite's LIKE folds case for ASCII only, so "übersicht" never found "Übersicht".
+db.function('fold', { deterministic: true }, (s) => (s == null ? null : fold(s)));
+
+/** `col LIKE %text%`, as LIKE matches it for plain ASCII. Anything else goes
+ *  through fold() on both sides — only then, because it is a call into
+ *  JavaScript per row where the plain form is not. */
+function contains(cols, text) {
+  const ascii = /^[\x00-\x7f]*$/.test(text);
+  const like = `%${likeEscape(ascii ? text : fold(text))}%`;
+  const sql = cols.map((c) => `${ascii ? c : `fold(${c})`} LIKE ? ESCAPE '\\'`).join(' OR ');
+  return { sql: cols.length > 1 ? `(${sql})` : sql, params: cols.map(() => like) };
+}
+
 /** Best single completion for the search box's inline autocomplete — the
  * highest-count (tie-broken by most recent) word starting with `prefix`.
  * null if nothing matches (including an empty index — a brand-new install
@@ -622,13 +635,29 @@ export function suggestWord(userKey, prefix) {
   return row ? row.word : null;
 }
 
+// NULL means "has files, but this backend never says what they are called"
+// (Microsoft, Exchange). A message without any file is not unknown: it has none.
+const ATTACHMENT_NAMES = "COALESCE(attachment_names, CASE WHEN has_attachment = 1 THEN NULL ELSE '' END)";
+
 /** One parsed search term (server/searchQuery.js) → a WHERE fragment + its bound
  *  params. Unscoped (field=null) covers subject/from/to — the exact same scope the
  *  live IMAP/EWS search backends use for an unscoped term (see imapClient.js's
  *  termToSearchObject) — never body, which isn't cached at all; callers MUST route a
  *  body-needing query elsewhere first (see buildCacheSearchClause below). */
-function termToLikeClause({ field, text }) {
-  const like = `%${likeEscape(text)}%`;
+function termToLikeClause(term) {
+  const { field, text } = term;
+  // Unknown values (0 for a size Graph never reports, or a date nobody could
+  // read) come out as NULL, which satisfies neither a term nor its NOT.
+  if (field === 'larger') return { sql: 'NULLIF(size, 0) > ?', params: [parseSize(text)] };
+  if (field === 'smaller') return { sql: 'NULLIF(size, 0) < ?', params: [parseSize(text)] };
+  if (field === 'before' || field === 'after' || field === 'newer_than' || field === 'older_than') {
+    const w = dateWindow(term);
+    return 'from' in w ? { sql: 'NULLIF(date, 0) >= ?', params: [w.from] } : { sql: 'NULLIF(date, 0) < ?', params: [w.to] };
+  }
+  if (field === 'is') return { sql: text === 'starred' ? 'flagged = 1' : `seen = ${text === 'read' ? 1 : 0}`, params: [] };
+  // Picks folders, not messages, and is split off long before this
+  // (searchQuery.js#splitFolderTerms). One that got here matches nothing.
+  if (field === 'in') return { sql: '0', params: [] };
   // has:attachment — the one term every backend can answer, since the boolean is
   // cached for all of them. Kept separate from filetype: for exactly that reason.
   if (field === 'has') return { sql: 'has_attachment = 1', params: [] };
@@ -638,15 +667,13 @@ function termToLikeClause({ field, text }) {
   // called "pdf-notes.txt". A name with no extension simply never matches.
   if (field === 'filetype') {
     const ext = String(text).replace(/^\./, '').toLowerCase();
-    return { sql: "attachment_names LIKE ? ESCAPE '\\'", params: [`%.${likeEscape(ext)} %`] };
+    return { sql: `${ATTACHMENT_NAMES} LIKE ? ESCAPE '\\'`, params: [`%.${likeEscape(ext)} %`] };
   }
-  if (field === 'subject') return { sql: "subject LIKE ? ESCAPE '\\'", params: [like] };
-  if (field === 'from') return { sql: "(from_name LIKE ? ESCAPE '\\' OR from_addr LIKE ? ESCAPE '\\')", params: [like, like] };
-  if (field === 'to') return { sql: "to_json LIKE ? ESCAPE '\\'", params: [like] };
-  return {
-    sql: "(subject LIKE ? ESCAPE '\\' OR from_name LIKE ? ESCAPE '\\' OR from_addr LIKE ? ESCAPE '\\' OR to_json LIKE ? ESCAPE '\\')",
-    params: [like, like, like, like],
-  };
+  if (field === 'filename') return contains([ATTACHMENT_NAMES], text);
+  if (field === 'subject') return contains(['subject'], text);
+  if (field === 'from') return contains(['from_name', 'from_addr'], text);
+  if (field === 'to') return contains(['to_json'], text);
+  return contains(['subject', 'from_name', 'from_addr', 'to_json'], text);
 }
 
 /** Builds the WHERE-fragment + bound params for a parsed search query — required
@@ -1072,6 +1099,16 @@ export function saveMessageContent(userKey, accountId, folder, uid, msg, size, p
     try { setPreviewStmt.run(preview, userKey, accountId, folder, uidKey(uid)); } catch { /* a list nicety — never fail a cache write for it */ }
   }
   return row?.rowid ?? null;
+}
+
+/** Adds one flag to a cached message in place. Its own statement rather than a
+ *  save: the body is unchanged, so its search index and its age stay as they are. */
+export function addMessageContentFlag(userKey, accountId, folder, uid, flag) {
+  const msg = getMessageContent(userKey, accountId, folder, uid);
+  if (!msg || msg.flags?.includes(flag)) return;
+  msg.flags = [...(msg.flags || []), flag];
+  db.prepare('UPDATE message_content SET content_json=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?')
+    .run(JSON.stringify(msg), userKey, accountId, folder, uidKey(uid));
 }
 
 const setPreviewStmt = db.prepare('UPDATE messages SET preview=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
@@ -1751,6 +1788,14 @@ export function getMaxUid(userKey, accountId, folder) {
 // RFC 3501 and servers differ on the case they echo back ($Forwarded/$forwarded).
 const FLAG_COLUMN = { '\\seen': 'seen', '\\flagged': 'flagged', '\\answered': 'answered', '$forwarded': 'forwarded', '\\deleted': 'deleted', '\\draft': 'draft' };
 
+/** Which of these messages are unread right now, as far as the cache knows. */
+export function unseenAmong(userKey, accountId, folder, uids) {
+  if (!uids.length) return [];
+  const want = new Set(uids.map(uidKey));
+  return db.prepare('SELECT uid FROM messages WHERE user_key=? AND account_id=? AND folder=? AND seen=0')
+    .all(userKey, accountId, folder).map((r) => uidOut(r.uid)).filter((u) => want.has(uidKey(u)));
+}
+
 /**
  * Mirror a flag change made through Hmelj (flags/delete routes in index.js)
  * into the cache immediately, so the very next read of this folder — a
@@ -1811,6 +1856,33 @@ export function getMessagesByUids(userKey, accountId, folder, uids) {
   const placeholders = keys.map(() => '?').join(',');
   return db.prepare(`SELECT * FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${placeholders})`)
     .all(userKey, accountId, folder, ...keys).map(rowToMessage);
+}
+
+/**
+ * Where a message a notification is about is NOW, or null when it is in no
+ * cached folder any more.
+ *
+ * A notification names a folder and a uid, and both can be out of date by the
+ * time it is shown: a filter files the message away in the same poll that
+ * announced it, or it was read on another device while this one was offline
+ * (server/pushJournal.js replays what was missed). The same row first, then the
+ * same Message-ID anywhere else in the account — never the Sent or Drafts copy.
+ */
+export function locateNotified(userKey, accountId, folder, uid, messageId) {
+  const row = db.prepare(
+    'SELECT folder, uid, seen, special_use FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid=? AND deleted=0',
+  ).get(userKey, accountId, folder, uidKey(uid))
+    || (messageId && db.prepare(
+      `SELECT folder, uid, seen, special_use FROM messages
+       WHERE user_key=? AND account_id=? AND message_id=? AND deleted=0
+         AND COALESCE(special_use, '') NOT IN ('\\Sent', '\\Drafts')
+       ORDER BY COALESCE(special_use, '') IN ('\\Trash', '\\Junk') LIMIT 1`,
+    ).get(userKey, accountId, messageId));
+  if (!row) return null;
+  return {
+    folder: row.folder, uid: uidOut(row.uid), seen: !!row.seen,
+    discarded: row.special_use === '\\Trash' || row.special_use === '\\Junk',
+  };
 }
 
 /**
@@ -2207,6 +2279,8 @@ function rowToMessage(r) {
     // '' when nothing is known yet (body never cached) — the client drops the
     // line rather than leaving a gap. See the column's comment in the schema.
     preview: r.preview || '',
+    // What an offline filetype:/filename: search on this device reads.
+    ...(r.attachment_names != null ? { attachmentNames: r.attachment_names } : {}),
     // Always present, not just for a subtree read: with subtreeDelimiter (or a
     // conversation spanning Sent) the rows genuinely span folders and the
     // client has no other way to know which one a message came from (it
@@ -2350,6 +2424,11 @@ function threadRowToMessage(r, homeFolders) {
   msg.threadUids = group
     .filter((m) => !homeFolders || homeFolders.has(m.folder))
     .map((m) => uidOut(m.uid));
+  // The folder those uids are in — NOT always `folder`, which is the newest
+  // message's: a conversation you answered last is drawn from the reply in
+  // Sent, while its threadUids are the messages in the Inbox. An action that
+  // paired the two would reach whatever carries those numbers in Sent.
+  if (homeFolders) [msg.threadFolder] = homeFolders;
   return msg;
 }
 
@@ -2361,12 +2440,13 @@ const EXCLUDED_INBOX_USE = ['\\Trash', '\\Junk', '\\Drafts', '\\Sent'];
  * `accounts` is [{id, label, color, sentFolder}] for the requesting user's
  * mail accounts (cache.js has no notion of accounts on its own).
  */
-export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false }) {
+export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false }) {
   if (!accounts.length) return { total: 0, messages: [] };
   const ids = accounts.map((a) => a.id);
   const placeholders = ids.map(() => '?').join(',');
   const params = [userKey, ...ids];
-  let where = `user_key=? AND account_id IN (${placeholders}) AND deleted=0`;
+  let where = `user_key=? AND account_id IN (${placeholders})`;
+  if (!showDeleted) where += ' AND deleted=0';
 
   if (box === 'sent') {
     const clauses = accounts.map((a) => { params.push(a.id, a.sentFolder || 'Sent'); return '(account_id=? AND folder=?)'; });
@@ -2417,6 +2497,15 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
   if (box !== 'sent' && !q && !flaggedOnly) {
     const snoozeClauses = accounts.filter((a) => a.snoozeFolder).map((a) => { params.push(a.id, a.snoozeFolder); return '(account_id=? AND folder=?)'; });
     if (snoozeClauses.length) where += ` AND NOT (${snoozeClauses.join(' OR ')})`;
+    // The Archive likewise: it counts for no badge either, and without this a
+    // message just archived came straight back into the list it was filed out
+    // of, as soon as the cache had picked up the Archive. By use and by the
+    // account's own mapping, as for Sent above.
+    where += ' AND special_use IS NOT ?';
+    params.push('\\Archive');
+    const archiveClauses = accounts.filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX')
+      .map((a) => { params.push(a.id, a.archiveFolder); return '(account_id=? AND folder=?)'; });
+    if (archiveClauses.length) where += ` AND NOT (${archiveClauses.join(' OR ')})`;
   }
   if (unreadOnly) where += ' AND seen=0';
   // "Starred only" (the toolbar's ★ — see public/js/app.js's #btn-starred-only).

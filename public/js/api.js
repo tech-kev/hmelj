@@ -18,6 +18,13 @@
 // account explicitly per-call sidesteps the shared-mutable-state race
 // entirely rather than trying to serialize around it.
 const API = {
+  /** Translated here and not where it is shown: most places put it behind a text
+   *  of their own ("Could not save that: …"), and the page translator only knows
+   *  whole sentences. */
+  _offlineText() {
+    const text = 'No connection to the Hmelj server';
+    return typeof I18n === 'undefined' ? text : I18n.t(text);
+  },
   account: null, // current mail account id ('all' handled by the app via unified endpoints)
   _acct(url, accountId) {
     // null/undefined both mean "no override" -> fall back to the ambient
@@ -38,7 +45,7 @@ const API = {
    * rejects outright. */
   _offlineError() {
     window.Connection?.noteFailure();
-    return Object.assign(new Error('No connection to the Hmelj server'), { offline: true });
+    return Object.assign(new Error(API._offlineText()), { offline: true });
   },
 
   /** Nothing answered. For a GET that is a question the offline cache may be
@@ -58,7 +65,7 @@ const API = {
     // every few seconds — with a full reconnect refresh on every flip. What the
     // app itself asks for, and connection.js's own probe, decide this.
     const err = background
-      ? Object.assign(new Error('No connection to the Hmelj server'), { offline: true })
+      ? Object.assign(new Error(API._offlineText()), { offline: true })
       : API._offlineError();
     if (method !== 'GET') throw err;
     const hit = await window.Offline?.recall?.(url);
@@ -113,22 +120,30 @@ const API = {
       throw new Error('Not authenticated');
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(msg), { status: res.status });
+      throw Object.assign(new Error(API._say(msg)), { status: res.status });
     }
     const data = await res.json();
     // Remember it, so the same question can be answered with no server. Not
     // awaited: a cache write must never add latency to a response somebody is
     // waiting for, and offline.js swallows its own failures.
-    if (method === 'GET') window.Offline?.remember?.(url, data);
+    // Saving the settings answers with all of them, so it replaces the offline copy
+    // as well: without that, a language chosen today was the old one again as soon
+    // as the app was next opened without a connection.
+    if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
     return data;
   },
+
+  /** A server message in the user's language. Here and not at the toast: most
+   *  callers glue it to a prefix they have already translated, and I18n only
+   *  recognises the two halves while both are still English. */
+  _say: (msg) => (typeof I18n === 'undefined' ? msg : I18n.t(msg)),
 
   /**
    * A 5xx that did not come from Hmelj.
@@ -255,10 +270,17 @@ const API = {
   // login can see, which is what the sidebar total, the tab title and both
   // app badges need (see server/unread.js).
   unread: () => API.get('/api/unread'),
+  /** before:/after: name calendar days, and whose day it is depends on where the
+   *  reader sits. Sent only with a search that has such a term, so every other
+   *  request keeps the URL the offline cache already knows it by. */
+  _searchZone: (params, q) => {
+    if (/\b(before|after):/i.test(q || '')) params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+    return params;
+  },
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
-    // Only "select all in this list" asks for bigger pages (app.js#selectedKeys).
+    // Only "select all in this list" asks for bigger pages (app.js#collectListKeys).
     if (opts.pageSize) q.set('pageSize', opts.pageSize);
     if (opts.q) q.set('q', opts.q);
     if (opts.unread) q.set('unread', '1');
@@ -267,6 +289,7 @@ const API = {
     // "Search everywhere" — every folder of every account, asked live, header and
     // body (see server/index.js). Only ever set from the search footer's link.
     if (opts.scope) q.set('scope', opts.scope);
+    API._searchZone(q, opts.q);
     return API.get('/api/unified/' + box + '?' + q);
   },
   // Composer spell checking (server/proofread.js). Word-level, not
@@ -285,7 +308,13 @@ const API = {
   },
   clearUserLog: () => API.del('/api/log'),
   settings: () => API.get('/api/settings'),
-  saveSettings: (s, opts) => API._req('PUT', '/api/settings', s, opts),
+  saveSettings: async (s, opts) => {
+    const next = await API._req('PUT', '/api/settings', s, opts);
+    // The copy an offline start reads. Without this it came up in the language
+    // and the design from before the last change.
+    window.Offline?.remember?.('/api/settings', next);
+    return next;
+  },
   identities: () => API.get('/api/identities'),
   saveIdentities: (l) => API.put('/api/identities', l),
   contacts: () => API.get('/api/contacts'),
@@ -369,8 +398,10 @@ const API = {
   // The browser's own zone rides along so the server can resolve floating
   // events and decide which DAY each occurrence belongs to — neither of which
   // the browser should be doing for itself (see server/calendarEvents.js).
+  /** Settings › Calendars › Time zone, or this device's when that is empty. */
+  calendarZone: () => state.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
   calendarEvents: (from, to, calendarIds = null) => API.get('/api/calendar/events?from=' + from + '&to=' + to
-    + '&tz=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || '')
+    + '&tz=' + encodeURIComponent(API.calendarZone())
     + (calendarIds?.length ? '&calendars=' + encodeURIComponent(calendarIds.join(',')) : '')),
   // ---- writing ----
   // `scope` is required rather than defaulted on both of these: on a repeating
@@ -427,7 +458,7 @@ const API = {
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
-  saveHolidayOverrides: (map) => API._req('PATCH', '/api/holidays', map),
+  saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
@@ -440,12 +471,13 @@ const API = {
   folders: (accountId, { live = false } = {}) => API.get(API._acct('/api/folders' + (live ? '?live=1' : ''), accountId)),
   /** "Archive before…" — `dryRun` answers only how many would move, which is
    *  what the confirmation names before anything is touched. */
-  archiveBefore: (path, before, { dryRun = false, accountId } = {}) =>
-    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun }),
+  archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
+    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
   deleteFolder: (path, accountId) => API.del(API._acct('/api/folders/' + encodeURIComponent(path), accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
-  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId)),
+  /** Answers with a background task (see jobs below), not with the result. */
+  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),
   markFolderRead: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId)),
   markAccountRead: (accountId) => API.post(API._acct('/api/account/mark-read', accountId)),
   markAllAccountsRead: () => API.post('/api/unified/mark-read'),
@@ -459,10 +491,30 @@ const API = {
   anScanCancel: (accountId) => API.post(API._acct('/api/analytics/scan-cancel', accountId)),
   anSenders: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/senders?sort=' + encodeURIComponent(sort || 'bytes') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 100) + '&offset=' + (offset || 0), accountId)),
   anLargest: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/largest?sort=' + encodeURIComponent(sort || 'size') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 200) + '&offset=' + (offset || 0), accountId)),
-  anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query', accountId), body),
-  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete', accountId), body),
+  anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  // Each of these three answers a dryRun with numbers, and otherwise with the
+  // background task it started.
+  anDeleteJob: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), { ...body, background: true }),
+  anArchive: (accountId, body) => API.post(API._acct('/api/analytics/archive?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anUnsubscribe: (accountId, body) => API.post(API._acct('/api/analytics/unsubscribe', accountId), body),
+  anSubscriptionMethods: (accountId) => API.post(API._acct('/api/analytics/subscriptions/methods', accountId)),
   anClear: (accountId) => API.post(API._acct('/api/analytics/clear', accountId)),
   anSubscriptions: (accountId) => API.get(API._acct('/api/analytics/subscriptions', accountId)),
+
+  // Background tasks (server/jobs.js, public/js/tasks.js). The list is the
+  // signed-in person's own, whatever account is on screen; only starting one
+  // names a mail account.
+  jobs: () => API.get('/api/jobs'),
+  job: (id) => API.get('/api/jobs/' + encodeURIComponent(id)),
+  /** { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove } */
+  startJob: (accountId, body) => API.post(API._acct('/api/jobs', accountId), body),
+  jobCancel: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/cancel'),
+  jobRetry: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/retry'),
+  jobUndo: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/undo'),
+  jobOpened: (id, address) => API.post('/api/jobs/' + encodeURIComponent(id) + '/opened', { address }),
+  jobDismiss: (id) => API.del('/api/jobs/' + encodeURIComponent(id)),
+  jobsClear: () => API.del('/api/jobs'),
 
   messages: (folder, opts = {}, accountId) => {
     const q = new URLSearchParams();
@@ -475,6 +527,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
   },
   /** Unfinished mail, both halves at once: `links` — every message with an
@@ -556,7 +609,7 @@ const API = {
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert })),
   // Queued rather than failed when there is no server: the composed message is
   // kept whole (recipients, body, attachments) and goes out on reconnect. The
-  // response carries `queued: true` — compose.js says so instead of "Sending…",
+  // response carries `offline: true` — compose.js says so instead of "Sending…",
   // which offline would be a promise nothing was keeping.
   send: (payload, accountId) => API._write(
     'send', accountId || '', { payload },
@@ -616,14 +669,14 @@ const API = {
       throw new Error('Not authenticated');
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(msg), { status: res.status });
+      throw Object.assign(new Error(API._say(msg)), { status: res.status });
     }
     return res.json();
   },
@@ -631,9 +684,13 @@ const API = {
   adminDeleteFontStyle: (id, style) => API.del('/api/admin/fonts/' + id + '/' + style),
 
   pushSubscriptions: () => API.get('/api/push/subscriptions'),
-  pushSubscribe: (subscription, ua) => API.post('/api/push/subscribe', { subscription, ua }),
+  // `replaces`: the endpoint this browser had until now (server/push.js).
+  pushSubscribe: (subscription, ua, replaces) => API.post('/api/push/subscribe', { subscription, ua, replaces }),
+  pushAddDevice: (device) => API.post('/api/push/devices', device),
+  pushMissed: () => API.get('/api/push/missed'),
   pushUnsubscribe: (endpoint) => API.del('/api/push/subscribe/' + encodeURIComponent(endpoint)),
   pushTest: () => API.post('/api/push/test'),
+  pushTestStatus: (id) => API.get('/api/push/test/' + encodeURIComponent(id)),
 
   adminUsers: () => API.get('/api/admin/users'),
   adminSetUserDisabled: (id, disabled) => API._req('PATCH', '/api/admin/users/' + id, { disabled }),

@@ -213,7 +213,18 @@ const Compose = (() => {
   // always passed `cid` through (it was written for a filter's redirect); the
   // composer simply never set it before.
   let attachments = [];
-  let draftUid = null;
+  // The saved copy of the message in the window: `uid` in `accountId`'s Drafts
+  // folder. A new object per message (open()), and that is what a slow answer
+  // checks itself against: a save or an attachment that comes back after the
+  // window has moved on must not end up in the next message. `key` names the
+  // message on this device's offline queue (outbox.js), where it has no uid.
+  let draft = { uid: null, accountId: null, key: '' }; // nothing open yet
+  function newDraft(savedUid = null, accountId = null) { return { uid: savedUid, accountId, key: uid() }; }
+  // Attachments still on their way in (a forward's, a reopened draft's), as one
+  // promise, or null. Sending or saving waits for it: without that, a forward
+  // sent quickly went out without its files, and said nothing.
+  let partsLoading = null;
+  let sending = false; // a send is being handed over — no autosave may slip in behind it
   let replyMeta = null; // {inReplyTo, references, original} — `original` is {accountId, folder, uid, kind}, see markOriginal below
   // Recipients HMELJ put in the To/Cc fields, not the user — today only a
   // reply's (and reply-all's) addresses. They are excluded from the automatic
@@ -284,18 +295,24 @@ const Compose = (() => {
     growRecipients();
   }
 
+  // Who this message goes out as. `fromAddress` and `fromName` only for a
+  // catch-all identity (server/catchAll.js) writing as another address at its
+  // domain, and '' otherwise. The chip in the From row (#c-from) shows it and
+  // opens the picker that changes it (public/js/fromPicker.js).
+  let sender = { identityId: null, fromAddress: '', fromName: '' };
+
+  /** Called at boot and after Settings saves — possibly with a message open, so
+   *  its sender is kept as long as it still exists. */
   function setIdentities(list) {
     identities = list;
-    const sel = document.getElementById('c-identity');
-    const opt = (i) => `<option value="${i.id}" ${i.default ? 'selected' : ''}>${esc(i.name || '')} &lt;${esc(i.email)}&gt;${i.organization ? ' — ' + esc(i.organization) : ''}</option>`;
-    const groups = (state.accounts || []).map((a) => ({ account: a, items: list.filter((i) => i.accountId === a.id) })).filter((g) => g.items.length);
-    const orphans = list.filter((i) => !(state.accounts || []).some((a) => a.id === i.accountId));
-    sel.innerHTML = groups.map((g) => `<optgroup label="${escAttr(g.account.label)}">${g.items.map(opt).join('')}</optgroup>`).join('')
-      + (orphans.length ? `<optgroup label="${escAttr(I18n.t('Other'))}">${orphans.map(opt).join('')}</optgroup>` : '');
+    if (!identities.some((i) => i.id === sender.identityId)) {
+      sender = { identityId: (list.find((i) => i.default) || list[0])?.id ?? null, fromAddress: '', fromName: '' };
+    }
+    paintSender();
   }
 
   function currentIdentity() {
-    return identities.find((i) => i.id === document.getElementById('c-identity').value) || identities[0] || {};
+    return identities.find((i) => i.id === sender.identityId) || identities[0] || {};
   }
 
   /** Best identity for a given mail account: its own default, else its
@@ -317,64 +334,110 @@ const Compose = (() => {
 
   /* ---------- catch-all identities (public/js/fromAddress.js) ----------
    * An identity that names a catch-all domain may send as any address at it.
-   * The From row then grows a small "Send as [local] @domain" box; for every
-   * other identity that box stays hidden, payload() carries no fromAddress,
-   * and nothing about the composer is different.
+   * For every other identity payload() carries neither fromAddress nor
+   * fromName, and nothing about the message is different.
    */
 
-  /** The catch-all domain of the identity in the From select, or ''. */
+  /** The catch-all domain of the message's identity, or ''. */
   function fromAliasDomain() {
     const id = currentIdentity();
     return FromAddress.allows(id, state.accounts) ? FromAddress.domainOf(id) : '';
   }
 
-  /** Show or hide the box for the selected identity and fill it in: with the
-   *  alias a reply or a reopened draft asked for, else the identity's own. */
-  function syncFromAlias(fromAddress = '') {
-    syncFromDot();
-    const box = document.getElementById('c-from-alias');
-    const domain = fromAliasDomain();
-    box.hidden = !domain;
-    if (!domain) return;
-    document.getElementById('c-from-domain').textContent = '@' + domain;
-    const own = FromAddress.atDomain(currentIdentity().email, domain) ? FromAddress.localPart(currentIdentity().email) : '';
-    document.getElementById('c-from-local').value =
-      FromAddress.atDomain(fromAddress, domain) ? FromAddress.localPart(fromAddress) : own;
-  }
-
-  /** The From row's dot: the colour of the account the selected identity sends
-   *  through, the same colour that account wears in the sidebar and the list.
-   *  Runs wherever the identity changes, which is exactly where syncFromAlias
-   *  runs, so it is called from there. */
-  function syncFromDot() {
-    const dot = document.getElementById('c-from-dot');
-    if (!dot) return;
-    const acct = (state.accounts || []).find((a) => a.id === currentIdentity().accountId);
-    dot.style.background = acct?.color || '';
-    dot.hidden = !acct?.color;
-  }
-
-  /** What payload() sends as `fromAddress`: nothing unless the box is showing
-   *  a valid address that is not simply the identity's own. */
+  /** What payload() sends as `fromAddress`: nothing unless it is a possible
+   *  address that is not simply the identity's own. Asked again each time, not
+   *  only when it was picked: Settings can take the domain off the identity
+   *  while the message is open. */
   function fromAliasAddress() {
     const domain = fromAliasDomain();
-    if (!domain) return undefined;
-    const local = document.getElementById('c-from-local').value.trim();
-    if (!FromAddress.validLocal(local)) return undefined;
-    const address = `${local}@${domain}`;
-    return address.toLowerCase() === String(currentIdentity().email || '').toLowerCase() ? undefined : address;
+    if (!domain || !FromAddress.atDomain(sender.fromAddress, domain)) return undefined;
+    return sender.fromAddress.toLowerCase() === String(currentIdentity().email || '').toLowerCase() ? undefined : sender.fromAddress;
   }
 
-  /** Before sending: a box that holds something which is not an address says
-   *  so, instead of the message quietly going out from the identity's own.
-   *  (An autosaved draft does fall back quietly — it must never be refused.) */
-  function fromAliasInvalid() {
-    if (!fromAliasDomain()) return false;
-    const local = document.getElementById('c-from-local').value.trim();
-    if (!local || FromAddress.validLocal(local)) return false;
-    toast(I18n.t('That is not a valid sender address'), 5000);
-    document.getElementById('c-from-local').focus();
-    return true;
+  /** …and as `fromName`: a display name typed in the picker. */
+  function fromAliasName() {
+    const name = fromAliasDomain() ? sender.fromName.trim() : '';
+    return name && name !== currentIdentity().name ? name : undefined;
+  }
+
+  /** Puts a sender on the message without touching anything else on it. An
+   *  identity that does not exist (any more) leaves the one there is. */
+  function putSender({ identityId = null, fromAddress = '', fromName = '' } = {}) {
+    if (identityId && identities.some((i) => i.id === identityId)) sender = { identityId, fromAddress: fromAddress || '', fromName: fromName || '' };
+    else sender = { ...sender, fromAddress: fromAddress || '', fromName: fromName || '' };
+    paintSender();
+  }
+
+  /** The From chip: the account's colour (the one it wears in the sidebar and
+   *  the list), the name and the address the message really goes out with. */
+  function paintSender() {
+    const chip = document.getElementById('c-from');
+    if (!chip) return;
+    const id = currentIdentity();
+    const name = fromAliasName() || id.name || '';
+    const email = fromAliasAddress() || id.email || '';
+    const color = (state.accounts || []).find((a) => a.id === id.accountId)?.color || '';
+    const dot = chip.querySelector('.c-from-dot');
+    dot.style.background = color;
+    dot.hidden = !color;
+    chip.querySelector('.c-from-name').textContent = name || email;
+    chip.querySelector('.c-from-addr').textContent = name ? email : '';
+    const said = name ? `${name} <${email}>` : email;
+    chip.title = said;
+    chip.setAttribute('aria-label', `${I18n.t('From')}: ${said}`);
+  }
+
+  function openFromPicker() {
+    FromPicker.open({
+      anchor: document.getElementById('c-from'),
+      identities, accounts: state.accounts || [],
+      current: { identityId: currentIdentity().id, fromAddress: fromAliasAddress() || '', fromName: fromAliasName() || '' },
+      onPick: setFrom,
+    });
+  }
+
+  /** Another sender, chosen in the picker while the message is open. */
+  function setFrom(next) {
+    // Whether there's any REAL content yet (recipients, subject, typed
+    // body — anything beyond whatever open() auto-filled) has to be
+    // judged from BEFORE the signature swap below, not after — the swap
+    // itself always changes the payload (a different signature), which
+    // would otherwise make this look like "real content was just added"
+    // even when literally nothing but the From identity was touched.
+    const wasPristine = JSON.stringify(payload()) === pristinePayload;
+    const before = currentIdentity().id;
+    putSender(next);
+    // Swaps the signature for the newly-selected identity — see
+    // applySignatureForIdentity's own doc comment for exactly what
+    // "swap" means when the previous one has since been edited/removed.
+    // Another address of the SAME identity has the same signature, and one the
+    // user has deleted from this message must not come back for it.
+    if (currentIdentity().id !== before) applySignatureForIdentity(currentIdentity(), composeContext);
+    dirty = true;
+    // Nothing but the auto-managed signature changed so far — advance the
+    // pristine baseline to match it, so switching identities alone never
+    // looks like a real edit worth autosaving or prompting to discard on
+    // close (the reported bug: picking an identity with a signature was
+    // silently creating a signature-only draft). If real content already
+    // existed before this switch, leave the baseline alone — that's a
+    // genuine, unrelated edit that still needs to be tracked as dirty.
+    if (wasPristine) pristinePayload = JSON.stringify(payload());
+  }
+
+  /** Sending adds new recipients to the address book ON THE SERVER, once the
+   *  undo window has passed — so the list this page loaded is behind from the
+   *  first message on, and the person just written to was not offered again
+   *  until a reload. Re-read when the next composer opens. */
+  let contactsMayHaveGrown = false;
+  function refreshContacts() {
+    if (!contactsMayHaveGrown || state.settings?.autoAddContacts === false) return;
+    API.contacts().then((l) => { state.contacts = l; }).catch(() => {});
+  }
+
+  /** After a message was handed over: its sender is one worth offering again. */
+  function noteSenderUsed(p) {
+    contactsMayHaveGrown = true;
+    if (p.fromAddress) FromPicker.remember(p.fromAddress, p.fromName || '');
   }
 
   /** Is this address at one of the user's catch-all domains? Added to the
@@ -388,7 +451,8 @@ const Compose = (() => {
   function senderFor(msg) {
     return FromAddress.pickForMessage({
       identities, accounts: state.accounts, accountId: accountOf(msg),
-      addresses: [...(msg.to || []), ...(msg.cc || [])],
+      // A message of one's own (Sent) is followed up from the address it had.
+      addresses: [...(msg.from || []).filter((a) => FromAddress.isOwn(a, identities, state.accounts)), ...(msg.to || []), ...(msg.cc || [])],
     });
   }
 
@@ -438,8 +502,13 @@ const Compose = (() => {
     if (on) growRecipients();
   }
 
+  /** The one way a body gets into the editor. Cleaned here whatever it is — a
+   *  quote, a draft another client wrote, a message taken back from the queue
+   *  (public/js/mailHtml.js): what is in the editor is in the app's own page. */
   function setBodyHtml(html) {
-    document.getElementById('c-editor').innerHTML = html;
+    const ed = document.getElementById('c-editor');
+    ed.innerHTML = MailHtml.clean(html, { wrap: true });
+    MailHtml.markPaper(ed);
   }
   function getBody() {
     if (isPlain()) {
@@ -451,6 +520,7 @@ const Compose = (() => {
     // replace the images the user is looking at, and getBody() runs on every
     // autosave, not just on send.
     const out = ed.cloneNode(true);
+    MailHtml.unmarkPaper(out); // how a quote is shown here, not part of the message
     for (const img of out.querySelectorAll('img[data-hmelj-cid]')) {
       img.setAttribute('src', 'cid:' + img.getAttribute('data-hmelj-cid'));
       img.removeAttribute('data-hmelj-cid');
@@ -497,9 +567,7 @@ const Compose = (() => {
    *  body HTML, so running the same htmlToText over just that suffix produces
    *  exactly the substring the textarea ends with. */
   function quotedTailText(html) {
-    const d = document.createElement('div');
-    d.innerHTML = html || '';
-    const q = d.lastElementChild;
+    const q = MailHtml.inert(html).lastElementChild;
     if (!q || !q.classList.contains(QUOTE_CLASS)) return '';
     return htmlToText(q.outerHTML);
   }
@@ -543,7 +611,7 @@ const Compose = (() => {
     // `\n` line breaks and need converting; ones from the newer rich HTML
     // editor (Settings > Identities) already contain real markup and should
     // pass through untouched.
-    const body = /<[a-z][\s\S]*>/i.test(sig.html) ? sig.html : sig.html.replace(/\n/g, '<br>');
+    const body = MailHtml.clean(/<[a-z][\s\S]*>/i.test(sig.html) ? sig.html : sig.html.replace(/\n/g, '<br>'));
     // The "-- " (dash-dash-space) delimiter is a long-standing email
     // convention (RFC 3676) — some mail clients use it to auto-strip a
     // signature when quoting on reply, and lightly de-emphasize text after
@@ -561,8 +629,8 @@ const Compose = (() => {
 
   /** Inserts (or removes, if the newly-selected identity's own settings say
    * not to add one) the signature for `id`/`context` — called both by
-   * open() for the initial insert and by the From/identity <select>'s
-   * change handler, so switching identity mid-compose actually swaps the
+   * open() for the initial insert and by setFrom() when another sender is
+   * picked, so switching identity mid-compose actually swaps the
    * signature instead of leaving whichever one was there when the window
    * first opened (the reported bug).
    *
@@ -582,10 +650,8 @@ const Compose = (() => {
     // Adopted, not merely skipped: `insertedSignatureNode` is what lets a later
     // identity switch replace the signature instead of stacking another one
     // under it, and after a reopen that pointer would otherwise be null.
-    // …but not when the user has just PICKED one: they are looking at the
-    // signature they want replaced, and adopting it would make the menu do
-    // nothing at all.
-    if (!force && adoptExistingSignature()) return;
+    // When the user has just PICKED one, what was adopted is replaced below.
+    if (adoptExistingSignature() && !force) return;
     if (isPlain()) {
       const ta = document.getElementById('c-editor-plain');
       const text = ta.value;
@@ -688,6 +754,7 @@ const Compose = (() => {
       ta.focus();
       ta.selectionStart = ta.selectionEnd = at + plain.length;
     } else {
+      const html = MailHtml.clean(t.html);
       const ed = document.getElementById('c-editor');
       const host = ed.querySelector(`:scope > .${BODY_CLASS}`) || ed;
       // Reached from the ⋯ menu now, which took focus off the editor on its way
@@ -699,15 +766,13 @@ const Compose = (() => {
       const inBody = sel?.rangeCount && host.contains(sel.getRangeAt(0).commonAncestorContainer);
       if (inBody) {
         ed.focus();
-        document.execCommand('insertHTML', false, t.html || '');
+        document.execCommand('insertHTML', false, html);
       } else {
         // Before the signature if there is one, so a template never lands under
         // the sign-off.
         const sig = host.querySelector(`:scope > .${SIGNATURE_WRAP}`);
-        const frag = document.createElement('div');
-        frag.innerHTML = t.html || '';
-        if (sig) sig.insertAdjacentHTML('beforebegin', frag.innerHTML);
-        else host.insertAdjacentHTML('beforeend', frag.innerHTML);
+        if (sig) sig.insertAdjacentHTML('beforebegin', html);
+        else host.insertAdjacentHTML('beforeend', html);
       }
     }
     dirty = true;
@@ -843,12 +908,18 @@ const Compose = (() => {
     openCtxMenu(items, r.left, r.top, { anchor: btn, title: 'Insert and options', subtitle: 'Templates, signature and more' });
   }
 
-  function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '' } = {}) {
+  /** `plain` only for a message that comes back as what it was; anything new
+   *  opens in the format from Settings. */
+  function open({ to = '', cc = '', bcc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '', plain = state.settings.composeFormat === 'plain' } = {}) {
+    if (!requireAccount()) return; // the `c` key, a mailto: link, /?compose=1
+    keepOpenMessage();
     const w = el();
     w.hidden = false;
     w.classList.remove('minimized');
+    refreshContacts();
     attachments = [];
-    draftUid = null;
+    draft = newDraft();
+    partsLoading = null;
     replyMeta = null;
     prefilledRecipients = [];
     dirty = false;
@@ -877,13 +948,11 @@ const Compose = (() => {
     }
     closeContactSuggest();
     renderAttachments();
-    const idSel = document.getElementById('c-identity');
-    const wantId = identityId || defaultIdentityId();
-    if (wantId && idSel.querySelector(`option[value="${CSS.escape(wantId)}"]`)) idSel.value = wantId;
-    syncFromAlias(fromAddress);
+    FromPicker.close();
+    putSender({ identityId: identityId || defaultIdentityId(), fromAddress, fromName });
     document.getElementById('c-to').value = to;
     document.getElementById('c-cc').value = cc;
-    document.getElementById('c-bcc').value = '';
+    document.getElementById('c-bcc').value = bcc;
     // Shown when this message HAS a Cc, hidden when it does not — decided here
     // every time rather than left as whatever the last window was.
     //
@@ -894,7 +963,7 @@ const Compose = (() => {
     // and hidden rather than rebuilt, revealing Cc once by hand left it open on
     // every unrelated message afterwards; it looked like a remembered
     // preference, but nothing was remembering anything.
-    setCcVisible(!!cc);
+    setCcVisible(!!(cc || bcc));
     // The values above were just assigned; a field that came in with ten
     // addresses has to be measured before it is looked at, not on first keypress.
     growRecipients();
@@ -906,7 +975,6 @@ const Compose = (() => {
     document.getElementById('c-receipt').checked = !!state.settings.requestReadReceipt;
     document.getElementById('compose-title').textContent = subject || 'New message';
     document.getElementById('draft-status').textContent = '';
-    const plain = state.settings.composeFormat === 'plain';
     document.getElementById('c-plain').checked = plain;
     togglePlain(plain, false);
     composeContext = context;
@@ -932,8 +1000,8 @@ const Compose = (() => {
     // configured default, whose real effect lives in freshBody()'s wrapper.
     applyDefaultFont();
     // Appends the current identity's signature (if its own settings call
-    // for one in this context) — same path the From <select>'s change
-    // handler below uses to swap it when the identity changes mid-compose.
+    // for one in this context) — same path setFrom() uses to swap it when the
+    // identity changes mid-compose.
     applySignatureForIdentity(currentIdentity(), context);
     matchNormalHeight(); // setSize above measured the window before it was filled
     startAutosave();
@@ -942,7 +1010,8 @@ const Compose = (() => {
     // synchronously right after it returns — capturing the pristine snapshot
     // inside open() itself would miss those fields and make an untouched
     // reply/forward always look "changed" relative to its own baseline.
-    setTimeout(() => { pristinePayload = JSON.stringify(payload()); }, 0);
+    const mine = draft;
+    setTimeout(() => { if (draft === mine) pristinePayload = JSON.stringify(payload()); }, 0);
     // After the body is populated, so the first check sees the real text — and
     // late enough that the signature is already in place to be skipped.
     Proofread.open({ plain });
@@ -1014,34 +1083,14 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    const d = document.createElement('div');
-    d.innerHTML = (html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote)>/gi, '\n');
-    return d.textContent;
-  }
-
-  /** Undoes Hmelj's own quote collapsing (server/quoteCollapse.js) in a message
-   *  that is about to be quoted into a new one.
-   *
-   *  That collapsing is a rendering decision made for the READING pane, and it
-   *  is made with an inline display:none!important plus a button that only does
-   *  anything inside the sandboxed message frame. Carried into an outgoing
-   *  message, both stop being decorations: the recipient's client has no such
-   *  handler, so the forwarded mail leaves here permanently invisible with a
-   *  dead ⋯ where it should have been. Reply to a reply, or forward anything
-   *  that was itself a reply, and this is the difference between sending the
-   *  conversation and sending a button. */
-  function unhideCollapsedQuote(html) {
-    if (!html || !html.includes('hmelj-quote')) return html;
-    const d = document.createElement('div');
-    d.innerHTML = html;
-    for (const b of d.querySelectorAll('.hmelj-quote-toggle')) b.remove();
-    for (const el of d.querySelectorAll('.hmelj-quoted, .hmelj-quote-shown')) {
-      el.classList.remove('hmelj-quoted', 'hmelj-quote-shown');
-      if (!el.getAttribute('class')) el.removeAttribute('class');
-      el.style.removeProperty('display');
-      if (!el.getAttribute('style')) el.removeAttribute('style');
+    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&')
+      .replace(/<\/t[dh]>(?=\s*<t[dh]\b)/gi, ' $&'));
+    // Quoted text says so in plain text the way it always has: "> ". Innermost
+    // first, so an older reply inside a reply ends up as ">> ".
+    for (const q of [...box.querySelectorAll('blockquote')].reverse()) {
+      q.textContent = q.textContent.replace(/\n+$/, '').split('\n').map((l) => (l.startsWith('>') ? '>' : '> ') + l).join('\n') + '\n';
     }
-    return d.innerHTML;
+    return box.textContent;
   }
 
   function quoteBlock(msg) {
@@ -1052,7 +1101,9 @@ const Compose = (() => {
     // for whoever reads the reply, instead of quietly demoting them to text.
     // Only quoted mail — editDraft() below deliberately leaves the user's own
     // draft byte-for-byte as they wrote it.
-    const inner = unhideCollapsedQuote(msg.html) || `<pre>${MessageFrame.linkifyText(msg.text)}</pre>`;
+    // MailHtml.clean on its own first, not only in setBodyHtml: what the message
+    // says about its <body> belongs around the quote, not around the reply.
+    const inner = (msg.html && MailHtml.clean(msg.html, { wrap: true })) || `<pre>${MessageFrame.linkifyText(msg.text)}</pre>`;
     // Written into the outgoing mail, so translated HERE: the page translator
     // never touches the editor's contents (i18n.js skips .compose-editor), and
     // must not — everything else in there is what the user typed.
@@ -1075,7 +1126,11 @@ const Compose = (() => {
   }
 
   async function reply(msg, all) {
-    const from = msg.replyTo?.length ? msg.replyTo : msg.from;
+    const isMine = (a) => FromAddress.isOwn(a, identities, state.accounts);
+    let from = msg.replyTo?.length ? msg.replyTo : msg.from;
+    // Following up on a message of one's own goes to whoever that was sent to,
+    // not back to oneself.
+    if (from?.length && from.every(isMine) && (msg.to || []).some((a) => !isMine(a))) from = msg.to.filter((a) => !isMine(a));
     const to = (from || []).map((a) => a.address).join(', ');
     // Computed whether or not `all` is set: it costs nothing (the reply-all
     // branch below builds the same expression), and knowing WHO would be added
@@ -1104,14 +1159,11 @@ const Compose = (() => {
       if (!answer) return;        // cancelled — write nothing
       if (answer === 'all') all = true;
     }
-    let cc = '';
-    if (all) {
-      const mine = new Set(identities.map((i) => i.email.toLowerCase()));
-      cc = [...msg.to, ...msg.cc].map((a) => a.address).filter((a) => a && !mine.has(a.toLowerCase()) && !atMyCatchAll(a) && a !== to).join(', ');
-    }
+    // The same people the question above counted: nobody twice, none of them you.
+    const cc = all ? others.join(', ') : '';
     open({
       to, cc,
-      subject: /^re:/i.test(msg.subject) ? msg.subject : 'Re: ' + msg.subject,
+      subject: /^(re|aw)\s*:/i.test(msg.subject) ? msg.subject : 'Re: ' + msg.subject,
       bodyHtml: withQuote(msg),
       context: 'reply',
       // The identity the message was sent to, when there is one — otherwise
@@ -1147,7 +1199,7 @@ const Compose = (() => {
 
   function forward(msg, folder) {
     open({
-      subject: /^fwd?:/i.test(msg.subject) ? msg.subject : 'Fwd: ' + msg.subject,
+      subject: /^(fwd?|wg)\s*:/i.test(msg.subject) ? msg.subject : 'Fwd: ' + msg.subject,
       // The divider belongs to the quoted part, not to what the user is writing:
       // inside .quoted-block it stays put when the signature goes in above it.
       bodyHtml: withQuote(msg, `<div>---------- ${esc(I18n.t('Forwarded message'))} ----------</div>`, 'below'),
@@ -1177,8 +1229,8 @@ const Compose = (() => {
     // account comes from the message being forwarded, not from whatever is on
     // screen.
     const fwdAccount = msg.__account || null;
-    for (const a of msg.attachments || []) {
-      if (a.inlineUsed) continue;
+    const mine = draft;
+    const files = (msg.attachments || []).filter((a) => !a.inlineUsed).map((a) =>
       fetch(API.attachmentUrl(folder, msg.uid, a.index, fwdAccount), { credentials: 'same-origin' })
         .then(async (r) => {
           if (!r.ok) {
@@ -1187,9 +1239,28 @@ const Compose = (() => {
           }
           return r.blob();
         })
-        .then((b) => addBlob(b, a.filename, a.contentType))
-        .catch((e) => toast(`${I18n.t('Could not attach')} ${a.filename || ''}: ${e.message}`, 6000));
-    }
+        .then(async (b) => ({ filename: a.filename, contentType: a.contentType || b.type, contentBase64: await blobToBase64(b) }))
+        .catch((e) => { toast(`${I18n.t('Could not attach')} ${a.filename || ''}: ${e.message}`, 6000); return null; }));
+    if (!files.length) return;
+    whileLoadingParts(Promise.all(files).then((got) => {
+      if (draft !== mine) return;
+      // The files belong to what is being forwarded: an untouched forward stays
+      // untouched when they arrive, and closes without a question.
+      const untouched = JSON.stringify(payload()) === pristinePayload;
+      attachments.push(...got.filter(Boolean));
+      renderAttachments();
+      if (untouched) pristinePayload = JSON.stringify(payload());
+    }));
+  }
+
+  /** What a mailto: link asks for, as messageFrame.js#parseMailto reads it. */
+  function openMailto({ text = '', ...fields }) {
+    open({ ...fields, bodyHtml: text ? freshBody(esc(text).replace(/\n/g, '<br>')) : '' });
+  }
+
+  function whileLoadingParts(promise) {
+    const p = Promise.allSettled([partsLoading, promise]).then(() => { if (partsLoading === p) partsLoading = null; });
+    partsLoading = p;
   }
 
   /**
@@ -1207,6 +1278,8 @@ const Compose = (() => {
       context: 'new',
       identityId: p.identityId || null,
       fromAddress: p.fromAddress || '',
+      fromName: p.fromName || '',
+      plain: !p.html && !!p.text,
     });
     // Everything open() doesn't take as an argument, and the two fields it
     // deliberately resets (attachments, replyMeta) — restored after, not before.
@@ -1246,32 +1319,47 @@ const Compose = (() => {
    * start of a new thread and leave the original unmarked. Restoring replyMeta
    * here is what makes continuing a reply produce a reply.
    *
-   * Opening the same draft from the Drafts FOLDER passes no link and behaves
-   * exactly as before — there is nothing there to recover the linkage from.
+   * The threading headers are on the draft itself as well, so one opened on
+   * another device, or written in another client, still becomes a reply; only
+   * the mark on the original needs the link.
    */
   function editDraft(msg, link = null) {
     open({
-      to: msg.to.map((a) => a.address).join(', '),
-      cc: msg.cc.map((a) => a.address).join(', '),
+      to: addressLine(msg.to),
+      cc: addressLine(msg.cc),
       subject: msg.subject === '(no subject)' ? '' : msg.subject,
       bodyHtml: msg.html || `<pre>${esc(msg.text || '')}</pre>`,
       context: 'new',
+      // No HTML part: it was written as plain text and goes on as plain text.
+      plain: !msg.html && !!msg.text,
       // Written as whoever the draft says it is from: the identity with that
       // address, or a catch-all identity sending as it. A draft whose From
       // matches neither opens under the usual identity, as it always did.
       ...draftSender(msg),
     });
-    draftUid = msg.uid;
+    draft = newDraft(msg.uid, accountOf(msg));
     // After open(), which clears it — same ordering, and the same reason, as
     // reply() and forward() above.
-    if (link?.original) {
-      replyMeta = {
-        inReplyTo: link.inReplyTo || undefined,
-        references: link.references || undefined,
-        original: link.original,
-      };
-    }
+    const inReplyTo = link?.inReplyTo || msg.inReplyTo || undefined;
+    const references = link?.references || [msg.references].flat().filter(Boolean).join(' ') || undefined;
+    if (link?.original || inReplyTo || references) replyMeta = { inReplyTo, references, original: link?.original };
+    document.getElementById('c-bcc').value = addressLine(msg.bcc);
+    if (msg.cc?.length || msg.bcc?.length) setCcVisible(true);
+    growRecipients();
+    setPriority(msg.priority || 'normal');
+    document.getElementById('c-receipt').checked = !!msg.headers?.dispositionNotificationTo;
+    const mine = draft;
+    setTimeout(() => { if (draft === mine) pristinePayload = JSON.stringify(payload()); }, 0);
     restoreDraftParts(msg);
+  }
+
+  /** Parsed addresses as the one line a recipient field holds, names included. */
+  function addressLine(list) {
+    return (list || []).filter((a) => a?.address).map((a) => {
+      if (!a.name) return a.address;
+      const name = /[",;:<>()@\\[\]]/.test(a.name) ? `"${a.name.replace(/["\\]/g, '')}"` : a.name;
+      return `${name} <${a.address}>`;
+    }).join(', ');
   }
 
   /** The identity (and alias) a draft was written from, read off its own From
@@ -1284,7 +1372,12 @@ const Compose = (() => {
     const pick = FromAddress.pickForMessage({ identities, accounts: state.accounts, accountId, addresses: from });
     const matched = pick.fromAddress || identities.some((i) => i.id === pick.identityId
       && String(i.email || '').toLowerCase() === String(from[0].address || '').toLowerCase());
-    return matched ? pick : {};
+    if (!matched) return {};
+    // A name typed in the From picker is only in the draft's From line. For any
+    // other identity the name is the one in Settings, whatever the draft says.
+    const id = identities.find((i) => i.id === pick.identityId);
+    const name = String(from[0].name || '').trim();
+    return name && name !== id?.name && FromAddress.allows(id, state.accounts) ? { ...pick, fromName: name } : pick;
   }
 
   /** A blob as the base64 the send payload carries. */
@@ -1323,9 +1416,11 @@ const Compose = (() => {
    * existing references have to keep resolving, and rewriting them all would be
    * the same job done twice.
    */
-  async function restoreDraftParts(msg) {
+  function restoreDraftParts(msg) {
     const parts = (msg.attachments || []).filter((a) => a && a.index != null);
-    if (!parts.length) return;
+    if (parts.length) whileLoadingParts(loadDraftParts(msg, parts));
+  }
+  async function loadDraftParts(msg, parts) {
     const folder = msg.__folder || state.currentFolder;
     // The DRAFT's own account, not the ambient one. This URL used to be built by
     // hand with no ?account= at all, which the server answers — correctly — with
@@ -1337,7 +1432,8 @@ const Compose = (() => {
     const accountId = msg.__account || null;
     const uid = msg.uid;
     const referenced = bodyCids();
-    const wasDraft = draftUid;
+    const mine = draft;
+    const loaded = [];
     try {
       await Promise.all(parts.map(async (a) => {
         const r = await fetch(API.attachmentUrl(folder, uid, a.index, accountId), { credentials: 'same-origin' });
@@ -1351,7 +1447,8 @@ const Compose = (() => {
         }
         const blob = await r.blob();
         const inline = !!(a.cid && referenced.has(a.cid));
-        attachments.push({
+        loaded.push({
+          index: a.index,
           filename: a.filename || `attachment-${a.index}`,
           contentType: a.contentType || blob.type,
           contentBase64: await blobToBase64(blob),
@@ -1365,11 +1462,16 @@ const Compose = (() => {
     }
     // The composer may have moved on — a slow fetch must not push files into
     // whatever is being written now.
-    if (draftUid !== wasDraft) return;
+    if (draft !== mine) return;
+    // Restoring is not editing. Without this the freshly opened draft counts as
+    // changed and the next autosave writes a second copy of it. Something typed
+    // while the files were still loading is an edit, though.
+    const untouched = JSON.stringify(payload()) === pristinePayload;
+    // In the order they had, whichever arrived first.
+    attachments.push(...loaded.sort((a, b) => a.index - b.index).map(({ index, ...a }) => a));
     restoreInlineImages();
     renderAttachments();
-    // Restoring is not editing. Without this the freshly opened draft counts as
-    // changed and the next autosave writes a second copy of it.
+    if (!untouched) return;
     dirty = false;
     pristinePayload = JSON.stringify(payload());
   }
@@ -1388,6 +1490,8 @@ const Compose = (() => {
     const byCid = new Map(attachments.filter((a) => a.cid).map((a) => [a.cid, a]));
     if (!byCid.size) return;
     for (const img of document.getElementById('c-editor').querySelectorAll('img[src^="cid:"]')) {
+      // Not crypto.randomUUID() itself: a browser has that on https and localhost
+      // only, and Hmelj is often opened as http://<address in the home network>.
       const cid = img.getAttribute('src').slice(4);
       const a = byCid.get(cid);
       if (!a || !a.contentBase64) continue; // not ours to restore — leave it exactly as it is
@@ -1397,14 +1501,18 @@ const Compose = (() => {
     }
   }
 
+  /** Reads a file for the message that is open now. Send and the draft save wait
+   *  for it: a large one takes a moment, and the message went out without it. */
+  function readFile(blob, done) {
+    const mine = draft;
+    whileLoadingParts(blobToBase64(blob).then((b64) => { if (draft === mine) done(b64); }));
+  }
   function addBlob(blob, filename, contentType) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      attachments.push({ filename, contentType: contentType || blob.type, contentBase64: reader.result.split(',')[1] });
+    readFile(blob, (contentBase64) => {
+      attachments.push({ filename, contentType: contentType || blob.type, contentBase64 });
       renderAttachments();
       dirty = true;
-    };
-    reader.readAsDataURL(blob);
+    });
   }
 
   /** A name for something the clipboard handed over without one — a screenshot
@@ -1432,12 +1540,11 @@ const Compose = (() => {
    * saw a picture.
    */
   function insertInlineImage(blob, filename) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const cid = `${crypto.randomUUID()}@hmelj`;
-      attachments.push({ filename, contentType: blob.type, contentBase64: String(reader.result).split(',')[1], cid, inline: true });
+    readFile(blob, (contentBase64) => {
+      const cid = `${uid()}@hmelj`;
+      attachments.push({ filename, contentType: blob.type, contentBase64, cid, inline: true });
       const img = document.createElement('img');
-      img.src = reader.result;
+      img.src = `data:${blob.type};base64,${contentBase64}`;
       img.setAttribute('data-hmelj-cid', cid);
       img.alt = filename;
       // Big screenshots otherwise arrive at their full pixel width and force
@@ -1446,8 +1553,7 @@ const Compose = (() => {
       insertNodeAtCaret(img);
       renderAttachments();
       dirty = true;
-    };
-    reader.readAsDataURL(blob);
+    });
   }
 
   /** Puts a node where the caret is, if the caret is in the editor — and at the
@@ -1529,6 +1635,7 @@ const Compose = (() => {
         + `<button type="button" data-i="${i}" title="${escAttr(I18n.t('Remove'))}" aria-label="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button></span>`)).join('');
     box.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       attachments.splice(+b.dataset.i, 1); renderAttachments();
+      dirty = true;
     }));
   }
 
@@ -1600,6 +1707,7 @@ const Compose = (() => {
         // way of leaving the field, but must not race against selecting a
         // suggestion here.
         e.preventDefault();
+        if (e.button) return; // the right button opens the row's menu, below
         applyContactSuggestion(+b.dataset.i);
       });
       // Right-click on desktop AND long-press on mobile: WebViews dispatch
@@ -1614,8 +1722,17 @@ const Compose = (() => {
     });
     // The first match starts highlighted, so Tab/Enter always has something
     // to commit without arrowing down first — the common case is that the
-    // top match IS the one being typed towards.
-    setContactSuggestIndex(0);
+    // top match IS the one being typed towards. Not in a search field, see
+    // attachRecipients.
+    //
+    // A complete address is not on its way to somebody else's: "jo@x.de" also
+    // matches "anjo@x.de", and Tab must not put that one in its place. Only a
+    // row that continues what was typed is preselected then.
+    const typed = inputEl.value.slice(recipientStart(inputEl.value, inputEl.value.length)).trim().toLowerCase();
+    const first = /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(typed)
+      ? options.findIndex((o) => String(o.email || '').toLowerCase().startsWith(typed)) : 0;
+    if (searchFields.has(inputEl) || first < 0) { contactSuggestIndex = -1; paintContactSuggestRows(); }
+    else setContactSuggestIndex(first);
   }
   /** Writes each row's label, which is the highlight state plus — for a row
    *  armed by a first Delete press — the confirm prompt in place of it. */
@@ -1660,10 +1777,11 @@ const Compose = (() => {
     const opt = contactSuggestOptions[i];
     const inputEl = contactSuggestInput;
     if (!opt || !inputEl) return;
-    inputEl.value = opt.value + ', ';
+    inputEl.value = searchFields.has(inputEl) ? opt.value : opt.value + ', ';
     inputEl.dispatchEvent(new Event('input', { bubbles: true })); // keeps dirty/suggestions in sync, same as a real keystroke
     inputEl.focus();
     inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    if (searchFields.has(inputEl)) closeContactSuggest(); // the address just filled in would suggest itself
   }
 
   /* ---------- removing a contact from the dropdown ----------
@@ -1731,12 +1849,13 @@ const Compose = (() => {
     if (!contactSuggestBox || contactSuggestInput !== inputEl) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setContactSuggestIndex(contactSuggestIndex + (e.key === 'ArrowDown' ? 1 : -1));
+      setContactSuggestIndex(contactSuggestIndex < 0 && e.key === 'ArrowUp' ? -1 : contactSuggestIndex + (e.key === 'ArrowDown' ? 1 : -1));
     } else if (e.key === 'Enter' || e.key === 'Tab') {
       // Tab completes rather than leaving the field — the user asked for the
       // highlighted contact, not the next form control. Shift+Tab is left
       // alone so going back is never hijacked into a completion.
       if (e.key === 'Tab' && e.shiftKey) return;
+      if (contactSuggestIndex < 0) return; // nothing picked: the key keeps its own meaning
       e.preventDefault();
       // stopPropagation for the same reason the Escape branch below has it:
       // this keypress is SPENT. It matters somewhere compose never goes — the
@@ -1974,19 +2093,52 @@ const Compose = (() => {
    * and a code block as ordinary text. formatBlock is still what makes the
    * block (it handles a multi-paragraph selection properly, which hand-built
    * insertHTML does not); this only dresses what it made.
+   *
+   * Chosen again inside such a block it takes the line back out. Enter carries
+   * both blocks on, so without that there was no way to go on writing below.
    */
   function formatBlockStyled(tag, style) {
     withEditorSelection(() => {
       try { document.execCommand('styleWithCSS', false, false); } catch { /* ignore */ }
-      document.execCommand('formatBlock', false, tag);
-      const sel = window.getSelection();
-      let node = sel?.anchorNode;
       const ed = editorEl();
-      while (node && node !== ed) {
-        if (node.nodeType === 1 && node.tagName.toLowerCase() === tag) { node.setAttribute('style', style); return; }
-        node = node.parentNode;
+      const around = (name) => {
+        const n = window.getSelection()?.anchorNode;
+        const hit = (n?.nodeType === 1 ? n : n?.parentElement)?.closest(name);
+        return hit && ed.contains(hit) ? hit : null;
+      };
+      const inside = around(tag);
+      // A quoted original is not a line somebody made a quote of.
+      if (inside && !inside.closest(`.${QUOTE_CLASS}`)) {
+        if (tag === 'pre') leaveCodeBlock(inside);
+        else { document.execCommand('formatBlock', false, 'div'); if (!around(tag)) around('div')?.removeAttribute('style'); }
+        return;
       }
+      document.execCommand('formatBlock', false, tag);
+      around(tag)?.setAttribute('style', style);
     });
+  }
+
+  /** Out of a code block. All its lines are one element, so from an empty last
+   *  line the caret goes below it; anywhere else the block becomes text again. */
+  function leaveCodeBlock(pre) {
+    const sel = window.getSelection();
+    const rest = sel.getRangeAt(0).cloneRange();
+    rest.setEndAfter(pre.lastChild);
+    const before = sel.getRangeAt(0).cloneRange();
+    before.setStart(pre, 0);
+    const above = before.cloneContents();
+    const onEmptyLast = !rest.toString().trim() && (above.lastChild?.nodeName === 'BR' || /\n$/.test(above.textContent));
+    const line = document.createElement('div');
+    if (!onEmptyLast) {
+      line.append(...pre.childNodes);
+      pre.replaceWith(line);
+      return;
+    }
+    while (pre.lastChild?.nodeName === 'BR') pre.lastChild.remove(); // the empty lines Enter left
+    line.append(document.createElement('br'));
+    pre.after(line);
+    if (!pre.textContent.trim()) pre.remove();
+    sel.collapse(line, 0);
   }
 
   /* ---------- the anchored picker panel ----------
@@ -2002,6 +2154,14 @@ const Compose = (() => {
     panelEl?.remove();
     panelBackdrop?.remove();
     panelEl = panelBackdrop = null;
+  }
+
+  /** Closes the picker or spelling menu lying over the editor, for Escape and
+   *  the back key. False when there was none. */
+  function closePicker() {
+    if (!panelEl) return Proofread.closeMenu();
+    closeToolbarPanel();
+    return true;
   }
 
   /**
@@ -2149,9 +2309,7 @@ const Compose = (() => {
       btn.addEventListener('click', async () => {
         const cmd = btn.dataset.cmd;
         if (cmd === 'createLink') {
-          // Dialog.prompt steals focus, so this is the saved-range path too.
-          const url = await Dialog.prompt(I18n.t('Insert link'), { label: I18n.t('Link URL (https://…):'), placeholder: 'https://' });
-          if (url) exec('createLink', url);
+          insertLink();
         } else {
           exec(cmd);
         }
@@ -2177,13 +2335,70 @@ const Compose = (() => {
     more?.addEventListener('mousedown', (e) => e.preventDefault());
     more?.addEventListener('click', () => openMoreMenu(more, menu));
 
+    // Foreign HTML from the clipboard goes in cleaned (mailHtml.js), with its
+    // stylesheet written onto the elements. A clipboard with files and no HTML
+    // is the composer's own business (acceptFiles).
+    editor.addEventListener('paste', (e) => {
+      const html = !e.defaultPrevented && e.clipboardData?.getData('text/html');
+      if (!html) return;
+      e.preventDefault();
+      const clean = MailHtml.cleanPaste(html);
+      if (clean) document.execCommand('insertHTML', false, clean);
+    });
+    // HTML dragged in from another window is inserted by the browser. Cleaned
+    // right after, in the same task, so nothing in it is ever painted.
+    editor.addEventListener('input', (e) => {
+      if (e.inputType === 'insertFromDrop' || e.inputType === 'insertFromPaste') MailHtml.scrub(editor);
+    });
+
     editor.dataset.richEditor = '1'; // how the one selectionchange listener below finds us
     editor.addEventListener('focus', () => { activeEditor = editor; syncToolbarState(); });
+    // Ctrl+B at a bare caret changes no text and moves nothing, so neither
+    // `input` nor `selectionchange` reports it.
+    editor.addEventListener('keyup', syncToolbarState);
     editor.addEventListener('input', () => {
       wiredEditors.get(editor)?.onChange?.();
       syncToolbarState();
     });
     startSelectionWatch();
+  }
+
+  /** What was typed into the link prompt, as an address a recipient can open:
+   *  "example.com" gets its https://, a mail address its mailto:. '' for a
+   *  scheme that has no business in a mail (javascript:, data:, file: …). */
+  function linkTarget(typed) {
+    const s = String(typed || '').trim();
+    if (!s) return '';
+    if (/^(https?:\/\/|mailto:|tel:)\S/i.test(s)) return s;
+    if (/^[^\s@/:]+@[^\s@/:]+\.[^\s@/:]+$/.test(s)) return 'mailto:' + s;
+    // A scheme, unless what follows the colon is a port ("host:8080/x").
+    if (/^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(s) || /\s/.test(s)) return '';
+    return 'https://' + s.replace(/^\/+/, '');
+  }
+
+  /** Links the selection. With nothing selected the address itself becomes the
+   *  text (createLink alone does nothing at a bare caret); inside a link it
+   *  shows that link's address, to change it or, emptied, to take it off. */
+  async function insertLink() {
+    const editor = editorEl();
+    const at = savedRange && editor.contains(savedRange.commonAncestorContainer) ? savedRange.commonAncestorContainer : null;
+    const link = (at?.nodeType === 1 ? at : at?.parentElement)?.closest('a[href]');
+    const existing = link && editor.contains(link) ? link : null;
+    // Dialog.prompt steals focus, so this is the saved-range path too.
+    const typed = await Dialog.form(I18n.t('Insert link'), `
+      <label class="dialog-label">${esc(I18n.t('Link URL (https://…):'))}</label>
+      <input class="dialog-input" type="text" inputmode="url" value="${escAttr(existing?.getAttribute('href') || '')}" placeholder="https://" autocomplete="off">`,
+    { okLabel: 'OK', getValue: (root) => root.querySelector('.dialog-input').value });
+    if (typed == null) return;
+    const url = linkTarget(typed);
+    if (!url && typed.trim()) { toast(I18n.t('That is not a web or email address'), 5000); return; }
+    if (existing?.isConnected) {
+      savedRange = document.createRange();
+      savedRange.selectNodeContents(existing);
+      exec(url ? 'createLink' : 'unlink', url || null);
+    } else if (url && (!savedRange || savedRange.collapsed)) {
+      withEditorSelection(() => document.execCommand('insertHTML', false, `<a href="${escAttr(url)}">${esc(typed.trim())}</a>`));
+    } else if (url) exec('createLink', url);
   }
 
   /**
@@ -2233,13 +2448,12 @@ const Compose = (() => {
     }));
   }
 
-  /** Applies a font to the selection AND to the editor's own display, so what
-   *  is being typed looks like what will be sent. Split out of the old <select>
-   *  change handler unchanged in substance. */
+  /** Applies a font to the selection, or to what is typed next. Not to the
+   *  editor as a whole: that showed the entire message in a font only the
+   *  selected word was going to be sent in. */
   function setFont(font, btn) {
     currentFont = font;
     exec('fontName', font);
-    editorEl().style.fontFamily = FONT_STACK[font] || '';
     if (btn) btn.title = `${I18n.t('Font')}: ${font === 'system-ui' ? I18n.t('System default') : font}`;
   }
 
@@ -2328,14 +2542,14 @@ const Compose = (() => {
       ...(recent.length ? [[I18n.t('Recent'), recent.join('')]] : []),
       ...EMOJI.map(([name, chars]) => [I18n.t(name), chars]),
     ];
-    // [...str] rather than split(''): several of these are multi-code-unit
-    // (and 😮‍💨 is three joined by ZWJ), and splitting on code units would
-    // insert half a character.
+    // By grapheme: 😮‍💨 and the keycaps (1️⃣) are several code points each, and
+    // taking them one by one offered their halves and blank cells.
+    const chars = (str) => [...new Intl.Segmenter().segment(str)].map((x) => x.segment);
     const cell = (ch) => `<button type="button" class="emoji-cell" data-emoji="${escAttr(ch)}">${esc(ch)}</button>`;
-    const body = groups.map(([name, chars], i) =>
+    const body = groups.map(([name, list], i) =>
       `<div class="emoji-group" data-group="${i}">
         <div class="pop-label">${esc(name)}</div>
-        <div class="emoji-grid">${[...chars].map(cell).join('')}</div>
+        <div class="emoji-grid">${chars(list).map(cell).join('')}</div>
       </div>`).join('');
     const tabs = groups.map(([name], i) =>
       `<button type="button" class="emoji-tab${i === 0 ? ' active' : ''}" data-tab="${i}">${esc(name)}</button>`).join('');
@@ -2380,7 +2594,7 @@ const Compose = (() => {
       { icon: 'align-center', label: 'Align centre', onClick: () => exec('justifyCenter') },
       { icon: 'align-right', label: 'Align right', onClick: () => exec('justifyRight') },
       { divider: true },
-      { icon: 'minus', label: 'Horizontal line', onClick: () => exec('insertHorizontalRule') },
+      { icon: 'minus', label: 'Horizontal line', onClick: () => exec('insertHorizontalRule', '') },
       { icon: 'eraser', label: 'Clear formatting', onClick: () => exec('removeFormat') },
     ];
     // Both of these hide themselves when they have nothing to offer, the same
@@ -2413,6 +2627,7 @@ const Compose = (() => {
      passes through that, so a "👥 Team" left in an attendee list would be sent
      to the calendar server verbatim as an address that is not one. */
   const noGroupFields = new WeakSet();
+  const searchFields = new WeakSet(); // attachRecipients({ search: true })
 
   /**
    * Wires any text field as an address field: contact and group autocomplete,
@@ -2427,9 +2642,21 @@ const Compose = (() => {
    *
    * `groups:false` for anywhere that is not composing mail — see noGroupFields.
    * `grow:true` for the composer's own textareas, which size to their content.
+   * `search:true` for a search field: it looks for people rather than writing to
+   * them, so a pick fills in the bare address, nothing is preselected (a half
+   * typed name is a complete search, and Enter belongs to the search), and the
+   * list-of-recipients keys below do not apply.
    */
-  function attachRecipients(inputEl, { groups = true, grow = false } = {}) {
+  function attachRecipients(inputEl, { groups = true, grow = false, search = false } = {}) {
     if (!inputEl) return;
+    if (search) {
+      searchFields.add(inputEl);
+      noGroupFields.add(inputEl);
+      inputEl.addEventListener('input', () => updateContactSuggestions(inputEl));
+      inputEl.addEventListener('blur', () => closeContactSuggest());
+      inputEl.addEventListener('keydown', (e) => onContactSuggestKeydown(e, inputEl));
+      return;
+    }
     if (!groups) noGroupFields.add(inputEl);
     inputEl.addEventListener('focus', () => updateContactSuggestions(inputEl));
     inputEl.addEventListener('input', () => {
@@ -2468,7 +2695,8 @@ const Compose = (() => {
     // recipientStart rather than a lastIndexOf pair, so this and the Backspace
     // handler above agree on where a recipient begins — and so a quoted display
     // name containing a comma stops being read as two half-recipients.
-    const splitAt = recipientStart(value, value.length);
+    const searching = searchFields.has(inputEl);
+    const splitAt = searching ? 0 : recipientStart(value, value.length);
     const prefix = value.slice(0, splitAt);
     const typed = value.slice(splitAt).trim().toLowerCase();
     if (!typed) { closeContactSuggest(); return; }
@@ -2484,11 +2712,14 @@ const Compose = (() => {
       .slice(0, 20);
     const row = (name, email, extra) => {
       const full = name ? `${name} <${email}>` : email;
+      // "Müller, Hans" goes in quoted, or its comma ends the recipient there and
+      // Backspace takes away half of him (see recipientStart).
+      const typedIn = name && /[,;]/.test(name) ? `"${name.replace(/["\\]/g, '')}" <${email}>` : full;
       // name/email kept apart as well as joined: the ROW needs them separate so
       // it can put the address on its own line when there is no width for both
       // (see paintContactSuggestRows), while `value` — what goes into the field
-      // — stays the one canonical "Name <addr>" string it always was.
-      return { label: full, name: name || '', email: email || '', value: prefix ? `${prefix} ${full}` : full, ...extra };
+      // — stays the one canonical "Name <addr>" string.
+      return { label: full, name: name || '', email: email || '', value: searching ? email : prefix ? `${prefix} ${typedIn}` : typedIn, ...extra };
     };
     // Contact groups (server/contactGroups.js). Matched on the group's NAME —
     // it has no address of its own, and it is the name the server resolves at
@@ -2550,10 +2781,12 @@ const Compose = (() => {
   function payload() {
     const { html, text } = getBody();
     return {
-      identityId: document.getElementById('c-identity').value,
+      identityId: currentIdentity().id || '',
       // Only ever set for a catch-all identity sending as another address at
-      // its domain; undefined — and so absent from the request — otherwise.
+      // its domain (or under another name); undefined — and so absent from the
+      // request — otherwise.
       fromAddress: fromAliasAddress(),
+      fromName: fromAliasName(),
       to: document.getElementById('c-to').value.trim(),
       cc: document.getElementById('c-cc').value.trim() || undefined,
       bcc: document.getElementById('c-bcc').value.trim() || undefined,
@@ -2577,6 +2810,7 @@ const Compose = (() => {
    * save" — both count as "safe to close without losing anything" for
    * requestClose below). */
   async function saveDraftNow(silent = false) {
+    if (partsLoading) await partsLoading; // a copy without its files would replace the one that has them
     if (!dirty && silent) return true;
     // A stray `input` event (seen on mobile — a contenteditable gaining
     // focus, autocorrect, etc.) can flip `dirty` true without the user
@@ -2592,14 +2826,22 @@ const Compose = (() => {
     // Tracked so requestClose()/discardDraft() can wait for an already-in-
     // flight autosave to actually land before deciding what "close" means —
     // without this, closing (and choosing Discard) while a save was mid-
-    // request saw draftUid still null, discarded nothing, and then the save
+    // request saw draft.uid still null, discarded nothing, and then the save
     // resolved a moment later and created the draft anyway, after the
     // window had already closed (the reported bug's second half).
+    const mine = draft;
+    // One save at a time: a second one that did not wait would not know the uid
+    // the first is about to get, and leave two copies.
+    const before = inFlightSave;
     const task = (async () => {
       try {
+        if (before) await before;
         const acctId = currentIdentity().accountId || state.accounts[0]?.id;
-        const r = await API.saveDraft({ ...p, previousUid: draftUid }, acctId);
-        draftUid = r.uid;
+        const r = await API.saveDraft({ ...p, ...previousCopy(mine) }, acctId);
+        mine.uid = r.uid;
+        // Queued offline, the copy it will replace is still where it was.
+        if (!r?.queued) mine.accountId = acctId;
+        if (draft !== mine) return true;
         dirty = false;
         // Snapshot captured BEFORE the request went out, not recomputed now —
         // this is the exact content the server actually has, regardless of
@@ -2612,7 +2854,7 @@ const Compose = (() => {
         const status = document.getElementById('draft-status');
         status.textContent = (r?.queued
           ? I18n.t('Draft saved on this device ')
-          : 'Draft saved ') + new Date().toLocaleTimeString();
+          : 'Draft saved ') + clockOf(new Date());
         // A full-screen phone composer has no room for the status in its head
         // (app.css), so an explicit save says so the other way.
         if (!silent && !status.offsetParent) toast(status.textContent.trim());
@@ -2631,7 +2873,48 @@ const Compose = (() => {
   function startAutosave() {
     clearInterval(autosaveTimer);
     const secs = state.settings.autosaveDraftSeconds;
-    if (secs > 0) autosaveTimer = setInterval(() => saveDraftNow(true), secs * 1000);
+    if (secs > 0) autosaveTimer = setInterval(() => { if (!sending && !inFlightSave) saveDraftNow(true); }, secs * 1000);
+  }
+
+  /** What every save and send says about the copy it replaces — with the
+   *  account it is in, since another sender may have been picked meanwhile. */
+  function previousCopy(d) {
+    return { draftKey: d.key, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined };
+  }
+
+  /** A draft queued offline has reached the server (outbox.js#replay). */
+  function draftStored(key, uid, accountId) {
+    if (key && draft.key === key) { draft.uid = uid; draft.accountId = accountId; }
+  }
+
+  /**
+   * There is one compose window, and something else is about to be written in
+   * it. What is in it now — minimised in the corner, usually — goes to Drafts
+   * first; it used to be overwritten without a word. Not awaited: the callers
+   * fill the new message in right after open() returns.
+   */
+  function keepOpenMessage() {
+    if (!hasUnsavedText()) return;
+    const p = payload();
+    const mine = draft;
+    const acctId = currentIdentity().accountId || state.accounts[0]?.id;
+    // Its files are not here yet: then the copy that has them stays as well.
+    const partial = !!partsLoading;
+    Promise.resolve(inFlightSave)
+      .then(() => API.saveDraft({ ...p, ...(partial ? { draftKey: mine.key } : previousCopy(mine)) }, acctId))
+      .then(() => { toast(I18n.t('The message you were writing is in Drafts'), 5000); loadFolders(); })
+      .catch((e) => toast(`${I18n.t('Draft save failed: ')}${e.message}`, 60000, () => reopen(p), I18n.t('Open')));
+  }
+
+  function clearEditors() {
+    document.getElementById('c-editor').innerHTML = '';
+    document.getElementById('c-editor-plain').value = '';
+    insertedSignatureNode = null;
+    insertedSignaturePlainText = '';
+    plainQuoteTail = '';
+    savedRange = null;
+    attachments = [];
+    renderAttachments();
   }
 
   /** Actually closes the window — no prompts, no save/discard decision of
@@ -2642,7 +2925,13 @@ const Compose = (() => {
     clearInterval(autosaveTimer);
     // The highlight ranges point at text nodes this window is done with.
     Proofread.close();
+    FromPicker.close();
     el().hidden = true;
+    draft = newDraft(); // whatever is still under way for this message comes too late
+    partsLoading = null;
+    // Nothing of a finished message stays behind in a hidden window — not its
+    // quote, whose images would go on loading, and not its attachments.
+    clearEditors();
     // Whatever just happened here — saved, sent, discarded, scheduled — is what
     // decides whether the message being answered wears a ✎ in the list behind
     // this window (see server/draftLinks.js). One place rather than five,
@@ -2658,8 +2947,22 @@ const Compose = (() => {
     return !el().hidden && !el().classList.contains('minimized');
   }
 
+  /** Is there text in here that exists nowhere else yet — a minimized window
+   *  counts, the draft in it is just as unsaved. Asked before logging out. */
+  function hasUnsavedText() {
+    return !el().hidden && dirty && JSON.stringify(payload()) !== pristinePayload;
+  }
+  /** Saves it to Drafts now. False when that did not reach the server: a draft
+   *  only queued on this device would go with the rest of the offline store. */
+  async function saveOpenDraft() {
+    if (inFlightSave) await inFlightSave;
+    if (!hasUnsavedText()) return true;
+    const waiting = Outbox.count();
+    return await saveDraftNow(true) && Outbox.count() <= waiting;
+  }
+
   /** Deletes the persisted draft this compose window is attached to, if
-   * any (draftUid — set once either an explicit Save, an autosave tick, or
+   * any (draft.uid — set once either an explicit Save, an autosave tick, or
    * opening an existing draft has actually put one on the server). Goes
    * through the normal delete-message path (respects the account's
    * configured Delete behavior — Trash by default, so a discarded draft is
@@ -2669,12 +2972,14 @@ const Compose = (() => {
    * sees; this is the user explicitly saying they don't want the draft. */
   async function discardDraft() {
     // If a silent autosave was already mid-request, wait for it to actually
-    // land first — otherwise draftUid can still read null here even though
+    // land first — otherwise draft.uid can still read null here even though
     // a save is about to create one a moment later, right after this
     // decides (wrongly) that there's nothing to delete.
     if (inFlightSave) await inFlightSave;
-    if (draftUid) {
-      const acctId = currentIdentity().accountId || state.accounts[0]?.id;
+    window.Outbox?.dropDraft?.(draft.key);
+    if (draft.uid) {
+      const draftUid = draft.uid;
+      const acctId = draft.accountId || currentIdentity().accountId || state.accounts[0]?.id;
       const acct = state.accounts.find((a) => a.id === acctId);
       await API.deleteMsgs(acct?.draftsFolder || 'Drafts', [draftUid], acct?.id).catch(() => {});
       // If this draft is also what the reading pane is showing, the pane has to
@@ -2718,15 +3023,15 @@ const Compose = (() => {
     if (closing) return;
     closing = true;
     try {
-      // Same reasoning as discardDraft's own wait — draftUid/pristinePayload
+      // Same reasoning as discardDraft's own wait — draft.uid/pristinePayload
       // must reflect an already-in-flight autosave's actual result before
       // deciding which wording below even applies, or which branch below can
-      // react to a stale, about-to-change draftUid.
+      // react to a stale, about-to-change draft.uid.
       if (inFlightSave) await inFlightSave;
       const unsaved = JSON.stringify(payload()) !== pristinePayload;
       if (!unsaved) { close(); return; }
       const choice = await Dialog.choose(
-        draftUid
+        draft.uid
           ? I18n.t('Save your latest changes to this draft before closing? (It will not be sent.)')
           : I18n.t('This message has not been saved yet. Keep it as a draft? (It will not be sent.)'),
         {
@@ -2749,6 +3054,7 @@ const Compose = (() => {
     }
   }
 
+  let richBefore = null; // the formatted message as it was before switching to plain text
   function togglePlain(plain, convert = true) {
     const rich = document.getElementById('c-editor');
     const plainEl = document.getElementById('c-editor-plain');
@@ -2764,9 +3070,17 @@ const Compose = (() => {
       if (b.dataset.panel !== 'emoji' && b.id !== 'c-lang') b.disabled = plain;
     });
     closeToolbarPanel();
+    if (!convert) richBefore = null; // another message
     if (convert) {
-      if (plain) plainEl.value = htmlToText(rich.innerHTML);
-      else rich.innerHTML = esc(plainEl.value).replace(/\n/g, '<br>');
+      if (plain) {
+        plainEl.value = htmlToText(rich.innerHTML);
+        richBefore = { html: rich.innerHTML, text: plainEl.value };
+      } else if (richBefore?.text === plainEl.value) {
+        rich.innerHTML = richBefore.html; // nothing typed in between: formatting and images come back
+      } else {
+        rich.innerHTML = freshBody(esc(plainEl.value).replace(/\n/g, '<br>'));
+      }
+      if (!plain) richBefore = null;
       // The conversion just rebuilt the other editor's entire content from
       // scratch — whatever applySignatureForIdentity was tracking as "safe
       // to remove and replace" no longer corresponds to anything real
@@ -3012,7 +3326,7 @@ const Compose = (() => {
         const value = await Dialog.form(
           I18n.t(snoozing ? 'Snooze until' : 'Send later'),
           `<label class="dialog-label">${I18n.t(snoozing ? 'Bring this message back at' : 'Send this message at')}</label>
-           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
+           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { future: true, dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
            <div class="set-hint">${I18n.t(snoozing
              ? 'If your server is not running then, the message comes back as soon as it is.'
              : 'Your server has to be running then — if it is not, the message goes out as soon as it is back.')}</div>`,
@@ -3024,6 +3338,9 @@ const Compose = (() => {
         if (!value || value === 'empty') return choose(null); // cancelled, or the picker left empty
         const at = value;
         if (!Number.isFinite(at)) { toast(I18n.t('That is not a valid date')); return choose(null); }
+        // The server treats a time gone by as "now": a mistyped year sent the
+        // message on the spot. The running minute still counts as now.
+        if (at < Date.now() - 60e3) { toast(I18n.t('That time has already passed')); return choose(null); }
         choose(at);
       },
     });
@@ -3061,16 +3378,19 @@ const Compose = (() => {
    * goes out. Only `sendAt` differs.
    */
   async function sendAt(at) {
+    if (partsLoading) await partsLoading;
     const p = payload();
     if (!p.to) return toast('Add at least one recipient');
-    if (fromAliasInvalid()) return;
     const btn = document.getElementById('btn-send-later');
     btn.disabled = true;
+    sending = true;
     try {
-      await API.send({ ...p, previousUid: draftUid, sendAt: at },
+      if (inFlightSave) await inFlightSave;
+      await API.send({ ...p, ...previousCopy(draft), sendAt: at },
         currentIdentity().accountId || state.accounts[0]?.id);
       dirty = false;
       noteFollowUpArmed(p);
+      noteSenderUsed(p);
       close();
       toast(`${I18n.t('Will send')} ${fmtDate(at, { long: true })}`, 5000);
       loadFolders();
@@ -3078,6 +3398,7 @@ const Compose = (() => {
     } catch (e) {
       toast('Could not schedule: ' + e.message, 6000);
     } finally {
+      sending = false;
       btn.disabled = false;
     }
   }
@@ -3093,13 +3414,16 @@ const Compose = (() => {
       menu: 'full', // templates and the signature picker only mean something here
     });
 
+    // Reloading or closing the page by the browser's own means asks nothing by
+    // itself; what was typed since the last autosave would just be gone.
+    addEventListener('beforeunload', (e) => { if (hasUnsavedText()) { e.preventDefault(); e.returnValue = ''; } });
+
     // Escape closes a picker without closing the composer — compose's own
     // document-level Escape handler would otherwise take the same keypress.
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !panelEl) return;
+      if (e.key !== 'Escape' || !closePicker()) return;
       e.preventDefault();
       e.stopPropagation();
-      closeToolbarPanel();
     }, true);
 
     document.getElementById('c-plain').addEventListener('change', (e) => togglePlain(e.target.checked));
@@ -3143,9 +3467,15 @@ const Compose = (() => {
     });
 
     document.getElementById('btn-send').addEventListener('click', async () => {
+      if (sending) return;
+      if (partsLoading) {
+        toast(I18n.t('Attachments are still loading…'));
+        const mine = draft;
+        await partsLoading;
+        if (draft !== mine || sending) return;
+      }
       const p = payload();
       if (!p.to) return toast('Add at least one recipient');
-      if (fromAliasInvalid()) return;
       if (!await attachmentCheck(p)) return;
       if (!await subjectCheck(p)) return;
       const btn = document.getElementById('btn-send');
@@ -3154,16 +3484,20 @@ const Compose = (() => {
       // it's validated the request, not after the actual send completes,
       // so there's no multi-second wait to show a spinner for anymore.
       btn.disabled = true;
+      sending = true;
       try {
+        // An autosave under way creates the copy this send has to replace.
+        if (inFlightSave) await inFlightSave;
         // previousUid: the server replaces this compose window's own
         // autosaved draft copy in place — on success, once the background
         // send actually finishes; on failure, with the failed content
         // itself, so it's recoverable exactly like a normal autosave would
         // be. Either way, no separate client-side draft cleanup needed
         // anymore — dropped the old post-send deleteMsgs call here.
-        const r = await API.send({ ...p, previousUid: draftUid }, currentIdentity().accountId || state.accounts[0]?.id);
+        const r = await API.send({ ...p, ...previousCopy(draft) }, currentIdentity().accountId || state.accounts[0]?.id);
         dirty = false;
         noteFollowUpArmed(p);
+        noteSenderUsed(p);
         close();
         // With an undo window configured the server has QUEUED the message
         // rather than sent it (server/index.js's undo branch), and hands back
@@ -3176,7 +3510,9 @@ const Compose = (() => {
         // "Sending…" here would be a promise nothing is currently keeping — and
         // the Outbox row in the sidebar is where it can be seen, edited or
         // discarded until it goes.
-        else if (r?.queued) toast(I18n.t('No connection — queued in the Outbox and sent when it’s back'), 6000);
+        // `offline` and not `queued`: the server answers {queued: true} as well,
+        // for a message it has taken and is sending right now.
+        else if (r?.offline) toast(I18n.t('No connection — queued in the Outbox and sent when it’s back'), 6000);
         else toast(I18n.t('Sending…'));
         loadFolders();
       } catch (e) {
@@ -3186,6 +3522,7 @@ const Compose = (() => {
         // notification + a recovered draft instead of a toast here.
         toast('Could not send: ' + e.message, 6000);
       } finally {
+        sending = false;
         btn.disabled = false;
       }
     });
@@ -3273,17 +3610,32 @@ const Compose = (() => {
     });
     moreBtn.addEventListener('click', () => openComposeMenu(moreBtn));
 
-    document.getElementById('btn-send-later').addEventListener('click', (e) => {
+    document.getElementById('btn-send-later').addEventListener('click', async (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      if (partsLoading) await partsLoading;
       const p = payload();
       if (!p.to) return toast('Add at least one recipient');
-      if (fromAliasInvalid()) return;
-      const r = e.currentTarget.getBoundingClientRect();
+      // The same two questions Send asks: later is still sent.
+      if (!await attachmentCheck(p)) return;
+      if (!await subjectCheck(p)) return;
       showSendLaterMenu(r.left, r.top);
     });
 
     document.getElementById('btn-draft-save').addEventListener('click', () => { dirty = true; saveDraftNow(); });
     document.getElementById('btn-compose-min').addEventListener('click', () => el().classList.toggle('minimized'));
-    document.getElementById('compose-titlebar').addEventListener('dblclick', () => el().classList.toggle('minimized'));
+    // Minimized, the bar is all there is to tap: one tap brings the window back.
+    // A double click there has done that with its first click already.
+    let restoredAt = 0;
+    const bar = document.getElementById('compose-titlebar');
+    bar.addEventListener('click', (e) => {
+      if (!el().classList.contains('minimized') || e.target.closest('button')) return;
+      el().classList.remove('minimized');
+      restoredAt = Date.now();
+    });
+    bar.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button') || Date.now() - restoredAt < 600) return;
+      el().classList.toggle('minimized');
+    });
     // Desktop: normal → larger → almost the whole window → normal. Phone: full
     // page on/off. See .compose-window.large / .max in app.css for the sizing.
     document.getElementById('btn-compose-enlarge').addEventListener('click', () => {
@@ -3299,34 +3651,15 @@ const Compose = (() => {
     });
     document.getElementById('btn-compose-close').addEventListener('click', requestClose);
     document.getElementById('btn-compose-discard').addEventListener('click', async () => {
+      if (inFlightSave) await inFlightSave;
+      if (partsLoading) await partsLoading;
+      const p = payload();
+      const lost = draft.uid || JSON.stringify(p) !== pristinePayload;
       await discardDraft();
-      toast('Draft discarded');
+      // One tap next to nothing else that asks: it can be taken back.
+      toast(I18n.t('Draft discarded'), 8000, lost ? () => reopen(p) : null, lost ? I18n.t('Undo') : '');
     });
-    document.getElementById('c-identity').addEventListener('change', () => {
-      // Whether there's any REAL content yet (recipients, subject, typed
-      // body — anything beyond whatever open() auto-filled) has to be
-      // judged from BEFORE the signature swap below, not after — the swap
-      // itself always changes the payload (a different signature), which
-      // would otherwise make this look like "real content was just added"
-      // even when literally nothing but the From identity was touched.
-      const wasPristine = JSON.stringify(payload()) === pristinePayload;
-      // A different identity means a different (or no) catch-all domain: the
-      // "Send as" box follows, starting again from that identity's own address.
-      syncFromAlias();
-      // Swaps the signature for the newly-selected identity — see
-      // applySignatureForIdentity's own doc comment for exactly what
-      // "swap" means when the previous one has since been edited/removed.
-      applySignatureForIdentity(currentIdentity(), composeContext);
-      dirty = true;
-      // Nothing but the auto-managed signature changed so far — advance the
-      // pristine baseline to match it, so switching identities alone never
-      // looks like a real edit worth autosaving or prompting to discard on
-      // close (the reported bug: picking an identity with a signature was
-      // silently creating a signature-only draft). If real content already
-      // existed before this switch, leave the baseline alone — that's a
-      // genuine, unrelated edit that still needs to be tracked as dirty.
-      if (wasPristine) pristinePayload = JSON.stringify(payload());
-    });
+    document.getElementById('c-from').addEventListener('click', openFromPicker);
     // Only while compose is actually open and not just minimized in the
     // corner — otherwise Escape pressed for an unrelated reason (closing a
     // message view, a context menu) while a draft sits minimized would
@@ -3352,7 +3685,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, reopen, reply, forward, editDraft, setIdentities, setTemplates, requestClose, isOpen, pickSendTime, sendTimePage,
+  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, closePicker, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see

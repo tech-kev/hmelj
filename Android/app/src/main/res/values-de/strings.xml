@@ -15,8 +15,24 @@
     <string name="attachment_saved">In Downloads gespeichert</string>
     <string name="attachment_no_app">Keine App kann diese Datei öffnen</string>
     <string name="no_browser_for_signin">Kein Browser für die Anmeldung verfügbar</string>
+    <string name="no_app_for_link">Keine App auf diesem Gerät kann diesen Link öffnen</string>
+    <string name="sso_not_started_here">Diese Anmeldung ist abgelaufen oder wurde nicht in dieser App gestartet. Bitte versuch es noch einmal.</string>
+    <string name="sso_server_unreachable">Der Hmelj-Server ist nicht erreichbar, die Anmeldung konnte nicht abgeschlossen werden. Bitte versuch es noch einmal.</string>
+    <string name="sso_failed">Die SSO-Anmeldung ist fehlgeschlagen. Bitte versuch es noch einmal.</string>
     <string name="notification_action_mark_read">Als gelesen markieren</string>
     <string name="notification_action_delete">Löschen</string>
     <string name="notification_action_read_failed">Nachricht konnte nicht als gelesen markiert werden — sie ist unverändert</string>
     <string name="notification_action_delete_failed">Nachricht konnte nicht gelöscht werden — sie ist unverändert</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Verbindung im Hintergrund</string>
+    <string name="push_channel_description">Hält die Verbindung zu deinem Server, damit neue Mails sofort ankommen. Du kannst diese Benachrichtigung ausblenden, Mails kommen trotzdem an.</string>
+    <string name="push_status_connected">Verbunden, neue Mails kommen sofort an</string>
+    <string name="push_status_connecting">Verbindung zu deinem Server wird aufgebaut…</string>
+    <string name="push_status_retrying">Server nicht erreichbar, neuer Versuch folgt</string>
+    <string name="push_status_offline">Kein Netz</string>
+    <string name="push_action_hide">Ausblenden</string>
+    <string name="unread_badge_text">Ungelesen: %d</string>
+    <string name="unread_badge_channel_name">Zähler für Ungelesenes</string>
+    <string name="calendar_channel_name">Kalender-Erinnerungen</string>
+    <string name="followup_channel_name">Erinnerungen: noch keine Antwort</string>
 </resources>

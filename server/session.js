@@ -18,7 +18,7 @@ import { deleteUserKey } from './cache.js';
 // inside a function body, at call time (requireAuth runs per-request, long
 // after both modules have finished loading), never at module-top-level.
 import { isOwnAccount, resolveSharedOwnerKey, encrypt, decrypt } from './accounts.js';
-import { verify as verifyTotp, normalizeRecoveryCode } from './totp.js';
+import { matchingStep, normalizeRecoveryCode } from './totp.js';
 
 const als = new AsyncLocalStorage();
 const sessions = new Map(); // token -> { userId, username, userKey, createdAt, lastSeen, ttlMs }
@@ -427,16 +427,28 @@ export function resetRecoveryCodes(userId, recoveryCodes) {
 /**
  * Check a code at login: the authenticator's six digits, or one recovery code.
  *
- * A recovery code that matches is REMOVED before this returns — that is what
- * makes it one-time, and it has to happen here, inside the read-modify-write,
- * rather than being left to the caller to remember.
+ * Neither works twice. A recovery code that matches is REMOVED before this
+ * returns, and of the authenticator the last step used is kept — that is what
+ * makes them one-time, and it has to happen here, inside the
+ * read-modify-write, rather than being left to the caller to remember.
+ *
+ * True, false, or 'used' for a code that was right the first time — which is
+ * what somebody signing in on two devices at once needs to be told.
  */
 export function verifySecondFactor(userId, code) {
   const users = loadUsers();
   const u = users.find((x) => x.id === userId);
   const t = u?.totp;
   if (!t?.enabledAt) return false;
-  if (t.secret && verifyTotp(decrypt(t.secret), code)) return true;
+  const step = t.secret ? matchingStep(decrypt(t.secret), code) : null;
+  if (step !== null) {
+    // A code is good for up to a minute and a half, and somebody who watched it
+    // being typed has that long — so, like a recovery code, it works once.
+    if (step <= (t.lastStep || 0)) return 'used';
+    t.lastStep = step;
+    saveUsers(users);
+    return true;
+  }
 
   const given = normalizeRecoveryCode(code);
   if (!given || !t.recoverySalt) return false;
@@ -607,6 +619,20 @@ export function runAsUser(user, fn) {
 export function runAsAccount(user, accountId, fn, { purpose } = {}) {
   const uKey = userKey(user.username);
   return als.run({ userId: user.id, username: user.username, userKey: uKey, viewerKey: uKey, accountId, purpose: purpose || null }, fn);
+}
+
+/**
+ * The context of one person working in one mailbox, rebuilt outside a request —
+ * what requireAuth would have built, ownership swap included: `userKey` is the
+ * mailbox OWNER's, `viewerKey` the person's own. For background jobs
+ * (server/jobs.js), which outlive the request that started them. The caller
+ * decides whether this user may use the account at all; nothing here checks.
+ */
+export function runAsViewer(user, ownerKey, accountId, fn, { purpose } = {}) {
+  return als.run({
+    userId: user.id, username: user.username, userKey: ownerKey, viewerKey: userKey(user.username),
+    accountId, purpose: purpose || null,
+  }, fn);
 }
 
 export function parseCookies(req) {

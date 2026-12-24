@@ -18,10 +18,15 @@
   .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); }
   .login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
     padding: 40px 36px; width: min(400px, 92vw); box-shadow: var(--shadow-pop); }
+  /* The markup is English until I18n.init() has the catalog: shown only then,
+     so nobody sees it switch language. Shown after 1.5 s in any case. */
+  html:not(.i18n-ready) .login-card { opacity: 0; animation: login-show 0s 1.5s forwards; }
+  @keyframes login-show { to { opacity: 1; } }
   .login-card .logo { text-align: center; line-height: 0; }
   .login-card .logo img { width: 64px; height: 64px; }
   .login-card h1 { font-size: calc(22px * var(--ui-scale)); font-weight: 600; letter-spacing: -.01em; text-align: center; margin: 8px 0 4px; color: var(--text); }
   .login-card .sub { text-align: center; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); margin-bottom: 24px; }
+  #totp-hint { margin: 8px 0 0; }
   .login-card label { display: block; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); margin: 14px 0 4px; }
   .login-card input { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: calc(15px * var(--ui-scale));
     border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); }
@@ -29,7 +34,7 @@
   .login-card button { width: 100%; margin-top: 22px; padding: 12px; font-size: calc(15px * var(--ui-scale)); font-weight: 500;
     background: var(--accent); color: var(--on-accent, #fff); border: 0; border-radius: 24px; cursor: pointer; }
   .login-card button:disabled { opacity: .6; cursor: default; }
-  .login-error { color: var(--danger); font-size: calc(13px * var(--ui-scale)); margin-top: 14px; text-align: center; min-height: 18px; }
+  .login-error { color: var(--danger); font-size: calc(13px * var(--ui-scale)); margin-top: 14px; text-align: center; min-height: 18px; scroll-margin: 16px; }
   .lang-row { display: flex; justify-content: flex-end; }
   .lang-row select { font-size: calc(12.5px * var(--ui-scale)); padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
   /* flex, not text-align: the two-step screen shows two of these side by side
@@ -47,6 +52,8 @@
   .login-or[hidden] { display: none; }
   .login-or::before, .login-or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
   .login-card button.secondary { margin-top: 14px; background: none; color: var(--accent-ink); border: 1px solid var(--border); }
+  /* In the Android app single sign-on comes first (see the script below). */
+  .login-card.sso-first #btn-oidc { margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -104,7 +111,9 @@
   localStorage.setItem('hmelj-lang', lang);
   const langSel = document.getElementById('lang-select');
   langSel.value = lang;
-  await I18n.init(lang);
+  document.documentElement.dataset.theme =
+    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  try { await I18n.init(lang); } finally { document.documentElement.classList.add('i18n-ready'); }
   // <title> lives in <head>, outside the subtree the DOM-walking translator
   // watches (see i18n.js) — set it explicitly instead of leaving the
   // English fallback from the static <title> tag in place.
@@ -114,8 +123,6 @@
     location.reload();
   });
 
-  document.documentElement.dataset.theme =
-    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   const themeMeta = document.getElementById('theme-color-meta');
   if (bg && themeMeta) themeMeta.content = bg;
@@ -173,22 +180,40 @@
     modeBtn.hidden = !allowSignup;
     modeBtn.textContent = I18n.t(signupMode ? 'I already have an account' : 'Create account');
   };
-  modeBtn.addEventListener('click', () => { signupMode = !signupMode; applyMode(); });
+  modeBtn.addEventListener('click', () => {
+    signupMode = !signupMode;
+    document.getElementById('error').textContent = ''; // it was about the other form
+    applyMode();
+  });
   applyMode();
 
   /* ---------- single sign-on (server/oidc.js) ----------
    * A plain navigation, not a fetch: the server answers with a redirect to the
    * identity provider, which comes back to /auth/oidc/callback and from there
-   * to the app. "Stay signed in" travels along as ?remember=. */
+   * to the app. "Stay signed in" travels along as ?remember=.
+   *
+   * In the Android app the same navigation carries app=1: the app catches it
+   * and runs the sign-in in a real browser tab (server/oidcApp.js). An older
+   * app does not know that and is not asked to. */
   const $ = (id) => document.getElementById(id);
+  const viaApp = typeof window.AndroidApp?.supportsSso === 'function';
   if (oidc) {
     $('oidc-block').hidden = false;
     // The admin's own wording (OIDC_BUTTON_LABEL) is shown as written — it is
     // usually a product name — and kept away from the translator.
     if (oidc.label) { $('btn-oidc').textContent = oidc.label; $('btn-oidc').dataset.noI18n = ''; }
     $('btn-oidc').addEventListener('click', () => {
-      location.assign('/auth/oidc/start?remember=' + ($('remember').checked ? '1' : '0'));
+      location.assign('/auth/oidc/start?remember=' + ($('remember').checked ? '1' : '0') + (viaApp ? '&app=1' : ''));
     });
+    // Typing a password on a phone is the hard way in, so there the button
+    // goes above the form and is the one that stands out.
+    if (viaApp && passwordLogin) {
+      document.querySelector('.login-card').classList.add('sso-first');
+      $('step-password').before($('oidc-block'));
+      $('oidc-block').append($('oidc-or'));
+      $('btn-oidc').classList.remove('secondary');
+      $('btn-login').classList.add('secondary');
+    }
   }
   if (!passwordLogin) {
     $('password-fields').hidden = true;
@@ -211,6 +236,11 @@
    */
   let ticket = null;
   let recoveryMode = false;
+
+  // Whatever goes wrong is said below the buttons, and on a phone that is behind
+  // the keyboard: a wrong password looked as if nothing had happened at all.
+  new MutationObserver(() => { if (err.textContent) err.scrollIntoView({ block: 'nearest' }); })
+    .observe(err, { childList: true });
 
   function showTotpStep(on) {
     $('step-password').hidden = on;
@@ -256,6 +286,16 @@
     if (!code) return;
     btn.disabled = true;
     try {
+      // The ticket of the last try is spent (or it expired while the phone was
+      // being looked for). The password is still in its field, so a new one is
+      // fetched first and THIS code goes with it — asking for the same click
+      // twice looked like the right code being ignored.
+      if (!ticket) {
+        const { r, d } = await sendPassword();
+        if (r.ok && !d.totpRequired) { location.replace('/'); return; }
+        if (!r.ok) { err.textContent = I18n.t(d.error || 'Invalid username or password'); btn.disabled = false; return; }
+        ticket = d.ticket;
+      }
       const r = await fetch('/api/login/totp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -264,11 +304,11 @@
       const d = await r.json().catch(() => ({}));
       if (r.ok) { location.replace('/'); return; }
       err.textContent = I18n.t(d.error || 'That code is not right');
-      // The ticket is spent on the server whether the code was right or not,
-      // so a second try has to start from the password — saying so beats
-      // letting them type three more codes against a handle that is gone.
+      // Spent on the server whether the code was right or not; the next try
+      // gets a new one (above).
       ticket = null;
       $('totp-code').value = '';
+      $('totp-code').focus();
       $('btn-back').hidden = false;
     } catch {
       err.textContent = I18n.t('Cannot reach the Hmelj server');
@@ -276,12 +316,23 @@
     btn.disabled = false;
   }
 
+  /** The password step's request: a session, or a ticket for the code step. */
+  async function sendPassword() {
+    const r = await fetch(signupMode ? '/api/signup' : '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: $('username').value.trim(), password: $('password').value, remember: $('remember').checked,
+      }),
+    });
+    return { r, d: await r.json().catch(() => ({})) };
+  }
+
   async function submit() {
-    if (ticket) return submitCode();
+    if (!$('step-totp').hidden) return submitCode();
     err.textContent = '';
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
-    const remember = document.getElementById('remember').checked;
     if (!username || !password) return;
     // Checked up front, not just left to whatever error the fetch below
     // happens to produce — the service worker's own /api/* offline fallback
@@ -291,12 +342,7 @@
     if (!navigator.onLine) { setOfflineBanner(false); return; }
     btn.disabled = true;
     try {
-      const r = await fetch(signupMode ? '/api/signup' : '/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, remember }),
-      });
-      const d = await r.json().catch(() => ({}));
+      const { r, d } = await sendPassword();
       // Right password, account has a second factor: no session yet, just a
       // ticket to trade for one. The response is 200 — nothing has failed.
       if (r.ok && d.totpRequired) { ticket = d.ticket; btn.disabled = false; showTotpStep(true); return; }

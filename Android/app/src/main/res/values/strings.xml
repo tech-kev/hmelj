@@ -18,19 +18,19 @@
     <string name="file_chooser_unavailable">No app available to choose files</string>
     <!-- Content text for the silent, minimum-priority summary notification that
          drives the launcher icon's unread-count badge — see MainActivity's
-         setUnreadBadgeCount(). Not shown prominently (the notification itself is
-         silent/low-priority by design), so left untranslated in other locales
-         rather than asking for a translation pass over something this minor. -->
-    <string name="unread_badge_text" translatable="false">%d unread</string>
+         setUnreadBadgeCount(). Silent and low-priority, but still readable in the
+         notification shade. "Unread: N" rather than "N unread" in the translations,
+         so no plural forms are needed. -->
+    <string name="unread_badge_text">%d unread</string>
     <!-- Name shown for the badge channel in Android's per-app notification settings. -->
-    <string name="unread_badge_channel_name" translatable="false">Unread count</string>
+    <string name="unread_badge_channel_name">Unread count</string>
     <!-- And for the calendar-reminder channel. Its own channel rather than
          sharing the mail one so a user can silence meeting reminders without
          silencing mail, or the other way round — which is the whole reason
          Android has channels. -->
-    <string name="calendar_channel_name" translatable="false">Calendar reminders</string>
+    <string name="calendar_channel_name">Calendar reminders</string>
     <!-- "No reply yet" reminders for sent mail (server/followUps.js). -->
-    <string name="followup_channel_name" translatable="false">Follow-up reminders</string>
+    <string name="followup_channel_name">Follow-up reminders</string>
     <!-- Attachment hand-off: the mail app downloads an attachment with the
          session cookie and offers it to another app (MainActivity#openAttachmentFromServer). -->
     <string name="attachment_downloading">Downloading…</string>
@@ -39,6 +39,11 @@
     <string name="attachment_saved">Saved to Downloads</string>
     <string name="attachment_no_app">No app can open this file</string>
     <string name="no_browser_for_signin">No browser available to sign in with</string>
+    <string name="no_app_for_link">No app on this device can open this link</string>
+    <!-- Single sign-on (SsoLogin.kt) -->
+    <string name="sso_not_started_here">That sign-in has expired or was not started in this app. Please try again.</string>
+    <string name="sso_server_unreachable">The Hmelj server cannot be reached, so the sign-in could not be finished. Please try again.</string>
+    <string name="sso_failed">Single sign-on failed. Please try again.</string>
     <!-- Notification tray action buttons ("Mark as read" / "Delete") and what we
          say when one of them could not be applied. These are only a FALLBACK:
          the server sends its own titles in the push payload, already in the
@@ -51,4 +56,12 @@
     <string name="notification_action_snooze_failed">Couldn\'t snooze that reminder</string>
     <string name="notification_action_read_failed">Couldn\'t mark that message as read — it is unchanged</string>
     <string name="notification_action_delete_failed">Couldn\'t delete that message — it is unchanged</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Background connection</string>
+    <string name="push_channel_description">Keeps the connection to your server so that new mail arrives at once. You can hide this notification, mail still arrives.</string>
+    <string name="push_status_connected">Connected, new mail arrives at once</string>
+    <string name="push_status_connecting">Connecting to your server…</string>
+    <string name="push_status_retrying">Server not reachable, trying again</string>
+    <string name="push_status_offline">No network</string>
+    <string name="push_action_hide">Hide</string>
 </resources>

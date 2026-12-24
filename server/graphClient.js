@@ -45,7 +45,7 @@ import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse
 import { threadKeyFrom, normalizeId } from './threading.js';
 import { store } from './store.js';
 import { log } from './log.js';
-import { parseSearchQuery } from './searchQuery.js';
+import { splitBySupport, dateWindow, parseSize, parseSearchQuery } from './searchQuery.js';
 import * as oauth from './oauth.js';
 
 const glog = log.scope('graph');
@@ -162,7 +162,10 @@ async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, c
       // refresh, then believe the second answer.
       refreshed = true;
       oauth.forgetTokens(uKey, acc.id);
-      await oauth.refresh(acc, uKey).catch(() => {});
+      // `acc` still carries the dead token, so the retry has to be handed the
+      // new one (refresh caches it). A withdrawn sign-in is the real answer:
+      // the retry could only say "401" where that error says what to do.
+      await oauth.refresh(acc, uKey).catch((e) => { if (e.needsReauth) throw e; });
       continue;
     }
 
@@ -476,7 +479,34 @@ function kqlValue(text) {
   return `"${String(text).replace(/"/g, ' ').trim()}"`;
 }
 
-function termToKql({ field, text }, fullText = false) {
+const DATE_FIELDS = new Set(['before', 'after', 'newer_than', 'older_than']);
+
+/**
+ * What a Graph $search can be asked (searchQuery.js#splitBySupport).
+ *
+ * `size` is exact and has to be: Graph's rows carry no size to check afterwards.
+ * `received` compares whole days in the mailbox's zone, so it is widened by a day
+ * and checked on the rows. Read and flag state are no KQL properties at all, and
+ * the rows never name an attachment (server/index.js#searchGaps says so).
+ */
+function graphSupport({ field }) {
+  if (DATE_FIELDS.has(field) || field === 'has') return 'narrow';
+  return ['is', 'filetype', 'filename', 'in'].includes(field) ? null : 'exact';
+}
+
+/** The terms still to be checked on what listMessages returns — see mailClient.js. */
+export const searchResidual = (query) => splitBySupport(query, graphSupport).residual;
+
+function termToKql(term, fullText = false) {
+  const { field, text } = term;
+  if (field === 'larger') return `size>${parseSize(text)}`;
+  if (field === 'smaller') return `size<${parseSize(text)}`;
+  if (field === 'has') return 'hasAttachments:true';
+  if (DATE_FIELDS.has(field)) {
+    const w = dateWindow(term);
+    const day = (ms) => new Date(Math.max(0, ms)).toISOString().slice(0, 10);
+    return 'from' in w ? `received>=${day(w.from - 86400e3)}` : `received<=${day(w.to + 86400e3)}`;
+  }
   const v = kqlValue(text);
   if (!v || v === '""') return '';
   if (field && KQL_FIELD[field]) return `${KQL_FIELD[field]}:${v}`;
@@ -490,8 +520,8 @@ function termToKql({ field, text }, fullText = false) {
 
 /** searchQuery.js's +/-/"..."/field: syntax → one KQL string, or '' for an
  *  empty query. */
-function buildKqlSearch(query, fullText = false) {
-  const { required, excluded } = parseSearchQuery(query);
+export function buildKqlSearch(query, fullText = false) {
+  const { required, excluded } = splitBySupport(query, graphSupport).native;
   const parts = [
     ...required.map((t) => termToKql(t, fullText)).filter(Boolean),
     ...excluded.map((t) => { const k = termToKql(t, fullText); return k ? `NOT ${k}` : ''; }).filter(Boolean),
@@ -563,9 +593,15 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   const folderId = await resolveFolderId(path);
   const offset = Math.max(0, (page - 1) * pageSize);
   const search = buildKqlSearch(query, fullText);
+  // Read and flag state can't go into the search string, but Graph can filter a
+  // plain listing by both — which is all that is left when nothing else is asked.
+  const wants = query ? parseSearchQuery(query).required.filter((t) => t.field === 'is').map((t) => t.text) : [];
+  if (wants.includes('unread')) unreadOnly = true;
+  if (wants.includes('starred')) flaggedOnly = true;
 
   let messages;
   let total;
+  let more = false;
 
   if (search) {
     const url = `/me/mailFolders/${eid(folderId)}/messages`
@@ -579,7 +615,8 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     messages = items.map(toGraphEnvelope);
     // $search gives no usable count. Report "at least this many", which is what
     // the pager needs to decide whether a next page exists.
-    total = offset + messages.length + (res?.['@odata.nextLink'] ? pageSize : 0);
+    more = !!res?.['@odata.nextLink'];
+    total = offset + messages.length + (more ? pageSize : 0);
   } else {
     // $filter is a single parameter, so two active filters have to be ANDed into
     // one expression rather than appended twice (Graph 400s on a repeated $filter).
@@ -618,7 +655,8 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   if (path === currentAccount().draftsFolder) for (const m of messages) m.draft = true;
 
   glog.debug(`listMessages ${path} page ${page}: ${messages.length}/${total} (${Date.now() - t0}ms)`);
-  return { total, page, pageSize, messages };
+  // `more`: a search page filtered down to nothing is not the end of the results.
+  return { total, page, pageSize, messages, ...(more ? { more } : {}) };
 }
 
 // How many of the newest messages listNewMessages re-reads. Same size and same

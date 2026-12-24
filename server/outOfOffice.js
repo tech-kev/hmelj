@@ -47,7 +47,7 @@ function fileFor(uKey, accountId) {
   return path.join(dir, `${assertAccountId(accountId)}.json`);
 }
 
-const EMPTY = { enabled: false, start: null, end: null, subject: '', message: '', repliedTo: [] };
+const EMPTY = { enabled: false, start: null, end: null, subject: '', message: '', repliedTo: [], skipped: [] };
 
 export function load(uKey, accountId) {
   const file = fileFor(uKey, accountId); // throws on a bad id — outside the catch on purpose
@@ -77,7 +77,7 @@ export function clean(body) {
 
 /** Saving starts a new period: everyone may be answered once again. */
 export function save(uKey, accountId, rec) {
-  const next = { ...clean(rec), repliedTo: [], savedAt: Date.now() };
+  const next = { ...clean(rec), repliedTo: [], skipped: [], savedAt: Date.now() };
   write(uKey, accountId, next);
   return next;
 }
@@ -119,10 +119,11 @@ export async function maybeReply(uKey, account, folder, messages) {
   if (!isActive(rec)) return;
   const mine = myAddressesFor(uKey);
   const replied = new Set((rec.repliedTo || []).map((a) => a.toLowerCase()));
+  const skipped = new Set(rec.skipped || []); // looked at, never answered — not part of "answered so far"
   let changed = false;
   for (const m of messages) {
     const address = String(m.from?.address || '').toLowerCase();
-    if (!address || replied.has(address) || mine.has(address) || isRobotAddress(address)) continue;
+    if (!address || replied.has(address) || skipped.has(address) || mine.has(address) || isRobotAddress(address)) continue;
     // Arrived before the period began (a catch-up after downtime): it was
     // written to someone who was not away yet.
     const at = new Date(m.internalDate || m.date || 0).getTime();
@@ -131,10 +132,11 @@ export async function maybeReply(uKey, account, folder, messages) {
       const full = await getMessage(folder, m.uid);
       // Recorded BEFORE the header test too: a list that mails twice a day is
       // fetched once, not every time.
-      replied.add(address); changed = true;
+      skipped.add(address); changed = true;
       if (!mayAnswer(full.headers || {})) continue;
       const replyTo = full.replyTo?.[0]?.address || address;
       if (mine.has(replyTo.toLowerCase()) || isRobotAddress(replyTo)) continue;
+      skipped.delete(address); replied.add(address);
       const subject = rec.subject.trim() || `${/^re:/i.test(full.subject || '') ? '' : 'Re: '}${full.subject || ''}`;
       await sendMail({
         identityId: identityFor(account.id),
@@ -151,7 +153,7 @@ export async function maybeReply(uKey, account, folder, messages) {
       userLog.record(uKey, { level: 'error', category: 'out-of-office', message: `Out-of-office reply to ${address} failed`, detail: e.message, accountId: account.id });
     }
   }
-  if (changed) write(uKey, account.id, { ...load(uKey, account.id), repliedTo: [...replied] });
+  if (changed) write(uKey, account.id, { ...load(uKey, account.id), repliedTo: [...replied], skipped: [...skipped] });
 }
 
 /** The account's default identity, so the reply goes out under the same name

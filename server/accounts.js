@@ -34,7 +34,7 @@ import { testConnection as jmapTestConnection } from './jmapClient.js';
 // and updateOAuthTokens from here, and everything below only touches it from
 // inside a function body.
 import * as oauth from './oauth.js';
-import { assertAllowedHost, hostOfUrl } from './mailHosts.js';
+import { assertAllowedHost, hostOfUrl, portOr } from './mailHosts.js';
 
 const alog = log.scope('accounts');
 
@@ -155,7 +155,10 @@ function saveRawFor(uKey, list) {
 function loadRaw() { return loadRawFor(currentUser().userKey); }
 function saveRaw(list) { saveRawFor(currentUser().userKey, list); }
 function loadOwn() { return loadRawFor(currentUser().viewerKey); }
-function saveOwn(list) { saveRawFor(currentUser().viewerKey, list); }
+function saveOwn(list) {
+  saveRawFor(currentUser().viewerKey, list);
+  sharedInCache.clear(); // a grantee's list repeats this account's name, folders and "disabled"
+}
 
 /**
  * SMTP host/port/TLS and user can each independently "follow" IMAP's own
@@ -356,6 +359,12 @@ export function listAccounts() {
   return [...listOwnedAccounts(), ...listSharedInAccounts(currentUser().userId, currentUser().viewerKey)];
 }
 
+/** A viewer's own name, color and hidden folders for an account shared with them. */
+export function setSharedPresentation(viewerKey, accountId, patch) {
+  accountOverrides.setOverride(viewerKey, accountId, patch);
+  sharedInCache.clear(); // the merged entry above
+}
+
 /** userKeys of everyone with live access to a mail account (its owner plus
  * every grantee) — used to fan out SSE reconcile signals (events.js) and Web
  * Push new-mail notifications (sync.js) to every viewer of a shared account,
@@ -412,6 +421,7 @@ function grantId(s) {
 export function shareAccount(ownerUserKey, accountId, targetUsername) {
   const target = findUserByUsername(targetUsername);
   if (!target) throw new Error(`No Hmelj user named "${targetUsername}"`);
+  if (userKey(target.username) === ownerUserKey) throw new Error('This account is already yours');
   const list = loadRawFor(ownerUserKey);
   const acc = list.find((a) => a.id === accountId);
   if (!acc) throw new Error('Mail account not found');
@@ -530,7 +540,7 @@ export function forgetDeletedUser(uKey, userId, accountIds) {
 
 function getAccountFrom(list, accountId) {
   const a = list.find((x) => x.id === accountId);
-  if (!a) throw new Error('Mail account not found');
+  if (!a) throw Object.assign(new Error('Mail account not found'), { status: 404 });
   // A Graph account has no password at all — its whole credential is the token
   // pair, decrypted here so oauth.js#accessTokenFor can spend it.
   if (a.type === 'graph') {
@@ -753,7 +763,7 @@ export function saveAccount(input, existingId = null) {
       ...(oauthProvider ? { oauth: oauthRecordFor(input, prev, 'oauth') } : {}),
       imap: {
         host: imapIn.host,
-        port: +imapIn.port || 993,
+        port: portOr(imapIn.port, 993),
         secure: imapIn.secure !== false,
         user: imapIn.user || input.email,
         // keep previous password when the edit form leaves it blank — or, for a
@@ -771,7 +781,7 @@ export function saveAccount(input, existingId = null) {
           // effectiveSmtp() always resolves from imap.* live, so a stale copy
           // here would just be confusing (and wrong after an IMAP-only edit).
           host: sameServer ? '' : (smtpIn.host || imapIn.host),
-          port: sameServer ? null : (+smtpIn.port || 465),
+          port: sameServer ? null : portOr(smtpIn.port, 465),
           secure: sameServer ? null : (smtpIn.secure !== false),
           user: sameCredentials ? '' : (smtpIn.user || imapIn.user || input.email),
           pass: sameCredentials ? '' : (
@@ -797,7 +807,7 @@ export function saveAccount(input, existingId = null) {
     // because it is meaningless without one, and the runner skips an account
     // that has no Archive folder set rather than inventing somewhere to put
     // mail nobody asked it to move.
-    autoArchiveDays: Math.max(0, Number(input.autoArchiveDays ?? prev?.autoArchiveDays ?? 0) || 0),
+    autoArchiveDays: archiveDays(input.autoArchiveDays ?? prev?.autoArchiveDays),
     hiddenFolders: input.hiddenFolders || prev?.hiddenFolders || [],
     // Where snoozed mail waits (server/snooze.js). Empty means "not chosen
     // yet" — the folder is created on the first snooze and the name written
@@ -920,7 +930,9 @@ export function saveAccount(input, existingId = null) {
     };
     ids.push(defaultIdentity);
     store.saveIdentities(ids);
-  } else if (input.senderName !== undefined && defaultIdentity.name !== acc.senderName) {
+  } else if (input.senderName !== undefined && acc.senderName !== (prev?.senderName ?? '')) {
+    // Only when it was changed here: the identity's own name may have been set
+    // on the Identities page, and saving a new color must not undo that.
     defaultIdentity.name = acc.senderName;
     store.saveIdentities(ids);
   }
@@ -984,11 +996,16 @@ export function setFolderMute(accountId, folderPath, untilMs) {
   return next;
 }
 
+/** Days before mail is archived by itself: 0 (off) to ten years. Anything that
+ *  is no such number is off — the setting moves mail, so in doubt it does not. */
+const archiveDays = (v) => Math.min(3650, Math.max(0, Math.round(Number(v)) || 0));
+
 export function updateAccountFields(accountId, patch) {
   const list = loadOwn();
   const a = list.find((x) => x.id === accountId);
   if (!a) throw new Error('Mail account not found');
   Object.assign(a, patch);
+  if ('autoArchiveDays' in patch) a.autoArchiveDays = archiveDays(patch.autoArchiveDays);
   saveOwn(list);
 }
 
@@ -1177,15 +1194,10 @@ export async function testConnection(input) {
     imapIn: input.imap, smtpIn: input.smtp, ews: input.ews, jmap: input.jmap,
   }, input.id ? getAccount(input.id) : null);
 
-  // A password left blank on an edit means "the stored one". The wizard only
-  // sends `id` with a blank password when it is switching an account between
-  // IMAP and JMAP, where the stored password — of either kind — is the same
-  // server login and is what the test has to use.
-  const storedPass = () => {
-    if (!input.id) return '';
-    const stored = getAccount(input.id);
-    return stored.jmap?.pass || stored.imap?.pass || '';
-  };
+  // A password left blank on an edit means "the stored one". Between IMAP and
+  // JMAP (an account being switched) that is the same server login.
+  const stored = input.id ? getAccount(input.id) : null;
+  const storedPass = () => stored?.jmap?.pass || stored?.imap?.pass || '';
 
   if (input.type === 'jmap') {
     const creds = {
@@ -1208,7 +1220,7 @@ export async function testConnection(input) {
   if (input.type === 'ews') {
     alog.debug(`Testing connection: ews=${input.ews.url} user=${input.ews.user || input.email} domain=${input.ews.domain || '(none)'}`);
     try {
-      const special = await ewsTestConnection(input.ews);
+      const special = await ewsTestConnection({ ...input.ews, user: input.ews.user || input.email, pass: input.ews.pass || stored?.ews?.pass || '' });
       alog.debug(`EWS test OK for ${input.ews.url}`);
       return { ok: true, ...special };
     } catch (e) {
@@ -1241,7 +1253,7 @@ export async function testConnection(input) {
   alog.debug(`Testing connection: imap=${imapIn.host}:${imapIn.port} user=${imapIn.user || input.email} auth=${oauthProvider ? 'xoauth2/' + oauthProvider : 'password'} smtp.sameServer=${!!input.smtp?.sameServer} smtp.sameCredentials=${!!input.smtp?.sameCredentials}`);
   const imapOpts = {
     host: imapIn.host,
-    port: +imapIn.port || 993,
+    port: portOr(imapIn.port, 993),
     secure: imapIn.secure !== false,
     // imapflow picks XOAUTH2 over LOGIN purely from `accessToken` being present.
     auth: accessToken
@@ -1288,7 +1300,7 @@ export async function testConnection(input) {
   const smtp = nodemailer.createTransport({
     ...smtpConnection(
       sameSmtp ? sameSmtp.host : (smtpIn.host || imapIn.host),
-      sameSmtp ? sameSmtp.port : (+smtpIn.port || 465),
+      sameSmtp ? sameSmtp.port : portOr(smtpIn.port, 465),
       sameSmtp ? sameSmtp.secure : (smtpIn.secure !== false),
     ),
     auth: accessToken
@@ -1297,7 +1309,7 @@ export async function testConnection(input) {
       ? { type: 'OAuth2', user: imapIn.user || input.email, accessToken }
       : {
         user: smtpIn.sameCredentials ? (imapIn.user || input.email) : (smtpIn.user || imapIn.user || input.email),
-        pass: smtpIn.sameCredentials ? imapIn.pass : (smtpIn.pass || imapIn.pass),
+        pass: smtpIn.sameCredentials ? imapIn.pass : (smtpIn.pass || (stored?.smtp?.sameCredentials ? '' : stored?.smtp?.pass) || imapIn.pass),
       },
     tls: { rejectUnauthorized: imapIn.tlsRejectUnauthorized !== false },
   });

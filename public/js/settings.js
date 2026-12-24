@@ -8,6 +8,9 @@ const Settings = (() => {
   // Named sets of addresses (server/contactGroups.js), drafted like `contacts`
   // above: edited here, written on this tab's Save.
   let contactGroups = [];
+  // The server's list `contacts` was last brought up to date with: what tells
+  // an edit on the page from a change on the server (contactDraft.js).
+  let contactsBase = [];
   // Mirrors server/accounts.js's ACCOUNT_COLORS — the palette offered in the
   // wizard, and what the server would pick by round-robin if none is sent.
   const ACCOUNT_COLORS = ['#0b57d0', '#0f9d58', '#e37400', '#a142f4', '#d93025', '#00897b', '#f6bf26', '#5f6368'];
@@ -27,7 +30,9 @@ const Settings = (() => {
     ['App', [
       { id: 'appearance', label: 'Appearance', icon: 'theme', sub: 'Colours, fonts and density' },
       { id: 'general', label: 'General', icon: 'globe', sub: 'Language, time and basic behaviour' },
-      { id: 'scheduler', label: 'Scheduler', icon: 'bell', sub: 'When notifications stay quiet',
+      { id: 'notifications', label: 'Notifications', icon: 'bell', sub: 'New mail, on this device and your others',
+        keys: ['Send test notification', 'Your devices', 'Turn on', 'Push', 'Allow background activity'] },
+      { id: 'scheduler', label: 'Scheduler', icon: 'mute', sub: 'When notifications stay quiet',
         keys: ['Quiet hours', 'National holidays (Slovenia)', 'Add a custom holiday', 'Notifications', 'Mute'] },
       { id: 'security', label: 'Login', icon: 'key', sub: 'Password, app passwords and single sign-on',
         keys: ['Change password', 'Change username', 'Two-step verification', 'App passwords', 'Single sign-on', 'Recovery codes'] },
@@ -71,6 +76,9 @@ const Settings = (() => {
    * draft editors keep a Save button on their own page instead. */
   const AUTOSAVE_TABS = new Set(['appearance', 'general', 'reading', 'compose', 'offline']);
   const EDITOR_TABS = new Set(['identities', 'filters', 'subject', 'saved', 'templates', 'contacts']);
+  /* Pages where some or all fields wait for a button of their own (change
+   * password, special folders, an OAuth client): no blanket promise there. */
+  const MIXED_TABS = new Set(['security', 'folders', 'admin']);
   const narrow = () => matchMedia('(max-width: 900px)').matches;
   let isAdminUser = false;
 
@@ -203,6 +211,9 @@ const Settings = (() => {
   function field(label, inputHtml, hint = '', opts = {}) {
     const { sub = '', wide = false } = opts;
     const name = String(label || '').replace(/<[^>]*>/g, '').trim();
+    // The visible name sits in the other column, so a screen reader needs it on
+    // the control itself. A control inside its own <label> has one already.
+    if (!inputHtml.includes('<label')) inputHtml = inputHtml.replace(/<(input|select|textarea)\b(?![^>]*aria-label)/, (m) => `${m} aria-label="${escAttr(I18n.t(name))}"`);
     return `<div class="set-row${wide ? ' set-row-wide' : ''}" data-set-label="${escAttr(name)}">`
       + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>`
       + `${sub ? `<div class="set-sub">${esc(I18n.t(sub))}</div>` : ''}</div>`
@@ -260,72 +271,30 @@ const Settings = (() => {
    *  role="switch" tells a screen reader it is an on/off setting. */
   function chk(id, checked) { return `<input type="checkbox" role="switch" class="set-switch" id="${id}" ${checked ? 'checked' : ''}>`; }
   function txt(id, value, ph = '') { return `<input id="${id}" value="${escAttr(value ?? '')}" placeholder="${escAttr(ph)}">`; }
-  function num(id, value, min = 0, max = 600) { return `<input id="${id}" type="number" min="${min}" max="${max}" value="${value}">`; }
-
-  /** Populates the "Notification devices" list in the General tab —
-   * separate async fetch from the rest of renderGeneral() (which is
-   * synchronous, built straight from `draft`) since it needs a server
-   * round-trip. Re-run after any change that could affect it (this
-   * device's own checkbox, removing one from the list) so it never shows
-   * stale state. No-op if the General tab (or this build without
-   * Notification support) isn't currently showing the element. */
-  async function refreshDeviceList() {
-    const el = document.getElementById('s-notify-devices');
-    if (!el) return;
-    let list;
-    try { list = await API.pushSubscriptions(); } catch { el.textContent = 'Could not load device list'; return; }
-    if (!list.length) { el.textContent = 'No devices registered yet.'; return; }
-    // Which of these rows is the machine you're looking at right now. Two
-    // laptops running the same browser version produce two rows that read
-    // identically, so without this there's no way to tell whether the one
-    // you're on is even in the list.
-    const mine = await currentPushDeviceId();
-    el.innerHTML = list.map((s) => {
-      const ua = s.ua || '';
-      const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
-        : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Device';
-      // CodexaPush (the native Android app shell — no Service Worker Push
-      // API in a WebView, see app.js's codexaPushSupported()) registers a
-      // `{type:'fcm', token}` entry instead of a webpush `{endpoint, keys}`
-      // one — labeled distinctly, and identified by its token for removal.
-      const browser = s.type === 'fcm' ? 'Hmelj app' : /Firefox/.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Browser';
-      const id = s.type === 'fcm' ? s.token : s.endpoint;
-      const when = s.createdAt ? new Date(s.createdAt).toLocaleString() : '';
-      // In its OWN element, not appended to the date: i18n translates whole
-      // text nodes (see public/js/i18n.js), so "12/08/2026, 09:58 — this
-      // device" is one node that no catalog can ever match, while "this
-      // device" on its own is a plain key like every other string here.
-      const here = mine && id === mine ? ' — <span class="set-hint" style="margin:0">this device</span>' : '';
-      return `<div class="dev-row" data-id="${escAttr(id)}" style="display:flex;align-items:center;gap:10px;padding:4px 0;">
-        <span style="flex:1;min-width:0">${esc(browser)} / ${esc(os)} <span class="set-hint" style="margin:0">${esc(when)}</span>${here}</span>
-        <button type="button" class="btn-sm danger dev-remove">Remove</button>
-      </div>`;
-    }).join('');
-    // The Notifications checkbox above is ONE setting for the whole login, not
-    // a per-device fact — so on a second laptop it reads as on while that
-    // browser has never been registered (or has quietly lost its registration:
-    // push services expire endpoints, browsers rotate them, and the server
-    // prunes whatever comes back dead). That combination is invisible
-    // otherwise, and is the usual explanation for "notifications work on one
-    // of my machines and not the other".
-    if (!mine || !list.some((s) => (s.type === 'fcm' ? s.token : s.endpoint) === mine)) {
-      // One string, one text node — the whole sentence is the catalog key
-      // (public/i18n/*.json), the same way the long field hints above are.
-      el.insertAdjacentHTML('beforeend',
-        `<div class="set-hint" style="margin:6px 0 0">The device you're using right now is not in this list, so it will not receive notifications. The checkbox above is one setting shared by all your devices, which is why it can still read as on here. Switch it off and on again to register this device.</div>`);
+  /** A numeric setting's field. Its limits come from the one table that also
+   *  checks what is typed (settingLimits.js). */
+  function num(id, key) {
+    const [min, max] = SettingLimits.LIMITS[key];
+    return `<input id="${id}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" required value="${SettingLimits.repair(key, draft[key])}">`;
+  }
+  /** What that field holds, as a value that may be saved. */
+  function numValue(id, key) { return SettingLimits.accept(key, document.getElementById(id).value, draft[key]); }
+  /** Puts what a number field really counts as back into it: the nearest value
+   *  its own min/max allow, or the last accepted one when it was emptied. Says
+   *  so, because a field that quietly changes what was typed looks broken. For
+   *  every number field in Settings, the account form's ports included. */
+  function settleNumber(input) {
+    if (input.type !== 'number') return;
+    const typed = input.value.trim();
+    const min = input.min === '' ? -Infinity : +input.min;
+    const max = input.max === '' ? Infinity : +input.max;
+    const n = typed === '' ? NaN : Math.round(Number(typed));
+    const settled = Number.isFinite(n) ? String(Math.min(max, Math.max(min, n))) : input.defaultValue;
+    if (settled !== typed) {
+      input.value = settled;
+      if (Number.isFinite(min) && Number.isFinite(max)) toast(I18n.t('Allowed: {min} to {max}').replace('{min}', min).replace('{max}', max), 4000);
     }
-    el.querySelectorAll('.dev-remove').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.closest('.dev-row').dataset.id;
-        btn.disabled = true;
-        try {
-          await API.pushUnsubscribe(id);
-          await detectPushActive(); // in case that was THIS device's own subscription — keeps the foreground-notifier fallback gate correct
-          await refreshDeviceList();
-          toast('Device removed');
-        } catch (e) { toast('Remove failed: ' + e.message); btn.disabled = false; }
-      });
-    });
+    input.defaultValue = settled;
   }
 
   /* ---------- tabs ---------- */
@@ -379,7 +348,7 @@ const Settings = (() => {
       <p class="set-theme-note">${esc(I18n.t('Theme and fonts are kept on this device only.'))}</p>
       <div class="set-grid">
       ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface' })}
-      ${field('App font size', num('s-uifontsize', draft.uiFontSize, 11, 24), '', { sub: 'Scales everything' })}
+      ${field('App font size', num('s-uifontsize', 'uiFontSize'), '', { sub: 'Scales everything' })}
       ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
       ${field('List density', sel('s-listlayout', LIST_LAYOUTS, draft.listLayout || 'table'), '', { sub: 'Height of a row in the message list' })}
       ${field('Account colour in the list', sel('s-acctstyle', [['chip', 'Badge only'], ['bar', 'Thick side bar'], ['tint', 'Whole row tinted'], ['bartint', 'Side bar and light tint'], ['label', 'Account name as a tag']], draft.accountColorStyle || 'chip'), 'How clearly each row shows which mail account it belongs to, in the account\'s own colour (Settings › Mail accounts). With a side bar, unread mail is shown by bold text alone.')}
@@ -417,13 +386,12 @@ const Settings = (() => {
     // setting, so it should be visible straight away.
     document.getElementById('s-uifontsize').addEventListener('input', (e) => {
       const n = +e.target.value;
-      if (n >= 11 && n <= 24) document.documentElement.style.setProperty('--ui-scale', n / 14);
+      const [min, max] = SettingLimits.LIMITS.uiFontSize;
+      if (n >= min && n <= max) document.documentElement.style.setProperty('--ui-scale', n / 14);
     });
   }
 
   function generalHtml() {
-    const notifSupported = 'Notification' in window;
-    const notifBlocked = notifSupported && Notification.permission === 'denied';
     // There is deliberately no Theme control here. It used to be a plain
     // dropdown between Language and App font; the theme now lives on the
     // Appearance page as live previews (and in the user menu's Theme picker),
@@ -433,36 +401,20 @@ const Settings = (() => {
       ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the theme and fonts — and only on a phone or tablet, where it means something.', { sub: 'While Hmelj is open, on this device' })}
       ${field('Week starts on', sel('s-weekstart', [['monday', 'Monday'], ['sunday', 'Sunday']], draft.weekStart || 'monday'))}
       ${field('Time format', sel('s-time', [['24', '24-hour (14:30)'], ['12', '12-hour (2:30 PM)']], draft.timeFormat))}
-      ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', '31 Dec 2026']], draft.dateFormat))}
+      ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', `31 ${I18n.months()[11]} 2026`]], draft.dateFormat))}
       <hr class="set-divider">
       ${field('Unread first', chk('s-unreadfirst', !!draft.unreadFirst), 'Lists unread mail at the top, then everything already read, each in date order. A message you open stays where it is until you close it or open another. Not applied to search results. Also on the button above the message list.')}
       ${field('Conversation view', chk('s-convview', draft.conversationView), 'Groups a message and its replies into one row, opened as the whole conversation with the newest message at the end. Needs the local cache; a search or an unread/starred filter always lists messages one by one.', { sub: 'A message and its replies as one row' })}
       ${field('Expand every message in a conversation', chk('s-convexpand', draft.conversationExpandAll), 'Otherwise only the newest is opened and the rest are one-line headers you click. Each expanded message is its own fetch, so a long thread is slower to open.')}
-      ${field('Messages per page', num('s-perpage', draft.messagesPerPage, 10, 200))}
-      ${field('Messages kept per folder', num('s-backfill', draft.syncBackfillLimit, 50, 5000), 'How many of each folder\'s newest messages are cached locally for fast browsing. Lower is faster to sync; the rest is always still on the server and reachable via search.')}
-      ${field('Messages kept ready to open instantly', num('s-contentcache', draft.contentCacheLimit, 0, 1000), 'How many of each folder\'s newest messages have their full content pre-fetched in the background, so opening them is instant instead of a live fetch. 0 turns this off — a message still gets cached the first time you open it, just not before. Cannot exceed "Messages kept per folder" above.')}
+      ${field('Messages per page', num('s-perpage', 'messagesPerPage'))}
+      ${field('Messages kept per folder', num('s-backfill', 'syncBackfillLimit'), 'How many of each folder\'s newest messages are cached locally for fast browsing. Lower is faster to sync; the rest is always still on the server and reachable via search.')}
+      ${field('Messages kept ready to open instantly', num('s-contentcache', 'contentCacheLimit'), 'How many of each folder\'s newest messages have their full content pre-fetched in the background, so opening them is instant instead of a live fetch. 0 turns this off — a message still gets cached the first time you open it, just not before. Cannot exceed "Messages kept per folder" above.')}
       ${field('Search box autocomplete', chk('s-searchauto', draft.searchAutocomplete), 'Finishes words as you type in the search box, suggested from your own mail history (sender names/addresses, subjects) — shown as selected text you can just keep typing over to ignore.')}
-      ${field('Search index size limit', num('s-ftsmax', draft.searchIndexMaxMb, 0, 100000), 'A ceiling, in MB, on the full-text index that lets search look inside messages — turn it on per account under Mail accounts. 0 means no limit. This is a stop rather than a cleanup: at the ceiling nothing new is indexed until older mail ages out of the content cache above and takes its index entries with it, so searching keeps working, it just stops getting deeper. The index only ever covers messages the setting above has already cached, which is what bounds it in the first place.')}
+      ${field('Search index size limit', num('s-ftsmax', 'searchIndexMaxMb'), 'A ceiling, in MB, on the full-text index that lets search look inside messages — turn it on per account under Mail accounts. 0 means no limit. This is a stop rather than a cleanup: at the ceiling nothing new is indexed until older mail ages out of the content cache above and takes its index entries with it, so searching keeps working, it just stops getting deeper. The index only ever covers messages the setting above has already cached, which is what bounds it in the first place.')}
       <hr class="set-divider">
       ${field('Run filters when opening Inbox', chk('s-runfilters', draft.runFiltersOnLoad))}
       ${field('Delete behavior', sel('s-delmode', [['trash', 'Move to Trash folder'], ['flag', 'Only mark as \\Deleted (keep in place)'], ['expunge', 'Delete permanently (expunge)']], draft.deleteBehavior))}
       ${field('Mark as read when deleting', chk('s-delread', draft.markReadOnDelete))}
-      <hr class="set-divider">
-      ${notifSupported
-        ? field('Notifications', chk('s-notify', draft.desktopNotifications),
-            notifBlocked ? 'Blocked by the browser — allow notifications for this site in its site settings, then re-enable here.'
-              : pushSupported()
-                ? 'Pops a system notification with sender + subject when new mail arrives — works even with Hmelj fully closed. On iPhone/iPad, tapping it opens straight to the message; on Android/desktop it also offers Mark as read/Delete right on the notification.'
-                : 'Pops a system notification with sender + subject when new mail arrives, as long as Hmelj is open (a tab or the installed app) — it won\'t fire while fully closed. (Background delivery isn\'t supported in this browser.)')
-        : field('Notifications', '<span class="set-hint" style="margin:0">Not supported in this browser</span>')}
-      ${notifSupported
-        ? field('', '<button type="button" id="s-notify-test" class="btn-sm">Send test notification</button>',
-            'Pushes to every device you\'ve enabled notifications on right now — not just this one, so you can trigger it from any browser tab while watching your phone, without waiting for real mail to arrive. Not gated on this browser\'s own notification permission: it targets your other devices\' subscriptions, which don\'t depend on whether this tab has permission at all.')
-        : ''}
-      ${notifSupported
-        ? field('Notification devices', '<div id="s-notify-devices" class="set-hint" style="margin:0">Loading…</div>',
-            'Every device currently registered to receive push notifications for this account — enabling notifications on one device doesn\'t register any other, so a phone/desktop you\'re no longer using can be removed here without needing to log in from it.', { wide: true })
-        : ''}
       <hr class="set-divider">
       ${field('Swipe gestures on mobile', chk('s-swipe', draft.swipeGestures), 'Swipe a message left or right to mark it read/unread or delete it — the action fires once you drag it about a third of the way across, and a swipe-delete can be taken back from the message that appears afterwards.')}
       ${field('Swipe direction', sel('s-swipedir', [['normal', 'Swipe left: read/unread · Swipe right: delete'], ['swapped', 'Swipe left: delete · Swipe right: read/unread']], draft.swipeSwapDirection ? 'swapped' : 'normal'))}
@@ -478,35 +430,19 @@ const Settings = (() => {
     body().innerHTML = generalHtml();
     document.getElementById('s-export-settings')?.addEventListener('click', () => download(API.exportSettingsUrl()));
     document.getElementById('s-export-mail')?.addEventListener('click', exportMailDialog);
-    document.getElementById('s-notify-test')?.addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        const r = await API.pushTest();
-        toast(r.deviceCount ? `Sent to ${r.deviceCount} device(s) — check the server log for per-device results` : 'No devices registered yet — enable notifications on this device first');
-      } catch (err) {
-        toast('Test failed: ' + err.message);
-      } finally {
-        e.target.disabled = false;
-      }
-    });
-    document.getElementById('s-notify')?.addEventListener('change', async (e) => {
-      if (!e.target.checked) { await disableNotifications(); draft.desktopNotifications = false; return; }
-      const ok = await enableNotifications();
-      if (!ok) { e.target.checked = false; toast('Notifications permission was not granted'); }
-      // Saved by enable/disableNotifications themselves rather than by the
-      // autosave (which skips this switch, see AUTOSAVE_SKIP) — a permission
-      // prompt can still turn it back off — so the draft follows their result.
-      draft.desktopNotifications = !!state.settings.desktopNotifications;
-      await refreshDeviceList(); // this device's own registration (or lack of it) just changed
-    });
-    refreshDeviceList();
+  }
+
+  /** Everything about notifications on this and the other devices is in
+   *  notifications.js, which also needs it outside of Settings. */
+  function renderNotifications() {
+    Notifications.renderPage(body(), { openTab: switchTab });
   }
 
   function readingHtml() {
     return `<div class="set-grid">
-      ${field('Reading pane', sel('s-pane', [['right', 'Right side'], ['bottom', 'Bottom'], ['window', 'New window'], ['off', 'List only']], draft.readingPane))}
+      ${field('Open messages', sel('s-pane', [['off', 'In place of the list'], ['right', 'Next to the list'], ['bottom', 'Below the list'], ['window', 'In a new window']], draft.readingPane))}
       ${field('Auto mark as read', sel('s-amr', [['immediate', 'Immediately on open'], ['delay', 'After a delay'], ['manual', 'Only via icon in list'], ['never', 'Never']], draft.autoMarkRead))}
-      ${field('Mark-as-read delay (seconds)', num('s-amr-delay', draft.autoMarkReadDelay, 0, 120), 'Used when "After a delay" is selected.')}
+      ${field('Mark-as-read delay (seconds)', num('s-amr-delay', 'autoMarkReadDelay'), 'Used when "After a delay" is selected.')}
       ${field('External images', sel('s-ext', [['always', 'Always load'], ['trusted', 'Only from trusted domains'], ['ask', 'Ask per message'], ['never', 'Never load']], draft.externalImages), '', { sub: 'Protects against tracking pixels' })}
       ${field('Trusted domains', `<textarea id="s-trusted" rows="3" style="width:100%">${esc((draft.trustedDomains || []).join('\n'))}</textarea>`, 'One domain per line, e.g. github.com', { wide: true })}
       ${field('Show deleted messages', chk('s-showdel', draft.showDeleted), 'Messages flagged \\Deleted appear struck through.')}
@@ -514,7 +450,7 @@ const Settings = (() => {
       ${field('Show whether the sender is verified', chk('s-authbadge', draft.senderAuthBadge !== false), 'Reads the SPF/DKIM/DMARC result your mail server recorded when the message arrived. A quiet mark beside the sender when the checks pass, and a warning when a message claims to come from a domain it is not allowed to send for, or wears the name of someone in your contacts over a different address. Messages where nothing was checked — which is normal on smaller mail servers — are left unmarked rather than treated as suspect.', { sub: 'Result of SPF, DKIM and DMARC' })}
       ${field('Compact unsubscribe banner', chk('s-unsub-min', draft.unsubscribeBannerCompact), 'Show that banner folded to just the icon and the button. Click the icon on a message to see where the request would go — the confirmation dialog names it either way.')}
       ${field('Message font', fontSel('s-font', draft.messageFont))}
-      ${field('Message font size', num('s-fontsize', draft.messageFontSize, 11, 24))}
+      ${field('Message font size', num('s-fontsize', 'messageFontSize'))}
       ${field('Also use them for formatted mail', chk('s-fontforce', draft.messageFontOverride), 'Without this, the two settings above are only a fallback — and formatted mail almost never falls back to it, because it states its own fonts on the elements themselves. Turning this on makes your font win everywhere, and scales every size in the message by the same amount, so headings stay bigger than body text rather than everything becoming one size. The cost is that a newsletter designed around its own typeface stops looking the way its sender built it.')}
     </div>
     <div class="card" id="s-trusted-senders" style="margin-top:14px"></div>`;
@@ -573,11 +509,11 @@ const Settings = (() => {
     return `<div class="set-grid">
       ${field('Keep mail available offline', chk('s-offline', draft.offlineEnabled !== false),
     'Saves the newest messages on this device so they can be read with no connection at all — including messages you have not opened yet. Anything you do while offline (read, star, delete, archive, or send) is queued in the Outbox and goes out as soon as the server is reachable again. Turning this off stops new mail being saved; press "Delete saved mail" below to remove what is already here.', { sub: 'Newest messages on this device' })}
-      ${field('Messages kept per account', num('s-offline-count', draft.offlineMessages ?? 300, 0, 5000),
+      ${field('Messages kept per account', num('s-offline-count', 'offlineMessages'),
     'How many of the newest messages in each account are downloaded in full, in the background, so they can be opened offline. Older mail still appears in the list and still opens normally when there is a connection.')}
       ${field('Include attachments', chk('s-offline-att', !!draft.offlineAttachments),
     'Off by default, and the images inside a message are saved either way — this is about the files attached to it, which are usually the largest thing in a mailbox by a wide margin.')}
-      ${field('Storage limit (MB)', num('s-offline-max', draft.offlineMaxMb ?? 250, 8, 20000),
+      ${field('Storage limit (MB)', num('s-offline-max', 'offlineMaxMb'),
     'The ceiling for saved mail on this device. When it is reached the oldest messages are dropped first, so what stays is always the newest — their list entries remain either way.')}
       <div class="set-section">On this device</div>
       <div class="offline-usage" id="offline-usage">${esc(I18n.t('Reading…'))}</div>
@@ -594,6 +530,7 @@ const Settings = (() => {
     refreshOfflineUsage();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
+      if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
       e.target.disabled = true;
       // Commit first: pressing Download now with a larger number typed but
       // not yet committed (no change event yet) should download that number.
@@ -611,10 +548,7 @@ const Settings = (() => {
       if (!await Dialog.confirm(
         I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.'),
         { title: I18n.t('Delete saved mail'), okLabel: I18n.t('Delete'), danger: true })) return;
-      await Offline.wipe();
-      // wipe() also clears the outbox, and a sidebar row counting a queue that
-      // no longer exists would outlive it.
-      await Outbox.init();
+      await Offline.clearMail();
       toast(I18n.t('Saved mail deleted'));
       refreshOfflineUsage();
     });
@@ -627,7 +561,7 @@ const Settings = (() => {
     const el = document.getElementById('offline-usage');
     if (!el) return;
     const u = await Offline.usage();
-    const mb = (n) => (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+    const mb = (n) => I18n.num(n / 1024 / 1024, n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
     const lines = [
       // Two different counts on purpose, and the gap between them is the point:
       // an entry is a row in a message list (sender, subject, date — enough to
@@ -713,8 +647,8 @@ const Settings = (() => {
       ${field('Default format', sel('s-format', [['html', 'HTML (rich text)'], ['plain', 'Plain text']], draft.composeFormat))}
       ${field('Default font', composeFontSel('s-compose-font', draft.composeFont), 'Used for what you write in new messages, replies and forwards — not for the quoted original. Rich text only. The toolbar\'s font button still overrides it per message.')}
       ${field('Quoted message on reply', sel('s-quote', [['below', 'Below my reply'], ['above', 'Above my reply'], ['none', 'Do not quote']], draft.replyQuotePosition))}
-      ${field('Autosave drafts every (seconds)', num('s-autosave', draft.autosaveDraftSeconds, 0, 600), '0 disables autosave.')}
-      ${field('Undo send window (seconds)', num('s-undosend', draft.undoSendSeconds, 0, 120), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.', { sub: 'Waiting time before sending' })}
+      ${field('Autosave drafts every (seconds)', num('s-autosave', 'autosaveDraftSeconds'), '0 disables autosave.')}
+      ${field('Undo send window (seconds)', num('s-undosend', 'undoSendSeconds'), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.', { sub: 'Waiting time before sending' })}
       ${field('Request read receipts by default', chk('s-receipt', draft.requestReadReceipt))}
       ${field('Warn about a missing attachment', chk('s-attachwarn', draft.attachmentReminder !== false), 'Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote \'v prilogi\' does not ask.', { sub: 'When you mention an attachment' })}
       ${field('Warn about a missing subject', chk('s-subjectwarn', draft.subjectReminder !== false), 'Before sending, asks when the subject line is empty. Cancel puts the cursor in the subject field; Send anyway sends it as it is.')}
@@ -765,21 +699,15 @@ const Settings = (() => {
   let wizardSwitch = null;
   let accountStatuses = {}; // accountId -> {lastSyncedAt, syncing, lastError} — from /api/sync/status
   let statusPollTimer = null;
-  // Resolved by the inline wizard (save -> the account, cancel/back -> null)
-  // only when Settings.accountWizard() (below) is the one driving it — i.e.
-  // the first-run "you have zero accounts, add one" bootstrap in app.js.
-  // Null the rest of the time, when the wizard was opened by clicking
-  // Add/Edit from an already-open Accounts tab.
-  let wizardDoneResolver = null;
 
   function fmtRelativeTime(ms) {
     const diff = Date.now() - ms;
     if (diff < 60e3) return I18n.t('just now');
     const mins = Math.round(diff / 60e3);
-    if (mins < 60) return `${mins}m ${I18n.t('ago')}`;
+    if (mins < 60) return I18n.t('{n} min ago').replace('{n}', mins);
     const hrs = Math.round(mins / 60);
-    if (hrs < 24) return `${hrs}h ${I18n.t('ago')}`;
-    return `${Math.round(hrs / 24)}d ${I18n.t('ago')}`;
+    if (hrs < 24) return I18n.t('{n} h ago').replace('{n}', hrs);
+    return I18n.t('{n} d ago').replace('{n}', Math.round(hrs / 24));
   }
 
   /** Connection dot (reuses the header's .conn/.conn.ok convention) + last-sync
@@ -790,6 +718,7 @@ const Settings = (() => {
   function accountStatusHtml(accountId) {
     const s = accountStatuses[accountId];
     if (!s) return `<span class="set-hint" style="margin:0">…</span>`;
+    if (s.needsReauth) return ''; // the card says so in full, with its button
     if (s.syncing) return `<span class="conn ok">●</span><span class="set-hint" style="margin:0">${I18n.t('Syncing…')}</span>`;
     if (s.lastError) return `<span class="conn" title="${escAttr(s.lastError)}">●</span><span class="set-hint" style="margin:0;color:var(--danger)">${esc(s.lastError)}</span>`;
     if (!s.lastSyncedAt) return `<span class="set-hint" style="margin:0">${I18n.t('Not synced yet')}</span>`;
@@ -809,6 +738,12 @@ const Settings = (() => {
     try {
       accountStatuses = Object.fromEntries((await API.syncStatus()).map((s) => [s.accountId, s]));
     } catch { return; }
+    // A sign-in that expired (or was renewed) meanwhile changes more than the
+    // status line: the card gains or loses its "Sign in again" button.
+    if (body().querySelector('.ac-status') && state.accounts.some((a) => {
+      const s = accountStatuses[a.id];
+      return s && !!s.needsReauth !== !!(a.graph || a.oauth)?.needsReauth;
+    })) return reloadAccounts();
     for (const a of state.accounts) {
       const el = body().querySelector(`.ac-status[data-status-for="${a.id}"]`);
       if (el) el.innerHTML = accountStatusHtml(a.id);
@@ -984,7 +919,7 @@ const Settings = (() => {
   function mb(bytes) {
     if (!bytes) return '0 MB';
     const m = bytes / 1024 / 1024;
-    return m < 0.1 ? '<0.1 MB' : `${m.toFixed(m < 10 ? 1 : 0)} MB`;
+    return m < 0.1 ? `<${I18n.num(0.1, 1)} MB` : `${I18n.num(m, m < 10 ? 1 : 0)} MB`;
   }
 
   /**
@@ -1024,6 +959,12 @@ const Settings = (() => {
     return accountsView === 'wizard' ? renderAccountWizard() : renderAccountsList();
   }
 
+  /** The accounts changed elsewhere (shared, taken back, left): redraw the list
+   *  if that is what is on screen — never the form somebody is typing in. */
+  function accountsUpdated() {
+    if (isOpen() && accountsView !== 'wizard' && body().querySelector('#ac-add')) renderAccountsList();
+  }
+
   /**
    * The out-of-office form for one account. Exchange accounts store it on
    * Exchange (which then answers by itself, even while Hmelj is down); every
@@ -1031,9 +972,12 @@ const Settings = (() => {
    * because "will this still work if the server is off?" has a different
    * answer for each. See server/outOfOffice.js.
    */
-  async function editOutOfOffice(accountId) {
+  async function editOutOfOffice(accountId, draft = null) {
     let cur;
     try { cur = await API.outOfOffice(accountId); } catch (e) { toast(e.message, 5000); return; }
+    // Refused values come back into the form — a typed reply must not be lost to
+    // a mistyped date.
+    if (draft) cur = { ...cur, ...draft };
     const fld = (label, html, hint = '') => `<label class="set-field"><span class="set-label">${esc(label)}</span>${html}${hint ? `<span class="set-hint">${esc(hint)}</span>` : ''}</label>`;
     const how = cur.via === 'exchange'
       ? I18n.t('Saved on Exchange, which sends the replies itself — they keep going out even when Hmelj is not running, and Outlook shows the same setting.')
@@ -1041,7 +985,7 @@ const Settings = (() => {
         ? I18n.t('Saved on your mail server, which sends the replies itself — they keep going out even when Hmelj is not running, and the server\'s own web interface shows the same setting.')
       : I18n.t('Hmelj sends the replies as new mail arrives, so they go out only while Hmelj is running. Each sender gets one reply; mailing lists, newsletters and other automatic mail never do.');
     const bodyHtml = `
-      <label class="set-field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ooo-on" ${cur.enabled ? 'checked' : ''}> ${esc(I18n.t('Send an out-of-office reply'))}</label>
+      <label class="set-field" style="display:flex;flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ooo-on" ${cur.enabled ? 'checked' : ''}> ${esc(I18n.t('Send an out-of-office reply'))}</label>
       ${fld(I18n.t('From'), TimeField.dateTimeHtml('ooo-start', cur.start || null), I18n.t('Leave empty to start now.'))}
       ${fld(I18n.t('Until'), TimeField.dateTimeHtml('ooo-end', cur.end || null), I18n.t('Leave empty to keep it on until you turn it off.'))}
       ${cur.via === 'exchange' ? '' : fld(I18n.t('Subject'), `<input id="ooo-subject" value="${escAttr(cur.subject || '')}" placeholder="${escAttr(I18n.t('Re: the original subject'))}">`)}
@@ -1059,12 +1003,16 @@ const Settings = (() => {
       }),
     });
     if (!vals || vals === 'cancel') return;
-    if (Number.isNaN(vals.start) || Number.isNaN(vals.end)) { toast(I18n.t('That is not a valid date')); return; }
+    if (Number.isNaN(vals.start) || Number.isNaN(vals.end)) {
+      toast(I18n.t('That is not a valid date'));
+      return editOutOfOffice(accountId, { ...vals, start: vals.start || null, end: vals.end || null });
+    }
     try {
       const saved = await API.saveOutOfOffice(accountId, vals);
-      toast(saved.enabled ? (saved.active ? I18n.t('Out-of-office reply is on') : I18n.t('Out-of-office reply is scheduled')) : I18n.t('Out-of-office reply is off'));
+      toast(saved.enabled ? (saved.active ? I18n.t('Out-of-office reply is on') : saved.end && saved.end <= Date.now() ? I18n.t('That period is already over — no replies are sent') : I18n.t('Out-of-office reply is scheduled')) : I18n.t('Out-of-office reply is off'));
     } catch (e) {
       toast(I18n.t('Could not save the out-of-office reply: ') + e.message, 6000);
+      return editOutOfOffice(accountId, vals);
     }
   }
 
@@ -1108,7 +1056,7 @@ const Settings = (() => {
       const a = state.accounts.find((x) => x.id === id);
       b.disabled = true;
       try {
-        const r = await OAuthFlow.signIn({ provider: (a.graph || a.oauth).provider, email: a.email, accountId: id });
+        const r = await OAuthFlow.signIn({ provider: (a.graph || a.oauth).provider, email: a.email, accountId: id, onStatus: cardSignInStatus(b) });
         await API.oauthAttach(r.state, id);
         toast(I18n.t('Signed in again') + ' ✓');
         await reloadAccounts();
@@ -1134,7 +1082,7 @@ const Settings = (() => {
       if (!go) return;
       b.disabled = true;
       try {
-        const r = await OAuthFlow.signIn({ provider, email: a.email, accountId: id });
+        const r = await OAuthFlow.signIn({ provider, email: a.email, accountId: id, onStatus: cardSignInStatus(b) });
         await API.oauthAttach(r.state, id);
         toast(I18n.t('Now signing in instead of using a password') + ' ✓');
         await reloadAccounts();
@@ -1194,7 +1142,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.ac-share').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-acct]').dataset.acct;
-      const username = await Dialog.prompt(I18n.t('Share with which Hmelj user?'), { label: I18n.t('Username:'), placeholder: 'username' });
+      const username = await Dialog.prompt(I18n.t('Share with which Hmelj user?'), { label: I18n.t('Username:'), placeholder: I18n.t('Username') });
       if (!username) return;
       try {
         await API.shareAccount(id, username.trim());
@@ -1223,17 +1171,31 @@ const Settings = (() => {
     statusPollTimer = setInterval(refreshAccountStatuses, 15000);
   }
 
+  /** What to show when the sign-in window could not be opened: a link the user
+   *  taps themselves is always allowed. */
+  const manualSignInHtml = (detail) => `${esc(I18n.t('Your browser blocked the sign-in window.'))} <a href="${escAttr(detail.authUrl)}"${detail.sameTab ? '' : ' target="_blank" rel="noopener"'}>${esc(I18n.t('Open the sign-in page'))}</a>`;
+
+  /** OAuthFlow's onStatus for a button on an account card: without the link a
+   *  blocked window left the button greyed out for ten minutes, saying nothing. */
+  const cardSignInStatus = (btn) => (kind, detail) => {
+    const hint = btn.closest('.row')?.querySelector('.set-hint');
+    if (kind === 'manual' && hint) hint.innerHTML = manualSignInHtml(detail);
+  };
+
   async function reloadAccounts() {
-    state.accounts = await API.accounts();
+    const before = new Set(state.accounts.map((a) => a.id));
+    [state.accounts, state.identities] = await Promise.all([API.accounts(), API.identities()]);
+    // The server gives a new account its first identity, and a removed one takes
+    // its own along. The Identities page saves the whole list, so its draft has
+    // to follow, or saving it would undo both.
+    const dirty = editorDirty('identities');
+    const now = new Set(state.accounts.map((a) => a.id));
+    identities = identities.filter((i) => !before.has(i.accountId) || now.has(i.accountId))
+      .concat(structuredClone(state.identities.filter((i) => now.has(i.accountId) && !before.has(i.accountId))));
+    if (!dirty) delete pristine.identities; // noted afresh when the page is next shown
     renderAccountsTab();
-    renderAccounts();
-    // Switch away if the account being viewed was deleted, OR just disabled
-    // (it's about to disappear from the sidebar either way).
-    const stillActive = state.accounts.some((a) => a.id === state.currentAccount && !a.disabled);
-    if (!stillActive && state.currentAccount !== 'all') {
-      const active = activeAccounts();
-      switchAccount(active.length ? active[0].id : 'all');
-    }
+    // The mail behind the dialog follows on its own time (see app.js).
+    accountsChanged().catch((e) => toast(e.message, 6000));
   }
 
   /**
@@ -1342,7 +1304,7 @@ const Settings = (() => {
           <div><label>Server</label>
             <div class="host-port">
               <input id="w-ihost" class="host-input" value="${v(e?.imap?.host)}" placeholder="imap.example.com">
-              <input id="w-iport" class="port-input" type="number" value="${v(e?.imap?.port, 993)}" title="${I18n.t('Port')}">
+              <input id="w-iport" class="port-input" type="number" min="1" max="65535" value="${v(e?.imap?.port, 993)}" title="${I18n.t('Port')}">
             </div>
           </div>
           <div class="w-pass-only"><label>Username</label><input id="w-iuser" value="${v(e?.imap?.user)}" placeholder="(defaults to e-mail)"></div>
@@ -1367,7 +1329,7 @@ const Settings = (() => {
           <div class="w-host-field"><label>Server</label>
             <div class="host-port">
               <input id="w-shost" class="host-input" value="${v(e?.smtp?.host)}" placeholder="smtp.example.com">
-              <input id="w-sport" class="port-input" type="number" value="${v(e?.smtp?.port, 465)}" title="${I18n.t('Port')}">
+              <input id="w-sport" class="port-input" type="number" min="1" max="65535" value="${v(e?.smtp?.port, 465)}" title="${I18n.t('Port')}">
             </div>
           </div>
           <div class="w-host-field wiz-check-group"><label class="mini-toggle"><input type="checkbox" id="w-stls" ${e ? (e.smtp?.secure !== false ? 'checked' : '') : 'checked'}> Use TLS (recommended)</label></div>
@@ -1406,21 +1368,14 @@ const Settings = (() => {
         <div class="full">
           <label>${I18n.t('Check for new mail')}</label>
           <select id="w-monitor">
-            <option value="idle" ${monitorValue === 'idle' ? 'selected' : ''}>${I18n.t('Live — as it arrives')}${type === 'ews' ? ' (~15s)' : (type === 'graph' ? ' (~30s)' : (type === 'jmap' ? ' (~1s)' : ''))}</option>
+            <option value="idle" ${monitorValue === 'idle' ? 'selected' : ''}></option>
             <option value="30000" ${monitorValue === '30000' ? 'selected' : ''}>${I18n.t('Every 30 seconds')}</option>
             <option value="60000" ${monitorValue === '60000' ? 'selected' : ''}>${I18n.t('Every minute')}</option>
             <option value="120000" ${monitorValue === '120000' ? 'selected' : ''}>${I18n.t('Every 2 minutes')}</option>
             <option value="300000" ${monitorValue === '300000' ? 'selected' : ''}>${I18n.t('Every 5 minutes')}</option>
             <option value="900000" ${monitorValue === '900000' ? 'selected' : ''}>${I18n.t('Every 15 minutes')}</option>
           </select>
-          <div class="set-hint" style="margin-top:4px">${type === 'ews'
-            ? I18n.t('Live asks Exchange every 15 seconds what has actually changed (a pull subscription) — more accurate than a plain timer, which can miss mail on a busy mailbox. True push is not possible over this Exchange connection. Everything else checks on a fixed timer.')
-            : type === 'graph'
-              ? I18n.t('Live checks your Inbox at Microsoft every 30 seconds — one tiny request per check, well within what Microsoft allows. True push would need this Hmelj to be reachable from the public internet, so it is not used. Everything else checks on a slower fixed timer.')
-            : type === 'jmap'
-              ? I18n.t('Live keeps the server\'s JMAP push channel open and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')
-              : I18n.t('Live keeps one extra connection open to this server (IMAP IDLE) and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')}
-            ${I18n.t('Live accounts still run a slow background check as a safety net.')}</div>
+          <div class="set-hint" id="w-live-hint" style="margin-top:4px"></div>
         </div>
 
         <div class="wiz-status" id="w-status"></div>
@@ -1446,7 +1401,6 @@ const Settings = (() => {
       accountsView = 'list';
       renderAccountsTab();
       body().scrollTop = accountsListScrollTop;
-      if (wizardDoneResolver) { wizardDoneResolver(null); wizardDoneResolver = null; }
     };
     document.getElementById('w-back').addEventListener('click', leave);
     document.getElementById('w-cancel').addEventListener('click', leave);
@@ -1472,8 +1426,22 @@ const Settings = (() => {
     const currentType = () => (wizardRevert ? 'imap' : wizardSwitch || (typeSel ? typeSel.value : type));
     // 'graph' and 'gmail' both sign in; they differ in which providers apply.
     const oauthKind = (t) => (t === 'graph' ? 'graph' : t === 'gmail' ? 'imap' : '');
+    // What "Live" means, and how fast it is, depends on the type picked above.
+    const syncLiveHint = (t) => {
+      const every = { ews: ' (~15s)', graph: ' (~30s)', jmap: ' (~1s)' }[t] || '';
+      g('w-monitor').options[0].textContent = I18n.t('Live — as it arrives') + every;
+      const how = t === 'ews'
+        ? I18n.t('Live asks Exchange every 15 seconds what has actually changed (a pull subscription) — more accurate than a plain timer, which can miss mail on a busy mailbox. True push is not possible over this Exchange connection. Everything else checks on a fixed timer.')
+        : t === 'graph'
+          ? I18n.t('Live checks your Inbox at Microsoft every 30 seconds — one tiny request per check, well within what Microsoft allows. True push would need this Hmelj to be reachable from the public internet, so it is not used. Everything else checks on a slower fixed timer.')
+          : t === 'jmap'
+            ? I18n.t('Live keeps the server\'s JMAP push channel open and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')
+            : I18n.t('Live keeps one extra connection open to this server (IMAP IDLE) and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.');
+      g('w-live-hint').textContent = `${how} ${I18n.t('Live accounts still run a slow background check as a safety net.')}`;
+    };
     const syncType = () => {
       const t = currentType();
+      syncLiveHint(t);
       const kind = oauthKind(t);
       const showsImapFields = t === 'imap';
       imapFields.hidden = !showsImapFields;
@@ -1483,12 +1451,11 @@ const Settings = (() => {
       graphOnlyFields.forEach((f) => { f.hidden = t !== 'graph'; });
       gmailOnlyFields.forEach((f) => { f.hidden = t !== 'gmail'; });
       imapOnlyFields.forEach((f) => { f.hidden = !showsImapFields; }); // the provider preset picker
+      passOnlyFields.forEach((f) => { f.hidden = !showsImapFields; });
+      // After it: the SMTP username/password are in both sets, and "same
+      // credentials" is what hides them on an IMAP account.
       syncHost();
       syncCreds();
-      // Runs last: it has to win over syncCreds(), which would otherwise
-      // reveal the SMTP username/password it just unchecked "same credentials"
-      // for.
-      passOnlyFields.forEach((f) => { f.hidden = !showsImapFields; });
       // Only the providers that belong to this type, and never a stale
       // selection left behind by switching between the two sign-in types.
       const provSel = g('w-oauth-provider');
@@ -1615,7 +1582,7 @@ const Settings = (() => {
               // bridge. A link the user taps themselves is always allowed —
               // and on that older Android build a same-tab navigation is what
               // the native shell punts to the system browser.
-              setOAuthStatus('ok', `${esc(I18n.t('Your browser blocked the sign-in window.'))} <a href="${escAttr(detail.authUrl)}"${detail.sameTab ? '' : ' target="_blank" rel="noopener"'}>${esc(I18n.t('Open the sign-in page'))}</a>`);
+              setOAuthStatus('ok', manualSignInHtml(detail));
             } else if (kind === 'waiting') {
               setOAuthStatus('ok', esc(I18n.t('Waiting for you to finish signing in…')));
             }
@@ -1664,7 +1631,7 @@ const Settings = (() => {
       g('w-stls').checked = p.smtpTls !== false;
       if (p.helpText || p.helpUrl) {
         help.style.display = '';
-        help.innerHTML = esc(p.helpText || '') + (p.helpUrl ? ` <a href="${escAttr(p.helpUrl)}" target="_blank" rel="noopener">${esc(p.helpUrl)}</a>` : '');
+        help.innerHTML = esc(I18n.t(p.helpText || '')) + (p.helpUrl ? ` <a href="${escAttr(p.helpUrl)}" target="_blank" rel="noopener">${esc(p.helpUrl)}</a>` : '');
       } else {
         help.style.display = 'none';
       }
@@ -1673,9 +1640,20 @@ const Settings = (() => {
     document.getElementById('w-submit').addEventListener('click', () => submitWizard(e));
   }
 
+  /** What an account connects with, minus passwords — equal when an edit left
+   *  the connection alone. Blank user names mean the e-mail address. */
+  function connectionKey(a, email) {
+    if (a.ews) return JSON.stringify([a.ews.url, a.ews.domain || '', a.ews.user || email, a.ews.tlsRejectUnauthorized !== false]);
+    if (a.jmap) return JSON.stringify([a.jmap.url, a.jmap.user || email, a.jmap.tlsRejectUnauthorized !== false]);
+    const i = a.imap || {}, s = a.smtp || {};
+    return JSON.stringify([i.host, +i.port, i.secure !== false, i.user || email, i.tlsRejectUnauthorized !== false,
+      !!s.sameServer || [s.host, +s.port, s.secure !== false], !!s.sameCredentials || s.user || i.user || email]);
+  }
+
   async function submitWizard(existingAcc) {
     const g = (id) => document.getElementById(id);
     const status = g('w-status');
+    const submit = g('w-submit');
     // An account's type never changes after creation (see renderAccountWizard) —
     // the existing account is authoritative on edit; the selector only exists
     // when adding new.
@@ -1694,10 +1672,10 @@ const Settings = (() => {
     const type = isGmail ? 'imap' : wizType;
     const input = {
       type,
+      // `id` lets the server's connection test fall back to this account's
+      // stored password or token for whatever the form left blank.
+      ...(existingAcc ? { id: existingAcc.id } : {}),
       ...(signsIn ? {
-        // `id` lets the server's connection test fall back to this account's
-        // stored token when re-testing an edit without signing in again.
-        ...(existingAcc ? { id: existingAcc.id } : {}),
         [isGraph ? 'graph' : 'oauth']: {
           provider: wizardOAuth.provider,
           // Omitted when editing without a fresh sign-in — the server then
@@ -1716,9 +1694,6 @@ const Settings = (() => {
       // An account that signs in has no server fields to read at all — that
       // whole block is hidden for it, and reading it would only pick up empty
       // inputs (and, on an edit, overwrite the stored host with them).
-      // A protocol switch sends the id so the connection test can fall back to
-      // the stored password when the field is left blank.
-      ...(wizardSwitch && existingAcc ? { id: existingAcc.id } : {}),
       ...(signsIn ? {} : type === 'jmap' ? {
         jmap: {
           url: g('w-jmap-url').value.trim(),
@@ -1798,48 +1773,42 @@ const Settings = (() => {
     }
     status.className = 'wiz-status';
     status.textContent = I18n.t('Testing connection… this can take a while for a large mailbox.');
+    submit.disabled = true; // a second press would add the account twice
     try {
-      // for edits with unchanged password we can't test — skip test, just save
-      let detected = {};
-      // An account that signs in always has something to test with: either the
-      // sign-in just completed, or the token already stored against it.
-      // A protocol switch is always tested: the server has the stored password.
-      const canTest = signsIn || wizardSwitch
-        ? true
-        : (type === 'ews' ? !!input.ews.pass : type === 'jmap' ? !!input.jmap.pass : !!input.imap.pass);
-      if (canTest) detected = await API.testAccount(input);
-      const saved = await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
+      // Anything that decides whether the account still connects is tried out
+      // first; the server fills in a password left blank from the stored one.
+      // Only a new name or color is saved without: that must work while the
+      // mail server is down.
+      const typed = [input.ews?.pass, input.jmap?.pass, input.imap?.pass, input.smtp?.pass].some(Boolean);
+      const mustTest = !existingAcc || signsIn || wizardSwitch || typed
+        || connectionKey(input, input.email) !== connectionKey(existingAcc, existingAcc.email);
+      let detected = mustTest ? await API.testAccount(input) : {};
+      // The folders found belong to a new account, a new server or a new
+      // protocol. Changing a password must not undo Settings › Folders.
+      const hostOf = (a) => a?.imap?.host || a?.ews?.url || a?.jmap?.url || '';
+      if (existingAcc && !wizardSwitch && (signsIn || hostOf(input) === hostOf(existingAcc))) detected = {};
+      if (!submit.isConnected) return; // cancelled while the test was running
+      await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
       toast(I18n.t('Mail account saved') + ' ✓');
-      // The server guarantees a new account gets an identity (accounts.js#saveAccount);
-      // just pull the fresh list so Compose's dropdown picks it up right away.
-      if (!existingAcc) {
-        state.identities = await API.identities();
-        Compose.setIdentities(state.identities);
-      }
       accountsView = 'list';
       await reloadAccounts();
       body().scrollTop = accountsListScrollTop;
-      if (wizardDoneResolver) { wizardDoneResolver(saved); wizardDoneResolver = null; }
     } catch (err) {
       // Inline error, form left exactly as typed — unlike the old
       // Dialog.form version, nothing here needs to close/rebuild to show it.
       status.className = 'wiz-status err';
       status.textContent = I18n.t('Connection test failed: ') + err.message;
+      submit.disabled = false;
     }
   }
 
   /** Public entry point (see the returned object below) — used by app.js for
-   * the first-run "you have zero mail accounts yet" bootstrap, the one
-   * caller that needs the wizard before the Settings modal would otherwise
-   * be open. Opens the modal straight to the inline wizard and resolves
-   * once the user saves or backs out. */
+   * "you have zero mail accounts yet", the one caller that needs the wizard
+   * before the Settings modal would otherwise be open. */
   function accountWizard() {
-    return new Promise((resolve) => {
-      wizardDoneResolver = resolve;
-      wizardTarget = null;
-      accountsView = 'wizard';
-      open('accounts');
-    });
+    wizardTarget = null;
+    accountsListScrollTop = 0;
+    return open('accounts', { wizard: true });
   }
 
   /* ---------- identities ---------- */
@@ -1895,7 +1864,7 @@ const Settings = (() => {
       + `<button type="button" class="sig-source" title="${escAttr(I18n.t('View HTML source'))}" tabindex="-1">&lt;/&gt;</button>`;
     return `<div class="sig-editor">
       <div class="editor-toolbar sig-toolbar"><div class="tb-scroll">${Compose.richToolbarHtml({ extras })}</div></div>
-      <div class="sig-rich" id="${key}-rich" contenteditable="true" data-no-i18n>${html}</div>
+      <div class="sig-rich" id="${key}-rich" contenteditable="true" data-no-i18n>${MailHtml.clean(html)}</div>
       <textarea class="sig-src" id="${key}-src" hidden>${esc(html)}</textarea>
       <input type="file" class="sig-img-input" accept="image/*" hidden>
       <input type="hidden" id="${key}" value="${escAttr(html)}">
@@ -1923,26 +1892,28 @@ const Settings = (() => {
     const acc = allAccounts().find((a) => a.id === (id.accountId || allAccounts()[0]?.id));
     if (acc && (acc.type === 'ews' || acc.type === 'graph')) return '';
     return `<div class="row">
-        <div class="grow"><label>${esc(I18n.t('Catch-all domain'))}</label><br>${txt(`id-catchall-${i}`, id.catchAllDomain || '')}
+        <div class="grow"><label for="id-catchall-${i}">${esc(I18n.t('Catch-all domain'))}</label><br>${txt(`id-catchall-${i}`, id.catchAllDomain || '')}
           <div class="set-hint" style="grid-column:auto;margin-top:6px">${esc(I18n.t('Optional, e.g. example.com. Replies then go out from whichever address at this domain the message was sent to, and the composer lets you type any address at it — all under this identity\'s name and signature. Only for a mail server that lets you send from any address at your domain; Gmail rewrites the sender to your own address.'))}</div>
         </div>
       </div>`;
   }
 
+  // The organization label is data-no-i18n: its German, "Organisation", is also
+  // the English key of a group of pages and would be translated once more.
   function identityCard(id, i, indented) {
     const expanded = expandedIdentities.has(i);
     return `<div class="card${indented ? ' id-alias' : ''}" data-i="${i}">
       <div class="row">
-        <div class="grow"><label>Name</label><br>${txt(`id-name-${i}`, id.name)}</div>
-        <div class="grow"><label>E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
-        <div class="grow"><label>Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
-        <div><label>Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
+        <div class="grow"><label for="id-name-${i}">Name</label><br>${txt(`id-name-${i}`, id.name)}</div>
+        <div class="grow"><label for="id-email-${i}">E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
+        <div class="grow"><label for="id-replyto-${i}">Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
+        <div><label for="id-def-${i}">Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
         <button class="icon-btn small id-expand-toggle" data-i="${i}" title="${expanded ? I18n.t('Collapse') : I18n.t('Expand')}">${iconHtml(expanded ? 'chevron-up' : 'chevron-down')}</button>
         <button class="icon-btn small" data-del-id="${i}" title="${I18n.t('Remove identity')}" style="color:var(--danger)">${iconHtml('trash')}</button>
       </div>
       ${expanded ? `
       <div class="row">
-        <div class="grow"><label>Organization</label><br>${txt(`id-org-${i}`, id.organization)}</div>
+        <div class="grow"><label data-no-i18n>${esc(I18n.t('Organization'))}</label><br>${txt(`id-org-${i}`, id.organization)}</div>
         <div><label>Send via account</label><br>${sel(`id-acct-${i}`, allAccounts().map((a) => [a.id, a.label]), id.accountId || allAccounts()[0]?.id)}</div>
         <div><label>Signature used</label><br>${sel(`id-sigon-${i}`, [['new', 'On new messages'], ['new-reply', 'On new & replies'], ['always', 'Every time'], ['never', 'Never']], id.signatureOn || 'new-reply')}</div>
         <div><label>&nbsp;</label><br><label class="mini-toggle">${chk(`id-sigdelim-${i}`, id.signatureDelimiter !== false)} ${I18n.t('Include "-- " delimiter')}</label></div>
@@ -2002,7 +1973,7 @@ const Settings = (() => {
 
       wrap.querySelector('.sig-source').addEventListener('click', () => {
         if (rich.hidden) { // currently showing source -> switch back to rich
-          rich.innerHTML = src.value;
+          rich.innerHTML = MailHtml.clean(src.value);
           rich.hidden = false; src.hidden = true;
         } else { // currently showing rich -> switch to source
           src.value = rich.innerHTML;
@@ -2255,7 +2226,9 @@ const Settings = (() => {
     // deleted, or one typed in another client) is carried as its own option
     // rather than left unmatched — an unmatched <select> silently reports the
     // FIRST option instead, quietly retargeting the filter on the next save.
-    const missing = value && !known ? `<option value="${escAttr(value)}" selected>${esc(value)}</option>` : '';
+    // Likewise nothing chosen yet: say so, instead of showing the first folder.
+    const missing = !value ? `<option value="" selected>${esc(I18n.t('Choose a folder'))}</option>`
+      : known ? '' : `<option value="${escAttr(value)}" selected>${esc(value)}</option>`;
     return `<select class="fa-value-folder">` + missing + folders.map((f) =>
       `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(f.path)}</option>`).join('') + '</select>';
   }
@@ -2600,20 +2573,24 @@ const Settings = (() => {
    * "do something about this sender" usually means "get it out of my Inbox",
    * and pre-selecting the Inbox itself — what + Add filter does — would offer a
    * filter that moves mail to where it already is.
+   *
+   * `rules` adds ready-made ones (the search panel, advancedSearch.js), and
+   * `everyAccount` scopes the filter to all accounts instead of one.
    */
-  async function newFilterFrom({ accountId = null, from = '', name = '', subject = '', moveTo = '' } = {}) {
+  async function newFilterFrom({ accountId = null, from = '', name = '', subject = '', moveTo = '', rules: extra = [], everyAccount = false } = {}) {
     await open('filters');
     const account = state.accounts.find((a) => a.id === accountId);
     const rules = [
       ...(from ? [{ field: 'from', op: 'contains', value: from }] : []),
       ...(subject ? [{ field: 'subject', op: 'contains', value: subject }] : []),
+      ...extra,
     ];
     const f = {
       id: uid(),
       name: name || from || I18n.t('New filter'),
       enabled: true,
       match: 'all',
-      accountId: account ? account.id : defaultFilterAccountId(),
+      accountId: account ? account.id : everyAccount ? null : defaultFilterAccountId(),
       rules: rules.length ? rules : [{ field: 'subject', op: 'contains', value: '' }],
       actions: [{ type: 'move', value: moveTo || account?.archiveFolder || 'INBOX' }],
     };
@@ -2628,6 +2605,8 @@ const Settings = (() => {
    * Settings with filters unsaved asks first (see close()). */
   async function saveFiltersNow(btn) {
     collectFilters();
+    const problem = filtersView === 'edit' && filterProblem(filters.find((f) => f.id === editingFilterId));
+    if (problem) { toast(I18n.t(problem), 5000); return false; }
     if (btn) btn.disabled = true;
     try {
       const saved = await API.saveFilters(filters);
@@ -2646,6 +2625,20 @@ const Settings = (() => {
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  /** Why the filter in the editor cannot do anything useful yet, or ''. */
+  function filterProblem(f) {
+    if (!f) return '';
+    if (f.match !== 'always' && !f.rules.some((r) => String(r.value ?? '').trim())) return 'Fill in at least one rule, or choose “All messages”.';
+    if (!f.actions.length) return 'Add at least one action.';
+    for (const a of f.actions) {
+      const v = String(a.value || '').trim();
+      if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
+      if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
+      if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
+    }
+    return '';
   }
 
   function filterEditor(f) {
@@ -2673,11 +2666,26 @@ const Settings = (() => {
     </div>`;
   }
 
+  /** Only comparisons that can come true for the field: "size contains" and
+   *  "subject is greater than" never matched anything. One already saved stays. */
+  function ruleOps({ field, op }) {
+    const numeric = field === 'size' || field === 'date';
+    const fits = ([k]) => k === 'is' || k === op || numeric === (k === 'greater' || k === 'less');
+    return sel('', RULE_OPS.filter(fits), op).replace('<select', '<select class="fr-op"');
+  }
+  /** A date is picked, not typed: "20.12.2026" is no date to the server, and
+   *  "10.12.2026" is one in October. */
+  function ruleValue({ field, value = '' }) {
+    const type = field === 'date' && (!value || /^\d{4}-\d\d-\d\d$/.test(value)) ? 'type="date"'
+      : field === 'size' && (!value || /^\d+$/.test(value)) ? 'type="number" min="0" step="1" inputmode="numeric"' : '';
+    return `<input class="fr-value grow" ${type} value="${escAttr(value)}" placeholder="value">`;
+  }
+
   function ruleRow(r = { field: 'subject', op: 'contains', value: '' }) {
     return `<div class="rule-row">
       ${sel('', RULE_FIELDS, r.field).replace('<select', '<select class="fr-field"')}
-      ${sel('', RULE_OPS, r.op).replace('<select', '<select class="fr-op"')}
-      <input class="fr-value grow" value="${escAttr(r.value)}" placeholder="value">
+      ${ruleOps(r)}
+      ${ruleValue(r)}
       <button class="link-btn fr-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
@@ -2757,6 +2765,17 @@ const Settings = (() => {
   }
   function bindRowDeletes() {
     body().querySelectorAll('.fr-del, .fa-del').forEach((b) => (b.onclick = () => b.parentElement.remove()));
+    body().querySelectorAll('.fr-field').forEach((s) => (s.onchange = () => {
+      const row = s.parentElement;
+      const kind = (f) => (f === 'size' || f === 'date' ? f : 'text');
+      const op = row.querySelector('.fr-op').value, value = row.querySelector('.fr-value').value;
+      const same = kind(s.value) === kind(s.dataset.was || 'subject');
+      s.dataset.was = s.value;
+      if (same) return;
+      row.querySelector('.fr-op').outerHTML = ruleOps({ field: s.value, op: op === 'is' ? op : kind(s.value) === 'text' ? 'contains' : 'greater' });
+      row.querySelector('.fr-value').outerHTML = ruleValue({ field: s.value, value: kind(s.value) === 'text' ? value : '' });
+    }));
+    body().querySelectorAll('.fr-field').forEach((s) => { s.dataset.was ||= s.value; });
   }
   function bindActionTypeSwaps() {
     body().querySelectorAll('.fa-type').forEach((s) => (s.onchange = () => {
@@ -2855,7 +2874,17 @@ const Settings = (() => {
   function subjectRuleError(r) {
     if (!r.find) return '';
     if (r.mode !== 'regex') return '';
-    try { new RegExp(r.find); return ''; } catch (e) { return e.message; }
+    // The engine's own reason ("Unterminated group") is English in every
+    // browser, so it goes in brackets behind a sentence that isn't.
+    try { new RegExp(r.find); return ''; } catch (e) { return `${I18n.t('Not a valid regular expression')} (${e.message.split(': ').pop()})`; }
+  }
+
+  /** The server's refusal, `"rule name": reason`, in the user's language. */
+  function subjectSaveError(message) {
+    const [, name, reason] = /^"(.*)": (.*)$/s.exec(message) || [];
+    if (!reason) return I18n.t(message);
+    const shown = name.replace(/^rule (\d+)$/, (_, n) => I18n.t('Rule {n}').replace('{n}', n));
+    return `${shown}: ${I18n.t(reason)}`;
   }
 
   /**
@@ -3269,6 +3298,11 @@ const Settings = (() => {
           if (err && errBox) { errBox.textContent = err; }
           else if (err) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-err" data-no-i18n>${esc(err)}</div>`);
           else if (errBox) errBox.remove();
+          // Same for the "this looks like a regex" hint: it depends on both the
+          // mode and the pattern, so it comes and goes with them.
+          card.querySelector('.sr-warn')?.remove();
+          const hint = r && !err ? subjectRuleModeHint(r) : '';
+          if (hint) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-warn">${esc(hint)}</div>`);
           // The collapsed line is what this rule will be FOUND by once it is
           // closed again, so keep it in step with the fields being typed rather
           // than letting it go stale until the next re-render.
@@ -3360,7 +3394,7 @@ const Settings = (() => {
       toast(I18n.t('Subject rules saved'));
       return true;
     } catch (e) {
-      toast(I18n.t('Could not save the subject rules') + ': ' + e.message, 5000);
+      toast(I18n.t('Could not save the subject rules') + ': ' + subjectSaveError(e.message), 5000);
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -3433,7 +3467,11 @@ const Settings = (() => {
         <p class="set-hint" style="grid-column:auto;margin:8px 0 0">${I18n.t('0 is off. Once a day, mail older than this moves from the Inbox and its subfolders into the Archive folder above — never from Sent, Drafts, Trash, Junk or Snoozed. Each sweep is written to the Log tab.')}</p>
       </div>` : `<p class="set-hint" style="grid-column:auto">${I18n.t("This account is shared with you — pick which of its folders show in your own sidebar. The owner's settings (special folders, sync) aren't shown here.")}</p>`}
       <div class="card-list">
-      ${folderList.map((f) => `<div class="card"><div class="row">
+      ${folderList.map((f) => {
+        // The same folders the sidebar's menu leaves alone: mail is filed into
+        // them by path, so one that vanishes takes the next message with it.
+        const fixed = isProtectedFolder(f.path, foldersAccountId) ? `disabled title="${escAttr(I18n.t('Special folders cannot be renamed or deleted'))}"` : '';
+        return `<div class="card"><div class="row">
         <span>${esc(f.path)}</span>
         ${f.unseen != null ? `<span class="set-hint" style="margin:0">${f.total} msgs, ${f.unseen} unread</span>` : ''}
         ${/* A real folder on the server — which is the point, so a snoozed
@@ -3448,10 +3486,11 @@ const Settings = (() => {
         <label class="mini-toggle" title="${f.system ? escAttr(I18n.t('Hmelj manages this folder')) : (!isOwner && f.hiddenByOwner ? escAttr(I18n.t("Hidden by this account's owner")) : '')}">
           <input type="checkbox" class="fo-show" data-path="${escAttr(f.path)}" ${f.hidden || f.system ? '' : 'checked'} ${f.system || (!isOwner && f.hiddenByOwner) ? 'disabled' : ''}> ${I18n.t('Show in sidebar')}
         </label>
-        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" title="${I18n.t('Rename')}">${iconHtml('compose')}</button>
+        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Rename')}"`}>${iconHtml('compose')}</button>
         <button class="icon-btn small fo-empty" data-path="${escAttr(f.path)}" title="${I18n.t('Empty')}">${iconHtml('trash')}</button>
-        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" title="${I18n.t('Delete')}" style="color:var(--danger)">${iconHtml('close')}</button>` : ''}
-      </div></div>`).join('')}
+        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Delete')}" style="color:var(--danger)"`}>${iconHtml('close')}</button>` : ''}
+      </div></div>`;
+      }).join('')}
       </div>
       ${isOwner ? `<p><button class="link-btn" id="fo-add">+ Create folder</button></p>` : ''}`;
 
@@ -3469,7 +3508,7 @@ const Settings = (() => {
       // `input` — a number field fires input on every keystroke, and "9" on
       // the way to "90" is a setting that would archive most of the mailbox.
       document.getElementById('fo-autoarchive')?.addEventListener('change', async (e) => {
-        const days = Math.max(0, Math.min(3650, Number(e.target.value) || 0));
+        const days = Math.max(0, Math.min(3650, Math.trunc(Number(e.target.value)) || 0));
         e.target.value = String(days);
         const a = state.accounts.find((x) => x.id === foldersAccountId);
         if (days > 0 && !a?.archiveFolder) {
@@ -3499,41 +3538,46 @@ const Settings = (() => {
             if (a && (role === 'junk' || role === 'archive')) {
               a[role === 'junk' ? 'hasJunk' : 'hasArchive'] = !!e.target.value;
             }
+            renderAccounts();
             toast('Saved');
           } catch (err) { toast('Save failed: ' + err.message); }
         });
       });
     }
 
-    /** Run an API call against the picked account (not necessarily the sidebar's), refresh this tab, and keep the live sidebar in sync if it happens to be the same account. */
+    /** Run an API call against the picked account (not necessarily the sidebar's), refresh this tab, and that account's tree in the sidebar, where it can be on screen in "All inboxes" as well. */
     const withPickedAccount = async (fn) => {
       await fn(foldersAccountId);
       await renderFolders();
-      if (foldersAccountId === state.currentAccount) loadFolders();
+      reloadFoldersOf(foldersAccountId);
     };
 
     if (isOwner) {
       document.getElementById('fo-add').addEventListener('click', async () => {
         const name = await Dialog.prompt(I18n.t('Create folder'), { label: I18n.t('New folder path (use / for subfolders, e.g. Work/Invoices):') });
         if (!name) return;
-        try { await withPickedAccount((acct) => API.createFolder(name, acct)); toast('Folder created'); }
-        catch (e) { toast('Create failed: ' + e.message); }
+        try { await withPickedAccount((acct) => API.createFolder(name.split('/').join(folderList.find((f) => f.delimiter)?.delimiter || '/'), acct)); toast('Folder created'); }
+        catch (e) { toast('Create failed: ' + I18n.t(e.message)); }
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-        try { await withPickedAccount((acct) => API.deleteFolder(b.dataset.path, acct)); toast('Folder deleted'); }
+        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct))?.account); }); toast('Folder deleted'); }
         catch (e) { toast('Delete failed: ' + e.message); }
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${b.dataset.path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
-        try { let r; await withPickedAccount(async (acct) => { r = await API.emptyFolder(b.dataset.path, acct); }); toast(`Deleted ${r.deleted} message(s)`); }
+        // The server works through it by itself; the pill says how far it is.
+        try { await withPickedAccount(async (acct) => { Tasks.add(await API.emptyFolder(b.dataset.path, acct)); }); }
         catch (e) { toast('Empty failed: ' + e.message); }
       }));
       body().querySelectorAll('.fo-rename').forEach((b) => b.addEventListener('click', async () => {
         const np = await Dialog.prompt(I18n.t('Rename'), { label: I18n.t('New path:'), value: b.dataset.path });
         if (!np || np === b.dataset.path) return;
-        try { await withPickedAccount((acct) => API.renameFolder(b.dataset.path, np, acct)); toast('Renamed'); }
-        catch (e) { toast('Rename failed: ' + e.message); }
+        try {
+          // The account's mutes and special folders follow the new path.
+          await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.renameFolder(b.dataset.path, np, acct))?.account); });
+          toast('Renamed');
+        } catch (e) { toast('Rename failed: ' + I18n.t(e.message)); }
       }));
     }
     body().querySelectorAll('.fo-show').forEach((cb) => cb.addEventListener('change', async () => {
@@ -3556,7 +3600,9 @@ const Settings = (() => {
         a.myHiddenFolders = [...hidden];
         await API.patchAccount(a.id, { hiddenFolders: a.myHiddenFolders });
       }
-      if (foldersAccountId === state.currentAccount) loadFolders();
+      reloadFoldersOf(foldersAccountId);
+      // "All inboxes" leaves hidden folders out, so its list changes as well.
+      if (state.currentAccount === 'all') loadMessages();
     }));
   }
 
@@ -3650,7 +3696,16 @@ const Settings = (() => {
         cb.checked = preset === 'all' ? true : preset === 'none' ? false : preset === 'weekdays' ? weekdays.has(day) : weekend.has(day);
         cb.dispatchEvent(new Event('change'));
       });
+      // Once for all seven days, and this one bubbles: the inline editor saves
+      // on the change it hears about.
+      gridWrap.dispatchEvent(new Event('change', { bubbles: true }));
     }));
+    // A schedule has no "no time": an emptied field gets back what it said,
+    // instead of being saved as the 08:00/18:00 fallback while it looks empty.
+    container.addEventListener('focusin', (e) => { if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target)) e.target.dataset.last = e.target.value; });
+    container.addEventListener('change', (e) => {
+      if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target) === '') { e.target.value = e.target.dataset.last || e.target.defaultValue; e.stopPropagation(); }
+    });
   }
 
   /** Reads a schedule editor instance's current DOM state back into the
@@ -3729,7 +3784,7 @@ const Settings = (() => {
         </div>
         <div class="card-list">
           ${schedulerHolidayList.map((h) => `<div class="card"><div class="row">
-            <span style="min-width:90px">${esc(h.date)}</span>
+            <span style="min-width:90px">${esc(dayOf(`${h.date}T00:00`))}</span>
             <span>${esc(h.name)}${h.custom ? ` <span class="set-hint" style="margin:0">(${I18n.t('custom')})</span>` : ''}</span>
             <span class="spacer"></span>
             <label class="mini-toggle">
@@ -3750,7 +3805,7 @@ const Settings = (() => {
                gives all three controls one height. -->
           <div class="row hol-new">
             <label>${I18n.t('Month')}${sel('sch-hol-new-month', Array.from({ length: 12 }, (_, i) => [i + 1, i + 1]), 1)}</label>
-            <label>${I18n.t('Day')}${num('sch-hol-new-day', 1, 1, 31)}</label>
+            <label>${I18n.t('Day')}<input id="sch-hol-new-day" type="number" inputmode="numeric" min="1" max="31" step="1" value="1"></label>
             <label>${I18n.t('Name')}${txt('sch-hol-new-name', '', I18n.t('e.g. Independence Day'))}</label>
             <label class="mini-toggle">${chk('sch-hol-new-workfree', true)} ${I18n.t('Work-free')}</label>
             <button class="link-btn" id="sch-hol-add">+ ${I18n.t('Add')}</button>
@@ -3782,7 +3837,7 @@ const Settings = (() => {
         const h = schedulerHolidayList.find((x) => x.date === c.dataset.date);
         if (h && c.checked !== h.workFreeDefault) overrides[c.dataset.date] = c.checked;
       });
-      try { await API.saveHolidayOverrides(overrides); toast('Saved'); }
+      try { await API.saveHolidayOverrides(overrides, schedulerHolidayYear); toast('Saved'); }
       catch (e) { toast('Save failed: ' + e.message); }
     }));
 
@@ -3801,6 +3856,10 @@ const Settings = (() => {
     document.getElementById('sch-hol-add').addEventListener('click', async () => {
       const name = document.getElementById('sch-hol-new-name').value.trim();
       if (!name) { toast(I18n.t('Enter a name for the holiday')); return; }
+      // 29 February counts: it is a holiday in the years that have one.
+      const lastDay = new Date(2024, +document.getElementById('sch-hol-new-month').value, 0).getDate();
+      const day = +document.getElementById('sch-hol-new-day').value;
+      if (!(Number.isInteger(day) && day >= 1 && day <= lastDay)) { toast(I18n.t('This date does not exist')); return; }
       const data = {
         month: +document.getElementById('sch-hol-new-month').value,
         day: +document.getElementById('sch-hol-new-day').value,
@@ -3920,14 +3979,16 @@ const Settings = (() => {
     const vals = await Dialog.form(I18n.t('New app password'), `
       ${field(I18n.t('What is it for?'), '<input id="ap-label" placeholder="iPhone">',
         I18n.t('A name you will recognise later, so you can revoke the right one.'))}
-      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
-      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
+      <div style="display:flex;gap:18px;margin:10px 0 0">
+        <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
+        <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
+      </div>
       <p class="set-hint" style="grid-column:auto">${esc(I18n.t('Give it only what that device needs — a credential for calendars cannot read your address book.'))}</p>
       ${apPublications.length ? `
         <div class="set-section">${esc(I18n.t('Which shared collections?'))}</div>
         <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-all" checked> <span>${esc(I18n.t('Everything I share, including anything I share later'))}</span></label>
         <div id="ap-pubs" hidden style="margin-top:6px">
-          ${apPublications.map((p) => `<label class="mini-toggle" style="gap:6px">
+          ${apPublications.map((p) => `<label class="mini-toggle" style="display:flex;gap:6px;margin-bottom:6px">
             <input type="checkbox" class="ap-pub" value="${escAttr(p.id)}">
             <span>${esc(p.label)}</span>
             <span class="set-hint" style="margin:0">${esc(p.kind === 'calendar' ? I18n.t('Calendar') : I18n.t('Contacts'))}</span>
@@ -3941,23 +4002,23 @@ const Settings = (() => {
           const list_ = root.querySelector('#ap-pubs');
           all?.addEventListener('change', () => { list_.hidden = all.checked; });
         },
-        getValue: () => ({
-          label: document.getElementById('ap-label').value.trim(),
+        getValue: (root) => ({
+          label: root.querySelector('#ap-label').value.trim(),
           scopes: [
-            ...(document.getElementById('ap-cal').checked ? ['caldav'] : []),
-            ...(document.getElementById('ap-card').checked ? ['carddav'] : []),
+            ...(root.querySelector('#ap-scope-cal').checked ? ['caldav'] : []),
+            ...(root.querySelector('#ap-scope-card').checked ? ['carddav'] : []),
           ],
-          // Empty means "all of them", which is what every password meant
-          // before this choice existed — see appPasswords.create.
-          pubIds: document.getElementById('ap-all')?.checked === false
-            ? [...document.querySelectorAll('.ap-pub')].filter((b) => b.checked).map((b) => b.value)
-            : [],
+          everything: root.querySelector('#ap-all')?.checked !== false,
+          pubIds: [...root.querySelectorAll('.ap-pub')].filter((b) => b.checked).map((b) => b.value),
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.scopes.length) { toast(I18n.t('Choose at least one thing for it to reach')); return; }
+    // Without a collection picked it would be the opposite of what was meant:
+    // to the server an empty list is "all of them", which is what every password
+    // was before this choice existed — see appPasswords.create.
+    if (!vals.scopes.length || (!vals.everything && !vals.pubIds.length)) { toast(I18n.t('Choose at least one thing for it to reach')); return; }
     try {
-      const { secret } = await API.createAppPassword(vals.label, vals.scopes, vals.pubIds);
+      const { secret } = await API.createAppPassword(vals.label, vals.scopes, vals.everything ? [] : vals.pubIds);
       await loadAppPasswords();
       renderAppPasswords();
       // Shown once, and said so. The secret goes in `bodyHtml` — Dialog.alert's
@@ -4060,14 +4121,21 @@ const Settings = (() => {
       await ensureQrLib();
       started = await API.totpStart();
     } catch (e) { toast(e.message, 6000); return; }
+    await confirmTotpSetup(started);
+  }
 
+  /** The QR code and the field for the first code. A code that is not right asks
+   *  again with the SAME key: starting over would make a new one, and the phone
+   *  has already scanned this. */
+  async function confirmTotpSetup(started, error = '') {
     const code = await Dialog.form(
       I18n.t('Set up two-step verification'),
       `<p class="set-hint" style="margin-top:0">${esc(I18n.t('Scan this with your authenticator app, then enter the 6-digit code it shows.'))}</p>
        <div class="totp-qr" id="totp-qr"></div>
        <p class="set-hint">${esc(I18n.t('Cannot scan? Enter this key by hand:'))}<br><code class="totp-secret">${esc(started.secret)}</code></p>
        <label class="dialog-label">${esc(I18n.t('Code from the app'))}</label>
-       <input class="dialog-input" id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">`,
+       <input class="dialog-input" id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">
+       ${error ? `<p class="set-hint" role="alert" style="color:var(--danger)">${esc(error)}</p>` : ''}`,
       {
         okLabel: I18n.t('Turn on'),
         getValue: (root) => root.querySelector('#totp-code').value.trim(),
@@ -4079,13 +4147,12 @@ const Settings = (() => {
         },
       },
     );
-    if (!code) return; // cancelled — the pending secret is left unconfirmed and simply never used
-    try {
-      const r = await API.totpEnable(code);
-      totpState = await API.totpStatus();
-      renderTotpCard();
-      await showRecoveryCodes(r.recoveryCodes || []);
-    } catch (e) { toast(e.message, 6000); }
+    if (code === null) return; // cancelled — the pending secret is left unconfirmed and simply never used
+    let r;
+    try { r = await API.totpEnable(code); } catch (e) { await confirmTotpSetup(started, I18n.t(e.message)); return; }
+    // First of all the codes: they exist only in this answer.
+    await showRecoveryCodes(r.recoveryCodes || []);
+    try { totpState = await API.totpStatus(); renderTotpCard(); } catch (e) { toast(e.message, 6000); }
   }
 
   /** Both destructive-ish actions ask for the account password. See the route
@@ -4095,7 +4162,7 @@ const Settings = (() => {
   async function askPassword(title, okLabel) {
     return Dialog.form(
       I18n.t(title),
-      `<label class="dialog-label">${esc(I18n.t('Your Hmelj password'))}</label>
+      `<label class="dialog-label">${esc(I18n.t(state.session?.authMode === 'imap' ? 'Your mailbox password' : 'Your Hmelj password'))}</label>
        <input class="dialog-input" type="password" id="totp-pass" autocomplete="current-password">`,
       { okLabel: I18n.t(okLabel), getValue: (root) => root.querySelector('#totp-pass').value },
     );
@@ -4165,7 +4232,10 @@ const Settings = (() => {
         <span class="set-hint" id="sso-status" style="margin:0"></span></p>`;
     card.querySelector('#sso-link')?.addEventListener('click', async () => {
       try {
-        const { url } = await API.post('/api/oidc/link', {});
+        // The Android app catches this URL and runs the sign-in in a real
+        // browser tab (server/oidcApp.js); an older one gets the plain flow.
+        const app = typeof window.AndroidApp?.supportsSso === 'function';
+        const { url } = await API.post('/api/oidc/link', app ? { app: true } : {});
         location.assign(url);
       } catch (e) { card.querySelector('#sso-status').textContent = e.message; }
     });
@@ -4231,7 +4301,7 @@ const Settings = (() => {
     renderSsoCard();
     renderTotpCard();
     if (totpState === null) {
-      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch(() => {});
+      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch((e) => { const card = document.getElementById('totp-card'); if (card) card.innerHTML = `<div class="set-hint">${esc(e.message)}</div>`; });
     }
     renderAppPasswords();
     if (apList === null) loadAppPasswords().then(renderAppPasswords);
@@ -4315,11 +4385,20 @@ const Settings = (() => {
    * draft left every freshly imported contact invisible in compose until the
    * next full page load. Cloned rather than shared so later edits to the draft
    * can't mutate app state behind the Save button's back. */
-  async function adoptImportedContacts() {
-    contacts = await API.contacts();
-    state.contacts = structuredClone(contacts);
-    // The draft is the server's list again, so nothing on the page is unsaved.
-    markClean('contacts');
+  async function adoptImportedContacts() { adoptContacts(await API.contacts()); }
+
+  /** Takes the server's contact list over, keeping what is on the page and not
+   *  saved yet: a contact just typed in, a name being corrected, a group being
+   *  put together. Those still count as unsaved afterwards. */
+  function adoptContacts(list) {
+    if (tab === 'contacts') {
+      draftingOnly = true;             // read the rows, drop none of them
+      try { collectContacts(); } finally { draftingOnly = false; }
+    }
+    contacts = ContactDraft.merge({ base: contactsBase, draft: contacts, server: structuredClone(list) });
+    contactsBase = list;
+    state.contacts = structuredClone(list);
+    pristine.contacts = ContactDraft.key(list, state.contactGroups || []);
   }
 
   /** Suggestions from the local message cache, fetched once per Settings open
@@ -4524,8 +4603,8 @@ const Settings = (() => {
       contactGroups.push({ id: uid(), name: '', members: [] });
       renderGroupsCard();
       const input = host.querySelector('[data-group]:last-child .cg-name');
-      input?.scrollIntoView({ block: 'nearest' });
-      input?.focus();
+      input?.scrollIntoView({ block: 'center' }); // clear of the sticky Save bar
+      input?.focus({ preventScroll: true });
     });
     host.querySelectorAll('.cg-members').forEach((b) => b.addEventListener('click', async () => {
       collectGroups();
@@ -4759,14 +4838,14 @@ const Settings = (() => {
         <strong>${esc(I18n.t('Synced address books'))}</strong>
         <span class="spacer"></span>
         ${addable.map(([kind, meta]) =>
-          `<button type="button" class="link-btn ct-src-add" data-kind="${escAttr(kind)}">+ ${esc(meta.label)}</button>`).join('')}
+          `<button type="button" class="link-btn ct-src-add" data-kind="${escAttr(kind)}">+ ${esc(I18n.t(meta.label))}</button>`).join('')}
       </div>
       <div class="set-hint" style="margin-top:0">${esc(I18n.t('Contacts from these servers stay up to date on their own. They are kept separately from the contacts you type here, so removing a source never touches your own address book.'))}</div>
       ${!ctSources.length ? '' : `<div class="card-list" style="margin-top:10px">${ctSources.map((src) => `
         <div class="card" data-src="${escAttr(src.id)}">
           <div class="row" style="gap:8px;align-items:baseline">
             <strong>${esc(src.label)}</strong>
-            <span class="set-hint" style="margin:0">${esc(ctSourceKinds[src.kind]?.label || src.kind)}</span>
+            <span class="set-hint" style="margin:0">${esc(I18n.t(ctSourceKinds[src.kind]?.label || src.kind))}</span>
             ${src.direction === 'two-way' ? `<span class="set-hint" style="margin:0">↔ ${esc(I18n.t('two-way'))}</span>` : ''}
             <span class="spacer"></span>
             <button type="button" class="link-btn ct-src-sync" data-src="${escAttr(src.id)}" ${ctSyncing.has(src.id) ? 'disabled' : ''}>${esc(ctSyncing.has(src.id) ? I18n.t('Syncing…') : I18n.t('Sync now'))}</button>
@@ -4792,11 +4871,11 @@ const Settings = (() => {
     host.querySelectorAll('.ct-book').forEach((b) => b.addEventListener('change', () => toggleContactBook(b.dataset.src, b.dataset.book, b.checked)));
   }
 
-  /** Add or edit one source. Discovery runs from inside the dialog, so a
-   *  mistyped password is corrected there instead of leaving a broken source
+  /** Add or edit one source. Discovery runs before anything is saved, so a
+   *  mistyped password is corrected in the form instead of leaving a broken source
    *  saved behind — which is what happens with a save-then-discover flow, and
    *  it is the common case when adding one. */
-  async function editContactSource(existing, kind = null) {
+  async function editContactSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'carddav';
     const meta = ctSourceKinds[k] || {};
     const accounts = ctAccountsFor(k);
@@ -4805,18 +4884,19 @@ const Settings = (() => {
       return;
     }
     const body = `
-      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || meta.label || '')}">`)}
+      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(typed?.label ?? existing?.label ?? I18n.t(meta.label || ''))}">`)}
       ${k === 'carddav' ? `
-        ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(existing?.url || '')}">`,
+        ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(typed?.url ?? existing?.url ?? '')}">`,
           I18n.t('The server, or the address book itself if you already have its URL. Hmelj works the rest out.'))}
-        ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(existing?.username || '')}">`)}
-        ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
+        ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(typed?.username ?? existing?.username ?? '')}">`)}
+        ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" value="${escAttr(typed?.password || '')}" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
           I18n.t('If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.'))}
-      ` : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}
+      ` : meta.credentials !== 'account' ? '' : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), typed?.accountId || existing?.accountId || accounts[0]?.id))}
       ${field(I18n.t('Direction'), sel('cs-direction', [
         ['pull', I18n.t('Read only — never change anything on the server')],
         ['two-way', I18n.t('Two-way — edits here are written back')],
-      ], existing?.direction || 'pull'))}`;
+      ], typed?.direction || existing?.direction || 'pull'))}
+      ${typed?.error ? `<p class="dialog-error" role="alert">${esc(typed.error)}</p>` : ''}`;
 
     const vals = await Dialog.form(existing ? I18n.t('Edit address book source') : I18n.t('Add address book source'), body, {
       okLabel: I18n.t('Continue'),
@@ -4846,12 +4926,13 @@ const Settings = (() => {
       toast(I18n.t('Looking for address books…'), 2500);
       found = await API.discoverContactSource(draft);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      // Back to the form with everything still in it, and the reason under it
+      // (a toast would lie dimmed behind the dialog): one mistyped password is
+      // not a reason to enter the address and the name again.
+      return editContactSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no address books this account can see.'), 8000);
-      return;
+      return editContactSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no address books this account can see.') });
     }
 
     // Which books to sync, chosen against what the server actually reported —
@@ -4884,7 +4965,7 @@ const Settings = (() => {
   async function removeContactSource(id) {
     const src = ctSources.find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop syncing')} ${src?.label || ''}? ${I18n.t('Its contacts are removed from Hmelj. Nothing is deleted on the server, and your own contacts are untouched.')}`,
+      `${I18n.t('Stop syncing {name}?').replace('{name}', () => src?.label || '')} ${I18n.t('Its contacts are removed from Hmelj. Nothing is deleted on the server, and your own contacts are untouched.')}`,
       { title: I18n.t('Stop syncing'), okLabel: I18n.t('Stop syncing'), danger: true })) return;
     try {
       await API.deleteContactSource(id);
@@ -4918,7 +4999,7 @@ const Settings = (() => {
         added: a.added + (b.added || 0), updated: a.updated + (b.updated || 0), removed: a.removed + (b.removed || 0),
       }), { added: 0, updated: 0, removed: 0 });
       const failed = (r.books || []).find((b) => b.error);
-      if (failed) toast(`${I18n.t('Sync failed')}: ${failed.error}`, 8000);
+      if (failed) toast(`${I18n.t('Sync failed')}: ${I18n.t(failed.error)}`, 8000);
       else if (totals.added || totals.updated || totals.removed) {
         toast(`${I18n.t('Synced')}: +${totals.added} ~${totals.updated} -${totals.removed}`);
       } else toast(I18n.t('Already up to date'));
@@ -4968,9 +5049,7 @@ const Settings = (() => {
     if (!email.includes('@')) { toast(I18n.t('A contact needs an e-mail address')); return; }
     try {
       const r = await API.updateSyncedContact(id, { name, email });
-      contacts = r.contacts;
-      state.contacts = structuredClone(contacts);
-      markClean('contacts');
+      adoptContacts(r.contacts);
       renderContacts();
     } catch (e) {
       // A 412 means somebody changed the contact on the other side while this
@@ -4999,9 +5078,9 @@ const Settings = (() => {
    */
 
   // Anchored, so "E-mail Address" cannot be mistaken for a name column.
-  const CT_COL_FIRST = /^(first[\s_-]*names?|given[\s_-]*names?|fore[\s_-]*names?|name|full[\s_-]*name|display[\s_-]*name|ime|polno[\s_-]*ime|naziv)$/i;
-  const CT_COL_LAST = /^(last[\s_-]*names?|surnames?|family[\s_-]*names?|priimek)$/i;
-  const CT_COL_MAIL = /(e-?mail|e-?po[sš]ta|elektronsk)/i;
+  const CT_COL_FIRST = /^(first[\s_-]*names?|given[\s_-]*names?|fore[\s_-]*names?|name|full[\s_-]*name|display[\s_-]*name|ime|polno[\s_-]*ime|naziv|vorname|(voller|vollst[äa]ndiger)[\s_-]*name|anzeigename|pr[ée]nom)$/i;
+  const CT_COL_LAST = /^(last[\s_-]*names?|surnames?|family[\s_-]*names?|priimek|nachname|familienname|zuname|nom([\s_-]*de[\s_-]*famille)?)$/i;
+  const CT_COL_MAIL = /(e-?mail|e-?po[sš]ta|elektronsk|mail-?adresse|courriel)/i;
 
   /** The e-mail column, by header and then by what is actually IN the column.
    *
@@ -5139,7 +5218,7 @@ const Settings = (() => {
           const dataRows = hasHeader ? rows.slice(1) : rows;
           const mapped = mappedRows(dataRows, readMap(root));
           root.querySelector('#cm-count').textContent =
-            `${dataRows.length} ${I18n.t('rows')} · ${I18n.t('separator')} “${delimiterName}”`;
+            `${dataRows.length === 1 ? I18n.t('1 row') : `${dataRows.length} ${I18n.t('rows')}`} · ${I18n.t('separator')} “${delimiterName}”`;
           // Disabled rather than "Import" followed by a complaint: with no
           // e-mail column there is nothing this button could do.
           ok.disabled = !mapped.length;
@@ -5183,6 +5262,8 @@ const Settings = (() => {
   }
 
   function renderContacts() {
+    // A sync or an import can finish after the page was left.
+    if (tab !== 'contacts') return;
     const ewsAccounts = allAccounts().filter((a) => a.type === 'ews' && !a.disabled);
     const graphAccounts = allAccounts().filter((a) => a.type === 'graph' && !a.disabled);
     const matches = filteredContacts();
@@ -5224,14 +5305,11 @@ const Settings = (() => {
         <span class="set-hint" style="margin:0">${matches.length}${matches.length !== contacts.length ? ` / ${contacts.length}` : ''}</span>
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px">
-        <label class="set-hint" style="margin:0" for="ct-sort">${I18n.t('Sort')}</label>
-        ${sel('ct-sort', CT_SORTS.map(([v, l]) => [v, I18n.t(l)]), ctSort)}
-        <label class="set-hint" style="margin:0" for="ct-filter">${I18n.t('Show')}</label>
-        ${sel('ct-filter', CT_FILTERS.map(([v, l]) => [v, I18n.t(l)]), ctFilter)}
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-sort">${I18n.t('Sort')}</label> ${sel('ct-sort', CT_SORTS.map(([v, l]) => [v, I18n.t(l)]), ctSort)}</span>
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-filter">${I18n.t('Show')}</label> ${sel('ct-filter', CT_FILTERS.map(([v, l]) => [v, I18n.t(l)]), ctFilter)}</span>
         ${ctFilter || ctSearch ? `<button type="button" class="link-btn" id="ct-reset-view">${I18n.t('Reset')}</button>` : ''}
         <span class="spacer"></span>
-        <label class="set-hint" style="margin:0" for="ct-per">${I18n.t('Per page')}</label>
-        ${sel('ct-per', CT_PAGE_SIZES.map((n) => [String(n), n ? String(n) : I18n.t('All')]), String(ctPageSize))}
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-per">${I18n.t('Per page')}</label> ${sel('ct-per', CT_PAGE_SIZES.map((n) => [String(n), n ? String(n) : I18n.t('All')]), String(ctPageSize))}</span>
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px">
         <label class="mini-toggle" style="gap:6px"
@@ -5369,8 +5447,10 @@ const Settings = (() => {
       // Focus belongs here even on a phone — unlike a page that merely opened,
       // "+ Add contact" is an explicit request to start typing.
       const name = body().querySelector('#ct-list .card .ct-name');
-      name?.scrollIntoView({ block: 'nearest' });
-      name?.focus();
+      // `center`, not `nearest`: the Save bar sticks to the bottom of the pane, so
+      // the nearest edge is exactly the strip it covers.
+      name?.scrollIntoView({ block: 'center' });
+      name?.focus({ preventScroll: true });
     });
 
     document.getElementById('ct-all').addEventListener('change', (e) => {
@@ -5429,8 +5509,9 @@ const Settings = (() => {
       if (!ctQuickDelete) return;
       const rest = body().querySelectorAll('#ct-list .ct-del');
       const next = rest[Math.min(i, rest.length - 1)];
-      next?.focus();
-      next?.scrollIntoView({ block: 'nearest' });
+      next?.focus({ preventScroll: true });
+      const row = next?.getBoundingClientRect(), bar = body().querySelector('.set-editor-foot')?.getBoundingClientRect();
+      if (row && bar && (row.bottom > bar.top || row.top < 0)) next.scrollIntoView({ block: 'center' });
     }));
     document.getElementById('ct-import').addEventListener('click', () => document.getElementById('ct-file').click());
     document.getElementById('ct-file').addEventListener('change', async (e) => {
@@ -5440,11 +5521,18 @@ const Settings = (() => {
       // wrong the first time.
       e.target.value = '';
       if (!f) return;
-      const text = await f.text();
-      if (text.trimStart().startsWith('BEGIN:VCARD')) {
+      const text = Csv.decode(await f.arrayBuffer());
+      if (/^BEGIN:VCARD/i.test(text.trimStart())) {
         // A vCard says what each field is; there is nothing to map.
-        const r = await API.importContacts(text);
-        toast(`${I18n.t('Imported')} ${r.added} ${I18n.t('contact(s)')}`);
+        let r;
+        try { r = await API.importContacts(text); } catch (err) {
+          toast(I18n.t('Could not add contacts: ') + err.message, 5000);
+          return;
+        }
+        if (!r.found) { toast(I18n.t('No contact with an e-mail address in that file'), 5000); return; }
+        const already = r.found - r.added;
+        toast(`${I18n.t('Imported')} ${r.added} ${I18n.t('contact(s)')}${
+          already ? ` — ${already} ${I18n.t('already in your contacts')}` : ''}`, 5000);
         await adoptImportedContacts();
         renderContacts();
         return;
@@ -5500,9 +5588,7 @@ const Settings = (() => {
         { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
       try {
         const r = await API.deleteContact(b.dataset.id);
-        contacts = r.contacts;
-        state.contacts = structuredClone(contacts);
-        markClean('contacts');
+        adoptContacts(r.contacts);
         renderContacts();
       } catch (e) { toast(e.message, 8000); }
     }));
@@ -5563,7 +5649,7 @@ const Settings = (() => {
         <input type="checkbox" class="ct-sug" data-i="${i}" ${c.sent ? 'checked' : ''}>
         <span>${esc(c.name || c.email)}</span>
       </label>
-      <span class="set-hint" style="margin:0 0 0 8px">${esc(c.email)}</span>
+      ${c.name && c.name !== c.email ? `<span class="set-hint" style="margin:0 0 0 8px">${esc(c.email)}</span>` : ''}
       <span class="spacer"></span>
       <span class="set-hint" style="margin:0">${c.sent ? `${I18n.t('sent')} ${c.sent}` : ''}${c.sent && c.received ? ' · ' : ''}${c.received ? `${I18n.t('received')} ${c.received}` : ''}</span>
     </div></div>`).join('');
@@ -5607,7 +5693,9 @@ const Settings = (() => {
     // keystroke, and pruning then would drop a just-added row the moment its
     // name is typed (email still empty) — its card would stay on screen but no
     // longer be in `contacts`, so Save would silently send it nowhere.
-    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email);
+    // Nor a row with only a name: searching or sorting must not eat a contact
+    // whose address is still to come. saveContactsNow asks for the address.
+    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email || c.name);
     // The group name inputs sit on this same tab and are drafted the same way.
     collectGroups();
     // The two address-book upkeep switches on this tab save themselves as
@@ -5644,7 +5732,7 @@ const Settings = (() => {
     // preset to the next.
     return `<div class="card" data-pid="${p.id}">
       <div class="row"><b>${esc(p.name)}</b></div>
-      <div class="row"><span class="set-hint" style="margin:0">${esc(p.imapHost)}:${p.imapPort} / ${esc(p.smtpHost)}:${p.smtpPort}</span></div>
+      <div class="row"><span class="set-hint" style="margin:0">${esc([[p.imapHost, p.imapPort], [p.smtpHost, p.smtpPort]].filter(([h]) => h).map((x) => x.join(':')).join(' / ') || I18n.t('No server filled in'))}</span></div>
       <div class="row">
         <button class="link-btn ap-edit">Edit</button>
         <button class="link-btn ap-del" style="color:var(--danger)">Remove</button>
@@ -5677,7 +5765,7 @@ const Settings = (() => {
         <span class="set-hint" style="margin:0">${p.configured ? '✓ ' + I18n.t('Configured') : I18n.t('Not configured')}</span>
       </div>
       <div class="row"><span class="set-hint" style="margin:0">${I18n.t('Redirect URI to register with the provider')}:</span></div>
-      <div class="row"><input class="oa-redirect" value="${escAttr(p.redirectUri)}" readonly onclick="this.select()" style="flex:1"></div>
+      <div class="row"><input class="oa-redirect" aria-label="${escAttr(I18n.t('Redirect URI to register with the provider'))}" value="${escAttr(p.redirectUri)}" readonly onclick="this.select()" style="flex:1"></div>
       <div class="row"><span class="set-hint" style="margin:0">${setupHelp}</span></div>
       ${p.envManaged ? `<div class="row"><span class="set-hint" style="margin:0">${I18n.t('Set by environment variables — edit those and restart to change it.')}</span></div>` : `
       <div class="row"><label style="flex:1">${I18n.t('Client ID')}<input class="oa-clientid" value="${escAttr(p.clientId)}" placeholder="${p.id === 'google' ? '…apps.googleusercontent.com' : '00000000-0000-0000-0000-000000000000'}"></label></div>
@@ -5744,15 +5832,15 @@ const Settings = (() => {
     const bodyHtml = `<div class="wiz-grid">
       <div class="full"><label>Name</label><input id="pe-name" value="${v(p?.name)}" placeholder="My provider"></div>
       <div><label>IMAP server</label><input id="pe-ihost" value="${v(p?.imapHost)}" placeholder="imap.example.com"></div>
-      <div><label>Port</label><input id="pe-iport" type="number" value="${v(p?.imapPort, 993)}"></div>
+      <div><label>Port</label><input id="pe-iport" type="number" min="1" max="65535" value="${v(p?.imapPort, 993)}"></div>
       <div class="full"><label class="mini-toggle"><input type="checkbox" id="pe-itls" ${!p || p.imapTls !== false ? 'checked' : ''}> Use TLS (recommended)</label></div>
       <div><label>SMTP server</label><input id="pe-shost" value="${v(p?.smtpHost)}" placeholder="smtp.example.com"></div>
-      <div><label>Port</label><input id="pe-sport" type="number" value="${v(p?.smtpPort, 465)}"></div>
+      <div><label>Port</label><input id="pe-sport" type="number" min="1" max="65535" value="${v(p?.smtpPort, 465)}"></div>
       <div class="full"><label class="mini-toggle"><input type="checkbox" id="pe-stls" ${!p || p.smtpTls !== false ? 'checked' : ''}> Use TLS (recommended)</label></div>
       <div class="full"><label>Help text (shown to users in the wizard)</label><textarea id="pe-help" rows="2" style="width:100%">${esc(p?.helpText || '')}</textarea></div>
       <div class="full"><label>Help link (optional)</label><input id="pe-helpurl" value="${v(p?.helpUrl)}" placeholder="https://…"></div>
     </div>`;
-    const root = await Dialog.form(p ? 'Edit preset' : 'Add preset', bodyHtml, { okLabel: I18n.t('Save'), wide: true, getValue: (r) => r });
+    const root = await Dialog.form(p?.id ? 'Edit preset' : 'Add preset', bodyHtml, { okLabel: I18n.t('Save'), wide: true, getValue: (r) => r });
     if (!root) return null;
     const g = (id) => root.querySelector('#' + id);
     const input = {
@@ -5761,13 +5849,19 @@ const Settings = (() => {
       smtpHost: g('pe-shost').value.trim(), smtpPort: +g('pe-sport').value || 465, smtpTls: g('pe-stls').checked,
       helpText: g('pe-help').value.trim(), helpUrl: g('pe-helpurl').value.trim(),
     };
-    if (!input.name) { toast('Preset name is required'); return null; }
+    // Asked again with what was typed, not from the beginning.
+    if (!input.name) { toast('Preset name is required'); return presetEditor({ ...input, id: p?.id }); }
     return API.adminSavePreset(input, p?.id);
   }
 
   async function renderAdmin() {
     body().innerHTML = `<p class="set-hint" style="grid-column:auto">Loading…</p>`;
-    [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    try {
+      [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    } catch (e) {
+      if (tab === 'admin') body().innerHTML = `<p class="set-hint" style="grid-column:auto;color:var(--danger)">${esc(e.message)}</p>`;
+      return;
+    }
     body().innerHTML = `
       <div class="card-list">${adminUsers.map(userRow).join('')}</div>
       <p class="set-section" style="border:0;margin-top:20px">Sign-up</p>
@@ -5813,7 +5907,7 @@ const Settings = (() => {
     body().querySelectorAll('.au-del').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-uid]').dataset.uid;
       const u = adminUsers.find((x) => x.id === id);
-      if (!await Dialog.confirm(`Remove user "${u.displayUsername || u.username}"? Their mail account settings stay on disk but they can no longer sign in.`, { title: 'Remove', okLabel: 'Remove' })) return;
+      if (!await Dialog.confirm(`Remove user "${u.displayUsername || u.username}"? Their mail account settings stay on disk but they can no longer sign in.`, { title: 'Remove', okLabel: 'Remove', danger: true })) return;
       try {
         await API.adminDeleteUser(id);
         renderAdmin();
@@ -5832,7 +5926,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.ap-del').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-pid]').dataset.pid;
-      if (!await Dialog.confirm('Remove this preset?', { title: 'Remove', okLabel: 'Remove' })) return;
+      if (!await Dialog.confirm('Remove this preset?', { title: 'Remove', okLabel: 'Remove', danger: true })) return;
       await API.adminDeletePreset(id);
       renderAdmin();
     }));
@@ -5872,7 +5966,7 @@ const Settings = (() => {
             try {
               const entry = await API.adminUploadFont(g.familyId, g.family, style, file);
               g.familyId = entry.id;
-            } catch (e) { failed++; toast(`${g.family} (${I18n.t(FONT_STYLE_LABELS.find(([s]) => s === style)?.[1] || style)}): ${e.message}`); }
+            } catch (e) { failed++; toast(`${g.family} (${I18n.t(FONT_STYLE_LABELS.find(([s]) => s === style)?.[1] || style)}): ${I18n.t(e.message)}`); }
           }
         }
         await fontsChanged();
@@ -5895,7 +5989,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.fnt-del-family').forEach((b) => b.addEventListener('click', async () => {
       const fid = b.closest('[data-fid]').dataset.fid;
-      if (!await Dialog.confirm(I18n.t('Remove this font family? It will no longer be selectable by any user.'), { title: I18n.t('Remove'), okLabel: I18n.t('Remove') })) return;
+      if (!await Dialog.confirm(I18n.t('Remove this font family? It will no longer be selectable by any user.'), { title: I18n.t('Remove'), okLabel: I18n.t('Remove'), danger: true })) return;
       try { await API.adminDeleteFontFamily(fid); await fontsChanged(); }
       catch (e) { toast(e.message); }
     }));
@@ -5924,37 +6018,37 @@ const Settings = (() => {
         break;
       case 'appearance':
         if (!g('s-uifont')) break;
-        vals = { uiFont: g('s-uifont').value, uiFontSize: +g('s-uifontsize').value, uiFontWeight: +g('s-uiweight').value, listLayout: g('s-listlayout').value, accountColorStyle: g('s-acctstyle').value };
+        vals = { uiFont: g('s-uifont').value, uiFontSize: numValue('s-uifontsize', 'uiFontSize'), uiFontWeight: +g('s-uiweight').value, listLayout: g('s-listlayout').value, accountColorStyle: g('s-acctstyle').value };
         break;
       case 'general':
         if (!g('s-lang')) break;
-        // desktopNotifications is deliberately absent: enable/disableNotifications
-        // save it themselves (a permission prompt decides the outcome).
-        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: +g('s-perpage').value, syncBackfillLimit: +g('s-backfill').value, contentCacheLimit: +g('s-contentcache').value, searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: +g('s-ftsmax').value, runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
+        // desktopNotifications is deliberately absent: notifications.js saves it
+        // itself (a permission prompt decides the outcome).
+        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: numValue('s-perpage', 'messagesPerPage'), syncBackfillLimit: numValue('s-backfill', 'syncBackfillLimit'), contentCacheLimit: numValue('s-contentcache', 'contentCacheLimit'), searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: numValue('s-ftsmax', 'searchIndexMaxMb'), runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
         break;
       case 'offline':
         if (!g('s-offline')) break;
         vals = {
           offlineEnabled: g('s-offline').checked,
-          offlineMessages: +g('s-offline-count').value,
+          offlineMessages: numValue('s-offline-count', 'offlineMessages'),
           offlineAttachments: g('s-offline-att').checked,
-          offlineMaxMb: +g('s-offline-max').value,
+          offlineMaxMb: numValue('s-offline-max', 'offlineMaxMb'),
         };
         break;
       case 'reading':
         if (!g('s-pane')) break;
         vals = {
-          readingPane: g('s-pane').value, autoMarkRead: g('s-amr').value, autoMarkReadDelay: +g('s-amr-delay').value,
+          readingPane: g('s-pane').value, autoMarkRead: g('s-amr').value, autoMarkReadDelay: numValue('s-amr-delay', 'autoMarkReadDelay'),
           externalImages: g('s-ext').value, trustedDomains: g('s-trusted').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
           showDeleted: g('s-showdel').checked, unsubscribeButton: g('s-unsub').checked, senderAuthBadge: g('s-authbadge').checked,
           unsubscribeBannerCompact: g('s-unsub-min').checked,
-          messageFont: g('s-font').value, messageFontSize: +g('s-fontsize').value,
+          messageFont: g('s-font').value, messageFontSize: numValue('s-fontsize', 'messageFontSize'),
           messageFontOverride: g('s-fontforce').checked,
         };
         break;
       case 'compose':
         if (!g('s-format')) break;
-        vals = { undoSendSeconds: +g('s-undosend').value, attachmentReminder: g('s-attachwarn').checked, subjectReminder: g('s-subjectwarn').checked, replyAllNudge: g('s-replyall').checked, composeFormat: g('s-format').value, composeFont: g('s-compose-font').value, replyQuotePosition: g('s-quote').value, autosaveDraftSeconds: +g('s-autosave').value, requestReadReceipt: g('s-receipt').checked, spellcheck: g('s-spellcheck').checked };
+        vals = { undoSendSeconds: numValue('s-undosend', 'undoSendSeconds'), attachmentReminder: g('s-attachwarn').checked, subjectReminder: g('s-subjectwarn').checked, replyAllNudge: g('s-replyall').checked, composeFormat: g('s-format').value, composeFont: g('s-compose-font').value, replyQuotePosition: g('s-quote').value, autosaveDraftSeconds: numValue('s-autosave', 'autosaveDraftSeconds'), requestReadReceipt: g('s-receipt').checked, spellcheck: g('s-spellcheck').checked };
         break;
       // Only when the editor is actually on screen: on the Identities tab's
       // "no accounts" notice there is nothing to read back.
@@ -5976,7 +6070,7 @@ const Settings = (() => {
    * page. The side effects the old dialog-wide Save had (language, calendar,
    * fonts, reading pane, the message list…) fire per changed key. */
   const AUTOSAVE_DELAY = 500;
-  const AUTOSAVE_SKIP = new Set(['s-notify', 'theme-custom-bg', 'theme-custom-fg']);
+  const AUTOSAVE_SKIP = new Set(['theme-custom-bg', 'theme-custom-fg']);
   // Settings the message list draws from: a change reloads it.
   const LIST_KEYS = ['timeFormat', 'dateFormat', 'accountColorStyle', 'unreadFirst', 'conversationView',
     'conversationExpandAll', 'messagesPerPage', 'showDeleted', 'listLayout', 'swipeGestures', 'swipeSwapDirection'];
@@ -6092,7 +6186,7 @@ const Settings = (() => {
       settleEditors().then((ok) => {
         if (!ok) return;
         try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
-        location.reload();
+        AppUpdate.reload({ settled: true });
       });
       return;
     }
@@ -6125,7 +6219,7 @@ const Settings = (() => {
     el.textContent = I18n.t(text);
     foot?.classList.toggle('is-error', kind === 'error');
     foot?.classList.toggle('is-editor', !kind && EDITOR_TABS.has(tab));
-    foot?.classList.toggle('is-log', tab === 'log');
+    foot?.classList.toggle('is-log', tab === 'log' || (!kind && MIXED_TABS.has(tab)));
     if (kind === 'saved') statusTimer = setTimeout(() => paintStatus(), 1600);
   }
 
@@ -6141,6 +6235,12 @@ const Settings = (() => {
   // the raw category next to the method+path in the entry's own detail, so a
   // new category added server-side degrades to something readable rather than
   // to blank.
+  /** The server's own lines in a detail; what a mail server said stays as it is. */
+  const logDetail = (text) => String(text).split('\n').map((line) => {
+    const m = /^(Message|Folder|To): (.*)$/.exec(line);
+    return m ? `${I18n.t(m[1])}: ${m[2]}` : I18n.t(line);
+  }).join('\n');
+
   const LOG_CATEGORY = {
     filter: 'Filters', sync: 'Account sync', send: 'Sending', flags: 'Marking read/unread',
     move: 'Moving messages', delete: 'Deleting messages', folder: 'Folders',
@@ -6154,11 +6254,12 @@ const Settings = (() => {
   function logAgo(ts) {
     const secs = Math.max(0, Math.round((Date.now() - ts) / 1000));
     if (secs < 60) return I18n.t('just now');
+    const ago = (n, unit) => new Intl.RelativeTimeFormat(uiLocale(), { style: 'short' }).format(-n, unit);
     const mins = Math.round(secs / 60);
-    if (mins < 60) return mins + ' min';
+    if (mins < 60) return ago(mins, 'minute');
     const hours = Math.round(mins / 60);
-    if (hours < 24) return hours + ' h';
-    return Math.round(hours / 24) + ' d';
+    if (hours < 24) return ago(hours, 'hour');
+    return ago(Math.round(hours / 24), 'day');
   }
 
   function logRow(e) {
@@ -6175,11 +6276,11 @@ const Settings = (() => {
         <span class="log-when">${esc(logAgo(e.at))}${e.count > 1 ? ` <span class="log-count">×${e.count}</span>` : ''}</span>
       </button>
       ${open ? `<div class="log-detail">
-        ${e.detail ? `<pre>${esc(e.detail)}</pre>` : ''}
+        ${e.detail ? `<pre>${esc(logDetail(e.detail))}</pre>` : ''}
         <div class="log-meta">
           <span>${I18n.t('Last')}: ${esc(fmtDate(when, { long: true }))}</span>
           ${e.count > 1 ? `<span>${I18n.t('First')}: ${esc(fmtDate(new Date(e.firstAt), { long: true }))}</span>` : ''}
-          <span>${I18n.t('Category')}: ${esc(e.category)}</span>
+          <span>${I18n.t('Category')}: ${esc(cat)}</span>
         </div>
       </div>` : ''}
     </div>`;
@@ -6305,13 +6406,13 @@ const Settings = (() => {
     // Named from the server's own descriptors rather than listed here, so this
     // says nothing when every kind is writable (which it now is) and starts
     // saying it again by itself if one ever is not.
-    const readOnlyKinds = Object.values(calKinds).filter((m) => !m.writable).map((m) => m.label);
+    const readOnlyKinds = Object.values(calKinds).filter((m) => !m.writable).map((m) => I18n.t(m.label));
     const tz = draft.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
     body().innerHTML = `
       <p>
         ${addable.map(([kind, meta]) =>
-          `<button type="button" class="link-btn cal-src-add" data-kind="${escAttr(kind)}">+ ${esc(meta.label)}</button>`).join('')}
+          `<button type="button" class="link-btn cal-src-add" data-kind="${escAttr(kind)}">+ ${esc(I18n.t(meta.label))}</button>`).join('')}
       </p>
       ${!readOnlyKinds.length ? '' : `<p class="set-hint" style="grid-column:auto">${esc(readOnlyKinds.join(', '))} ${esc(I18n.t('calendars are read-only — Hmelj shows them, and changes made in the app you normally use appear here on the next sync. Every other kind can be edited from the calendar itself.'))}</p>`}
 
@@ -6331,7 +6432,7 @@ const Settings = (() => {
         return `<div class="card" data-src="${escAttr(src.id)}">
           <div class="row" style="gap:8px;align-items:baseline">
             <strong>${esc(src.label)}</strong>
-            <span class="set-hint" style="margin:0">${esc(calKinds[src.kind]?.label || src.kind)}</span>
+            <span class="set-hint" style="margin:0">${esc(I18n.t(calKinds[src.kind]?.label || src.kind))}</span>
             <span class="spacer"></span>
             ${calKinds[src.kind]?.canCreate ? `<button type="button" class="link-btn cal-src-new" data-src="${escAttr(src.id)}">${esc(I18n.t('New calendar'))}</button>` : ''}
             <button type="button" class="link-btn cal-src-sync" data-src="${escAttr(src.id)}" ${calSyncing.has(src.id) ? 'disabled' : ''}>${esc(calSyncing.has(src.id) ? I18n.t('Syncing…') : I18n.t('Sync now'))}</button>
@@ -6373,6 +6474,11 @@ const Settings = (() => {
       const was = draft.timezone || '';
       const next = e.target.value.trim();
       if (next === was) return;
+      try { if (next) new Intl.DateTimeFormat('en', { timeZone: next }); } catch {
+        e.target.value = was;
+        toast(`${I18n.t('Unknown time zone')}: ${next}`, 6000);
+        return;
+      }
       draft.timezone = next;
       paintStatus('saving');
       try {
@@ -6427,7 +6533,7 @@ const Settings = (() => {
     if (!src) return;
     const name = await Dialog.prompt(I18n.t('New calendar'), {
       label: I18n.t('Name for the new calendar'),
-      hint: I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
+      hint: src.kind === 'local' ? '' : I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
     });
     if (!name) return; // Dialog.prompt already trims and answers null for empty
     try {
@@ -6633,7 +6739,7 @@ const Settings = (() => {
         <div class="row" style="gap:8px;align-items:baseline">
           <label class="mini-toggle" style="gap:6px;flex:1">
             <input type="checkbox" class="dp-src" data-i="${i}" ${chosen.has(idOf(c)) ? 'checked' : ''}>
-            <span>${esc(c.label)}</span>
+            <span>${esc(c.id === 'local-contacts' ? I18n.t(c.label) : c.label)}</span>
             <span class="set-hint" style="margin:0">${esc(c.source)}</span>
           </label>
           ${k === 'calendar' ? `<select class="dp-detail" data-i="${i}">
@@ -6641,12 +6747,14 @@ const Settings = (() => {
             <option value="busy" ${chosen.get(idOf(c)) === 'busy' ? 'selected' : ''}>${esc(I18n.t('Busy only'))}</option>
           </select>` : ''}
         </div>`).join('')}
-      <p class="set-hint" style="grid-column:auto">${esc(I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.'))}</p>`,
+      <p class="set-hint" style="grid-column:auto">${esc(k === 'calendar' ? I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.')
+        : I18n.t('A merged collection is always read-only.'))}</p>`,
       {
         okLabel: I18n.t('Save'),
         wide: true,
+        validate: () => (document.querySelector('.dp-src:checked') ? '' : I18n.t('Choose at least one to share')),
         getValue: () => ({
-          label: document.getElementById('dp-label').value.trim(),
+          label: document.getElementById('dp-label').value.trim() || document.getElementById('dp-label').placeholder,
           kind: k,
           sources: [...document.querySelectorAll('.dp-src')].map((b, n) => {
             if (!b.checked) return null;
@@ -6659,9 +6767,9 @@ const Settings = (() => {
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.sources.length) { toast(I18n.t('Choose at least one to share')); return; }
     try {
       await API.saveDavPublished(vals, existing?.id);
+      apList = null; // the app password dialog offers these
       await loadDavPublished();
       renderCalendars();
     } catch (e) { toast(e.message, 8000); }
@@ -6670,16 +6778,20 @@ const Settings = (() => {
   async function removeDavPublished(id) {
     const p = (davInfo.published || []).find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop sharing')} “${p?.label || ''}”? ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
+      `${I18n.t('Stop sharing {name}?').replace('{name}', () => p?.label || '')} ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
       { title: I18n.t('Stop sharing'), okLabel: I18n.t('Stop sharing'), danger: true })) return;
     try {
       await API.deleteDavPublished(id);
+      apList = null;
       await loadDavPublished();
       renderCalendars();
     } catch (e) { toast(e.message, 6000); }
   }
 
-  async function editCalendarSource(existing, kind = null) {
+  /** `typed` is what was entered when the attempt before this one failed, with
+   *  the reason as `error`: one mistyped password is not a reason to enter the
+   *  address and the name again. */
+  async function editCalendarSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'caldav';
     const meta = calKinds[k] || {};
     const accounts = calAccountsFor(k);
@@ -6688,7 +6800,7 @@ const Settings = (() => {
       return;
     }
     const bodyHtml = `
-      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || meta.label || '')}">`)}
+      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || I18n.t(meta.label) || '')}">`)}
       ${k === 'local' ? `<p class="set-hint" style="grid-column:auto">${esc(I18n.t('A calendar kept in Hmelj itself. Nothing is synced anywhere — its events live with your settings, and are included in your backups.'))}</p>` : ''}
       ${k === 'caldav' ? `
         ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(existing?.url || '')}">`,
@@ -6696,10 +6808,19 @@ const Settings = (() => {
         ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(existing?.username || '')}">`)}
         ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
           I18n.t('If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.'))}
-      ` : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}`;
+      ` : meta.credentials !== 'account' ? '' : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}`;
 
     const vals = await Dialog.form(existing ? I18n.t('Edit calendar source') : I18n.t('Add calendar source'), bodyHtml, {
       okLabel: I18n.t('Continue'),
+      onOpen: (root) => {
+        if (!typed) return;
+        for (const [id, v] of [['cs-label', typed.label], ['cs-url', typed.url], ['cs-user', typed.username], ['cs-pass', typed.password], ['cs-account', typed.accountId]]) {
+          const input = root.querySelector(`#${id}`);
+          if (input && v) input.value = v;
+        }
+        // Under the fields, not as a toast: that would lie dimmed behind them.
+        root.querySelector('.dialog-body').insertAdjacentHTML('beforeend', `<p class="dialog-error" role="alert">${esc(typed.error)}</p>`);
+      },
       getValue: () => ({
         label: document.getElementById('cs-label').value.trim(),
         url: document.getElementById('cs-url')?.value.trim() || '',
@@ -6737,12 +6858,10 @@ const Settings = (() => {
       toast(I18n.t('Looking for calendars…'), 2500);
       found = await API.discoverCalendarSource(draftSrc);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no calendars this account can see.'), 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no calendars this account can see.') });
     }
 
     // Chosen against what the server actually reported, and never all of them
@@ -6775,7 +6894,7 @@ const Settings = (() => {
   async function removeCalendarSource(id) {
     const src = calSources.find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop syncing')} ${src?.label || ''}? ${I18n.t('Its events are removed from Hmelj. Nothing is deleted on the server.')}`,
+      `${I18n.t('Stop syncing {name}?').replace('{name}', () => src?.label || '')} ${I18n.t('Its events are removed from Hmelj. Nothing is deleted on the server.')}`,
       { title: I18n.t('Stop syncing'), okLabel: I18n.t('Stop syncing'), danger: true })) return;
     try {
       await API.deleteCalendarSource(id);
@@ -6808,7 +6927,7 @@ const Settings = (() => {
     try {
       const r = await API.syncCalendarSource(id);
       const failed = (r.calendars || []).find((c) => c.error);
-      if (failed) toast(`${I18n.t('Sync failed')}: ${failed.error}`, 8000);
+      if (failed) toast(`${I18n.t('Sync failed')}: ${I18n.t(failed.error)}`, 8000);
       else {
         const n = (r.calendars || []).reduce((a, c) => a + (c.added || 0), 0);
         toast(n ? `${I18n.t('Synced')}: ${n} ${I18n.t('events')}` : I18n.t('Already up to date'));
@@ -6825,7 +6944,7 @@ const Settings = (() => {
   }
 
   function renderTab() {
-    ({ appearance: renderAppearance, general: renderGeneral, reading: renderReading, compose: renderCompose, identities: renderIdentities, filters: renderFilters, subject: renderSubject, saved: renderSaved, templates: renderTemplates, folders: renderFolders, scheduler: renderScheduler, offline: renderOffline, contacts: renderContacts, calendars: renderCalendars, accounts: renderAccountsTab, security: renderSecurity, admin: renderAdmin, log: renderLog, storage: renderStorage }[tab] || renderAppearance)();
+    ({ appearance: renderAppearance, general: renderGeneral, notifications: renderNotifications, reading: renderReading, compose: renderCompose, identities: renderIdentities, filters: renderFilters, subject: renderSubject, saved: renderSaved, templates: renderTemplates, folders: renderFolders, scheduler: renderScheduler, offline: renderOffline, contacts: renderContacts, calendars: renderCalendars, accounts: renderAccountsTab, security: renderSecurity, admin: renderAdmin, log: renderLog, storage: renderStorage }[tab] || renderAppearance)();
     notePristine();
   }
 
@@ -6844,7 +6963,7 @@ const Settings = (() => {
     templates: () => JSON.stringify(templates),
     saved: () => JSON.stringify(savedSearches),
     // A row added and left blank is nothing to save, and is not asked about.
-    contacts: () => JSON.stringify([contacts.filter((c) => !c.synced && (c.name || c.email)), contactGroups]),
+    contacts: () => ContactDraft.key(contacts, contactGroups),
   };
   function notePristine() {
     if (!(tab in editorKey) || tab in pristine) return;
@@ -6882,7 +7001,7 @@ const Settings = (() => {
       markEditorDirty();
       toast(I18n.t('Identities saved') + ' ✓');
       return true;
-    } catch (e) { toast(I18n.t('Could not save that') + ': ' + e.message, 6000); return false; }
+    } catch (e) { toast(I18n.t('Could not save that') + ': ' + I18n.t(e.message), 6000); return false; }
     finally { if (btn) btn.disabled = false; }
   }
 
@@ -6892,7 +7011,7 @@ const Settings = (() => {
     try {
       // Compose is told directly, so its template entry appears or disappears
       // without a reload the moment the first template exists.
-      Compose.setTemplates(templates = await API.saveTemplates(templates));
+      Compose.setTemplates(templates = await API.saveTemplates(templates.map((t) => (t.name.trim() ? t : { ...t, name: I18n.t('Untitled') }))));
       markClean('templates');
       // New rows come back with the server's ids; redraw so the rows carry them.
       if (tab === 'templates') rerenderKeepScroll();
@@ -6920,16 +7039,43 @@ const Settings = (() => {
     finally { if (btn) btn.disabled = false; }
   }
 
+  /** Brings one local contact on screen, whatever the search, the filter or the
+   *  page were hiding, and puts the caret in its address. */
+  function showContactRow(id) {
+    if (tab !== 'contacts') return;
+    if (!filteredContacts().some((c) => c.id === id)) { ctSearch = ''; ctFilter = ''; }
+    const at = filteredContacts().findIndex((c) => c.id === id);
+    ctPage = ctPageSize ? Math.floor(Math.max(at, 0) / ctPageSize) : 0;
+    renderContacts();
+    const field = body().querySelector(`#ct-list .card[data-id="${CSS.escape(id)}"] .ct-email`);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus();
+  }
+
   async function saveContactsNow(btn) {
     if (tab === 'contacts') collectContacts();
+    const incomplete = contacts.find((c) => !c.synced && !String(c.email || '').includes('@'));
+    if (incomplete) {
+      toast(I18n.t('A contact needs an e-mail address'), 5000);
+      showContactRow(incomplete.id);
+      return false;
+    }
     if (btn) btn.disabled = true;
     try {
       // Only the LOCAL address book. Synced contacts belong to somebody else's
       // server and are written there through their own route as they are
       // edited — sending them here would be asking contacts.json to store a
       // mirror it must never hold (see server/contactSources.js's header).
-      state.contacts = await API.saveContacts(contacts.filter((c) => !c.synced));
+      //
+      // Whoever arrived on the server since this list was read (a message sent
+      // from the phone meanwhile) is kept: not in the list we started from, so
+      // not something that was deleted here.
+      const startedFrom = new Set((state.contacts || []).map((c) => c.id));
+      const drafted = new Set(contacts.map((c) => c.id));
+      const arrived = (await API.contacts()).filter((c) => !c.synced && !startedFrom.has(c.id) && !drafted.has(c.id));
+      state.contacts = await API.saveContacts([...contacts.filter((c) => !c.synced), ...arrived]);
       contacts = structuredClone(state.contacts);
+      contactsBase = structuredClone(state.contacts);
     } catch (e) {
       toast(I18n.t('Could not save that') + ': ' + e.message, 6000);
       if (btn) btn.disabled = false;
@@ -6942,7 +7088,9 @@ const Settings = (() => {
     // open composer would not offer a group until the next full page load.
     let ok = true;
     try {
-      state.contactGroups = await API.saveContactGroups(contactGroups);
+      // A nameless group is named by the server, and it only knows English.
+      state.contactGroups = await API.saveContactGroups(
+        contactGroups.map((g) => (String(g.name || '').trim() ? g : { ...g, name: I18n.t('Group') })));
       contactGroups = structuredClone(state.contactGroups);
     } catch (e) {
       ok = false;
@@ -6976,12 +7124,19 @@ const Settings = (() => {
     return ok;
   }
 
-  async function open(startTab) {
+  async function open(startTab, { wizard = false } = {}) {
     draft = { ...state.settings };
     identities = structuredClone(state.identities);
     filters = await API.filters();
     subjectRules = await API.subjectRules();
     savedSearches = structuredClone(state.savedSearches || []);
+    // Re-read, not taken from the page: the server adds people on send and fills
+    // in names from incoming mail, and another device may have edited the list.
+    // Save writes the WHOLE list, so a stale one here would delete all of that.
+    [state.contacts, state.contactGroups] = await Promise.all([
+      API.contacts().catch(() => state.contacts),
+      API.contactGroups().catch(() => state.contactGroups),
+    ]);
     contactGroups = structuredClone(state.contactGroups || []);
     templates = await API.templates().catch(() => []);
     savedSubjectKey = subjectKey(subjectRules);
@@ -7008,12 +7163,14 @@ const Settings = (() => {
     // time Settings was open would understate a fresh index every time.
     searchIndexInfo = null;
     contacts = structuredClone(state.contacts);
+    contactsBase = structuredClone(state.contacts);
     // Cheap refresh, not just at boot — picks up a custom font an admin
     // uploaded from another session without needing a full reload here too.
     await refreshCustomFonts();
     // A wizard abandoned by closing the dialog is not somewhere to reopen into
-    // — its draft is long gone. The Accounts tab always comes back as the list.
-    accountsView = 'list';
+    // — its draft is long gone. The Accounts tab comes back as the list, unless
+    // accountWizard() asks for the form itself.
+    accountsView = wizard ? 'wizard' : 'list';
     // Refetched per open rather than per page load: mail arrives, and so do new
     // people to suggest. Within one open it's cached (the Contacts tab
     // re-renders on every add/delete, and each rescan is a full cache scan).
@@ -7036,6 +7193,7 @@ const Settings = (() => {
     calSources = null;
     calSyncing = new Set();
     apList = null;
+    totpState = null;
     davInfo = null;
     pristine = {};
     pending = {};
@@ -7276,6 +7434,9 @@ const Settings = (() => {
       if (!AUTOSAVE_TABS.has(tab) || !t.id || AUTOSAVE_SKIP.has(t.id) || !t.closest('.set-row')) return null;
       return t;
     };
+    // Before anything reads the field: in the capture phase, ahead of the
+    // fields that save themselves (auto-archive on the Folders page).
+    body().addEventListener('change', (e) => settleNumber(e.target), true);
     body().addEventListener('change', (e) => { if (autosaveTarget(e)) commitFields(); });
     body().addEventListener('input', (e) => {
       const t = autosaveTarget(e);
@@ -7303,5 +7464,5 @@ const Settings = (() => {
     if (btn) btn.hidden = !isAdmin;
   }
 
-  return { init, open, close, isOpen, collapseOneLevel, accountWizard, setAdmin, newFilterFrom };
+  return { init, open, close, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
 })();

@@ -7,6 +7,8 @@ const Dialog = (() => {
   // topmost one, the same as its Escape key / backdrop tap would.
   const open = [];
 
+  // `title` is TEXT and escaped here: it is routinely something out of a mail or
+  // a calendar somebody else writes to (an event's title, a folder's name).
   function build({ title, bodyHtml, buttons, expandable = false }) {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop dialog-backdrop';
@@ -17,7 +19,7 @@ const Dialog = (() => {
     backdrop.innerHTML = `
       <div class="modal dialog" role="dialog" aria-modal="true">
         ${title || expandable ? `<div class="dialog-title">
-          <span class="dialog-title-text">${title || ''}</span>
+          <span class="dialog-title-text">${esc(title || '')}</span>
           ${expandable ? `<button type="button" class="dialog-expand icon-btn"
             aria-label="Expand" title="Expand">⤢</button>` : ''}
         </div>` : ''}
@@ -70,6 +72,47 @@ const Dialog = (() => {
         if (i !== -1) open.splice(i, 1);
         resolve(value);
       };
+      // `validate` answers with what is wrong, or nothing. The form then stays
+      // open: closing it first and complaining afterwards throws away
+      // everything that was typed.
+      // `submit` does the actual saving while the form is still there: offline,
+      // or with a server that says no, it throws and everything that was typed
+      // stays on screen. An error with no message (the user backed out of a
+      // question) leaves it open without a word. One at a time — a second press
+      // while the first is on its way would save twice.
+      // Said above the buttons, not in a toast: that one sits behind the dialog.
+      const complain = (message) => {
+        backdrop.querySelector('.dialog-error')?.remove();
+        if (!message) return;
+        const p = document.createElement('p');
+        p.className = 'dialog-error';
+        p.setAttribute('role', 'alert');
+        p.textContent = message;
+        const row = backdrop.querySelector('.dialog-buttons');
+        row.before(p);
+        row.scrollIntoView?.({ block: 'nearest' });
+      };
+      let submitting = false;
+      const accept = async () => {
+        if (submitting) return;
+        // A text prompt without a text stays open and says so, instead of
+        // vanishing as if it had done something.
+        if (input?.required && !input.value.trim()) {
+          input.focus();
+          input.setCustomValidity(I18n.t('This cannot be empty'));
+          input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
+          input.reportValidity();
+          return;
+        }
+        const wrong = opts.validate?.(backdrop);
+        if (wrong) { complain(wrong); return; }
+        const value = opts.getValue ? opts.getValue(backdrop) : true;
+        if (opts.submit) {
+          submitting = true;
+          try { await opts.submit(value); } catch (e) { complain(e.message); return; } finally { submitting = false; }
+        }
+        finish(value);
+      };
       const entry = { cancel: () => finish(null) };
       open.push(entry);
 
@@ -104,7 +147,7 @@ const Dialog = (() => {
       backdrop.querySelectorAll('.dialog-buttons button').forEach((b) =>
         b.addEventListener('click', () => {
           const v = b.dataset.value;
-          if (v === 'ok') finish(opts.getValue ? opts.getValue(backdrop) : true);
+          if (v === 'ok') accept();
           else if (v === 'cancel') finish(null);
           else finish(v);
         }));
@@ -127,9 +170,14 @@ const Dialog = (() => {
         // so Escape cancelled the prompt and compose's handler immediately
         // reopened it.
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
-        if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
-          e.preventDefault();
-          finish(opts.getValue ? opts.getValue(backdrop) : true);
+        // Enter on a button presses THAT button: it used to mean OK wherever the
+        // focus was, so tabbing to "Cancel" and pressing Enter deleted, and Enter
+        // on "Copy" closed the recovery codes nobody can be shown twice.
+        if (e.key === 'Enter' && !e.target.closest('textarea, button, a[href]')) {
+          // Spent as well: with the dialog gone the same key would go on to
+          // the list underneath, where Enter opens a message.
+          e.preventDefault(); e.stopPropagation();
+          accept();
         }
       });
       // After the DOM is in place and before focus: a form whose fields depend
@@ -138,18 +186,19 @@ const Dialog = (() => {
       // in, and getValue() runs only when it is already too late.
       try { opts.onOpen?.(backdrop); } catch (e) { console.warn('dialog onOpen failed', e); }
 
-      (input || backdrop.querySelector('.dialog-buttons button')).focus();
+      // Without a field the main button has the focus, so that Enter is OK.
+      (input || backdrop.querySelector('.dialog-buttons .send-btn:not(:disabled)') || backdrop.querySelector('.dialog-buttons button')).focus();
       if (input && input.select) input.select();
     });
   }
 
-  /** Text input. Resolves with the string, or null when cancelled/empty. */
+  /** Text input. Resolves with the string, or null when cancelled. */
   function prompt(title, { label = '', value = '', placeholder = '', hint = '' } = {}) {
     return run({
       title,
       bodyHtml: `
         ${label ? `<label class="dialog-label">${label}</label>` : ''}
-        <input class="dialog-input" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}">
+        <input class="dialog-input" type="text" required value="${esc(value)}" placeholder="${esc(placeholder)}">
         ${hint ? `<div class="set-hint">${hint}</div>` : ''}`,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }],
       getValue: (root) => root.querySelector('.dialog-input').value.trim() || null,
@@ -192,12 +241,12 @@ const Dialog = (() => {
    * rather than a sentence. Only one of the two is ever used, and `message`
    * stays the default so the escaping is what a caller gets without asking.
    */
-  function choose(message, { title = '', buttons = [], bodyHtml = null, expandable = false } = {}) {
+  function choose(message, { title = '', buttons = [], bodyHtml = null, expandable = false, cancelLabel = 'Cancel' } = {}) {
     const primary = buttons.find((b) => b.primary);
     return run({
       title,
       bodyHtml: bodyHtml ?? `<div class="dialog-message">${esc(message)}</div>`,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, ...buttons],
+      buttons: [{ label: cancelLabel, value: 'cancel' }, ...buttons],
       expandable,
       getValue: () => primary?.value ?? null,
     });
@@ -214,9 +263,9 @@ const Dialog = (() => {
   }
 
   /** Arbitrary form dialog: bodyHtml + getValue(root). Used by the account wizard. */
-  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null } = {}) {
-    return run({ title, onOpen, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true }],
+  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false, validate = null, submit = null } = {}) {
+    return run({ title, onOpen, validate, submit, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true, danger }],
       getValue });
   }
 
@@ -224,6 +273,30 @@ const Dialog = (() => {
 
   return { prompt, confirm, alert, form, choose, cancelTop };
 })();
+
+/* ---------- Tab stays in the window on top ----------
+ * Settings, the mailbox analysis and every dialog cover the app; Tab past
+ * their last control used to walk on into the page behind, out of sight. Menus
+ * and pickers opened over one of them sit in <body> and keep their own keys. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const top = [...document.querySelectorAll('[aria-modal="true"]')].filter(shown).pop();
+  if (!top) return;
+  const at = document.activeElement;
+  const inside = top.contains(at);
+  if (!inside && at !== document.body && !at.closest('#app, [aria-modal="true"]')) return;
+  const stops = [...top.querySelectorAll('a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable="true"]')]
+    .filter((el) => el.tabIndex >= 0 && !el.disabled && shown(el)
+      // Of a radio group only the picked one is a stop.
+      && !(el.type === 'radio' && !el.checked && el.name && top.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]:checked`)));
+  if (!stops.length) return;
+  const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+  // `at === top`: the window itself has the focus (a dialog that focuses its box).
+  if (inside && at !== edge && !(e.shiftKey && at === top)) return;
+  e.preventDefault();
+  (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+});
 
 /** UUID that also works on plain-HTTP origins where crypto.randomUUID is unavailable. */
 function uid() {

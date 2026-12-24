@@ -26,6 +26,9 @@
 // working in the attacker's Hmelj account (login CSRF). PKCE alone does not
 // stop that: the verifier lives on this server, not in the victim's browser.
 //
+// The Android app starts the same flow from its WebView but runs it in a real
+// browser; only its two ends differ — see server/oidcApp.js.
+//
 // ── Why there is no JWT library ─────────────────────────────────────────────
 // The ID token's signature is not checked, and that is allowed rather than
 // overlooked: OpenID Connect Core 3.1.3.7 (6) lets a client validate the
@@ -66,6 +69,7 @@ import { config } from './config.js';
 import { log } from './log.js';
 import { hasAnyUser, createSsoUser, promoteToAdmin, findUserByOidc, linkOidc, isSsoUser } from './session.js';
 import { publicBaseFrom } from './oauth.js';
+import { flowState, appFromState } from './oidcApp.js';
 
 const olog = log.scope('oidc');
 
@@ -186,7 +190,7 @@ async function metadata() {
 
 /* ---------------- pending sign-ins ---------------- */
 
-// state -> { nonce, codeVerifier, redirectUri, remember, createdAt }
+// state -> { nonce, codeVerifier, redirectUri, remember, linkUserId, app, createdAt }
 // In memory, like oauth.js's flows: a restart in the middle of a sign-in
 // should end it, not resurrect it. Ten minutes covers a password manager and
 // an MFA prompt at the IdP.
@@ -214,14 +218,15 @@ function sameString(a, b) {
 
 /** The IdP URL to send the browser to. `state` also goes into a cookie (see
  *  stateCookie) — the caller sets both. `linkUserId`: this is Settings'
- *  "Link with SSO" for that (signed-in) user, not a sign-in. */
-export async function startLogin({ redirectUri, remember = true, linkUserId = null }) {
+ *  "Link with SSO" for that (signed-in) user, not a sign-in. `app`: started by
+ *  the Android app (oidcApp.js#parseStart). */
+export async function startLogin({ redirectUri, remember = true, linkUserId = null, app = null }) {
   const meta = await metadata();
   sweepFlows();
-  const state = random();
+  const state = app ? flowState(app) : random();
   const nonce = random();
   const codeVerifier = random();
-  flows.set(state, { nonce, codeVerifier, redirectUri, remember: !!remember, linkUserId, createdAt: Date.now() });
+  flows.set(state, { nonce, codeVerifier, redirectUri, remember: !!remember, linkUserId, app, createdAt: Date.now() });
 
   const url = new URL(meta.authorization_endpoint);
   url.searchParams.set('response_type', 'code');
@@ -393,8 +398,9 @@ function userFor(claims, iss) {
   return { ok: true, user };
 }
 
-/** Settings' "Link with SSO": attach the identity to the user who started it. */
-function linkFor(claims, iss, f, sessionUserId) {
+/** Settings' "Link with SSO": attach the identity to the user who started it.
+ *  `f` is the flow or, from the app, the redeemed code's grant. */
+export function linkFor(claims, iss, f, sessionUserId) {
   // The state cookie already ties the callback to this browser; this also
   // ties it to the ACCOUNT — a browser that was signed out, or signed in as
   // somebody else, in the meantime links nothing.
@@ -414,6 +420,11 @@ function linkFor(claims, iss, f, sessionUserId) {
  * link }` with one of the codes public/login.html and app.js know — state,
  * denied, idp, unavailable, failed, not_linked, name_taken, disabled,
  * link_taken, link_session. `link` says which page the answer belongs on.
+ *
+ * `app` is set when the Android app started it: the answer then goes back there
+ * (oidcApp.js#returnPage). A link is not made yet in that case — this browser
+ * has no session to check — but handed on as `{ ok: true, link: true, identity,
+ * linkUserId }` for the app to finish.
  * Never throws.
  */
 export async function completeLogin({ query, cookieState, sessionUserId = null }) {
@@ -424,9 +435,9 @@ export async function completeLogin({ query, cookieState, sessionUserId = null }
   // Without a flow there is no telling sign-in from link; a browser that is
   // signed in was most likely linking, and the login page would only bounce
   // it on to the app and lose the message.
-  if (!f || Date.now() - f.createdAt > FLOW_TTL_MS) return { ...fail('state', 'Unknown, expired or already used state'), link: !!sessionUserId };
+  if (!f || Date.now() - f.createdAt > FLOW_TTL_MS) return { ...fail('state', 'Unknown, expired or already used state'), link: !!sessionUserId, app: appFromState(state) };
   const r = await finish(f, state, query, cookieState, sessionUserId);
-  return r.ok ? r : { ...r, link: !!f.linkUserId };
+  return { ...r, app: f.app, ...(r.ok ? {} : { link: !!f.linkUserId }) };
 }
 
 async function finish(f, state, query, cookieState, sessionUserId) {
@@ -447,9 +458,10 @@ async function finish(f, state, query, cookieState, sessionUserId) {
   } catch (e) {
     return fail('failed', e.message);
   }
+  if (f.linkUserId && f.app) return { ok: true, link: true, linkUserId: f.linkUserId, identity: { iss: meta.issuer, sub: claims.sub } };
   if (f.linkUserId) return linkFor(claims, meta.issuer, f, sessionUserId);
   const r = userFor(claims, meta.issuer);
-  if (r.ok) olog.info(`Signed in: ${r.user.username} (sub ${claims.sub})`);
+  if (r.ok) olog.info(`Signed in: ${r.user.username} (sub ${claims.sub})${f.app ? ', going back to the app' : ''}`);
   return r.ok ? { ...r, remember: f.remember } : r;
 }
 

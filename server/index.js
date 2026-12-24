@@ -12,20 +12,24 @@ import multer from 'multer';
 import { config } from './config.js';
 import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
-import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
+import { sendMail, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
+import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
-import { isSafePostTarget, parseMailto, pickUnsubscribeAnchor, ONE_CLICK_BODY } from './unsubscribe.js';
+import { pickUnsubscribeAnchor } from './unsubscribe.js';
+import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
+import { answerByMail, answerKey } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
+import { followRename, forgetFolder } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
 import * as outOfOffice from './outOfOffice.js';
-import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, assertFrom } from './catchAll.js';
+import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, effectiveName, assertFrom } from './catchAll.js';
 import {
   requireAuth, createSession, destroySession, sessionFromRequest,
   setSessionCookie, clearSessionCookie, parseCookies, COOKIE_NAME,
@@ -39,6 +43,7 @@ import {
 import { generateSecret, verify as verifyTotpCode, otpauthUri, generateRecoveryCodes } from './totp.js';
 import * as imapLogin from './imapLogin.js';
 import * as oidc from './oidc.js';
+import * as oidcApp from './oidcApp.js';
 import { allowedHosts as allowedMailHosts } from './mailHosts.js';
 import * as accounts from './accounts.js';
 import { addContacts, learnRecipients } from './contacts.js';
@@ -71,14 +76,18 @@ import * as scheduledSend from './scheduledSend.js';
 import * as snooze from './snooze.js';
 import * as exportLib from './export.js';
 import * as accountOverrides from './accountOverrides.js';
-import { currentUser, runAsAccount, runWithAccount, userKey } from './session.js';
+import { currentUser, runAsAccount, runAsViewer, runWithAccount, userKey } from './session.js';
 import { listPresets, savePreset, deletePreset } from './presets.js';
 import * as fonts from './fonts.js';
 import * as cache from './cache.js';
 import * as sync from './sync.js';
 import * as push from './push.js';
+import * as pushDevices from './pushDevices.js';
+import * as pushJournal from './pushJournal.js';
 import * as contentCache from './contentCache.js';
 import * as events from './events.js';
+import * as jobs from './jobs.js';
+import * as bulkJobs from './bulkJobs.js';
 import * as scope from './scope.js';
 import * as unread from './unread.js';
 import * as holidays from './holidays.js';
@@ -86,7 +95,9 @@ import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
-import { queryNeedsBodySearch, queryNeedsAttachmentSearch, extractStarredTerm } from './searchQuery.js';
+import {
+  queryNeedsBodySearch, onlyAttachmentTerms, queryUsesFields, extractStarredTerm, splitFolderTerms, resolveFolders, resolveDates,
+} from './searchQuery.js';
 import * as subjectRules from './subjectRules.js';
 import { groupByKey, mergeGroupResults } from './unifiedMerge.js';
 import { log } from './log.js';
@@ -126,8 +137,10 @@ app.use((req, res, next) => {
  * - Referrer-Policy same-origin: a remote image a user DOES allow in a
  *   message is still not told which Hmelj server, or which page of it, it was
  *   opened from.
- * - object-src / base-uri: plugins and a <base href> that would re-point
- *   every relative URL — neither is used anywhere.
+ * - object-src: plugins, with one exception — the attachment viewer shows a
+ *   PDF in an <embed> of a blob: URL it made itself (attachmentViewer.js), and
+ *   'none' left that preview a blank white page.
+ * - base-uri: a <base href> that would re-point every relative URL.
  *
  * Deliberately NOT a script-src. The pages carry inline scripts and on*=
  * handlers, and the message frame is srcdoc, which INHERITS this policy — a
@@ -136,7 +149,7 @@ app.use((req, res, next) => {
  */
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    'Content-Security-Policy': "frame-ancestors 'self'; object-src blob:; base-uri 'self'",
     'X-Frame-Options': 'SAMEORIGIN',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
@@ -360,8 +373,15 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
       });
     } catch { /* no session context (an unauthenticated route) — nothing to attribute it to */ }
   }
-  res.status(e.status || 500).json({ error: e.message });
+  res.status(failStatus(e)).json({ error: e.message });
 });
+
+/** The status a failed request answers with. Never 401: to the browser that means
+ *  exactly one thing, "you are not signed in to Hmelj", and it goes to the login
+ *  page (public/js/api.js). The errors carrying a 401 here come from SOMEBODY
+ *  ELSE's server — a mistyped CardDAV password, a Microsoft sign-in that ran out —
+ *  and threw the user out of Hmelj without ever showing the message. */
+function failStatus(e, fallback = 500) { return e.status === 401 ? 424 : e.status || fallback; }
 
 /** A rough bucket for the Log tab's grouping, from the route that failed. The
  *  client turns these into translated labels; anything unrecognised falls back
@@ -464,7 +484,11 @@ app.post('/api/login', wrap(async (req, res) => {
   if (!user || user.disabled) {
     loginFailed(ip);
     log.warn(`Login failed for "${username}" from ${ip}${user?.disabled ? ' (account disabled)' : ''}`);
-    return res.status(401).json({ error: 'Invalid username or password' });
+    // Only whoever typed the right password is told that the account is disabled;
+    // "wrong password" would send them looking for a mistake they did not make.
+    return user
+      ? res.status(403).json({ error: 'This account is disabled' })
+      : res.status(401).json({ error: 'Invalid username or password' });
   }
   // The password was right. On an account with a second factor that is half
   // the answer, and no session exists until the other half arrives.
@@ -486,8 +510,7 @@ app.post('/api/login', wrap(async (req, res) => {
  *
  * Rate-limited on the same per-IP budget as the password, which is the point —
  * six digits is a million guesses, and without a limit that is an afternoon.
- * A used recovery code is consumed inside verifySecondFactor, so replaying one
- * fails even within the same ticket's lifetime.
+ * verifySecondFactor sees to it that neither kind of code works twice.
  */
 app.post('/api/login/totp', wrap(async (req, res) => {
   if (oidc.passwordLoginDisabled()) return res.status(403).json({ error: PASSWORD_LOGIN_OFF });
@@ -507,7 +530,11 @@ app.post('/api/login/totp', wrap(async (req, res) => {
     return res.status(429).json({ error: 'Too many attempts — try again later' });
   }
   const user = listUsers().find((u) => u.id === pending.userId);
-  if (!user || user.disabled || !verifySecondFactor(pending.userId, code)) {
+  const second = user && !user.disabled ? verifySecondFactor(pending.userId, code) : false;
+  if (second === 'used') {
+    return res.status(401).json({ error: 'That code was already used — wait for the next one' });
+  }
+  if (!second) {
     loginFailed(ip);
     secondFactorFailed(pending.userId);
     log.warn(`Second factor failed for "${user?.username || pending.userId}" from ${ip}`);
@@ -548,10 +575,12 @@ app.get('/api/session', (req, res) => {
         oidc: oidc.enabled()
           ? { linked: !!findUser(s.username)?.oidc, canUnlink: oidc.canUnlink(findUser(s.username)) }
           : null,
-        // '' when VAPID isn't configured server-side — the client feature-detects
-        // on this to know push notifications aren't available at all right now,
-        // same as it already does for `'PushManager' in window`.
-        vapidPublicKey: push.vapidConfigured ? config.vapidPublicKey : '',
+        // '' only when no key pair could be stored (server/vapid.js) — the
+        // client feature-detects on this, same as `'PushManager' in window`.
+        vapidPublicKey: push.vapidPublicKey,
+        // Whether the Android app should use Firebase or its own connection
+        // (public/js/notifications.js).
+        fcm: push.fcmConfigured,
       }
     : {
         loggedIn: false,
@@ -575,17 +604,38 @@ function authModeOf(u) {
 // (?oidc_error=…) that it translates; the detail is in the server log.
 app.get('/auth/oidc/start', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (!oidc.enabled()) return res.redirect(302, '/login.html');
+  // ?app=…: the Android app opened this in a browser tab (server/oidcApp.js).
+  // Whatever goes wrong from here on is told to the app, not to this tab.
+  const app = req.query.app ? oidcApp.parseStart(req.query) : null;
+  const giveUp = (error) => (app
+    ? res.type('html').send(oidcApp.returnPage(req, app, { error }))
+    : res.redirect(302, `/login.html?oidc_error=${error}`));
+  if (!oidc.enabled()) return app ? giveUp('failed') : res.redirect(302, '/login.html');
+  // Never a sign-in without the challenge that binds it to the app.
+  if (req.query.app && !app) return giveUp('failed');
+  // The app may know this server by another address (the LAN one) than the
+  // registered redirect URI has. The state cookie has to be set where the
+  // callback will arrive, so go there first — once: behind a proxy that
+  // rewrites Host the two never look equal.
+  if (app && config.publicUrl && !req.query.moved && new URL(config.publicUrl).host !== req.headers.host) {
+    return res.redirect(302, `${config.publicUrl}/auth/oidc/start?${new URLSearchParams({ ...req.query, moved: '1' })}`);
+  }
+  let linkUserId = null;
+  if (app && req.query.link) {
+    linkUserId = oidcApp.claimLinkTicket(req.query.link);
+    if (!linkUserId) return giveUp('state');
+  }
   try {
     const { url, state } = await oidc.startLogin({
       redirectUri: oidc.redirectUriFrom(req),
       remember: req.query.remember !== '0', // the login page's "Stay signed in"
+      linkUserId, app,
     });
     res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
     res.redirect(302, url);
   } catch (e) {
     log.scope('oidc').warn(`Cannot start a sign-in: ${e.message}`);
-    res.redirect(302, '/login.html?oidc_error=unavailable');
+    giveUp('unavailable');
   }
 }));
 
@@ -597,6 +647,15 @@ app.get('/auth/oidc/callback', wrap(async (req, res) => {
     cookieState: parseCookies(req)[oidc.STATE_COOKIE],
     sessionUserId: sessionFromRequest(req)?.userId || null,
   });
+  // Started by the Android app: no session for this browser, only a one-time
+  // code for the app to trade at /auth/oidc/app.
+  if (result.app) {
+    res.setHeader('Set-Cookie', oidc.clearStateCookie());
+    const code = result.ok ? oidcApp.issueCode(result.app, result.link
+      ? { linkUserId: result.linkUserId, identity: result.identity }
+      : { userId: result.user.id, remember: result.remember }) : null;
+    return res.type('html').send(oidcApp.returnPage(req, result.app, { code, error: result.error }));
+  }
   // Settings' "Link with SSO" (POST /api/oidc/link below) ends back in
   // Settings › Login, which app.js opens and reports from ?oidc_link=.
   if (result.linked || result.link) {
@@ -616,6 +675,41 @@ app.get('/auth/oidc/callback', wrap(async (req, res) => {
   setSessionCookie(res, token, req, result.remember);
   res.append('Set-Cookie', oidc.clearStateCookie()); // after: setSessionCookie replaces the header
   res.redirect(302, '/');
+}));
+
+/**
+ * The Android app trades its one-time code for the session cookie
+ * (server/oidcApp.js). `to` is the page the app opens next, also on a failure.
+ *
+ * JSON only, and that is a security check: a foreign page can make a browser
+ * send a form here, with the code and verifier of a sign-in of its own, and
+ * the visitor would be working in somebody else's account. A JSON body takes a
+ * CORS preflight, which nothing here answers.
+ */
+app.post('/auth/oidc/app', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.is('application/json')) return res.status(415).json({ error: 'JSON only' });
+  const link = !!req.body?.link;
+  const refuse = (error, forLink) => res.status(400).json({
+    error, to: forLink ? `/?settings=security&oidc_link=${error}` : `/login.html?oidc_error=${error}`,
+  });
+  const grant = oidc.enabled() ? oidcApp.redeemCode(req.body?.code, req.body?.verifier) : null;
+  if (!grant) {
+    log.scope('oidc').warn('The app\'s sign-in failed (state): unknown, expired or already used code, or not the app that started it');
+    return refuse('state', link);
+  }
+  // Only now is anything linked: this request, unlike the browser tab the
+  // identity came from, carries the session of whoever pressed the button.
+  if (grant.linkUserId) {
+    const r = oidc.linkFor({ sub: grant.identity.sub }, grant.identity.iss, grant, sessionFromRequest(req)?.userId || null);
+    return r.ok ? res.json({ ok: true, to: '/?settings=security&oidc_link=ok' }) : refuse(r.error, true);
+  }
+  // Looked up again: a minute is long enough to be disabled in.
+  const user = listUsers().find((u) => u.id === grant.userId);
+  if (!user || user.disabled) return refuse('disabled', false);
+  setSessionCookie(res, createSession(user, grant.remember, { via: 'oidc' }), req, grant.remember);
+  log.info(`Logged in: ${user.username} (single sign-on, app)`);
+  res.json({ ok: true, to: '/' });
 }));
 
 // ---------- OAuth redirect landing (see server/oauth.js) ----------
@@ -697,6 +791,10 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// The Android app's background connection, with a credential of its own rather
+// than a session — see server/pushDevices.js.
+pushDevices.mount(app, { remove: push.removeSubscription });
+
 // Everything below /api requires a valid session.
 app.use('/api', requireAuth);
 
@@ -723,6 +821,7 @@ app.delete('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {
     // Only after deleteUser succeeded — it refuses the last admin and oneself,
     // and none of this must happen then. A user's leftovers keyed by their
     // NAME would otherwise pass to whoever takes that name next.
+    jobs.forgetUser(target.id);
     const grants = accounts.forgetDeletedUser(uKey, target.id, accountIds);
     if (config.cacheEnabled) cache.deleteUserKey(uKey);
     sync.reschedule();
@@ -835,6 +934,9 @@ app.post('/api/totp/recovery-codes', wrap(async (req, res) => {
  */
 app.post('/api/oidc/link', wrap(async (req, res) => {
   if (!oidc.enabled()) return res.status(404).json({ error: 'Single sign-on is not enabled' });
+  // From the Android app: a URL on this server, which the app picks up and
+  // opens in a browser tab together with its challenge (server/oidcApp.js).
+  if (req.body?.app) return res.json({ url: `/auth/oidc/start?app=1&link=${oidcApp.issueLinkTicket(currentUser().userId)}` });
   try {
     const { url, state } = await oidc.startLogin({ redirectUri: oidc.redirectUriFrom(req), linkUserId: currentUser().userId });
     res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
@@ -910,7 +1012,7 @@ app.post('/api/oauth/start', wrap(async (req, res) => {
       redirectUri: oauth.redirectUriFrom(req),
     }));
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    res.status(failStatus(e, 400)).json({ error: e.message });
   }
 }));
 
@@ -953,7 +1055,7 @@ app.post('/api/oauth/attach', requireOwnAccountBody, wrap(async (req, res) => {
     sync.reschedule();
     res.json({ ok: true, email: t.email, migrated: migrating });
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    res.status(failStatus(e, 400)).json({ error: e.message });
   }
 }));
 
@@ -1077,6 +1179,8 @@ function refileFolderFor(acc, box, ownerKey) {
   return folders.find((f) => f.specialUse === (box === 'junk' ? '\\Junk' : '\\Archive'))?.path || '';
 }
 
+/** Logins an account of the current user is shared with. */
+const granteesOf = (id) => accounts.accessorKeysFor(currentUser().viewerKey, id).filter((k) => k !== currentUser().viewerKey);
 app.get('/api/accounts', (req, res) => res.json(accounts.listAccounts().map(withRefileBoxes)));
 // ALLOWED_MAIL_HOSTS, for the account wizard to say so up front (null = any).
 app.get('/api/accounts/allowed-hosts', (req, res) => res.json({ hosts: allowedMailHosts() }));
@@ -1103,7 +1207,14 @@ app.put('/api/accounts/:id', requireOwnAccount, wrap(async (req, res) => {
   sync.reschedule();
   res.json(a);
 }));
-app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => { accounts.deleteAccount(req.params.id); sync.reschedule(); res.json({ ok: true }); });
+app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => {
+  const others = granteesOf(req.params.id);
+  accounts.deleteAccount(req.params.id);
+  snooze.forgetAccount(req.params.id);
+  sync.reschedule();
+  others.forEach(events.broadcastAccounts);
+  res.json({ ok: true });
+});
 // Owner writes go straight to the account record, same as always. A
 // non-owner who's actually been granted access instead writes to their own
 // personalization (server/accountOverrides.js):
@@ -1133,6 +1244,7 @@ app.patch('/api/accounts/:id', (req, res) => {
     // timer/watcher now instead of letting the change take effect only after
     // the current interval happens to elapse.
     if ('monitorMode' in patch || 'pollIntervalMs' in patch || 'disabled' in patch) sync.reschedule();
+    if ('disabled' in patch) granteesOf(id).forEach(events.broadcastAccounts);
     // hiddenFolders otherwise only takes effect in the folder list on the
     // next background sync tick (see cache.js#setFoldersHidden) — apply it to
     // the cache immediately so "Show in sidebar" reflects instantly.
@@ -1146,7 +1258,7 @@ app.patch('/api/accounts/:id', (req, res) => {
   }
   const allowed = ['label', 'color', 'hiddenFolders'];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
-  accountOverrides.setOverride(viewerKey, id, patch);
+  accounts.setSharedPresentation(viewerKey, id, patch);
   res.json({ ok: true });
 });
 
@@ -1208,18 +1320,23 @@ app.post('/api/accounts/:id/folder-mute', requireOwnAccount, (req, res) => {
 // ---------- account sharing ----------
 app.post('/api/accounts/:id/share', requireOwnAccount, wrap(async (req, res) => {
   const sharedWith = accounts.shareAccount(currentUser().viewerKey, req.params.id, req.body.username);
+  granteesOf(req.params.id).forEach(events.broadcastAccounts);
   res.json({ sharedWith });
 }));
 app.delete('/api/accounts/:id/share/:userId', requireOwnAccount, (req, res) => {
+  const before = granteesOf(req.params.id);
   const sharedWith = accounts.unshareAccount(currentUser().viewerKey, req.params.id, req.params.userId);
+  before.forEach(events.broadcastAccounts);
   res.json({ sharedWith });
 });
 // Grantee-initiated, not owner-only (deliberately no requireOwnAccount here
 // — the whole point is a grantee removing THEMSELVES, which they could
 // never pass that check for).
 app.post('/api/accounts/:id/leave', (req, res) => {
+  const ownerKey = accounts.resolveSharedOwnerKey(req.params.id, currentUser().userId);
   const left = accounts.leaveSharedAccount(req.params.id, currentUser().userId);
   if (!left) return res.status(404).json({ error: 'Not a shared account you have access to' });
+  events.broadcastAccounts(ownerKey); // the owner's "Shared with" list just got shorter
   res.json({ ok: true });
 });
 
@@ -1265,7 +1382,7 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
     const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : user;
     try {
       const r = await runAsAccount(runUser, a.id, () => imap.listMessages(folder, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly }));
-      return { total: r.total, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
+      return { total: r.total, incomplete: r.incomplete, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
     } catch (e) {
       log.scope('unified').warn(`Live fetch failed for ${a.label}/${folder}:`, e.message);
       return { total: 0, messages: [] };
@@ -1273,7 +1390,10 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
   }));
   const merged = perAccount.flatMap((r) => r.messages).sort((x, y) => new Date(y.date || 0) - new Date(x.date || 0));
   const total = perAccount.reduce((s, r) => s + r.total, 0);
-  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize) };
+  return {
+    total, messages: merged.slice((page - 1) * pageSize, page * pageSize),
+    ...(perAccount.some((r) => r.incomplete) ? { incomplete: true } : {}),
+  };
 }
 
 /**
@@ -1314,7 +1434,7 @@ function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flagg
   const groupResults = [];
   for (const [groupKey, groupAccounts] of groups) {
     groupResults.push(
-      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst })
+      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted })
     );
   }
   return mergeGroupResults(groupResults, page, pageSize, { unreadFirst });
@@ -1442,7 +1562,9 @@ function searchFolderPaths(folders, account) {
     const sent = folders.find((f) => f.path === account.sentFolder && f.path !== all.path);
     return sent ? [all.path, sent.path] : [all.path];
   }
-  return starredFolderPaths(folders, account);
+  // Without the \Flagged view: starredFolderPaths would take it as the answer,
+  // and "everywhere" would mean the starred messages only.
+  return starredFolderPaths(folders.filter((f) => f.specialUse !== '\\Flagged'), account);
 }
 
 /**
@@ -1466,52 +1588,104 @@ function searchFolderPaths(folders, account) {
  * where requireAuth already resolved the right one — including the owner-key swap for
  * a shared account, which re-wrapping in the VIEWER's identity would undo.
  */
-/* ---------- filetype: / has:attachment ----------
+/* ---------- what a search could not cover ----------
  *
- * These are the one kind of term no mail server can answer (see
- * searchQuery.js#ATTACHMENT_FIELDS), so they are cache-only — the exact mirror
- * of is:starred, which is live-only. Two consequences the routes below have to
- * handle rather than paper over:
- *
- *  1. They cannot be combined with a term that MUST go live. Refusing that
- *     combination in a sentence beats running half of it and returning a list
- *     that looks like an answer.
- *  2. An account whose backend does not supply filenames — Graph and EWS both
- *     hand back only "has attachments", true or false — cannot contribute to a
- *     filetype: search at all. Its messages are simply absent from the result,
- *     which is invisible unless the answer says so. `notSearched` is that
- *     saying-so; the browser puts it under the results.
+ * Some accounts never say what a term asks about: Microsoft and Exchange report
+ * that a message has attachments but not their names, and Microsoft reports no
+ * sizes (a live search can still ask it; the cached rows can't). Their messages
+ * are simply absent from such a result, which is invisible unless the answer
+ * says so. These two lists are that saying-so; the browser puts them under the
+ * results (app.js#searchScopeRow). Absent, not empty, when there is nothing to
+ * say.
  */
-const FILENAMES_FROM = new Set(['imap']);
+const FILENAMES_FROM = new Set(['imap', 'jmap']);
 
-function attachmentSearchGaps(q, accounts) {
-  if (!q || !queryNeedsAttachmentSearch(q)) return [];
-  // has:attachment alone is answerable everywhere — the boolean is cached for
-  // every backend. Only a filetype: term needs the names.
-  if (!/(^|\s)[+-]?filetype:/i.test(q)) return [];
-  return (accounts || []).filter((a) => !FILENAMES_FROM.has(a.type || 'imap')).map((a) => a.label || a.email);
+function searchGaps(q, accountList, { live = false } = {}) {
+  const names = (list) => list.map((a) => a.label || a.email);
+  const filenames = q && queryUsesFields(q, ['filetype', 'filename'])
+    ? names(accountList.filter((a) => !FILENAMES_FROM.has(a.type || 'imap'))) : [];
+  const sizes = q && !live && queryUsesFields(q, ['larger', 'smaller'])
+    ? names(accountList.filter((a) => a.type === 'graph')) : [];
+  return { ...(filenames.length ? { notSearched: filenames } : {}), ...(sizes.length ? { notSearchedSize: sizes } : {}) };
 }
 
-/** The combinations that cannot both be honoured. Returns a sentence, or null. */
-function attachmentSearchConflict(q, { starred = false, needsLive = false } = {}) {
-  if (!q || !queryNeedsAttachmentSearch(q)) return null;
-  if (starred) return 'is:starred and filetype:/has:attachment cannot be combined — one is answered live by the mail server, the other from the local cache.';
-  if (needsLive) return 'body: and filetype:/has:attachment cannot be combined unless the account has a search index — one needs a live search, the other the local cache.';
-  return null;
+/** What the search box sent, taken apart once for both list routes: `starred`
+ *  and the in: terms are questions for the route itself, `q` is what is left for
+ *  the cache and the mail servers — with its dates pinned to the asking
+ *  person's own days. */
+function readSearch(req) {
+  const { terms: inTerms, rest } = splitFolderTerms(req.query.q || '');
+  const { starred, rest: text } = extractStarredTerm(rest);
+  return { inTerms, starred, q: resolveDates(text, { timezone: viewerTimezone(req) }) };
 }
 
-async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, label = 'sweep' }) {
+/**
+ * A search that names its folders (`in:`), for one account or all of them.
+ *
+ * Folder by folder, by the rule a single folder already follows: from the cache
+ * where the folder is cached — but asking the server when the cache holds only
+ * its newest part and found nothing there — and from the server for the folders
+ * that are never cached (Archive, Drafts, Spam, Trash). `everywhere` is the
+ * link under the results: all of them live, message text included.
+ *
+ * `targets` is [{account, run, ownerKey}], see sweepLive.
+ */
+async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere }) {
+  const unknown = new Map();
+  const full = await Promise.all(targets.map(async (t) => {
+    const folders = await foldersFor(t.account, t.ownerKey, t.run);
+    const r = resolveFolders(inTerms, folders, t.account);
+    for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
+    return { ...t, folders: r.paths, rows: new Map(folders.map((f) => [f.path, f])) };
+  }));
+  const wantFlagged = starred || flaggedOnly;
+  let partial = false;
+  const cached = ({ account, ownerKey, rows }, path, need) => {
+    if (!config.cacheEnabled || !cache.hasSyncedBefore(ownerKey, account.id, path)) return null;
+    if (q && !cache.bodySearchServable(q, [account])) return null;
+    const r = cache.queryFolder(ownerKey, account.id, path, {
+      page: 1, pageSize: need, q, unreadOnly, flaggedOnly: wantFlagged,
+      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex,
+    });
+    const onServer = rows.get(path)?.total;
+    if (onServer == null || cache.countRows(ownerKey, account.id, path) < onServer) {
+      if (starred || !r.total) return null;
+      partial = true;
+    }
+    return r;
+  };
+  const swept = await sweepLive(full, {
+    page, pageSize, q, unreadOnly, flaggedOnly: wantFlagged,
+    fullText: everywhere, cached: everywhere ? null : cached, label: 'in:',
+  });
+  // Only a name no account knows is worth mentioning: in:rechnungen over three
+  // accounts is a fine question when one of them has that folder.
+  const nowhere = [...unknown].filter(([, n]) => n === targets.length).map(([name]) => name);
+  return {
+    ...swept, page, pageSize,
+    scope: everywhere ? 'folders-live' : (partial ? 'cache' : 'folders'),
+    foldersSwept: full.reduce((n, t) => n + t.folders.length, 0),
+    ...(nowhere.length ? { unknownFolders: nowhere } : {}),
+    ...searchGaps(q, targets.map((t) => t.account), { live: everywhere }),
+  };
+}
+
+async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, cached = null, label = 'sweep' }) {
   const need = page * pageSize;
   const stlog = log.scope('search');
   const t0 = Date.now();
   const sweptFolders = targets.reduce((n, t) => n + t.folders.length, 0);
-  const perAccount = await Promise.all(targets.map(async ({ account, run, folders }) => {
+  let incomplete = false;
+  const perAccount = await Promise.all(targets.map(async (target) => {
+    const { account, run, folders } = target;
     const messages = [];
     let total = 0;
     for (const path of folders) {
       try {
-        const r = await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
+        const r = cached?.(target, path, need)
+          || await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
         total += r.total;
+        if (r.incomplete) incomplete = true;
         // Every row carries its own folder and account: the results genuinely span
         // both, and the client opens/stars/moves by exactly these (app.js#withMsgCtx,
         // batchOpInner). Without them a click would act on whatever folder the list
@@ -1536,7 +1710,7 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
   // folders you have, so a "search felt slow" report can be checked against the real
   // number rather than guessed at.
   stlog.debug(`${label} swept ${sweptFolders} folder(s) across ${targets.length} account(s) in ${Date.now() - t0}ms — ${total} hit(s)`);
-  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize) };
+  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize), ...(incomplete ? { incomplete } : {}) };
 }
 
 /** The folder list to sweep for one account, preferring the cached folder tree and
@@ -1544,9 +1718,12 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
  *  that has never finished a sync) — better one extra LIST round-trip than silently
  *  searching nothing. */
 async function starredFoldersFor(account, ownerKey, run, pick = starredFolderPaths) {
-  let folders = cache.getFolders(ownerKey, account.id);
-  if (!folders.length) folders = await run(() => imap.listFolders()).catch(() => []);
-  return pick(folders, account);
+  return pick(await foldersFor(account, ownerKey, run), account);
+}
+
+async function foldersFor(account, ownerKey, run) {
+  const folders = cache.getFolders(ownerKey, account.id);
+  return folders.length ? folders : run(() => imap.listFolders()).catch(() => []);
 }
 
 /**
@@ -1574,6 +1751,15 @@ function shortenSubjects(messages, fallbackAccountId = null) {
   });
 }
 
+/** Every answer a list route gives — each has several exits, live and cached —
+ *  shows the mailbox as the running background jobs will leave it, so a mass
+ *  delete's messages do not come back with the next refresh
+ *  (bulkJobs.js#overlayList). */
+function withPendingJobs(res, scope) {
+  const json = res.json.bind(res);
+  res.json = (body) => json(bulkJobs.overlayList(body, scope));
+}
+
 app.get('/api/unified/:box', wrap(async (req, res) => {
   // Express's default weak-ETag/conditional-GET handling can otherwise let the browser
   // go on trusting a previous answer for the same URL+query without even asking the
@@ -1581,15 +1767,16 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // (see that route's own comment); this endpoint changes on every new/read/deleted
   // message just as often and had no such protection.
   res.set('Cache-Control', 'no-store');
+  withPendingJobs(res);
   const box = req.params.box; // inbox | sent
   const page = +(req.query.page || 1);
   const list = accounts.listAccounts().filter((a) => !a.disabled);
   // ?pageSize= only from "select all in this list" (app.js#selectedKeys), capped.
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || store.getSettings().messagesPerPage);
-  // `is:starred` is a flag predicate, not text — split it off so everything below
-  // (the cache SQL builder, the IMAP/EWS criteria builders, queryNeedsBodySearch) only
-  // ever sees the text part of what was typed. See searchQuery.js#extractStarredTerm.
-  const { starred: starredSearch, rest: q } = extractStarredTerm(req.query.q || '');
+  // `is:starred` is a flag predicate, not text, and in: names folders — both are split
+  // off so everything below (the cache SQL builder, the IMAP/EWS criteria builders,
+  // queryNeedsBodySearch) only ever sees what a message can be matched against.
+  const { starred: starredSearch, inTerms, q } = readSearch(req);
   const unreadOnly = req.query.unread === '1';
   // Toolbar's ★ filter (public/js/app.js's #btn-starred-only). In the unified view
   // it needs no scope of its own: this route already spans every account and every
@@ -1609,44 +1796,45 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // configured on a shared account is correctly seen too — see that function.
   const hideMuted = req.query.hideMuted === '1';
   const mutedPairs = hideMuted ? mutedPairsForGroups(groups) : null;
+  const me = { id: currentUser().userId, username: currentUser().username };
+  const asTarget = (a) => ({
+    account: a,
+    ownerKey: a.shared ? userKey(a.ownerUsername) : currentUser().userKey,
+    run: (fn) => runAsAccount(a.shared ? { id: a.ownerId, username: a.ownerUsername } : me, a.id, fn),
+  });
+
+  // Folders named in the query replace this view's own, Sent box and muted folders
+  // included: they were asked for by name.
+  if (inTerms.length) {
+    const r = await searchFolders(list.map(asTarget), {
+      inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account',
+    });
+    return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
+  }
+
   // `is:starred` takes over the whole route: it is answered live, from every folder of
   // every account, which is the one thing neither the cache path nor unifiedLive (INBOX
   // only, per account) can do. The Sent box keeps its own scope — searching every
   // folder from there would answer a question nobody asked.
-  // Before either live branch: a filetype:/has: term can only be answered from
-  // the cache, so a query carrying one must not be sent down a live path at all.
-  const attachConflict = attachmentSearchConflict(q, {
-    starred: starredSearch, needsLive: !cache.bodySearchServable(q, list),
-  });
-  if (attachConflict) return res.status(400).json({ error: attachConflict });
-  const attachOnly = !!q && queryNeedsAttachmentSearch(q);
-  const attachGaps = attachmentSearchGaps(q, list);
-
   if (starredSearch) {
-    const me = { id: currentUser().userId, username: currentUser().username };
     const targets = await Promise.all(list.map(async (a) => {
-      const ownerKey = a.shared ? userKey(a.ownerUsername) : currentUser().userKey;
-      const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : me;
-      const run = (fn) => runAsAccount(runUser, a.id, fn);
+      const { ownerKey, run } = asTarget(a);
       const folders = box === 'sent'
         ? [a.sentFolder || 'Sent']
         : await starredFoldersFor(a, ownerKey, run);
       return { account: a, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
     }));
     const starredResult = await sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
-    return res.json({ total: starredResult.total, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred' });
+    return res.json({ ...starredResult, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred', ...searchGaps(q, list, { live: true }) });
   }
   // "Search everywhere", the unified view's own version of the per-folder route's
   // scope=account branch: every account, every folder, live, header and body.
-  // …and "search everywhere" is a live sweep, so it is the other path a
-  // filetype: term must not take. It falls through to the cache below instead,
-  // which is where the filenames are.
-  if (q && req.query.scope === 'account' && !attachOnly) {
-    const me = { id: currentUser().userId, username: currentUser().username };
+  // A query of nothing but attachment terms falls through to the cache below
+  // instead: no mail server can be asked about them, so a sweep would have to read
+  // every message of every folder (see searchQuery.js#onlyAttachmentTerms).
+  if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const targets = await Promise.all(list.map(async (a) => {
-      const ownerKey = a.shared ? userKey(a.ownerUsername) : currentUser().userKey;
-      const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : me;
-      const run = (fn) => runAsAccount(runUser, a.id, fn);
+      const { ownerKey, run } = asTarget(a);
       // The Sent box keeps its own scope even here — widening it would answer a
       // question nobody asked, exactly as the is:starred branch above reasons.
       const folders = box === 'sent' ? [a.sentFolder || 'Sent'] : await starredFoldersFor(a, ownerKey, run, searchFolderPaths);
@@ -1654,8 +1842,9 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
     }));
     const swept = await sweepLive(targets, { page, pageSize, q, unreadOnly, fullText: true, label: 'search-everywhere' });
     return res.json({
-      total: swept.total, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
+      ...swept, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
       scope: 'account', foldersSwept: targets.reduce((n, t) => n + t.folders.length, 0),
+      ...searchGaps(q, list, { live: true }),
     });
   }
 
@@ -1691,7 +1880,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   let scopeUsed = indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
   let result = cacheEligible
     ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs })
-    : await unifiedLive({ id: currentUser().userId, username: currentUser().username }, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
+    : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
   // completely empty there might just be older mail the cache never kept, not a
@@ -1700,15 +1889,13 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // mailbox. Only for an actual empty result (not just "fewer than a page"), so a
   // normal small-but-real result set doesn't pay this cost on top of the cache read.
   if (q && result.total === 0 && cacheEligible) {
-    result = await unifiedLive({ id: currentUser().userId, username: currentUser().username }, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
+    result = await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
     scopeUsed = 'inboxes';
   }
   res.json({
     total: result.total, page, pageSize, unified: true, messages: shortenSubjects(result.messages), scope: scopeUsed,
-    // Which accounts a filetype: term could not cover, by name. Absent — not an
-    // empty array — when there is nothing to say, so the browser can test for
-    // it plainly.
-    ...(attachGaps.length ? { notSearched: attachGaps } : {}),
+    ...(result.incomplete ? { incomplete: true } : {}),
+    ...searchGaps(q, list, { live: scopeUsed === 'inboxes' }),
   });
 }));
 
@@ -1746,6 +1933,7 @@ app.get('/api/sync/status', (req, res) => {
     syncing: sync.isSyncing(a.id),
     monitorMode: a.monitorMode === 'idle' ? 'idle' : 'poll',
     live: liveNow.has(a.id),
+    needsReauth: !!(a.graph || a.oauth)?.needsReauth,
   })));
 });
 
@@ -1854,7 +2042,7 @@ app.post('/api/proofread', wrap(async (req, res) => {
   // express.json's limit is 50mb, which is nowhere near a sane bound for this.
   const list = words.slice(0, PROOFREAD_MAX_WORDS).filter((w) => typeof w === 'string' && w);
   const custom = new Set((store.getSettings().customDictionary || []).map((w) => String(w).toLowerCase()));
-  res.json(await proofread.check(list, language, custom));
+  res.json(await proofread.check(list, language, custom, store.getSettings().language));
 }));
 
 // ---------- the user's own log (see server/userLog.js) ----------
@@ -1874,44 +2062,61 @@ app.delete('/api/log', (req, res) => res.json(userLog.clear(currentUser().viewer
 // ---------- push notification subscriptions (see server/push.js) ----------
 app.get('/api/push/subscriptions', (req, res) => res.json(push.listSubscriptions(currentUser().viewerKey)));
 app.post('/api/push/subscribe', (req, res) => {
-  const { subscription, ua } = req.body || {};
+  const { subscription, ua, replaces } = req.body || {};
   // Two valid shapes (see push.js#addSubscription): the standard Web Push
   // `{endpoint, keys}`, or `{type: 'fcm', token}` from the native Android
-  // app shell's CodexaPush bridge (public/js/app.js).
+  // app shell's CodexaPush bridge (public/js/notifications.js).
   const valid = subscription?.type === 'fcm' ? !!subscription.token : !!(subscription?.endpoint && subscription?.keys);
   if (!valid) return res.status(400).json({ error: 'Missing subscription' });
-  push.addSubscription(currentUser().viewerKey, subscription, ua);
+  // `replaces`: the endpoint this browser had before, which would otherwise
+  // stay in the list as a dead device until a push to it fails.
+  push.addSubscription(currentUser().viewerKey, subscription, ua, { origin: req.headers.origin, replaces });
   res.json({ ok: true });
 });
+// The Android app without Firebase: hands out the credential its background
+// connection signs in with. Only here is it readable (server/pushDevices.js).
+app.post('/api/push/devices', (req, res) => {
+  const { installId, name, ua } = req.body || {};
+  res.json(push.addAppDevice(currentUser().viewerKey, { installId, name, ua }));
+});
 // :endpoint (not a body — DELETE requests don't carry one anywhere else in
-// this app either, see deleteFolder/deleteAccount) is the subscription's
-// full push-service URL for a webpush entry, or its FCM token for a
-// CodexaPush one (push.js#removeSubscription checks either field) —
-// encodeURIComponent'd by the caller either way; Express decodes req.params
-// for us.
+// this app either, see deleteFolder/deleteAccount) is the device's id: the
+// subscription's full push-service URL for a webpush entry, its FCM token, or
+// an app device's own id. Express has already decoded it.
 app.delete('/api/push/subscribe/:endpoint', (req, res) => {
-  push.removeSubscription(currentUser().viewerKey, decodeURIComponent(req.params.endpoint));
+  push.removeSubscription(currentUser().viewerKey, req.params.endpoint);
   res.json({ ok: true });
+});
+// What a browser's service worker missed since `since` and should still show
+// (public/sw.js). `current` is the push that made it ask; `news` says whether
+// that one still is — read elsewhere in the meantime, it is shown silently.
+app.get('/api/push/missed', (req, res) => {
+  const uKey = currentUser().viewerKey;
+  const current = Number(req.query.current) || 0;
+  const r = pushJournal.missed(uKey, req.query.since || pushJournal.currentCursor(uKey));
+  const entry = current ? pushJournal.entryOf(uKey, current) : null;
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...r, events: r.events.filter((e) => e.seq !== current), news: !entry || !!pushJournal.refresh(uKey, entry) });
 });
 // On-demand test push to every device registered for the current user —
 // bypasses mail sync entirely (no need to wait for/send real email), so it
 // isolates "does a push actually leave this server and get accepted by the
-// push service" from "did sync.js correctly detect new mail." See
-// server/push.js#sendPushToUser's own comment for what a success here does
-// and doesn't guarantee.
+// push service" from "did sync.js correctly detect new mail." The devices
+// report back when it arrives (push.js#sendTest), and the page asks for that
+// under /api/push/test/:id.
 app.post('/api/push/test', wrap(async (req, res) => {
-  const uKey = currentUser().viewerKey;
-  const deviceCount = push.listSubscriptions(uKey).length;
-  await push.sendPushToUser(uKey, {
-    title: 'Hmelj test notification',
-    body: 'If you see this, push is working on this device.',
-    icon: '/icons/icon-192.png',
-    tag: 'hmelj-test',
-    test: true, // top-level, NOT inside `data` — see sw.js's push handler; `data` there is reserved for notificationclick's accountId/folder/uid
-    data: {},
-  });
-  res.json({ ok: true, deviceCount });
+  const r = await push.sendTest(currentUser().viewerKey);
+  res.json({ ok: true, deviceCount: r.results.length, ...r });
 }));
+app.get('/api/push/test/:id', (req, res) => {
+  const r = push.testStatus(currentUser().viewerKey, req.params.id);
+  if (!r) return res.status(404).json({ error: 'No such test' });
+  res.json(r);
+});
+app.post('/api/push/ack', (req, res) => {
+  const { testId, endpoint } = req.body || {};
+  res.json({ ok: push.testSeen(currentUser().viewerKey, String(testId || ''), String(endpoint || '')) });
+});
 
 // ---------- identities ----------
 app.get('/api/identities', (req, res) => {
@@ -1922,7 +2127,23 @@ app.get('/api/identities', (req, res) => {
   const { ids, changed } = reconcileIdentities(store.getIdentities(), accounts.listAccounts());
   res.json(changed ? store.saveIdentities(ids) : ids);
 });
-app.put('/api/identities', (req, res) => res.json(store.saveIdentities(req.body || [])));
+app.put('/api/identities', (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : [];
+  // An identity without a usable address cannot send, and every mail written as
+  // it would fail. What is already stored passes, so an old entry does not
+  // block saving the others.
+  const stored = new Map(store.getIdentities().map((i) => [i.id, i]));
+  for (const i of list) {
+    const before = stored.get(i?.id);
+    const email = String(i?.email || '').trim();
+    if (!email && i?.accountId && before?.email !== i.email) return res.status(400).json({ error: 'Every identity needs an email address' });
+    const reply = String(i?.replyTo || '').trim();
+    const wrong = email !== before?.email && email && !/^[^\s@"<>(),;]+@[^\s@"<>(),;]+$/.test(email) ? email
+      : reply !== before?.replyTo && invalidRecipients(reply).length ? reply : '';
+    if (wrong) return res.status(400).json({ error: `Not a valid email address: ${wrong}` });
+  }
+  res.json(store.saveIdentities(list));
+});
 
 // ---------- contacts ----------
 /**
@@ -2058,13 +2279,10 @@ app.post('/api/contacts/import', (req, res) => {
   const { text } = req.body || {};
   if (Array.isArray(req.body?.rows)) return res.json(addContacts(req.body.rows));
   const rows = [];
-  if (text && text.trimStart().startsWith('BEGIN:VCARD')) {
-    for (const card of text.split(/END:VCARD/i)) {
-      rows.push({
-        name: /FN[^:]*:(.+)/i.exec(card)?.[1]?.trim() || '',
-        email: /EMAIL[^:]*:(.+)/i.exec(card)?.[1]?.trim() || '',
-      });
-    }
+  if (/^BEGIN:VCARD/i.test(String(text || '').trimStart())) {
+    // The same reader CardDAV sync uses: quoted-printable, folded lines, a card
+    // with only N, and one row per address when a card has several.
+    for (const card of vcard.parseCards(text).cards) rows.push(...vcard.cardToRows(card));
   } else if (text) {
     const lines = text.split(/\r?\n/).filter(Boolean);
     const header = lines.shift()?.split(',') || [];
@@ -2075,7 +2293,7 @@ app.post('/api/contacts/import', (req, res) => {
       rows.push({ name: cols[nameIdx]?.trim() || '', email: cols[emailIdx]?.trim() || '' });
     }
   }
-  res.json(addContacts(rows));
+  res.json({ ...addContacts(rows), found: rows.length });
 });
 
 // ---------- contact sources (live CardDAV / Google / Microsoft / Exchange sync) ----------
@@ -2211,7 +2429,8 @@ app.post('/api/contact-sources/:id/sync', wrap(async (req, res) => {
  *  server's own zone when the setting is empty, which is what a client that has
  *  not sent one yet gets. */
 function viewerTimezone(req) {
-  const asked = String(req.query.tz || '').trim();
+  // Without a request when a snooze writes or removes its calendar reminder.
+  const asked = String(req?.query?.tz || '').trim();
   // Validated by trying it, not by pattern: the set of valid zone names is
   // whatever this Node's ICU knows, and a query parameter is user input.
   if (asked) {
@@ -2279,7 +2498,10 @@ app.post('/api/calendars/sources/:id/sync', wrap(async (req, res) => {
   const result = await calendarSync.syncSourceNow(currentUser().viewerKey, req.params.id, {
     force: !!req.body?.force, interactive: true,
   });
-  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars() });
+  // What happened to each, on the calendar it happened to: the list alone said
+  // "already up to date" about a calendar the server had just refused.
+  const outcome = new Map((result?.calendars || []).map(({ calendarId, error, added }) => [calendarId, { error, added }]));
+  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars().map((c) => ({ ...c, ...outcome.get(c.id) })) });
 }));
 
 /**
@@ -2419,10 +2641,13 @@ function calendarOrganizer() {
 /** The arguments every write shares. `withSource` and `backendFor` come from
  *  the dispatcher rather than being rebuilt here, so the write path resolves
  *  credentials exactly the way the sync path does. */
-const writeDeps = () => ({
+const writeDeps = (req) => ({
   backendFor: calendarBackends.backendFor,
   withSource: calendarBackends.withSource,
   organizer: calendarOrganizer(),
+  // Every address that is this person, to tell their meetings from others'.
+  own: [...store.getIdentities(), ...accounts.listAccounts()].map((x) => String(x.email || '').toLowerCase()).filter(Boolean),
+  timezone: viewerTimezone(req),
 });
 
 /** Re-reads the one calendar a write touched, so the new state is visible
@@ -2460,7 +2685,7 @@ function applyEventColor(uKey, calendarId, uid, input) {
 app.post('/api/calendar/events', wrap(async (req, res) => {
   const uKey = currentUser().viewerKey;
   const { calendarId, ...input } = req.body || {};
-  const result = await calendarWrite.createEventFor(uKey, calendarId, input, writeDeps());
+  const result = await calendarWrite.createEventFor(uKey, calendarId, input, writeDeps(req));
   applyEventColor(uKey, calendarId, result?.uid, input);
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
@@ -2483,7 +2708,7 @@ app.put('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
   const result = await calendarWrite.updateEventFor(uKey, calendarId, req.params.uid, input, {
-    scope, occurrenceStart, ...writeDeps(),
+    scope, occurrenceStart, ...writeDeps(req),
   });
   // `result.uid` rather than the one in the URL: a "this and following" split
   // writes a NEW series under a new uid, and the colour belongs to the half the
@@ -2503,7 +2728,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   const result = await calendarWrite.deleteEventFor(uKey, calendarId, req.params.uid, {
     scope,
     occurrenceStart: req.query.start ? Number(req.query.start) : null,
-    ...writeDeps(),
+    ...writeDeps(req),
   });
   // Only when the whole event went. Deleting ONE occurrence, or capping a
   // series, leaves the rest of it on the calendar still wanting its colour.
@@ -2693,8 +2918,7 @@ app.get('/api/export/settings', wrap(async (req, res) => {
  *
  * A message that cannot be fetched is SKIPPED and counted, never fatal: one
  * unreadable message must not cost somebody the other twenty thousand. The
- * count goes in a trailer comment at the end of the file, where an importer
- * ignores it and a person reading the file can see it.
+ * count then goes in a line at the end of the file, where a person can see it.
  */
 app.get('/api/export/mail', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.query.folder || 'INBOX');
@@ -2712,14 +2936,20 @@ app.get('/api/export/mail', wrap(async (req, res) => {
     const list = batch?.messages || [];
     if (!list.length) break;
     for (const m of list) {
+      // Cancelled in the browser: `drain` never comes then, and the rest of the
+      // mailbox would be read for nobody.
+      if (res.destroyed) return;
       if (since && m.date && new Date(m.date).getTime() < since) continue;
       try {
-        const raw = await imap.getMessageSource(folder, m.uid);
+        const { source } = await imap.getMessageSource(folder, m.uid);
         // Backpressure: without awaiting drain, a fast mailbox and a slow
         // connection buffer the whole folder in memory anyway, which is the one
         // thing streaming was for.
-        if (!res.write(exportLib.mboxEntry(raw, { from: m.from?.address, date: m.date }))) {
-          await new Promise((r) => res.once('drain', r));
+        if (!res.write(exportLib.mboxEntry(source, { from: m.from?.address, date: m.date }))) {
+          await new Promise((r) => {
+            const go = () => { res.off('drain', go); res.off('close', go); r(); };
+            res.on('drain', go); res.on('close', go);
+          });
         }
         written++;
       } catch (e) {
@@ -2730,7 +2960,9 @@ app.get('/api/export/mail', wrap(async (req, res) => {
     if (list.length < PAGE) break;
     page++;
   }
-  res.end(`\n# Hmelj export: ${written} message(s) from ${folder}${skipped ? `, ${skipped} skipped (unreadable)` : ''}\n`);
+  // Only when something is missing: mbox knows no comments, a reader counts these
+  // lines to the last message — and a complete export must not alter one.
+  res.end(skipped ? `\n# Hmelj export: ${written} message(s) from ${folder}, ${skipped} skipped (unreadable)\n` : '');
   log.info(`Exported ${written} message(s) from ${acc.label}/${folder}${skipped ? ` (${skipped} skipped)` : ''}`);
 }));
 
@@ -2843,14 +3075,20 @@ app.get('/api/holidays', (req, res) => {
   }));
   res.json(list);
 });
-app.patch('/api/holidays', (req, res) => res.json(store.saveHolidayOverrides(req.body || {})));
+// The map is complete for ONE year, the one Settings has on screen; what was
+// chosen for the others stays.
+app.patch('/api/holidays', (req, res) => {
+  const year = String(+req.query.year || '');
+  const others = year ? Object.entries(store.getHolidayOverrides()).filter(([date]) => !date.startsWith(`${year}-`)) : [];
+  res.json(store.saveHolidayOverrides({ ...Object.fromEntries(others), ...(req.body || {}) }));
+});
 
 // Custom (user-added, non-Slovenian-specific) holidays — {month, day, name, workFree},
 // no year: recurs every year automatically, same as the built-in entries.
 app.post('/api/holidays/custom', (req, res) => {
   const { month, day, name, workFree } = req.body || {};
   const m = +month, d = +day;
-  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31) || !String(name || '').trim()) {
+  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= new Date(2024, m, 0).getDate()) || !String(name || '').trim()) {
     return res.status(400).json({ error: 'A valid month, day and name are required' });
   }
   const list = store.getCustomHolidays();
@@ -3012,7 +3250,23 @@ async function refreshFolderCache() {
   }
 }
 
+/** Refuses a folder path nothing sensible can be made of, or one that is taken,
+ *  before the mail server gets to: its own answer to either is a bare "Command
+ *  failed", or a success with no folder to show for it. */
+async function assertNewFolderPath(path) {
+  const folders = config.cacheEnabled ? cache.getFolders(currentUser().userKey, currentUserAccountId()) : await imap.listFolders();
+  const d = folders.find((f) => f.delimiter)?.delimiter || '/';
+  if (typeof path !== 'string' || path.split(d).some((part) => !part.trim())) {
+    throw Object.assign(new Error('That is not a valid folder name'), { status: 400 });
+  }
+  if (folders.some((f) => f.path === path)) {
+    throw Object.assign(new Error('There already is a folder with that name there'), { status: 409 });
+  }
+  return { folders, delimiter: d };
+}
+
 app.post('/api/folders', wrap(async (req, res) => {
+  await assertNewFolderPath(req.body.path);
   const result = await imap.createFolder(req.body.path);
   await refreshFolderCache(); // or it stays invisible in the sidebar until the next poll
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
@@ -3024,23 +3278,38 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
   // Otherwise the deleted folder lingers in the sidebar/settings as a ghost
   // entry (and its cached messages with it) until the next background sync.
   if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  const account = forgetFolder(currentUserAccountId(), path);
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  const { folders, delimiter } = await assertNewFolderPath(req.body.newPath);
   const result = await imap.renameFolder(path, req.body.newPath);
+  // Mutes, hidden folders, filter targets and snoozes name folders by path.
+  const account = followRename(currentUserAccountId(), path, req.body.newPath, delimiter);
   // The messages cached under the OLD path are keyed by it, so the rename
   // orphans them: refreshFolderCache() prunes the folder row, which would
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
-  if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  // The same goes for every folder below it.
+  if (config.cacheEnabled) {
+    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
+      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
+    }
+  }
   await refreshFolderCache();
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/empty', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  // The web app always asks for this: a full Trash takes minutes to expunge.
+  if (req.body?.background) {
+    return res.status(202).json(bulkJobs.startMail({ op: 'expunge' }, {
+      resolve: { kind: 'all', folder: path }, params: { folder: path, whole: true },
+    }));
+  }
   const result = await imap.emptyFolder(path);
   // Otherwise the emptied messages and stale total/unseen counts linger in
   // the message list and folder badges until the next background sync tick.
@@ -3063,7 +3332,7 @@ app.post('/api/folders/:path/empty', wrap(async (req, res) => {
  */
 app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.path);
-  const { before, dryRun = false } = req.body || {};
+  const { before, dryRun = false, background = false } = req.body || {};
   if (!before) return res.status(400).json({ error: 'Pick a date' });
 
   const acc = accounts.currentAccount();
@@ -3081,6 +3350,12 @@ app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   try { cutoff = archive.startOfDay(before); } catch (e) { return res.status(400).json({ error: e.message }); }
 
   if (dryRun) return res.json({ count: await archive.countOlderThan(folder, cutoff), target });
+
+  if (background) {
+    return res.status(202).json(bulkJobs.startMail({ op: 'move', target }, {
+      resolve: { kind: 'older', folder, before: cutoff.toISOString() }, params: { folder, archive: true },
+    }));
+  }
 
   const acctId = currentUserAccountId();
   const { moved } = await archive.sweepFolder({ uKey, acctId, folder, target, before: cutoff });
@@ -3304,13 +3579,13 @@ app.get('/api/analytics/largest', (req, res) => {
 
 /** The "+must include / -must not include" search. POST because the filter is
  * a structured object, not because it changes anything. */
-app.post('/api/analytics/query', (req, res) => {
+app.post('/api/analytics/query', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const { filter = {}, limit, offset, sort, dir } = req.body || {};
-  res.json(analytics.query(currentUser().userKey, acc.id, filter, {
+  res.json(analytics.query(currentUser().userKey, acc.id, { ...filter, timezone: viewerTimezone(req) }, {
     limit: Math.min(2000, Number(limit) || 500), offset: Number(offset) || 0, sort, dir,
   }));
-});
+}));
 
 /**
  * Mass delete. Two-step by contract: call it with dryRun first, show the user
@@ -3322,10 +3597,67 @@ app.post('/api/analytics/query', (req, res) => {
 app.post('/api/analytics/delete', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
-  const { filter, selection, dryRun } = req.body || {};
+  const { selection, dryRun, background } = req.body || {};
+  // The same zone as the query above: one day off would delete other messages
+  // than the ones reviewed.
+  const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
+  // What was confirmed is resolved here, in the request; the deleting itself
+  // goes on by itself (server/bulkJobs.js).
+  if (background && !dryRun) return res.status(202).json(startAnalyticsJob('delete', acc, { filter, selection }));
   const result = await analytics.deleteMatching(uKey, acc, { filter, selection, dryRun: !!dryRun });
   if (!dryRun) events.broadcastForAccount(uKey, acc.id);
   res.json(result);
+}));
+
+/** A background job over whatever this filter or selection comes to. `senders`
+ *  is what lets the Subscriptions page say whose mail is on its way out. */
+function startAnalyticsJob(op, acc, req, extra = {}) {
+  const plan = analytics.planDelete(currentUser().userKey, acc.id, { ...req, skipFolders: extra.skipFolders });
+  const senders = (Array.isArray(req.filter?.fromAny) ? req.filter.fromAny : []).map((a) => String(a).toLowerCase());
+  return bulkJobs.startMail({ op, target: extra.target, groups: plan.groups }, {
+    senders, params: { ...(senders.length ? { senders: senders.length } : {}), ...(senders.length === 1 ? { name: senders[0] } : {}), ...(extra.target ? { archive: true } : {}) },
+  });
+}
+
+/** "Archive all their mail" for a set of senders: into the account's Archive
+ *  folder, leaving alone what is not incoming mail or already thrown away. */
+app.post('/api/analytics/archive', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  const uKey = currentUser().userKey;
+  const { selection, dryRun } = req.body || {};
+  const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
+  const target = refileFolderFor(acc, 'archive', uKey);
+  if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
+  const specials = cache.getFolders(uKey, acc.id)
+    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse)).map((f) => f.path);
+  const skipFolders = [...new Set([target, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  if (dryRun) {
+    const { groups, ...plan } = analytics.planDelete(uKey, acc.id, { filter, selection, skipFolders });
+    return res.json({ dryRun: true, target, ...plan });
+  }
+  res.status(202).json(startAnalyticsJob('move', acc, { filter, selection }, { target, skipFolders }));
+}));
+
+/**
+ * Leave many newsletters at once. `dryRun` answers what that would come to —
+ * how many Hmelj can leave by itself, how many need their website — for the one
+ * confirmation; without it the job starts. See bulkJobs.js for what the
+ * deleteMode values promise.
+ */
+app.post('/api/analytics/unsubscribe', wrap(async (req, res) => {
+  const { addresses, deleteMode, dryRun } = req.body || {};
+  if (dryRun) {
+    const { senders, kinds, messages } = await bulkJobs.planUnsubscribe(addresses);
+    return res.json({ dryRun: true, senders: senders.length, kinds, messages });
+  }
+  res.status(202).json(await bulkJobs.startUnsubscribe({ addresses, deleteMode }));
+}));
+
+/** How each bulk sender can be left, for the rows that do not know yet. Asked
+ *  once the list is on screen, since it may have to read headers. */
+app.post('/api/analytics/subscriptions/methods', wrap(async (req, res) => {
+  const infos = await analytics.resolveUnsubscribe(currentUser().userKey, accounts.currentAccount().id);
+  res.json({ methods: Object.fromEntries([...infos].map(([a, i]) => [a, i?.method || 'none'])) });
 }));
 
 // wrap()ped, unlike its older neighbours: a missing ?account= throws, and an
@@ -3340,8 +3672,68 @@ app.get('/api/analytics/subscriptions', wrap(async (req, res) => {
     // no subscriptions", which is not what is true.
     detectable: !['ews', 'graph'].includes(acc.type),
     archiveFolder: acc.archiveFolder || '',
+    // Senders a running job of this person is still busy with.
+    pending: bulkJobs.pendingSenders(currentUser().userId, acc.id),
   });
 }));
+
+// ---------- background jobs (server/jobs.js) ----------
+// Everything here is the signed-in person's own list, whatever ?account= says:
+// jobs are keyed by user id, and somebody else's id answers 404 like one that
+// never existed. Progress arrives over /api/events ('job').
+
+app.get('/api/jobs', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ jobs: jobs.list(currentUser().userId) });
+});
+
+/** One mass operation from the message list, on one account (?account=):
+ *  { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove }. */
+app.post('/api/jobs', wrap(async (req, res) => {
+  const { op } = req.body || {};
+  if (!['delete', 'move', 'flags'].includes(op)) return res.status(400).json({ error: 'Unknown operation' });
+  res.status(202).json(bulkJobs.startMail(req.body));
+}));
+
+/** The details: for an unsubscribe job, what became of each sender. */
+app.get('/api/jobs/:id', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const job = jobs.find(currentUser().userId, req.params.id);
+  res.json({
+    ...jobs.publicView(job),
+    ...(job.type === 'unsubscribe' ? { senders: jobs.items(job.id, 'sender').map(({ key, ...i }) => ({ address: key, ...i })) } : {}),
+  });
+}));
+app.post('/api/jobs/:id/cancel', wrap(async (req, res) => res.json(jobs.cancel(currentUser().userId, req.params.id))));
+app.post('/api/jobs/:id/retry', wrap(async (req, res) => res.json(jobs.retry(currentUser().userId, req.params.id))));
+
+/** Puts back what a finished job moved — as a job of its own, since it is
+ *  just as many messages. */
+app.post('/api/jobs/:id/undo', wrap(async (req, res) => {
+  const me = currentUser().userId;
+  const job = jobs.find(me, req.params.id);
+  if (['queued', 'running'].includes(job.status)) return res.status(409).json({ error: 'This task is still running' });
+  const access = jobs.accessFor(me, job.accountId);
+  const groups = job.state.undone ? [] : bulkJobs.undoGroups(job.id);
+  if (!access || !groups.length) return res.status(400).json({ error: 'Nothing left to undo' });
+  const started = runAsViewer(access.user, access.ownerKey, job.accountId, () => bulkJobs.startMail({ op: 'move', groups }, { params: { undo: true } }));
+  jobs.patchState(job.id, { undone: true });
+  res.status(202).json(started);
+}));
+
+/** The website of a sender that can only be left by hand was opened: written
+ *  down like the reading pane's own link is, by address from OUR record. */
+app.post('/api/jobs/:id/opened', wrap(async (req, res) => {
+  const job = jobs.find(currentUser().userId, req.params.id);
+  const item = jobs.items(job.id, 'sender').find((i) => i.key === req.body?.address);
+  if (!item?.url) return res.status(404).json({ error: 'No such task' });
+  const { key, ...rest } = item;
+  jobs.putItem(job.id, 'sender', key, { ...rest, opened: Date.now() });
+  res.json({ ok: true, ...rememberUnsubscribe(key, { method: 'open', target: item.url, url: item.url, source: 'header' }) });
+}));
+
+app.delete('/api/jobs', (req, res) => res.json({ removed: jobs.dismissFinished(currentUser().userId) }));
+app.delete('/api/jobs/:id', wrap(async (req, res) => { jobs.dismiss(currentUser().userId, req.params.id); res.json({ ok: true }); }));
 
 app.post('/api/analytics/clear', (req, res) => {
   analytics.clear(currentUser().userKey, accounts.currentAccount().id);
@@ -3382,7 +3774,7 @@ app.get('/api/out-of-office', wrap(async (req, res) => {
   const live = acc.ews ? await ewsClient.getOof().catch(() => null)
     : acc.jmap ? await jmapClient.getOof().catch(() => null) : null;
   const rec = live ? { ...saved, ...live, subject: acc.jmap ? live.subject : saved.subject } : saved;
-  res.json({ ...rec, repliedTo: undefined, replied: (saved.repliedTo || []).length,
+  res.json({ ...rec, repliedTo: undefined, skipped: undefined, replied: (saved.repliedTo || []).length,
     via: oooVia(acc), active: outOfOffice.isActive(rec),
     canEdit: currentUser().viewerKey === uKey });
 }));
@@ -3394,7 +3786,7 @@ app.put('/api/out-of-office', wrap(async (req, res) => {
   if (acc.ews) await ewsClient.setOof(rec);
   if (acc.jmap) await jmapClient.setOof(rec);
   const saved = outOfOffice.save(uKey, acc.id, rec);
-  res.json({ ...saved, repliedTo: undefined, via: oooVia(acc), active: outOfOffice.isActive(saved) });
+  res.json({ ...saved, repliedTo: undefined, skipped: undefined, via: oooVia(acc), active: outOfOffice.isActive(saved) });
 }));
 /** Who sends this account's replies: Exchange, the JMAP mail server, or Hmelj. */
 function oooVia(acc) {
@@ -3430,7 +3822,9 @@ app.get('/api/storage', (req, res) => {
   report.accounts = report.accounts.map((r) => ({
     ...r, label: byId[r.accountId]?.label || r.accountId, color: byId[r.accountId]?.color || null,
   }));
-  report.contentCacheLimit = store.getSettings().contentCacheLimit;
+  // Bodies are only ever kept for messages the folder list itself keeps.
+  const { contentCacheLimit, syncBackfillLimit } = store.getSettings();
+  report.contentCacheLimit = Math.min(contentCacheLimit, syncBackfillLimit);
   res.json(report);
 });
 
@@ -3503,12 +3897,13 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // browser-side staleness risk, this endpoint's contents change just as often.
   res.set('Cache-Control', 'no-store');
   const folder = decodeURIComponent(req.params.folder);
+  withPendingJobs(res, { accountId: currentUser().accountId, folder });
   const settings = store.getSettings();
   const page = parseInt(req.query.page || '1', 10);
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || settings.messagesPerPage);
-  // See /api/unified/:box above — the flag predicate is split off before anything
-  // else looks at the query text.
-  const { starred: starredSearch, rest: q } = extractStarredTerm(req.query.q || '');
+  // See /api/unified/:box above — the flag predicate and the folder terms are split
+  // off before anything else looks at the query text.
+  const { starred: starredSearch, inTerms, q } = readSearch(req);
   const unreadOnly = req.query.unread === '1';
   // Toolbar's ★ filter (public/js/app.js's #btn-starred-only). Unlike every other
   // filter on this route it also WIDENS the scope: "starred in Work" means the whole
@@ -3517,16 +3912,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // the cache branch below never falls through to IMAP while it's on.
   const flaggedOnly = req.query.flagged === '1';
 
-  // Same two guards as the unified route: a filetype:/has: term is cache-only,
-  // so it must never be handed to a live sweep, and the accounts it cannot
-  // cover are named in the answer rather than silently dropped.
-  const searchAccForAttach = accounts.currentAccount();
-  const attachConflict = attachmentSearchConflict(q, {
-    starred: starredSearch, needsLive: !cache.bodySearchServable(q, [searchAccForAttach]),
-  });
-  if (attachConflict) return res.status(400).json({ error: attachConflict });
-  const attachOnly = !!q && queryNeedsAttachmentSearch(q);
-  const attachGaps = attachmentSearchGaps(q, [searchAccForAttach]);
+  // Folders named in the query replace the one being shown.
+  if (inTerms.length) {
+    const acc = accounts.currentAccount();
+    const r = await searchFolders([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], {
+      inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account',
+    });
+    return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+  }
 
   // `is:starred` from a single account's folder view keeps that view's scope — this
   // folder and everything under it, the same subtree the ★ button covers — but sweeps
@@ -3550,7 +3943,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     // rather than nothing at all.
     const folders = subtree.length ? starredFolderPaths(subtree, acc) : [folder];
     const starredResult = await sweepLive([{ account: acc, run: (fn) => fn(), folders }], { page, pageSize, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
-    return res.json({ total: starredResult.total, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred' });
+    return res.json({ ...starredResult, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred', ...searchGaps(q, [acc], { live: true }) });
   }
 
   // "Search everywhere" (the list's own footer link — see app.js#searchScopeRow).
@@ -3559,14 +3952,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // explicit escalation: every folder of the account (All Mail where the
   // provider has one), asked live, matching header AND body. Costs a SELECT +
   // SEARCH per folder, which is why it is a link you click and not the default.
-  // Falls through to the cache when a filetype: term is present — that is where
-  // the filenames are, and a live sweep cannot see them.
-  if (q && req.query.scope === 'account' && !attachOnly) {
+  // Falls through to the cache when only attachments are asked about — see the
+  // unified route.
+  if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const acc = accounts.currentAccount();
     const folders = await starredFoldersFor(acc, currentUser().userKey, (fn) => fn(), searchFolderPaths);
     const swept = await sweepLive([{ account: acc, run: (fn) => fn(), folders }],
       { page, pageSize, q, unreadOnly, fullText: true, label: 'search-everywhere' });
-    return res.json({ total: swept.total, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length });
+    return res.json({ ...swept, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length, ...searchGaps(q, [acc], { live: true }) });
   }
 
   // See /api/unified/:box above: only an explicit body:/-body: term needs a live
@@ -3625,14 +4018,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
         return res.json({
           ...cached, messages: shortenSubjects(cached.messages, acc.id),
           scope: indexAnswered ? 'index' : 'cache',
-          ...(attachGaps.length ? { notSearched: attachGaps } : {}),
+          ...searchGaps(q, [acc]),
         });
       }
     }
   }
 
   const result = await imap.listMessages(folder, { page, pageSize, query: q, unreadOnly, flaggedOnly });
-  res.json({ ...result, messages: shortenSubjects(result.messages, accounts.currentAccount().id), scope: 'folder' });
+  res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }) });
 }));
 
 /**
@@ -3790,7 +4183,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       img: ['src', 'alt', 'width', 'height', 'style', 'srcset'],
       font: ['face', 'size', 'color'],
     },
-    allowedSchemes: ['http', 'https', 'mailto', 'cid', 'data'],
+    allowedSchemes: ['http', 'https', 'mailto', 'tel', 'cid', 'data'],
     // A disallowed tag normally has its TEXT kept and only the tag itself
     // dropped — right for <div>/<span>, wrong for <title>. Nearly every HTML
     // mail carries <head><title>Your order is on the way</title></head>, and
@@ -3864,7 +4257,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
           if (attribs.height) preserved.height = attribs.height;
           const sizeStyle = extractSizeStyle(attribs.style);
           if (sizeStyle) preserved.style = sizeStyle;
-          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || '[blocked image]', 'data-blocked-src': src, class: 'blocked-image' } };
+          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || pushI18n.t(store.getSettings().language, '[blocked image]'), 'data-blocked-src': src, class: 'blocked-image' } };
         }
         const out = { ...attribs };
         delete out.srcset; // src has no http(s) scheme to anchor trust on — don't trust an unrelated srcset either
@@ -3928,15 +4321,15 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   }
 
   let allowRemote;
-  const senderDomain = msg.from?.[0]?.address?.split('@')[1] || '';
+  const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
   if (allowImages || settings.externalImages === 'always') allowRemote = true;
-  else if (settings.externalImages === 'never') allowRemote = false;
+  else if (['never', 'ask'].includes(settings.externalImages)) allowRemote = false;
   else {
-    // 'trusted' and 'ask' modes: a trusted entry can be a SENDER domain
+    // 'trusted' mode: a trusted entry can be a SENDER domain
     // ("Always trust garmin.com" → all images in mail from garmin.com load,
     // wherever they're hosted — newsletters use CDNs) or an image-host domain
     // (matched per image below).
-    const trusted = settings.trustedDomains || [];
+    const trusted = trustedDomains(settings.trustedDomains);
     const senderTrusted = senderDomain &&
       trusted.some((d) => senderDomain === d || senderDomain.endsWith('.' + d));
     allowRemote = senderTrusted ? true : trusted;
@@ -3990,6 +4383,8 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // it did: press Unsubscribe, open another message, come back, and the same
   // button was sitting there with no record of anything.
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
+  // The same for an invitation that was answered from here.
+  if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4127,55 +4522,19 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
 
   const sender = senderKeyOf(msg);
   // Written down under the SENDER, so every message from this newsletter says
-  // so afterwards — not just the one the button was on. `extra` carries what
+  // so afterwards — not just the one the button was on. The outcome carries what
   // actually happened (the HTTP status, the address the mail went from), which
   // is what "it said it sent something, no idea what" was missing.
-  const done = (method, detail, extra = {}) => {
-    userLog.record(currentUser().viewerKey, {
-      level: 'info', category: 'send', message: `Unsubscribed from ${detail}`,
-      detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
-    });
-    const entry = { at: Date.now(), method, target: detail, sender, ...extra };
-    if (sender) store.saveUnsubscribes({ ...store.getUnsubscribes(), [sender]: entry });
-    res.json({ ok: true, ...entry });
-  };
-
-  if (info.method === 'post') {
-    // Re-checked rather than trusted from the parse: this is the one outbound
-    // request in the app whose address comes out of a message.
-    if (!isSafePostTarget(info.http)) return res.status(400).json({ error: 'Unsubscribe address refused' });
-    const r = await fetch(info.http, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: ONE_CLICK_BODY,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(15000),
-    });
-    // A 2xx is the sender saying it is done. Anything else is reported as-is
-    // rather than dressed up: "unsubscribed" when nothing happened is worse
-    // than an error, because nobody checks twice.
-    if (!r.ok) return res.status(502).json({ error: `The sender's server answered ${r.status}` });
-    return done('post', new URL(info.http).hostname, { status: r.status, url: info.http });
-  }
-
-  if (info.method === 'mail') {
-    const parts = parseMailto(info.mailto);
-    if (!parts) return res.status(400).json({ error: 'Unsubscribe address refused' });
-    const identity = store.getIdentities().find((i) => i.accountId === acc.id) || null;
-    await sendMail({
-      identityId: identity?.id,
-      to: parts.to,
-      subject: parts.subject,
-      text: parts.body,
-    });
-    return done('mail', parts.to, { from: identity?.email || acc.email || '', subject: parts.subject });
-  }
-
+  const outcome = await performUnsubscribe(info, acc);
+  userLog.record(currentUser().viewerKey, {
+    level: 'info', category: 'send', message: `Unsubscribed from ${outcome.target}`,
+    detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
+  });
   // 'open' — the client opens the link itself, synchronously in the click, so
   // no pop-up blocker eats it. Recorded all the same: it is the only kind whose
   // outcome nobody here can know, and saying "you opened this on the 27th" is
   // still better than offering the button as though nothing had happened.
-  return done('open', info.http, { url: info.http, source: info.source || 'header' });
+  res.json({ ok: true, ...rememberUnsubscribe(sender, outcome) });
 }));
 
 /**
@@ -4189,9 +4548,9 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
  * this possible with no calendar of our own — full calendaring is a separate,
  * later thing.
  *
- * An IMAP account has no such server-side operation: answering there means
- * composing an iTIP METHOD:REPLY message by hand. Not built yet, and this says
- * so plainly rather than appearing to work.
+ * An IMAP or JMAP account has no such server-side operation: there the answer is
+ * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail). The
+ * invitation itself stays in the mailbox.
  */
 app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
@@ -4209,8 +4568,12 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   if (!isActionable(msg.invitation)) {
     return res.status(400).json({ error: 'This message is not a meeting invitation that can be answered' });
   }
-  const result = await imap.respondToMeeting(folder, uid, { action, comment: String(comment || '').slice(0, 4000), sendResponse: sendResponse !== false });
+  const answer = { action, comment: String(comment || '').slice(0, 4000), sendResponse: sendResponse !== false };
+  const result = imap.canRespondToMeeting()
+    ? await imap.respondToMeeting(folder, uid, answer)
+    : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
 
+  store.noteInvitationAnswer(answerKey(msg.invitation), action);
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send',
     message: `Meeting ${action}: ${msg.invitation.summary || msg.subject || ''}`.trim(),
@@ -4286,6 +4649,9 @@ app.post('/api/message/:folder/:uid/receipt', wrap(async (req, res) => {
   } catch (e) {
     log.scope('receipt').debug(`Could not set $MDNSent on ${folder}/${uid}: ${e.message}`);
   }
+  // The cached copy was parsed before the receipt went out and nothing ever
+  // refreshes its flags, so the next open would ask for a second one.
+  contentCache.addCachedFlag(currentUser().userKey, acc.id, folder, uid, '$MDNSent');
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send', message: `Read receipt sent to ${to}`,
     detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
@@ -4897,9 +5263,14 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
   // meant — which is most of the value gone. Trimmed, because a mail subject can
   // run to a paragraph and a calendar grid shows one line.
   const subject = String(env.subject || '').trim();
+  // In the reader's language: it is read in their calendar, often on a phone
+  // that has never seen Hmelj.
+  const lang = store.getSettingsFor(viewerKey).language || 'en';
+  const tr = (key) => pushI18n.t(lang, key);
+  const place = (path) => (String(path).toUpperCase() === 'INBOX' ? tr('Inbox') : path);
   const summary = subject
-    ? `Follow up: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
-    : 'Follow up on a message';
+    ? `${tr('Follow up')}: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
+    : tr('Follow up on a message');
   const who = env.from?.name || env.from?.address || '';
   const result = await calendarWrite.createEventFor(viewerKey, cal.id, {
     summary,
@@ -4913,11 +5284,13 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
     // inbox — it is asleep in the snooze folder, which is exactly what the
     // first version of this line got wrong by promising it was already back.
     description: [
-      subject ? `Subject: ${subject}` : null,
-      who ? `From: ${who}` : null,
+      subject ? `${tr('Subject')}: ${subject}` : null,
+      who ? `${tr('From')}: ${who}` : null,
       sleepingIn && returnsTo
-        ? `Snoozed in Hmelj: waiting in "${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''} until then, when it moves back to "${returnsTo}".`
-        : 'Snoozed in Hmelj.',
+        ? tr('Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.')
+          .replace('{folder}', () => `"${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''}`)
+          .replace('{target}', () => `"${place(returnsTo)}"`)
+        : tr('Snoozed in Hmelj.'),
     ].filter(Boolean).join('\n'),
     reminders: [0],
   }, writeDeps());
@@ -5071,7 +5444,36 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
  * the request's own ambient context may no longer reliably line up — see
  * sendMail()'s own identity-resolved account, which isn't necessarily the
  * same account `?account=` on the URL pointed at). */
+/**
+ * The draft copy this message replaces: `{uid, acc, ownerUser}`, or null.
+ *
+ * `previousAccountId` says which account it was saved in, because that need not
+ * be the one the message is written from by now — picking another sender in the
+ * From row moves it to another mailbox. A uid only names a message inside its
+ * own mailbox: looked up in the new one, it is somebody else's draft, and that
+ * is what used to be deleted. An account the caller may not use, or a request
+ * without the field for a draft elsewhere, deletes nothing.
+ */
+function previousDraft(payload, acc, previousUid = payload.previousUid) {
+  if (previousUid == null || previousUid === '') return null;
+  try {
+    const found = accounts.resolveAccountForSending(payload.previousAccountId || acc.id);
+    return { uid: previousUid, ...found };
+  } catch { return null; }
+}
+
+/** Deletes it. `count: false` when a new copy just took its place. */
+async function dropPreviousDraft(previous, { count = true } = {}) {
+  if (!previous) return;
+  const { uid, acc, ownerUser } = previous;
+  await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [uid])).catch(() => {});
+  if (!count) return;
+  noteDraftRemoved(userKey(ownerUser.username), acc);
+  events.broadcastForAccount(userKey(ownerUser.username), acc.id);
+}
+
 async function saveDraft(payload, acc, previousUid) {
+  const previous = previousDraft(payload, acc, previousUid);
   assertComposePayload(payload); // a 400 with a reason, not a TypeError 500 from Buffer.from
   const identities = store.getIdentities();
   const identity = identities.find((i) => i.id === payload.identityId) || identities[0] || { email: acc.email };
@@ -5080,11 +5482,18 @@ async function saveDraft(payload, acc, previousUid) {
   // a draft save is automatic, and an address that is not allowed simply falls
   // back to the identity's own rather than losing what somebody wrote.
   const fromEmail = effectiveFrom(identity, acc, payload.fromAddress);
+  const fromName = effectiveName(identity, acc, payload.fromName);
   const raw = await buildRaw({
-    from: identity.name ? { name: identity.name, address: fromEmail } : fromEmail,
+    from: fromName ? { name: fromName, address: fromEmail } : fromEmail,
     to: payload.to || undefined,
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
+    // Everything the composer needs to go on with it later, from any device:
+    // what it answers, its priority and the receipt it asks for.
+    inReplyTo: payload.inReplyTo || undefined,
+    references: payload.references || undefined,
+    priority: ['high', 'low'].includes(payload.priority) ? payload.priority : undefined,
+    headers: payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : undefined,
     subject: payload.subject || '',
     html: payload.html || undefined,
     text: payload.text || undefined,
@@ -5101,10 +5510,7 @@ async function saveDraft(payload, acc, previousUid) {
       contentType: a.contentType,
       cid: a.cid || undefined,
     })),
-  });
-  if (previousUid) {
-    await imap.hardDelete(acc.draftsFolder, [previousUid]).catch(() => {});
-  }
+  }, { keepBcc: true });
   let uid;
   try {
     ({ uid } = await imap.appendMessage(acc.draftsFolder, raw, ['\\Draft', '\\Seen']));
@@ -5135,7 +5541,10 @@ async function saveDraft(payload, acc, previousUid) {
   // cached `total` the sidebar and "Open drafts" both read has no other way of
   // learning that a draft was added. Only for a genuinely new one: an autosave
   // replaces its predecessor (hardDelete + append above), which is net zero.
-  if (config.cacheEnabled && !previousUid) {
+  // The old copy goes only now that the new one is stored: a refused APPEND
+  // (mailbox full) must not leave neither.
+  await dropPreviousDraft(previous, { count: previous?.acc.id !== acc.id });
+  if (config.cacheEnabled && previous?.acc.id !== acc.id) {
     cache.adjustFolderCounts(currentUser().userKey, acc.id, acc.draftsFolder, { totalDelta: 1 });
   }
   events.broadcastForAccount(currentUser().userKey, acc.id);
@@ -5176,7 +5585,7 @@ app.delete('/api/scheduled/:id', wrap(async (req, res) => {
 // idle.js's activity callback. Both run inside runAsUser(sender).
 scheduledSend.setHooks({
   saveFailedDraft: async (payload) => {
-    const { acc, ownerUser } = resolveIdentityAndAccount(payload);
+    const { acc, ownerUser } = resolveIdentityAndAccount(payload, { anyIdentity: true });
     return runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
   },
   markOriginal: async (original) => {
@@ -5308,7 +5717,7 @@ app.post('/api/drafts', wrap(async (req, res) => {
     draftUid: uid,
     draftFolder: acc.draftsFolder,
     draftAccountId: acc.id,
-    previousUid: req.body.previousUid,
+    previousUid: (req.body.previousAccountId || acc.id) === acc.id ? req.body.previousUid : null,
     subject: req.body.subject,
     inReplyTo: req.body.inReplyTo,
     references: req.body.references,
@@ -5383,6 +5792,8 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
+  const wrong = invalidRecipients(payload.to, payload.cc, payload.bcc);
+  if (wrong.length) return res.status(400).json({ error: `Not a valid email address: ${wrong.join(', ')}` });
   let acc, ownerUser, identity;
   try {
     ({ acc, ownerUser, identity } = resolveIdentityAndAccount(payload));
@@ -5392,6 +5803,14 @@ app.post('/api/send', wrap(async (req, res) => {
     assertFrom(identity, acc, payload.fromAddress);
   } catch (e) {
     return res.status(400).json({ error: e.message });
+  }
+  // From the outbox of a device that was offline: it sends again whatever it got
+  // no answer for, including a message that did arrive. Once is enough. Here and
+  // not further up: a request refused above has sent nothing.
+  if (payload.sendKey) {
+    const key = String(payload.sendKey).slice(0, 100);
+    delete payload.sendKey;
+    if (!cache.claimFilterSend(currentUser().viewerKey, '', key, 'outbox')) return res.json({ queued: true, already: true });
   }
   // The Message-ID, minted now — before the message is held back, queued or
   // sent — so that whichever of the three exits below it takes, the id rides
@@ -5404,6 +5823,8 @@ app.post('/api/send', wrap(async (req, res) => {
     const domain = from.includes('@') ? from.split('@').pop().replace(/[^A-Za-z0-9.-]/g, '') : '';
     payload.messageId = `<${crypto.randomUUID()}@${domain || 'hmelj.local'}>`;
   }
+  // Resolved with the caller's own access, like originalTarget below.
+  const previous = previousDraft(payload, acc);
   // Only the values the composer offers; anything else means no reminder.
   if (!followUps.ALLOWED_DAYS.includes(Number(payload.followUpDays))) delete payload.followUpDays;
   // Resolved here, while the request's own ALS context is still the caller's —
@@ -5417,7 +5838,7 @@ app.post('/api/send', wrap(async (req, res) => {
   // writes a NEW recovery draft further down, which links itself again.
   forgetDraftLink((table) => {
     draftLinks.unlinkOriginal(table, payload.original);
-    if (payload.previousUid != null) draftLinks.unlinkDraft(table, acc.id, payload.previousUid);
+    if (previous) draftLinks.unlinkDraft(table, previous.acc.id, previous.uid);
   });
 
   // Send later. Everything above still runs first on purpose: a message with no
@@ -5432,11 +5853,7 @@ app.post('/api/send', wrap(async (req, res) => {
   const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
   if (undoSeconds > 0) {
     const rec = scheduledSend.schedule(currentUser().viewerKey, { ...payload, undo: true }, Date.now() + undoSeconds * 1000);
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-      events.broadcastForAccount(userKey(ownerUser.username), acc.id);
-    }
+    await dropPreviousDraft(previous);
     // `undo` rather than `scheduled` so the composer knows to show a countdown
     // toast instead of the "queued for later" one — same record either way.
     return res.json({ undo: rec, undoSeconds });
@@ -5446,11 +5863,7 @@ app.post('/api/send', wrap(async (req, res) => {
     const rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt);
     // The draft this was composed from is finished with, exactly as it would be
     // after an immediate send.
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-      events.broadcastForAccount(userKey(ownerUser.username), acc.id);
-    }
+    await dropPreviousDraft(previous);
     return res.json({ scheduled: rec });
   }
 
@@ -5472,6 +5885,7 @@ app.post('/api/send', wrap(async (req, res) => {
     // fail the send itself.
     try { followUps.register(currentUser().viewerKey, sent?.ownerKey, payload, sent?.accountId || acc.id); }
     catch (e) { log.warn('Could not keep the follow-up reminder:', e.message); }
+    scheduledSend.noteRejected(senderKey, sent, payload);
     // Everyone it went to becomes a contact (opt-out: settings.autoAddContacts).
     // After the send, not before — a message that bounced at the handshake is no
     // evidence the address was typed right. See server/contacts.js.
@@ -5483,10 +5897,7 @@ app.post('/api/send', wrap(async (req, res) => {
       await markOriginal(originalTarget).catch((e) =>
         log.debug(`Could not mark ${originalTarget.folder}/${originalTarget.uid} as ${originalTarget.kind}:`, e.message));
     }
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-    }
+    await dropPreviousDraft(previous);
     events.broadcastForAccount(ownerKey, acc.id); // Sent folder (and the now-gone draft, if any) changed — let other open tabs (owner's and every grantee's) know
   } catch (e) {
     log.warn(`Background send failed for ${acc.label}:`, e.message);
@@ -5511,15 +5922,17 @@ app.post('/api/send', wrap(async (req, res) => {
     } catch (e2) {
       log.error('Also failed to save the failed send as a draft:', e2.message);
     }
+    events.sendFailed(senderKey, { subject: payload.subject || '', error: e.message });
     // Reaches you even if the compose window (and the whole tab/device) is
     // long gone by the time this resolves — reuses the Web Push
     // infrastructure rather than a second, foreground-only notification
     // mechanism. If push isn't set up anywhere, the draft is still sitting
     // in Drafts either way — never silent data loss, just less immediate.
     // Always to the person who actually clicked send, not the account owner.
+    const senderLang = store.getSettingsFor(senderKey).language || 'en';
     await push.sendPushToUser(senderKey, {
-      title: 'Message failed to send',
-      body: `${payload.subject || '(no subject)'} — ${e.message}`,
+      title: pushI18n.t(senderLang, 'Message failed to send'),
+      body: `${payload.subject || pushI18n.t(senderLang, '(no subject)')} — ${e.message}`,
       icon: '/icons/icon-192.png',
       tag: `hmelj-send-fail-${Date.now()}`,
       data: draftUid ? { accountId: acc.id, folder: acc.draftsFolder, uid: draftUid } : {},
@@ -5533,6 +5946,7 @@ app.post('/api/send', wrap(async (req, res) => {
 // body preview — which is why this runs at startup rather than waiting for
 // whichever page happens to re-register next.
 push.reconcileSubscriptionOwners();
+push.resumePending().catch((e) => log.warn('Resuming notifications failed:', e.message));
 
 app.listen(config.port, config.host, () => {
   console.log(`\n  🌿  Hmelj webmail running at http://${config.host}:${config.port}`);
@@ -5540,6 +5954,8 @@ app.listen(config.port, config.host, () => {
 });
 
 sync.start();
+// Carries on with whatever a restart interrupted (server/jobs.js).
+jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is
 // disabled — a scheduled message must still go out on a cache-less instance.
 scheduledSend.start();

@@ -8,6 +8,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { config } from './config.js';
 import { log } from './log.js';
+import { portOr } from './mailHosts.js';
 
 const plog = log.scope('presets');
 
@@ -25,7 +26,7 @@ const BUILTIN_PRESETS = [
     id: 't-2', name: 'T-2 (Slovenija)',
     imapHost: 'imap.t-2.net', imapPort: 993, imapTls: true,
     smtpHost: 'smtp.t-2.net', smtpPort: 465, smtpTls: true,
-    helpText: 'Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.',
+    helpText: 'The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.',
     helpUrl: 'https://www.t-2.net/t-2-elektronska-posta',
   },
   {
@@ -131,10 +132,10 @@ export function savePreset(input, existingId = null) {
     id: idx >= 0 ? list[idx].id : crypto.randomUUID(),
     name: input.name || 'Preset',
     imapHost: input.imapHost || '',
-    imapPort: +input.imapPort || 993,
+    imapPort: portOr(input.imapPort, 993),
     imapTls: input.imapTls !== false,
     smtpHost: input.smtpHost || '',
-    smtpPort: +input.smtpPort || 465,
+    smtpPort: portOr(input.smtpPort, 465),
     smtpTls: input.smtpTls !== false,
     helpText: input.helpText || '',
     helpUrl: input.helpUrl || '',

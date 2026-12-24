@@ -23,8 +23,8 @@
 //      its own document, so the keydown never reaches this listener at all.
 //      messageFrame.js forwards those out as a postMessage; see onFrameKey.
 /* global $, $$, state, quickToggleRead, quickDelete, quickRefile, refileFor,
-   openMessage, closeMessage, navCollapseOneLevel, renderedRows, snoozeRow,
-   Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame,
+   openMessage, closeMessage, stepMessage, openRow, SinglePane, navCollapseOneLevel, renderedRows, snoozeRow,
+   Compose, Dialog, Settings, AttachmentViewer, Analytics, AdvancedSearch, Tasks, isUserMenuOpen, MessageFind, MessageFrame, MessageZoom,
    I18n, toast, esc, openFolder, rowUids, listedFolderFor, showMessageMenu */
 
 const Shortcuts = (() => {
@@ -47,11 +47,16 @@ const Shortcuts = (() => {
     if (document.querySelector('.dialog-backdrop')) return true;
     if (document.querySelector('#theme-picker-backdrop')) return true;
     if (document.querySelector('.ctx-menu')) return true;
+    // Its entries have the arrow keys; Delete there must not reach the mail behind.
+    if (document.querySelector('#user-menu-backdrop.open')) return true;
     if (typeof AttachmentViewer !== 'undefined' && AttachmentViewer.isOpen()) return true;
     if (typeof Compose !== 'undefined' && Compose.isOpen()) return true;
     if (typeof Settings !== 'undefined' && Settings.isOpen()) return true;
     if (typeof Analytics !== 'undefined' && Analytics.isOpen()) return true;
     if (typeof MessageFind !== 'undefined' && MessageFind.isOpen()) return true;
+    if (typeof AdvancedSearch !== 'undefined' && AdvancedSearch.isOpen()) return true;
+    if (typeof Tasks !== 'undefined' && Tasks.isOpen()) return true;
+    if (typeof isUserMenuOpen === 'function' && isUserMenuOpen()) return true;
     return false;
   }
 
@@ -85,17 +90,32 @@ const Shortcuts = (() => {
     return null;
   }
 
+  /** Is a message filling the area in place of the list (singlePane.js)? */
+  const reading = () => typeof SinglePane !== 'undefined' && state.openKey != null && SinglePane.showing();
+
   /** Where the keyboard is. Falls back to the OPEN message, so clicking a
    *  message and then pressing a key does the obvious thing without having to
    *  arrow onto it first, and to the first row when neither is set. */
   function current() {
     const all = rows();
+    // A message that covers the list is what every key means then: the cursor
+    // is on a row nobody can see.
+    if (reading()) {
+      // Not in the list any more (read, with "unread only" on): still the open one.
+      return all.find((m) => rowKey(m) === String(state.openKey)) || (typeof openRow === 'function' ? openRow() : null);
+    }
     if (!all.length) return null;
     const want = String(state.cursorKey ?? state.openKey ?? '');
     return all.find((m) => rowKey(m) === want) || all[0];
   }
 
-  function moveCursor(delta) {
+  function moveCursor(delta, desc = '') {
+    if (reading()) {
+      // Letters go to the next message; the arrows scroll the one being read.
+      if (desc.startsWith('arrow')) $('#reading-pane').scrollBy({ top: delta * 90 });
+      else stepMessage(delta);
+      return;
+    }
     const all = rows();
     if (!all.length) return;
     const want = String(state.cursorKey ?? state.openKey ?? '');
@@ -143,10 +163,10 @@ const Shortcuts = (() => {
    * "ctrl+q", "shift+/", "delete", "j". Every handler is a call into app.js.
    */
   const BINDINGS = [
-    { keys: ['j', 'arrowdown'], help: 'Next message', run: () => moveCursor(1) },
-    { keys: ['k', 'arrowup'], help: 'Previous message', run: () => moveCursor(-1) },
+    { keys: ['j', 'arrowdown'], help: 'Next message', run: (desc) => moveCursor(1, desc) },
+    { keys: ['k', 'arrowup'], help: 'Previous message', run: (desc) => moveCursor(-1, desc) },
     { keys: ['enter', 'o'], help: 'Open', run: () => actOnCursor((m) => openMessage(m), { advance: false }) },
-    { keys: ['u'], help: 'Back to the list', run: () => navCollapseOneLevel() },
+    { keys: ['u'], help: 'Back to the list', run: () => (reading() ? closeMessage() : navCollapseOneLevel()) },
     { keys: ['c'], help: 'Compose', run: () => Compose.open() },
     { keys: ['/'], help: 'Search', run: () => { const el = $('#search-input'); el?.focus(); el?.select(); } },
 
@@ -165,6 +185,12 @@ const Shortcuts = (() => {
     { keys: ['r'], help: 'Reply', run: () => replyFromCursor(false) },
     { keys: ['a'], help: 'Reply to all', run: () => replyFromCursor(true) },
     { keys: ['f'], help: 'Forward', run: () => forwardFromCursor() },
+
+    // Text size of the message being read. Not Ctrl with these keys: that is
+    // the browser's own zoom, and it stays the browser's.
+    { keys: ['+', '='], help: 'Larger message text', run: () => MessageZoom.step(1) },
+    { keys: ['-'], help: 'Smaller message text', run: () => MessageZoom.step(-1) },
+    { keys: ['0'], help: 'Message text at 100 %', run: () => MessageZoom.reset() },
 
     { keys: ['?', 'shift+/'], help: 'This list', run: () => showHelp() },
   ];
@@ -194,6 +220,10 @@ const Shortcuts = (() => {
   }
 
   function snoozeAtCursor(m) {
+    // With the message covering the list the row has no place on screen: there
+    // it opens where the toolbar's own Snooze button opens it.
+    const btn = reading() ? $('#message-view .mv-tb-btn[data-act="snooze"]') : null;
+    if (btn) { const b = btn.getBoundingClientRect(); return snoozeRow(m, b.left, b.bottom + 4); }
     const li = elFor(rowKey(m));
     const r = li ? li.getBoundingClientRect() : { left: 80, bottom: 80 };
     // The picker is a context menu and needs somewhere to appear: the row it
@@ -223,7 +253,7 @@ const Shortcuts = (() => {
    */
   function showHelp() {
     const rowsHtml = BINDINGS.map((b) => `<tr>
-      <td class="kb-keys">${b.keys.map((k) => `<kbd>${esc(prettyKey(k))}</kbd>`).join(' ')}</td>
+      <td class="kb-keys">${[...new Set(b.keys.map(prettyKey))].map((k) => `<kbd>${esc(k)}</kbd>`).join(' ')}</td>
       <td>${esc(I18n.t(b.help))}</td></tr>`).join('');
     // Its own scroll region rather than relying on the dialog's: seventeen
     // bindings plus a hint is taller than a laptop window, and letting the
@@ -236,10 +266,14 @@ const Shortcuts = (() => {
   }
 
   const KEY_LABELS = {
-    arrowdown: '↓', arrowup: '↑', enter: '↵', delete: 'Del', backspace: '⌫',
-    'ctrl+q': 'Ctrl+Q', 'ctrl+u': 'Ctrl+U', 'shift+/': '?',
+    arrowdown: '↓', arrowup: '↑', enter: '↵', delete: 'Del', backspace: '⌫', 'shift+/': '?',
   };
-  const prettyKey = (k) => KEY_LABELS[k] || k.toUpperCase();
+  /** As the key is printed on the keyboard, which differs by language
+   *  ("Entf", "Strg"). Two bindings can be one key ("?" is shift+/ on some
+   *  layouts): showHelp() lists each label once. */
+  const prettyKey = (k) => (k.startsWith('ctrl+')
+    ? `${I18n.t('Ctrl')}+${prettyKey(k.slice(5))}`
+    : I18n.t(KEY_LABELS[k] || k.toUpperCase()));
 
   /* ---------- the listener ---------- */
 
@@ -275,12 +309,15 @@ const Shortcuts = (() => {
     // Caught so one broken binding cannot wedge the keyboard — but logged
     // loudly, because a silently swallowed throw here is exactly what made a
     // whole broken cursor layer look like "the key does nothing".
-    try { binding.run(); } catch (err) { console.error(`Shortcut "${desc}" failed:`, err); }
+    try { binding.run(desc); } catch (err) { console.error(`Shortcut "${desc}" failed:`, err); }
     return true;
   }
 
   function init() {
-    document.addEventListener('keydown', (e) => handle(e));
+    // A key something else has already answered is spent: the Enter that
+    // confirms a dialog closes it before it gets here, so busy() no longer sees
+    // one, and the same press also opened the message under the cursor.
+    document.addEventListener('keydown', (e) => { if (!e.defaultPrevented) handle(e); });
     // Keys pressed with the caret inside the message body land in the frame's
     // OWN document and never reach the listener above — messageFrame.js posts
     // them out. Without this, clicking into a message to read it silently turns

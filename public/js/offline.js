@@ -61,11 +61,13 @@ const Offline = (() => {
   let user = null;
   let ready = null;           // Promise<boolean> — the bindUser handshake
   let envSnapshot = null;     // in-memory copy of the envelopes store (see envelopes())
+  let envEpoch = 0;           // counts the writes that made such a copy stale
+  const dropSnapshot = () => { envSnapshot = null; envEpoch++; };
 
   /* ---------- small helpers ---------- */
 
   function deviceSettings() {
-    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY) || '{}') }; }
+    try { return SettingLimits.repairAll({ ...DEFAULTS, ...JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY) || '{}') }); }
     catch { return { ...DEFAULTS }; }
   }
   function enabled() { return deviceSettings().offlineEnabled !== false; }
@@ -97,7 +99,7 @@ const Offline = (() => {
     // it in place would show the previous user's message list to this one until
     // the next reload. Records are user-prefixed as a second line of defence,
     // but this is the first.
-    envSnapshot = null;
+    dropSnapshot();
     try { localStorage.setItem(USER_KEY, user); } catch { /* private mode */ }
     ready = OfflineDb.bindUser(user).then((ok) => {
       if (ok) OfflineDb.requestPersistence(); // fire-and-forget; a refusal is fine
@@ -108,11 +110,20 @@ const Offline = (() => {
 
   /** Everything gone — logout, a different user, or the Settings button. */
   async function wipe() {
-    envSnapshot = null;
+    dropSnapshot();
     await OfflineDb.wipe();
     try { localStorage.removeItem(USER_KEY); } catch {}
     user = null;
     ready = null;
+  }
+
+  /** "Delete saved mail" in Settings: the mail, and only the mail. What is
+   *  waiting in the outbox is not a copy of anything, and the session and the
+   *  account list are what the next download starts from. */
+  async function clearMail() {
+    for (const s of ['lists', 'envelopes', 'bodies', 'bodyIndex']) await OfflineDb.clear(s);
+    for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
+    dropSnapshot();
   }
 
   async function usable() {
@@ -194,8 +205,10 @@ const Offline = (() => {
     if (envSnapshot) return envSnapshot;
     if (!await usable()) return [];
     const prefix = OfflineDb.k(currentUser()) + '\u0000';
-    envSnapshot = await OfflineDb.getAllByPrefix('envelopes', prefix);
-    return envSnapshot;
+    const epoch = envEpoch;
+    const rows = await OfflineDb.getAllByPrefix('envelopes', prefix);
+    if (epoch === envEpoch) envSnapshot = rows; // written to meanwhile: right for now, not worth keeping
+    return rows;
   }
 
   /** Text an offline search matches against. Built once, at write time — a
@@ -238,11 +251,17 @@ const Offline = (() => {
       });
     }
     if (!records.length) return;
+    // The text of a saved body was folded in when that body was stored, and is
+    // not folded in again: a list refresh must not take it out of the search.
+    await Promise.all(records.map(async (r) => {
+      const text = (await OfflineDb.get('envelopes', r.key))?.text;
+      if (text) Object.assign(r, { text, search: `${r.search} ${text}` });
+    }));
     // One transaction for the whole page: 50 separate ones is 50 commits.
     await OfflineDb.putMany('envelopes', records);
     // The snapshot is now stale in a way that matters immediately (the row the
     // user is about to search for). Cheapest correct answer: drop it.
-    envSnapshot = null;
+    dropSnapshot();
   }
 
   /* ---------- inline (cid:) images ---------- */
@@ -544,9 +563,9 @@ const Offline = (() => {
     const text = String(msg.text || '').slice(0, 4000).toLowerCase();
     if (!text) return;
     const next = `${searchTextOf(env.msg)} ${text}`;
-    if (next === env.search) return;
-    await OfflineDb.put('envelopes', { ...env, search: next });
-    envSnapshot = null;
+    if (next === env.search && env.text) return;
+    await OfflineDb.put('envelopes', { ...env, text, search: next });
+    dropSnapshot();
   }
 
   /* ---------- recall (the offline path) ---------- */
@@ -629,60 +648,40 @@ const Offline = (() => {
 
   /* ---------- building a list locally ---------- */
 
-  /**
-   * A search string, as much of it as can be answered from envelopes.
-   *
-   * The server's own query language (server/searchQuery.js) is richer than
-   * this, and pretending otherwise would be the wrong kind of clever: what is
-   * supported here is the handful of terms that carry most searches —
-   * from:/to:/subject:, is:unread, is:starred, has:attachment — plus bare words
-   * matched against subject, correspondents and (where the body is cached) the
-   * message text. Everything is AND-ed, quotes group.
-   */
-  function parseQuery(q) {
-    const terms = [];
-    const re = /"([^"]+)"|(\S+)/g;
-    let m;
-    while ((m = re.exec(q || '')) !== null) {
-      const raw = (m[1] ?? m[2]).trim();
-      if (!raw) continue;
-      const f = raw.match(/^(from|to|subject|is|has):(.*)$/i);
-      if (f) terms.push({ field: f[1].toLowerCase(), value: f[2].replace(/^"|"$/g, '').toLowerCase() });
-      else terms.push({ field: 'any', value: raw.toLowerCase() });
-    }
-    return terms;
+  /* The search language is the server's own — both sides run the same file
+     (searchSyntax.js). What differs is only what there is to look at: the rows
+     saved on this device, and the text of the messages whose bodies are. */
+
+  /** The folders of one account as far as this device knows them: the saved
+   *  folder list, or failing that the folders its saved messages sit in. */
+  async function foldersOf(account, all) {
+    const rec = await OfflineDb.get('kv', urlKey(`/api/folders?account=${encodeURIComponent(account)}`));
+    if (Array.isArray(rec?.data) && rec.data.length) return rec.data;
+    return [...new Set(all.filter((e) => e.account === account).map((e) => e.folder))]
+      .map((path) => ({ path, name: path.split(/[/.]/).pop() }));
   }
 
-  function matches(env, terms) {
-    const msg = env.msg || {};
-    const people = (list) => (list || []).map((p) => `${p?.name || ''} ${p?.address || ''}`).join(' ').toLowerCase();
-    for (const t of terms) {
-      switch (t.field) {
-        case 'from':
-          if (!people(msg.from ? [msg.from] : []).includes(t.value)) return false;
-          break;
-        case 'to':
-          if (!people(msg.to).includes(t.value)) return false;
-          break;
-        case 'subject':
-          if (!String(msg.subject || '').toLowerCase().includes(t.value)) return false;
-          break;
-        case 'is':
-          if (t.value === 'unread' && msg.seen) return false;
-          if (t.value === 'read' && !msg.seen) return false;
-          if ((t.value === 'starred' || t.value === 'flagged') && !isFlagged(msg)) return false;
-          break;
-        case 'has':
-          if (t.value === 'attachment' && !msg.hasAttachment) return false;
-          break;
-        default:
-          if (!env.search.includes(t.value)) return false;
-      }
+  /** The mailboxes an `in:` search means, for every account the view covers. */
+  async function namedScopes(terms, accountIds, all) {
+    const accounts = await accountsForPrefetch();
+    const scopes = [];
+    const unknown = new Map();
+    for (const id of accountIds) {
+      const r = SearchSyntax.resolveFolders(terms, await foldersOf(id, all), accounts.find((a) => a.id === id));
+      for (const folder of r.paths) scopes.push({ account: id, folder });
+      for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
     }
-    return true;
+    // As on the server: only a name no account knows is worth mentioning.
+    return { scopes, unknown: [...unknown].filter(([, n]) => n === accountIds.length).map(([name]) => name) };
   }
 
-  const isFlagged = (m) => (m.flags || []).some((f) => String(f).toLowerCase() === '\\flagged');
+  /** Accounts with messages in reach that a term could not be checked against,
+   *  because the saved row does not say (no size, no attachment names). */
+  function unanswered(rows, terms, fields, missing, accounts) {
+    if (![...terms.required, ...terms.excluded].some((t) => fields.includes(t.field))) return [];
+    const ids = new Set(rows.filter((e) => missing(e.msg)).map((e) => e.account));
+    return accounts.filter((a) => ids.has(a.id)).map((a) => a.label || a.email);
+  }
 
   /**
    * Build a message list out of cached envelopes.
@@ -703,14 +702,20 @@ const Offline = (() => {
     if (!await usable()) return null;
     const all = await envelopes();
     if (!all.length) return null;
-    const want = scopes?.length ? new Set(scopes.map((s) => `${s.account}\u0000${s.folder}`)) : null;
-    const terms = parseQuery(q);
-    const hits = all.filter((e) => {
-      if (want && !want.has(`${e.account}\u0000${e.folder}`)) return false;
-      if (unread && e.msg.seen) return false;
-      if (flagged && !isFlagged(e.msg)) return false;
-      return matches(e, terms);
-    });
+    const { terms: inTerms, rest } = SearchSyntax.splitFolderTerms(q);
+    let unknownFolders = [];
+    if (inTerms.length) {
+      const ids = [...new Set((scopes?.length ? scopes : all).map((s) => s.account))];
+      ({ scopes, unknown: unknownFolders } = await namedScopes(inTerms, ids, all));
+    }
+    const want = inTerms.length || scopes?.length ? new Set(scopes.map((s) => `${s.account}\u0000${s.folder}`)) : null;
+    const terms = SearchSyntax.parse(SearchSyntax.resolveDates(rest));
+    const inScope = all.filter((e) => (!want || want.has(`${e.account}\u0000${e.folder}`))
+      && !(unread && e.msg.seen) && !(flagged && !e.msg.flagged));
+    const hits = inScope.filter((e) => SearchSyntax.matches(e.msg, terms, { text: e.search }));
+    const accounts = await accountsForPrefetch();
+    const notSearched = unanswered(inScope, terms, ['filename', 'filetype'], (m) => m.hasAttachment && m.attachmentNames == null, accounts);
+    const notSearchedSize = unanswered(inScope, terms, ['larger', 'smaller'], (m) => !(m.size > 0), accounts);
     hits.sort((a, b) => (b.date || 0) - (a.date || 0));
     // The queue is applied HERE rather than to the finished list, because only
     // the envelope knows which account its row belongs to — a locally-built
@@ -738,12 +743,15 @@ const Offline = (() => {
       total: live.length, page, pageSize,
       messages: live.slice(start, start + pageSize),
       scope: 'offline', _local: true, _cachedAt: Date.now(),
+      ...(unknownFolders.length ? { unknownFolders } : {}),
+      ...(notSearched.length ? { notSearched } : {}),
+      ...(notSearchedSize.length ? { notSearchedSize } : {}),
     };
   }
 
   /* ---------- prefetch ---------- */
 
-  let prefetching = false;
+  let prefetching = null; // the pass under way
   let prefetchTimer = null;
   let lastPassAt = 0;
   let standDownUntil = 0;
@@ -763,20 +771,30 @@ const Offline = (() => {
    * makes the list feel slow has defeated itself.
    */
   async function prefetch({ force = false } = {}) {
+    if (force) {
+      // Asked for by hand: neither a pass already under way nor an earlier
+      // stand-down is an answer to that.
+      await prefetching;
+      standDownUntil = 0;
+    }
     if (prefetching || !await usable()) return;
     if (!window.Connection?.isOnline?.()) return;
     if (saveDataOn() && !force) return;
     if (!force && Date.now() < standDownUntil) return;
     if (!force && Date.now() - lastPassAt < PASS_MIN_GAP_MS) return;
-    prefetching = true;
     lastPassAt = Date.now();
+    prefetching = prefetchPass();
+    try { return await prefetching; } finally { prefetching = null; }
+  }
+
+  /** True when the pass got to its end, false when it had to stop early. */
+  async function prefetchPass() {
     try {
       const s = deviceSettings();
       const keep = Math.max(0, Number(s.offlineMessages) || 0);
-      if (!keep) return;
       const accounts = (await accountsForPrefetch()).filter((a) => !a.disabled);
       for (const acct of accounts) {
-        if (!window.Connection?.isOnline?.()) return;
+        if (!window.Connection?.isOnline?.() || Date.now() < standDownUntil) return false;
         await primeEnvelopes(acct.id, keep);
         await fetchMissingBodies(acct.id, keep);
         // A separate pass, not part of the body loop: a message whose body was
@@ -795,9 +813,8 @@ const Offline = (() => {
       // whatever the running counter says.
       await maybeEvict(0, { force: true });
       await OfflineDb.put('meta', { key: 'lastPrefetch', value: Date.now() });
-      return true;
+      return window.Connection?.isOnline?.() !== false && Date.now() >= standDownUntil;
     } catch { /* nothing here is worth a toast; the next pass tries again */ }
-    finally { prefetching = false; }
     return false;
   }
 
@@ -863,13 +880,17 @@ const Offline = (() => {
       if (!window.Connection?.isOnline?.()) return;
       await waitForQuiet();
       let data;
+      const url = `/api/messages/INBOX?page=${page}&account=${encodeURIComponent(accountId)}`;
       try {
         // Through API.get, so the response lands in the `lists` cache and its
         // rows in `envelopes` by exactly the same path a real page view takes.
         // `background` keeps it out of the reachability decision, and the
         // timeout keeps a slow answer from holding a connection — see api.js.
-        data = await API.get(`/api/messages/INBOX?page=${page}&account=${encodeURIComponent(accountId)}`,
+        data = await API.get(url,
           { background: true, timeoutMs: BODIES_TIMEOUT_MS });
+        // api.js does not wait for the rows to be stored, and the next step
+        // reads them back: on a fresh device it found none and saved nothing.
+        await harvest(url, data);
       } catch (e) {
         if (e?.timedOut) standDown();
         return; // offline again, slow, or this account can't be listed
@@ -968,7 +989,7 @@ const Offline = (() => {
       await OfflineDb.deleteBody(key);
       await OfflineDb.del('envelopes', key);
     }
-    envSnapshot = null;
+    dropSnapshot();
   }
 
   /** Kick a pass shortly from now, collapsing a burst of callers into one. */
@@ -989,7 +1010,7 @@ const Offline = (() => {
   }
 
   return {
-    init, wipe, usable, enabled,
+    init, wipe, clearMail, usable, enabled,
     remember, recall, cachedSession, rememberSession,
     buildList, envelopes, attachment, forget,
     loadFonts, fontUrl, cacheFonts,

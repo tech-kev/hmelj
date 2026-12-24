@@ -3,10 +3,12 @@ package com.hmelj.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -66,9 +68,22 @@ class MainActivity : AppCompatActivity() {
     /** Routing data from a tapped push notification, waiting for the page to finish loading. */
     private var pendingPushTapData: String? = null
 
+    /** Single sign-on through a browser tab — see SsoLogin.kt. */
+    private val ssoLogin by lazy {
+        SsoLogin(this, { currentBackground() }, { webView.settings.userAgentString }, { loadServerUrl(it) })
+    }
+
     /** True while the WebView is showing the bundled offline stand-in rather than
      *  the app itself — see showOfflinePage(). */
     private var showingOfflinePage = false
+
+    /** Why that page is up, for it to say so (JsBridge.getOfflineReason): "" when the
+     *  server cannot be reached, "certificate" when its certificate is not trusted. */
+    @Volatile
+    private var offlineReason = ""
+
+    /** The app itself is being loaded and is not on screen yet. */
+    private var loadingServerUrl = false
 
     // Track back-press timing: second back press within 2 s opens server select
 
@@ -155,6 +170,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /** Tells the page that this app takes over /auth/oidc/start?app=1 (SsoLogin.kt).
+         *  An app without this method gets the page's plain sign-in link. */
+        @JavascriptInterface
+        fun supportsSso(): Boolean = true
+
         /** Can be called from web JS to open the change-server screen. */
         @JavascriptInterface
         fun changeServer() {
@@ -174,6 +194,10 @@ class MainActivity : AppCompatActivity() {
          *  the answer is "you're on the wrong Wi-Fi" or "the VPN is down". */
         @JavascriptInterface
         fun getServerUrl(): String = getSavedUrl() ?: ""
+
+        /** What the offline page has to explain — see offlineReason. */
+        @JavascriptInterface
+        fun getOfflineReason(): String = offlineReason
 
         /**
          * Open a URL in a real browser, outside this WebView. Used by OAuth
@@ -236,7 +260,7 @@ class MainActivity : AppCompatActivity() {
          * (setSupportMultipleWindows is never enabled), so every link in a
          * message body quietly did nothing here.
          *
-         * http and https only. Like openExternal, this bridge is reachable from
+         * http, https and tel (the dialler) only. Like openExternal, this bridge is reachable from
          * page JS and must not become a general-purpose intent launcher — a
          * `mailto:` is handled by the page itself (it composes in Hmelj), and
          * nothing else is a link a message may hand us.
@@ -245,10 +269,11 @@ class MainActivity : AppCompatActivity() {
         fun openLink(url: String) {
             val uri = try { Uri.parse(url) } catch (e: Exception) { return }
             val scheme = uri.scheme?.lowercase()
-            if (scheme != "https" && scheme != "http") return
+            if (scheme != "https" && scheme != "http" && scheme != "tel") return
             runOnUiThread {
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    // ACTION_DIAL only fills in the number; calling stays the person's press.
+                    startActivity(Intent(if (scheme == "tel") Intent.ACTION_DIAL else Intent.ACTION_VIEW, uri))
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, getString(R.string.no_browser_for_signin), Toast.LENGTH_LONG).show()
                 }
@@ -613,6 +638,16 @@ class MainActivity : AppCompatActivity() {
         } else {
             openServerSelect(cancellable = false)
         }
+
+        // Started by the browser's answer to a sign-in, this app having been closed
+        // meanwhile. Not on a recreation: the answer in the intent is used up then.
+        if (savedInstanceState == null) handleSsoRedirect(intent)
+    }
+
+    private fun handleSsoRedirect(intent: Intent) {
+        val redirect = intent.getStringExtra(SsoLogin.EXTRA_REDIRECT) ?: return
+        intent.removeExtra(SsoLogin.EXTRA_REDIRECT)
+        ssoLogin.handleRedirect(Uri.parse(redirect), getSavedUrl())
     }
 
     // The app was already running (in the background or foreground) and the user tapped a
@@ -621,6 +656,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra(EXTRA_PUSH_DATA)?.let { deliverPushTapToJs(it) }
+        handleSsoRedirect(intent)
     }
 
     override fun onResume() {
@@ -643,6 +679,7 @@ class MainActivity : AppCompatActivity() {
         // whose token rotated while the app was closed — including installs that
         // predate PushTokenWorker and have been silently unregistered for a while.
         if (BuildConfig.PUSH_ENABLED) reRegisterPushToken()
+        PushControl.onForeground(applicationContext)
     }
 
     /** Ask FCM for the current token and hand it to PushTokenWorker to upload. */
@@ -682,6 +719,24 @@ class MainActivity : AppCompatActivity() {
         (webView.parent as? android.view.ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * Dark mode, text size, a new window size: handled in place (see configChanges in
+     * the manifest), so the page keeps the open message and whatever is being written.
+     *
+     * Two things the WebView reads only when it is created: whether the app's theme is
+     * a light one, which is where prefers-color-scheme comes from, and the system's text
+     * size. The theme is applied again, over itself, for the first; assigning the text
+     * size makes the WebView look at both.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        setTheme(R.style.Theme_Hmelj)
+        theme.applyStyle(R.style.Theme_Hmelj, true)
+        val zoom = Math.round(100 * newConfig.fontScale)
+        webView.settings.textZoom = zoom + 1 // the same value again would be ignored
+        webView.settings.textZoom = zoom
     }
 
     // The system can re-show the status/nav bars on its own whenever this window regains
@@ -725,6 +780,12 @@ class MainActivity : AppCompatActivity() {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
         hasNetwork = connectivityManager?.activeNetwork != null
+        // Registering reports the networks that are already there, too. The page was just
+        // loaded over those, so they are no reason to load it again: that swapped the
+        // offline page for the browser's own error page and back, right under the finger
+        // that was about to press "Try again".
+        @Suppress("DEPRECATION")
+        val known = connectivityManager?.allNetworks?.toMutableSet() ?: mutableSetOf()
         networkCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 hasNetwork = true
@@ -737,10 +798,12 @@ class MainActivity : AppCompatActivity() {
                 // NOT gated on isOnReader() any more — that checks for the original shell app's
                 // /reader.html, a page this app never has, so the restore hook
                 // could never actually fire here.
-                webView.postDelayed({ triggerNetworkRestoreSync() }, 2000)
+                val isNew = !known.remove(network)
+                webView.postDelayed({ if (isNew || !showingOfflinePage) triggerNetworkRestoreSync() }, 2000)
             }
 
             override fun onLost(network: Network) {
+                known.remove(network)
                 hasNetwork = connectivityManager?.activeNetwork != null
                 notifyNetworkLost()
             }
@@ -829,6 +892,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun loadServerUrl(url: String) {
         showingOfflinePage = false
+        loadingServerUrl = true
         cacheFallbackTried = false
         webView.settings.cacheMode =
             if (hasNetwork) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
@@ -843,8 +907,10 @@ class MainActivity : AppCompatActivity() {
      * at a plain-http LAN address, which is not a secure context, so the PWA's
      * cached shell doesn't exist here.
      */
-    private fun showOfflinePage() {
+    private fun showOfflinePage(reason: String = "") {
+        offlineReason = reason
         showingOfflinePage = true
+        loadingServerUrl = false
         webView.loadUrl("file:///android_asset/offline.html")
     }
 
@@ -941,6 +1007,7 @@ class MainActivity : AppCompatActivity() {
         val jsBridge = JsBridge()
         webView.addJavascriptInterface(jsBridge, "AndroidApp")
         webView.addJavascriptInterface(jsBridge, "AndroidCodexa") // back-compat alias
+        webView.addJavascriptInterface(PushBridge(applicationContext), "AndroidPush")
 
         // Without a DownloadListener the WebView silently drops EVERY download —
         // it ignores <a download> entirely and has nowhere else to send the
@@ -1007,8 +1074,17 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest
             ): Boolean {
                 val url = request.url.toString()
-                if (url.startsWith("mailto:") || url.startsWith("tel:")) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                if (request.isForMainFrame && ssoLogin.intercept(request.url, getSavedUrl())) return true
+                if (url.startsWith("mailto:")) {
+                    // This IS the mail app: the page writes to that address itself. Only a
+                    // page that cannot (an older server) passes it on to another app.
+                    view.evaluateJavascript(
+                        "typeof window.__hmeljMailto==='function' && window.__hmeljMailto(${jsStringLiteral(url)})"
+                    ) { taken -> if (taken != "true") openInOtherApp(request.url) }
+                    return true
+                }
+                if (url.startsWith("tel:")) {
+                    openInOtherApp(request.url)
                     return true
                 }
                 // Any navigation to a host other than the configured Hmelj server
@@ -1057,6 +1133,23 @@ class MainActivity : AppCompatActivity() {
                 showOfflinePage()
             }
 
+            // A certificate this device does not trust (self-signed, expired, wrong name).
+            // The WebView's default is to stop there with an empty page: no word about the
+            // reason and no way back to the server address. Still refused, but said so.
+            // Only while the app is being loaded — a request that fails later is the
+            // page's to handle, like any other (public/js/connection.js).
+            override fun onReceivedSslError(
+                view: WebView,
+                handler: android.webkit.SslErrorHandler,
+                error: android.net.http.SslError
+            ) {
+                handler.cancel()
+                val server = getSavedUrl()?.let { Uri.parse(it).host }
+                if (loadingServerUrl && server != null && Uri.parse(error.url).host == server) {
+                    showOfflinePage("certificate")
+                }
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 volumeKeyModeEnabled = false
@@ -1068,6 +1161,11 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                // A sign-in ends in a page load, so this is where its cookie gets
+                // to disk. onPause alone is not enough: a process killed in the
+                // foreground (crash, force stop) never gets there, and the next
+                // start asked for the password again.
+                CookieManager.getInstance().flush()
                 // The cache-only mode above exists to get the app onto the
                 // screen with no network; it must not outlive that load. Left
                 // on, every request the running app makes could be answered
@@ -1086,13 +1184,11 @@ class MainActivity : AppCompatActivity() {
                     if (real == "true") {
                         view.settings.cacheMode = WebSettings.LOAD_DEFAULT
                         cacheFallbackTried = false
+                        loadingServerUrl = false
                     }
                 }
                 val immersive = shouldBeImmersive(url)
-                pendingPushTapData?.let { data ->
-                    deliverPushTapToJs(data)
-                    pendingPushTapData = null
-                }
+                pendingPushTapData?.let { deliverPushTapToJs(it) }
                 runOnUiThread {
                     setImmersiveMode(immersive)
                     // Legacy path: inject --sat/--sab/--sal/--sar CSS vars for a web UI
@@ -1492,6 +1588,16 @@ class MainActivity : AppCompatActivity() {
     // with no Activity at all on a cold push-start — creates exactly the same ones.
     private fun createNotificationChannel() = MailNotifications.createChannels(this)
 
+    /** Hands an address to whatever app takes it. None may: a phone without a mail
+     *  app, a tablet without a dialler. */
+    private fun openInOtherApp(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, getString(R.string.no_app_for_link), Toast.LENGTH_LONG).show()
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Server URL management
     // -------------------------------------------------------------------------
@@ -1525,6 +1631,7 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putString(PREF_URL, url)
             .apply()
+            .also { PushControl.onServerChosen(applicationContext, url) }
 
     /** Forwards a fresh FCM token (or null on failure) to the currently-open page, if any. */
     private fun deliverPushTokenToJs(token: String?) {
@@ -1545,13 +1652,18 @@ class MainActivity : AppCompatActivity() {
      * `data: {accountId, folder, uid}` object, as raw JSON) to window.onCodexaPushTapped(),
      * if the page has defined that hook — lets Hmelj's frontend jump straight to the
      * tapped email/thread instead of just opening to whatever was last on screen.
+     *
+     * Without that hook the page is not the mail UI (the offline page, the sign-in
+     * page): the tap is kept until the next page load and delivered there.
      */
     private fun deliverPushTapToJs(dataJson: String) {
         runOnUiThread {
+            pendingPushTapData = dataJson
             webView.evaluateJavascript(
-                "if(typeof window.onCodexaPushTapped==='function') window.onCodexaPushTapped($dataJson);",
-                null
-            )
+                "typeof window.onCodexaPushTapped==='function' && (window.onCodexaPushTapped($dataJson), true)"
+            ) { taken ->
+                if (taken == "true" && pendingPushTapData == dataJson) pendingPushTapData = null
+            }
         }
     }
 

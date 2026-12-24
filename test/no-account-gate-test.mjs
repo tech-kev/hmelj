@@ -118,6 +118,18 @@ const accountsLine = app.split('\n').find((l) => l.includes("$('#btn-accounts-ma
 ok(accountsLine !== '' && !accountsLine.includes('requireAccount'),
    'Mail accounts is NOT gated — it is how you escape the empty state', accountsLine.trim());
 ok(app.includes("id=\"empty-add-account\""), 'the empty state carries its own Add button');
+// Opening Settings puts every page back to its start, which used to undo the
+// "show the form" the Add button had just asked for: it led to an empty list.
+ok(/accountsView = wizard \? 'wizard' : 'list'/.test(settings) && /open\('accounts', \{ wizard: true \}\)/.test(settings),
+   'the Add button opens the account form itself, not the empty list');
+// The second half of boot() runs whichever way the first mailbox arrives.
+ok(/if \(!state\.mailStarted\) \{ await startMail\(\); return; \}/.test(app),
+   'a first mailbox added later still gets live updates');
+{
+  const compose = fs.readFileSync(path.join(REPO, 'public/js/compose.js'), 'utf8');
+  ok(/function open\(\{[^\n]*\n\s*if \(!requireAccount\(\)\) return;/.test(compose),
+     'the composer refuses without a mailbox however it is reached (the c key, mailto:)');
+}
 
 console.log('styling and strings');
 ok(/body\.no-accounts/.test(css), 'app.css hides the mail chrome via body.no-accounts');

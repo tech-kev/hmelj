@@ -27,10 +27,10 @@ silhouette path, so the edge stays clean however the tiling happens to land.
 import io, sys
 
 BG      = '#0b57d0'   # same brand blue the old pigeon icon used
-BRACT_A = '#f0fadb'
-BRACT_B = '#c2e079'
-EDGE    = '#6ea233'
-STEM    = '#8fd14f'
+BRACT_A = '#ffffff'
+BRACT_B = '#cddaff'
+EDGE    = '#3f66d8'
+STEM    = '#9db8ff'
 PAPER   = '#ffffff'   # the envelope, carried over from the pigeon icon it replaced
 INK     = '#083a8c'
 
@@ -120,7 +120,7 @@ def mark():
     no rect.
 
     Readable on either background by construction: the envelope is white with a
-    navy outline, the cone pale green with an olive one, so neither disappears
+    navy outline, the cone white and pale blue with a blue one, so neither disappears
     on white or on dark.
     """
     body = svg()

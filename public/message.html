@@ -16,9 +16,24 @@
     // than flashing the default (app.js migrates it to the new name on boot).
     var d = JSON.parse(localStorage.getItem('hmelj-device-settings')
       || localStorage.getItem('hmail-device-settings') || '{}');
-    document.documentElement.dataset.theme = (d.theme && d.theme !== 'system')
-      ? d.theme
+    var theme = d.theme;
+    document.documentElement.dataset.theme = (theme && theme !== 'system')
+      ? theme
       : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var root = document.documentElement.style;
+    // 'custom' has no block in app.css; app.js leaves its derived colours here.
+    if (theme === 'custom') {
+      var c = JSON.parse(localStorage.getItem('hmelj-custom-theme') || '{}');
+      for (var k in c) root.setProperty(k, c[k]);
+    }
+    // Mirrors uiFontCss() in app.js: 'system-ui' is the bundled Instrument Sans,
+    // 'os-ui' the real OS font, generic keywords stay unquoted.
+    var GEN = { serif: 1, 'sans-serif': 1, monospace: 1, cursive: 1 };
+    if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? "'Instrument Sans', system-ui, sans-serif"
+      : d.uiFont === 'os-ui' ? "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+      : GEN[d.uiFont] ? d.uiFont : ("'" + d.uiFont + "', system-ui, sans-serif"));
+    if (d.uiFontSize) root.setProperty('--ui-scale', d.uiFontSize / 14);
+    if (d.uiFontWeight) root.setProperty('--ui-weight', d.uiFontWeight);
   } catch (e) { /* ignore — the script below applies a fallback regardless */ }
 })();
 </script>
@@ -50,11 +65,13 @@
 <script src="/js/connection.js"></script>
 <!-- Offline mode, before api.js: it is api.js that reads and writes this
      cache on every request (see public/js/offline.js). -->
+<script src="/js/settingLimits.js"></script>
 <script src="/js/offlineDb.js"></script>
 <script src="/js/offline.js"></script>
 <script src="/js/outbox.js"></script>
 <script src="/js/api.js"></script>
 <script src="/js/messageFrame.js"></script>
+<script src="/js/messageZoom.js"></script>
 <script src="/js/messageFind.js"></script>
 <script src="/js/attachmentViewer.js"></script>
 <script>
@@ -118,20 +135,33 @@
   API.account = parts[2] ? decodeURIComponent(parts[2]) : null;
   const view = document.getElementById('message-view');
   try {
-    const msg = await API.message(folder, uid, false);
+    let msg = await API.message(folder, uid, false);
     loaded = true; // from here on, a reconnect just drops the banner — no reload
     document.title = msg.subject + ' — Hmelj';
     const from = msg.from?.[0] || {};
     // The reading pane's look (app.js#buildMessageCard), without app.js: the
     // avatar's initials and colour are worked out the same way here.
-    const palette = ['#3c6e8f', '#8a5a2b', '#4d7a3a', '#8a4a6b', '#5a5fa8', '#a0522d', '#2f7a72'];
+    const palette = ['#3b6bb0', '#84630f', '#5b5fc7', '#a8436f', '#27737f', '#a94f2a', '#8450a8', '#566179'];
     const key = String(from.address || from.name || '').toLowerCase();
     let h = 0; for (const ch of key) h = (h * 31 + ch.codePointAt(0)) >>> 0;
     const words = String(from.name || '').replace(/[^\p{L}\p{N}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
     const ini = (words.length >= 2 ? words[0][0] + words[words.length - 1][0]
       : (words[0] || String(from.address || '?').split('@')[0]).slice(0, words.length ? 1 : 2)).toUpperCase();
     const icon = (n) => `<span class="app-icon" style="--icon:url(/images/${n}.svg)" aria-hidden="true"></span>`;
-    const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : I18n.num(n / 1048576, 1) + ' MB';
+    // app.js#fmtDate({ long: true }): the chosen date and time format.
+    const pad = (n) => String(n).padStart(2, '0');
+    const when = (d) => {
+      const [y, mo, da, h] = [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate()), d.getHours()];
+      const time = settings.timeFormat === '12' ? `${h % 12 || 12}:${pad(d.getMinutes())} ${h < 12 ? 'AM' : 'PM'}` : `${pad(h)}:${pad(d.getMinutes())}`;
+      const date = { 'MM/DD/YYYY': `${mo}/${da}/${y}`, 'YYYY-MM-DD': `${y}-${mo}-${da}`,
+        'D MMM YYYY': `${d.getDate()} ${I18n.months()[d.getMonth()]} ${y}` }[settings.dateFormat] || `${da}.${mo}.${y}`;
+      return `${date} ${time}`;
+    };
+    const date = msg.date ? when(new Date(msg.date)) : '';
+    // Pictures drawn inside the text are not attachments too (app.js does the same).
+    const files = msg.attachments.filter((a) => !a.inlineUsed);
+    const cc = (msg.cc || []).map((t) => t.address).join(', ');
     view.innerHTML = `
       <h1 class="mv-title" data-no-i18n>${esc(msg.subject)}</h1>
       <article class="mv-card">
@@ -140,14 +170,17 @@
             <span class="mv-avatar" style="--av:${palette[h % palette.length]}" aria-hidden="true">${esc(ini)}</span>
             <div class="mv-sender-main">
               <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${esc(from.name || from.address || '')}</span></div>
-              <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}</span></div>
-              <div class="mv-date mv-date-under">${esc(new Date(msg.date).toLocaleString())}</div>
+              <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}${cc ? ` · ${esc(I18n.t('Cc'))}: ${esc(cc)}` : ''}</span></div>
+              <div class="mv-date mv-date-under">${esc(date)}</div>
             </div>
-            <div class="mv-sender-side"><span class="mv-date">${esc(new Date(msg.date).toLocaleString())}</span></div>
+            <div class="mv-sender-side"><span class="mv-date">${esc(date)}</span>
+              <button type="button" class="icon-btn mv-popout-zoom" id="btn-text-size" title="${escAttr(I18n.t('Text size'))}" aria-label="${escAttr(I18n.t('Text size'))}">${icon('text-size')}</button></div>
           </div>
         </div>
+        ${msg.blockedRemote > 0 ? `<div class="mv-banner">${icon('image')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
+          <span class="mv-banner-acts"><button type="button" class="btn-sm" id="btn-show-images">${esc(I18n.t('Show images'))}</button></span></div>` : ''}
         <div class="mv-body" id="mv-body-slot"></div>
-        ${msg.attachments.length ? '<div class="mv-attachments">' + msg.attachments.map((a) =>
+        ${files.length ? '<div class="mv-attachments">' + files.map((a) =>
           `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}" title="${escAttr(a.filename)}"><span class="attach-ico">${icon('file')}</span><span class="attach-text"><span class="attach-name" data-no-i18n>${esc(a.filename)}</span><span class="attach-size">${esc(size(a.size))}</span></span></a>`).join('') + '</div>' : ''}
       </article>`;
     const cs = getComputedStyle(document.documentElement);
@@ -167,27 +200,47 @@
     const knownFont = settings.messageFont === 'system-ui' || settings.messageFont === 'serif'
       || settings.messageFont === 'sans-serif' || settings.messageFont === 'monospace' || settings.messageFont === 'cursive'
       || customFonts.some((f) => f.family === settings.messageFont);
-    document.getElementById('mv-body-slot').appendChild(MessageFrame.create({
-      html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize,
-      bg: v('--surface', '#ffffff'), fg: v('--text', '#1f1f1f'), link: v('--accent', '#0b57d0'), dim: v('--text-dim', '#888888'),
+    const showBody = () => document.getElementById('mv-body-slot').replaceChildren(MessageFrame.create({
+      html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize, fontOverride: settings.messageFontOverride,
+      bg: v('--surface', '#ffffff'), fg: v('--text', '#1f1f1f'), link: v('--accent', '#3157d5'), dim: v('--text-dim', '#888888'),
       fonts: customFonts,
       // A popout is one message on its own: nothing above it, so the quoted
       // half of a reply opens with it (see buildDoc, and buildMessageCard's
       // inThread in app.js).
       expandQuote: true,
     }));
+    showBody();
+    document.getElementById('btn-show-images')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try {
+        msg = await API.message(folder, uid, true);
+        view.querySelector('.mv-banner').remove();
+        showBody();
+      } catch { e.target.disabled = false; }
+    });
+    document.getElementById('btn-text-size').addEventListener('click', () => MessageZoom.open({ ms: 8000 }));
+    // The main window's keys for this (shortcuts.js, which is not loaded here),
+    // from this page and from inside the message.
+    const zoomKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+      if (e.key === '+' || e.key === '=') MessageZoom.step(1);
+      else if (e.key === '-') MessageZoom.step(-1);
+      else if (e.key === '0') MessageZoom.reset();
+    };
+    document.addEventListener('keydown', zoomKey);
+    MessageFrame.onKeyMessage(zoomKey);
     view.querySelectorAll('.attach-chip').forEach((a) => a.addEventListener('click', (e) => {
       e.preventDefault();
       AttachmentViewer.open({ url: a.href, filename: a.dataset.filename, contentType: a.dataset.contentType });
     }));
     if (settings.autoMarkRead !== 'never' && settings.autoMarkRead !== 'manual') {
       const delay = settings.autoMarkRead === 'immediate' ? 0 : settings.autoMarkReadDelay * 1000;
-      setTimeout(() => API.flags(folder, [uid], ['\\\\Seen'], []).catch(() => {}), delay);
+      setTimeout(() => API.flags(folder, [uid], ['\\Seen'], []).catch(() => {}), delay);
     }
   } catch (e) {
     if (e.offline) { offlineView(); return; }
     document.title = 'Hmelj';
-    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(e.message) + '</p>';
+    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(I18n.t(uid ? e.message : 'This message is no longer on the server — it was moved, deleted, or already answered.')) + '</p>';
   }
 })();
 </script>

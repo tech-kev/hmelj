@@ -29,7 +29,7 @@ import * as schedule from './schedule.js';
 import { store } from './store.js';
 import { config } from './config.js';
 import { groupByKey } from './unifiedMerge.js';
-import { extractStarredTerm } from './searchQuery.js';
+import { extractStarredTerm, splitFolderTerms, resolveFolders, resolveDates } from './searchQuery.js';
 
 /** The userKey whose cache namespace an account's rows live in — its owner's,
  * always, including for an account shared in to someone else (see
@@ -162,10 +162,33 @@ export function savedSearchUnreadFor(viewerKey, accountList) {
     }
   }
 
+  const timezone = store.getSettingsFor(viewerKey).timezone || null;
   for (const s of searches) {
     try {
-      const { starred, rest: q } = extractStarredTerm(s.query || '');
+      const { terms: inTerms, rest } = splitFolderTerms(s.query || '');
+      const { starred, rest: text } = extractStarredTerm(rest);
+      // No browser is asking here, so days are those of the saved time zone.
+      const q = resolveDates(text, { timezone });
       const flaggedOnly = !!s.flaggedOnly || starred;
+      if (inTerms.length) {
+        const wanted = s.accountId ? active.filter((a) => a.id === s.accountId) : active;
+        if (!wanted.length || (q && !cache.bodySearchServable(q, wanted))) continue;
+        let total = 0;
+        let counted = 0;
+        for (const acc of wanted) {
+          const oKey = ownerKeyFor(acc, viewerKey);
+          for (const path of resolveFolders(inTerms, cache.getFolders(oKey, acc.id), acc).paths) {
+            // Archive, Drafts, Spam and Trash are never cached; opening the search
+            // asks the server for them, a badge doesn't. With none of its folders
+            // cached there is no number to show, as for a body: term above.
+            if (!cache.hasSyncedBefore(oKey, acc.id, path)) continue;
+            counted++;
+            total += cache.queryFolder(oKey, acc.id, path, { q, unreadOnly: true, flaggedOnly, indexed: !!acc.searchIndex, countOnly: true }).total;
+          }
+        }
+        if (counted) out[s.id] = total;
+        continue;
+      }
       if (s.accountId) {
         // An account that has since been removed, un-shared or disabled: no
         // badge rather than a zero. A saved search deliberately outlives its

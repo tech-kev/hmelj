@@ -33,6 +33,9 @@ import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
+import * as events from './events.js';
+import * as pushI18n from './pushI18n.js';
+import { store } from './store.js';
 
 const sslog = log.scope('schedule-send');
 
@@ -144,6 +147,9 @@ function summarize(rec) {
     to: p.to || '',
     cc: p.cc || '',
     identityId: p.identityId || null,
+    // A catch-all identity's own choice for this message (server/catchAll.js).
+    fromAddress: p.fromAddress || '',
+    fromName: p.fromName || '',
     attachmentCount: (p.attachments || []).length,
     // An "undo send" hold rather than a message someone deliberately scheduled.
     // Same record, same queue, same runner — but the Scheduled view filters
@@ -306,6 +312,7 @@ function queues() {
  * transient thing there is.
  */
 export function isPermanent(e) {
+  if (e?.permanent) return true;
   const code = Number(e?.responseCode);
   return Number.isFinite(code) && code >= 500 && code < 600;
 }
@@ -354,6 +361,8 @@ async function attemptSend(uKey, user, rec) {
   try { followUps.register(uKey, sent?.ownerKey, rec.payload, sent?.accountId); }
   catch (e) { sslog.warn('Could not keep the follow-up reminder:', e.message); }
 
+  noteRejected(uKey, sent, rec.payload);
+
   // Same as an immediate send: everyone it went to becomes a contact, in the
   // SENDER's address book (runAsUser, not the mailbox owner's context) and only
   // now that it has actually gone out. See server/contacts.js.
@@ -371,6 +380,24 @@ async function attemptSend(uKey, user, rec) {
     await runAsUser(user, () => hooks.markOriginal(rec.payload.original))
       .catch((e) => sslog.debug('Could not mark the original:', e.message));
   }
+}
+
+/**
+ * The server took the message for some recipients and refused others. That is
+ * not an error to the caller — the mail is out — but the sender has to hear who
+ * did not get it. For every way of sending, see also /api/send.
+ */
+export function noteRejected(uKey, sent, payload) {
+  const rejected = (sent?.rejected || []).map((a) => a?.address || String(a)).filter(Boolean);
+  if (!rejected.length) return;
+  sslog.warn(`"${payload.subject || '(no subject)'}": ${rejected.length} recipient(s) refused by the mail server`);
+  userLog.record(uKey, {
+    level: 'error',
+    category: 'send',
+    message: `"${payload.subject || '(no subject)'}" was not accepted for every recipient`,
+    detail: `Refused by the mail server: ${rejected.join(', ')}\nEverybody else got it.`,
+  });
+  events.sendFailed(uKey, { subject: payload.subject || '', rejected });
 }
 
 function onFailure(uKey, user, rec, e) {
@@ -408,12 +435,14 @@ async function giveUp(uKey, user, rec, e, permanent) {
     level: 'error',
     category: 'send',
     message: `Scheduled message "${subject}" could not be sent`,
-    detail: `${permanent ? 'Rejected by the mail server' : `Gave up after ${rec.attempts} attempts`}: ${e.message}\n`
+    detail: `${e.permanent ? '' : permanent ? 'Rejected by the mail server: ' : `Gave up after ${rec.attempts} attempts: `}${e.message}\n`
       + `To: ${rec.payload.to}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
   });
+  events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message });
+  const lang = store.getSettingsFor(uKey).language || 'en';
   await push.sendPushToUser(uKey, {
-    title: 'Scheduled message failed',
-    body: `${subject} — ${e.message}`,
+    title: pushI18n.t(lang, 'Scheduled message failed'),
+    body: `${rec.payload.subject || pushI18n.t(lang, '(no subject)')} — ${e.message}`,
     icon: '/icons/icon-192.png',
     tag: `hmelj-sched-fail-${rec.id}`,
     data: {},

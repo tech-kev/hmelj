@@ -22,14 +22,14 @@
   @font-face { font-family: 'Instrument Sans'; font-weight: 600; src: url(instrument_sans_semibold.ttf); }
   :root {
     color-scheme: light dark;
-    --bg: #ecefe6; --surface: #ffffff; --text: #1a221b; --text-dim: #566056; --border: #dee3d6;
-    --accent: #2a5c39; --on-accent: #fff; --accent-soft: #d9e8c2; --accent-ink: #1d472a;
-    --shadow-pop: 0 16px 48px rgba(28, 48, 30, .22), 0 2px 8px rgba(28, 48, 30, .1);
+    --bg: #f4f6fa; --surface: #ffffff; --text: #171b26; --text-dim: #586074; --border: #e0e5ee;
+    --accent: #3157d5; --on-accent: #fff; --accent-soft: #e2e9fe; --accent-ink: #21409f;
+    --shadow-pop: 0 16px 48px rgba(23, 27, 38, .18), 0 2px 8px rgba(23, 27, 38, .08);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #121712; --surface: #1a201a; --text: #e8ede4; --text-dim: #a3aea1; --border: #303a30;
-      --accent: #b5db72; --on-accent: #16210f; --accent-soft: #2c3f25; --accent-ink: #d3ecab;
+      --bg: #0f1217; --surface: #171b22; --text: #e7eaf0; --text-dim: #9ea7b8; --border: #2a313d;
+      --accent: #8fabff; --on-accent: #0d1633; --accent-soft: #25315a; --accent-ink: #c9d6ff;
       --shadow-pop: 0 16px 48px rgba(0, 0, 0, .6);
     }
   }
@@ -92,6 +92,24 @@
   }
 
   var bridge = window.AndroidApp || window.AndroidCodexa || {};
+
+  // Reached, but not trusted: then it is not the connection that needs looking at.
+  var CERTIFICATE = {
+    en: ['The server is not trusted', 'This device does not trust the server\'s certificate. It may be self-signed, expired or made out to another name. Check the address, or install the certificate in Android\'s settings.'],
+    de: ['Dem Server wird nicht vertraut', 'Dieses Gerät kennt das Zertifikat des Servers nicht. Es kann selbst ausgestellt, abgelaufen oder für einen anderen Namen sein. Prüfe die Adresse oder installiere das Zertifikat in den Android-Einstellungen.'],
+    sl: ['Strežnik ni zaupanja vreden', 'Ta naprava ne zaupa potrdilu strežnika. Morda je samopodpisano, poteklo ali izdano za drugo ime. Preverite naslov ali namestite potrdilo v nastavitvah Androida.'],
+    es: ['El servidor no es de confianza', 'Este dispositivo no confía en el certificado del servidor. Puede ser autofirmado, estar caducado o ser de otro nombre. Comprueba la dirección o instala el certificado en los ajustes de Android.'],
+    fr: ['Le serveur n’est pas fiable', 'Cet appareil ne fait pas confiance au certificat du serveur. Il est peut-être auto-signé, expiré ou établi pour un autre nom. Vérifiez l’adresse ou installez le certificat dans les paramètres Android.'],
+    it: ['Il server non è attendibile', 'Questo dispositivo non considera attendibile il certificato del server. Può essere autofirmato, scaduto o emesso per un altro nome. Controlla l’indirizzo o installa il certificato nelle impostazioni di Android.'],
+    pt: ['O servidor não é fidedigno', 'Este dispositivo não confia no certificado do servidor. Pode ser autoassinado, ter expirado ou ser de outro nome. Verifique o endereço ou instale o certificado nas definições do Android.']
+  };
+  try {
+    if (bridge.getOfflineReason && bridge.getOfflineReason() === 'certificate') {
+      var words = CERTIFICATE[lang] || CERTIFICATE.en;
+      document.getElementById('title').textContent = document.title = words[0];
+      document.getElementById('body').textContent = words[1];
+    }
+  } catch (e) { /* older shell */ }
 
   try {
     var url = bridge.getServerUrl ? bridge.getServerUrl() : '';

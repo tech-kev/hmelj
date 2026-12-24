@@ -2,6 +2,9 @@
 // Email HTML/CSS is isolated in a sandboxed iframe so a message's own <style>
 // block can never leak out and restyle the rest of the app.
 const MessageFrame = (() => {
+  /** How far the text size of a message body goes, as a factor. The frame's own
+   *  pinch and the buttons in messageZoom.js share it. */
+  const TEXT_ZOOM = { min: 0.7, max: 2.5 };
   function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
   // <style> is a "raw text" element — entity-encoding alone won't stop a value
   // containing a literal "</style" from closing the tag early, so strip angle
@@ -150,12 +153,21 @@ const MessageFrame = (() => {
      produces. */
   const QUOTE_LINE_RE = new RegExp([
     '^>',                                                   // the universal quote convention
-    '^-{2,}\\s*(Original Message|Forwarded message|Izvirno sporo[čc]ilo|Posredovano sporo[čc]ilo)',
+    '^-{2,}\\s*(Original Message|Forwarded message|Izvirno sporo[čc]ilo|Posredovano sporo[čc]ilo|Urspr(?:ü|ue)ngliche Nachricht|Weitergeleitete Nachricht)',
     '^_{10,}$',                                             // Outlook's rule between reply and quote
     '^(On|Dne|V|Am|Le) .{0,160}(wrote|napisal|napisala|zapisal|zapisala|schrieb)[^:]{0,6}:\\s*$',
+    // German puts the verb BEFORE the name: "Am 12.01.2027 um 09:15 schrieb
+    // Erika <e@x.de>:". The clock time is what tells it from an ordinary
+    // sentence that happens to start with "Am … schrieb".
+    '^Am (?=.*\\d{1,2}[:.]\\d{2}).{0,160}\\bschrieb\\b.{0,160}:\\s*$',
     '^From:\\s.+$',                                          // Outlook's header block, always followed by Sent:/To:
     '^Od:\\s.+$',
   ].join('|'), 'i');
+
+  /** Outlook's German header block. "Von:" alone is an ordinary word at the
+   *  start of a line, so the line after it has to be the block's next one. */
+  const isGermanHeaderBlock = (lines, i) => /^\*?Von:\*?\s.+$/i.test(lines[i])
+    && /^\*?(Gesendet|Datum):/i.test(lines[i + 1] || '');
 
   /** Splits a plain-text body into what was written now and what is quoted.
    *  Returns null when there is no quote worth collapsing — nothing to hide,
@@ -163,7 +175,7 @@ const MessageFrame = (() => {
   function splitQuotedText(text) {
     const lines = String(text ?? '').split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      if (!QUOTE_LINE_RE.test(lines[i])) continue;
+      if (!QUOTE_LINE_RE.test(lines[i]) && !isGermanHeaderBlock(lines, i)) continue;
       const above = lines.slice(0, i).join('\n');
       const below = lines.slice(i).join('\n');
       // Something to read above it, and enough below it to be worth a click.
@@ -281,7 +293,7 @@ const MessageFrame = (() => {
     }
   }
 
-  function buildDoc({ html, text, fontFamily, fontSize, dark, bg, fg, link, dim, fonts, fontOverride, expandQuote }) {
+  function buildDoc({ html, text, fontFamily, fontSize, dark, bg, fg, link, dim, fonts, fontOverride, expandQuote, textZoom }) {
     let body;
     if (html) {
       body = linkifyBareUrlsInHtml(html);
@@ -326,6 +338,14 @@ html,body{margin:0!important;padding:0!important;height:auto!important;max-heigh
    desktop gets Ctrl-drag-to-pan instead (see the pan block in the script
    below). */
 html,body{overflow-x:auto!important;}
+/* One finger scrolls, natively. Pinch and double tap are this frame's own (the
+   zoom block in the script below), so the browser neither waits to see whether
+   a tap becomes a double tap nor zooms the page itself. */
+html,body{touch-action:pan-x pan-y!important;}
+/* While magnified, the document scrolls sideways instead of <body>, whose box
+   is the thing being scaled. flow-root keeps the margins inside it, as its own
+   overflow does the rest of the time. */
+html.hmelj-zoomed body{overflow:visible!important;display:flow-root!important;}
 /* Ctrl-drag to pan (see the pan block in the script below). The cursor has to
    beat every element's own (links, images and table cells all set their own),
    hence the universal selector + !important. user-select is suppressed only
@@ -334,10 +354,13 @@ html,body{overflow-x:auto!important;}
    message. */
 html.hmelj-pan-ready,html.hmelj-pan-ready *{cursor:grab!important;}
 html.hmelj-panning,html.hmelj-panning *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important;}
+@media (hover:hover) and (pointer:fine){
 html{scrollbar-color:${dim} transparent;scrollbar-width:thin;}
 ::-webkit-scrollbar{width:9px;height:9px;}
 ::-webkit-scrollbar-track{background:transparent;}
 ::-webkit-scrollbar-thumb{background:${dim};border-radius:8px;}
+}
+html{-webkit-tap-highlight-color:rgba(128,128,128,.2);}
 body{font-family:${fontFamilyCss(fontFamily)},system-ui,sans-serif;font-size:${cssSafe(fontSize)}px;color:${fg};background:${bg};word-wrap:break-word;overflow-wrap:break-word;}
 ${fontOverride ? `/* Settings > Reading > "Also use them for formatted mail".
    Without this the two font controls are only a DEFAULT, and an HTML message
@@ -350,7 +373,7 @@ ${fontOverride ? `/* Settings > Reading > "Also use them for formatted mail".
    proportionally instead, per element, by the script at the end of this
    document. */
 *,*::before,*::after{font-family:${fontFamilyCss(fontFamily)},system-ui,sans-serif!important;}` : ''}
-pre{white-space:pre-wrap;font-family:inherit;}
+pre{white-space:pre-wrap;font-family:inherit;max-width:80ch;}
 /* pre-wrap breaks at whitespace only, so one long linkified URL (query
    strings in forum/reset mails run well past 80 chars) would push a
    plain-text body into the horizontal scroll meant for wide HTML layouts.
@@ -446,9 +469,30 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var lighter = Math.max(l1, l2), darker = Math.min(l1, l2);
     return (lighter + 0.05) / (darker + 0.05);
   }
+  // The colour a CSS gradient amounts to, as the mean of its stops; null when
+  // there is no gradient, or a mostly see-through one. A background-color says
+  // nothing about it, and white text on a blue gradient button (or black text
+  // on a white one, in a dark theme) was recoloured until it disappeared.
+  function gradientColor(image) {
+    if (!/gradient\\(/.test(image || '')) return null;
+    var stops = image.match(/(?:rgba?|color)\\([^()]*\\)/g) || [];
+    var sum = { r: 0, g: 0, b: 0, a: 0 }, n = 0;
+    for (var i = 0; i < stops.length; i++) {
+      var c = parseColor(stops[i]);
+      if (!c) continue;
+      sum.r += c.r; sum.g += c.g; sum.b += c.b; sum.a += c.a; n++;
+    }
+    if (!n || sum.a / n <= 0.5) return null;
+    return { r: sum.r / n, g: sum.g / n, b: sum.b / n, a: 1 };
+  }
   function applyThemeBackgrounds() {
     var themeBg = parseColor(${JSON.stringify(bg)});
     if (!themeBg) return;
+    // A message's own "body{background:url(…)}" also resets the colour set
+    // above to transparent, and behind a transparent page a browser paints
+    // white: in a dark theme, light text on white.
+    var pageBg = parseColor(getComputedStyle(document.body).backgroundColor);
+    if (!pageBg || pageBg.a === 0) document.body.style.setProperty('background-color', ${JSON.stringify(bg)}, 'important');
     var els = document.body.querySelectorAll('*');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
@@ -505,7 +549,8 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
       var found = null;
       while (n && n.nodeType === 1) {
         if (bgCache.has(n)) { found = bgCache.get(n); break; }
-        var c = parseColor(getComputedStyle(n).backgroundColor);
+        var ns = getComputedStyle(n);
+        var c = gradientColor(ns.backgroundImage) || parseColor(ns.backgroundColor);
         if (c && c.a > 0.5) { found = c; break; }
         chain.push(n);
         n = n.parentElement;
@@ -515,7 +560,8 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
       return found;
     }
 
-    var els = document.body.querySelectorAll('*');
+    // <body> first: text written straight into it has no element of its own.
+    var els = document.querySelectorAll('body, body *');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!el.firstChild || !hasOwnText(el)) continue;
@@ -546,6 +592,18 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var a = e.target.closest && e.target.closest('a[href]');
     if (!a) return;
     e.preventDefault();
+    // A jump inside this message ("Back to top"). a.href would resolve it
+    // against the app's own address and open a second Hmelj.
+    var raw = (a.getAttribute('href') || '').trim();
+    if (raw.charAt(0) === '#') {
+      var name = raw.slice(1);
+      try { name = decodeURIComponent(name); } catch (err) {}
+      var spot = name && document.getElementsByName(name)[0];
+      if (spot || !name || name === 'top') {
+        try { parent.postMessage({ type: 'hmelj-anchor', y: spot ? spot.getBoundingClientRect().top : 0 }, '*'); } catch (err) {}
+      }
+      return;
+    }
     try { parent.postMessage({ type: 'hmelj-link', href: a.href }, '*'); } catch (err) {}
   });
   applyThemeBackgrounds();
@@ -554,122 +612,288 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
   applyThemeText();
 })();
 (function(){
-  // Pinch/double-tap-to-zoom IN for detail (unrelated to fit now — there's
-  // no "fit" baseline anymore, see the overflow-x:auto CSS above; wide
-  // content scrolls horizontally instead, and Ctrl-drag-to-pan below covers
-  // desktop mouse the way touch already gets it natively). Deliberately NOT
-  // the browser's native page-zoom (the host app disables that globally;
-  // see index.html/message.html's viewport meta) so a pinch gesture over a
-  // message's content never also zooms Hmelj's own UI.
+  // ── Zoom: pinch and double tap ──────────────────────────────────────────
+  // Deliberately NOT the browser's native page zoom (the host app disables
+  // that globally, see index.html/message.html's viewport meta, and the
+  // touch-action rule above keeps a WebView from doing it anyway), so a pinch
+  // over a message never also zooms Hmelj's own UI.
+  //
+  // Two different things can be meant by it, and the message decides which:
+  //
+  //  TEXT — a message that fits the pane. Its text gets bigger or smaller and
+  //  wraps again, so nothing ever runs off the side. While the fingers are
+  //  down the page is only scaled (cheap, follows the hand exactly); lifting
+  //  them turns that scale into a text size. The parent keeps it for every
+  //  other message on this device (messageZoom.js).
+  //
+  //  PICTURE — a message wider than the pane (a newsletter with a fixed
+  //  layout) or a pinch on an image, where text size means nothing. That stays
+  //  a real magnification, from "the whole width fits" up to MAX_SCALE.
+  //
+  // At rest a magnified message is an ordinary scrollable page: the frame is
+  // reported as tall as it now is and the reading pane scrolls it vertically,
+  // and sideways this document scrolls itself. So one finger always scrolls
+  // natively, zoomed or not, and nothing in here listens to it.
+  var root = document.documentElement;
   var target = document.body;
   target.style.transformOrigin = '0 0';
-  var scale = 1, tx = 0, ty = 0;
   var MAX_SCALE = 4;
-  var pinchStartDist = 0, pinchStartScale = 1;
-  var anchorX = 0, anchorY = 0; // content-space point (unscaled body coords) that should stay under the fingers for the current pinch
-  var panStart = null;
-  var lastTapAt = 0;
+  var TEXT_MIN = ${TEXT_ZOOM.min}, TEXT_MAX = ${TEXT_ZOOM.max};
+  var scale = 1;               // magnification at rest
+  var textZoom = 1, boost = 1; // the device's text size, and a double tap's passing extra
+  var baseWide = false;        // wider than the pane at text size 1
+  var pinch = null;
 
-  // Two things were making pinch/pan feel jerky rather than smooth, both
-  // classic CSS-transform-animation pitfalls:
-  //  1. No will-change hint — the browser doesn't promote <body> to its own
-  //     GPU compositing layer ahead of time, so (especially for a long
-  //     email, lots of images) the first transform of a gesture can force
-  //     an expensive rasterize instead of a cheap GPU-only re-composite.
-  //     Only held for the DURATION of an actual gesture (set on
-  //     touchstart, cleared once back at rest in resetZoom) rather than
-  //     permanently, since keeping a layer promoted costs memory for no
-  //     benefit while nothing's being zoomed.
-  //  2. touchmove firing (and writing style.transform) more often than the
-  //     display can actually paint — every extra write past what one frame
-  //     can show is pure wasted, blocking work. Batched through
-  //     requestAnimationFrame instead: touchmove just records the latest
-  //     numbers, and at most one style write actually happens per frame.
-  var rafScheduled = false;
-  function setTransform() {
-    target.style.transform = (scale === 1 && tx === 0 && ty === 0) ? '' : 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
-  }
-  function scheduleTransform() {
-    if (rafScheduled) return;
-    rafScheduled = true;
-    requestAnimationFrame(function () { rafScheduled = false; setTransform(); });
-  }
-  function dist(a, b) { var dx = a.clientX - b.clientX, dy = a.clientY - b.clientY; return Math.sqrt(dx * dx + dy * dy); }
-  function mid(a, b) { return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; }
-  function resetZoom() { scale = 1; tx = 0; ty = 0; target.style.willChange = ''; setTransform(); }
-  // Inverse of the translate(tx,ty) scale(s) transform above (transform-
-  // origin is fixed at (0,0), so this is just "undo scale then translate"):
-  // the content-space point currently sitting under screen point m.
-  function screenToContent(m) { return { x: (m.x - tx) / scale, y: (m.y - ty) / scale }; }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
-  document.addEventListener('touchstart', function (e) {
-    if (e.touches.length === 2) {
-      target.style.willChange = 'transform';
-      pinchStartDist = dist(e.touches[0], e.touches[1]);
-      pinchStartScale = scale;
-      var a = screenToContent(mid(e.touches[0], e.touches[1]));
-      anchorX = a.x; anchorY = a.y;
-      panStart = null;
-      attachMove();
-    } else if (e.touches.length === 1) {
-      if (scale > 1) {
-        target.style.willChange = 'transform';
-        panStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, tx0: tx, ty0: ty };
-        attachMove();
+  // ── text size ──
+  // Every element's own size is multiplied, never one size for all: headings
+  // stay bigger than body text. Line heights go along, because mail loves to
+  // state them in px and bigger text in the old line height overlaps itself.
+  // What the elements had inline is kept, so 100% is the untouched message.
+  var textBase = null;
+  function collectText() {
+    // Android's WebView multiplies every font size by the system's own text
+    // size AFTER the cascade, and reports the result as the computed size.
+    // Writing that back would apply it twice, so it is measured and taken out.
+    var probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute!important;visibility:hidden!important;font-size:100px!important';
+    target.appendChild(probe);
+    var sys = parseFloat(getComputedStyle(probe).fontSize) / 100 || 1;
+    probe.remove();
+    var els = document.querySelectorAll('body, body *');
+    textBase = [];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i], cs = getComputedStyle(el);
+      var px = parseFloat(cs.fontSize), line = parseFloat(cs.lineHeight);
+      if (!isFinite(px) || !el.style) continue;
+      textBase.push({
+        el: el, px: px / sys, line: isFinite(line) ? line / sys : null,
+        size0: el.style.getPropertyValue('font-size'), sizeP: el.style.getPropertyPriority('font-size'),
+        line0: el.style.getPropertyValue('line-height'), lineP: el.style.getPropertyPriority('line-height')
+      });
+    }
+  }
+  function applyText() {
+    var f = clamp(textZoom * boost, TEXT_MIN, TEXT_MAX);
+    var plain = Math.abs(f - 1) < 0.005;
+    if (plain && !textBase) return;
+    // All sizes are read before the first one is written: a size stated in em
+    // resolves against its parent, so writing while walking would compound.
+    if (!textBase) collectText();
+    for (var i = 0; i < textBase.length; i++) {
+      var b = textBase[i], st = b.el.style;
+      if (plain) {
+        if (b.size0) st.setProperty('font-size', b.size0, b.sizeP); else st.removeProperty('font-size');
+        if (b.line0) st.setProperty('line-height', b.line0, b.lineP); else st.removeProperty('line-height');
       } else {
-        var now = Date.now();
-        if (now - lastTapAt < 300) resetZoom(); // double-tap resets (a no-op if already at rest)
-        lastTapAt = now;
+        st.setProperty('font-size', (b.px * f).toFixed(2) + 'px', 'important');
+        if (b.line != null) st.setProperty('line-height', (b.line * f).toFixed(2) + 'px', 'important');
       }
     }
-  }, { passive: true });
+  }
 
-  function onTouchMove(e) {
-    if (e.touches.length === 2 && pinchStartDist) {
-      e.preventDefault();
-      var d = dist(e.touches[0], e.touches[1]);
-      scale = Math.min(MAX_SCALE, Math.max(1, pinchStartScale * (d / pinchStartDist)));
-      // Solve tx/ty so the SAME content point (anchorX, anchorY) — wherever
-      // in the message it was when this pinch started — stays under the
-      // fingers' current midpoint at the new scale. Without this, scaling
-      // only ever grows outward from <body>'s fixed transform-origin
-      // (0,0) — the top-left corner — regardless of where you actually
-      // pinched, which was the reported bug.
-      var m = mid(e.touches[0], e.touches[1]);
-      tx = m.x - anchorX * scale;
-      ty = m.y - anchorY * scale;
-      scheduleTransform();
-    } else if (e.touches.length === 1 && panStart) {
-      e.preventDefault();
-      tx = panStart.tx0 + (e.touches[0].clientX - panStart.x);
-      ty = panStart.ty0 + (e.touches[0].clientY - panStart.y);
-      scheduleTransform();
+  // ── what kind of message this is ──
+  function contentWidth() { return Math.max(target.scrollWidth, root.scrollWidth / (scale || 1)); }
+  function measureWide() {
+    // Always judged at text size 1: big text can push a narrow message a few
+    // pixels over the edge, and that must not turn pinching back into panning.
+    var z = textZoom, b = boost;
+    if (textBase && z * b !== 1) { textZoom = 1; boost = 1; applyText(); textZoom = z; boost = b; }
+    baseWide = target.clientWidth > 0 && target.scrollWidth > target.clientWidth * 1.08;
+    if (textBase && z * b !== 1) applyText();
+  }
+  /** The magnification at which the whole width is visible (1 if it fits). */
+  function fitScale() {
+    var w = contentWidth(), have = root.clientWidth;
+    return w > have + 1 && have > 0 ? Math.max(0.25, have / w) : 1;
+  }
+  function onPicture(x, y) {
+    var el = document.elementFromPoint(x, y);
+    return !!el && /^(IMG|SVG|CANVAS|VIDEO|PICTURE)$/i.test(el.tagName) && el.getBoundingClientRect().width > 60;
+  }
+
+  // ── magnification ──
+  function sideScroll() { return root.classList.contains('hmelj-zoomed') ? root.scrollLeft : target.scrollLeft || root.scrollLeft; }
+  /** Puts the message to rest at magnification s, scrolled sideways to x. */
+  function rest(s, x) {
+    scale = s;
+    target.style.willChange = '';
+    target.style.transform = s === 1 ? '' : 'scale(' + s + ')';
+    root.classList.toggle('hmelj-zoomed', s !== 1);
+    root.scrollLeft = 0;
+    if (s === 1) target.scrollLeft = x; else root.scrollLeft = x;
+    updatePanCursor();
+  }
+  /** The spot of text at a point, as a function saying where it is now. */
+  function mark(x, y) {
+    var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    var el = document.elementFromPoint(x, y);
+    var rectOf = function () {
+      var r = null;
+      if (range && range.startContainer.nodeType === 3) {
+        var probe = document.createRange(), n = range.startContainer, at = Math.min(range.startOffset, Math.max(0, n.length - 1));
+        probe.setStart(n, at); probe.setEnd(n, Math.min(n.length, at + 1));
+        r = probe.getBoundingClientRect();
+      }
+      if ((!r || !r.height) && el) r = el.getBoundingClientRect();
+      return r;
+    };
+    var r0 = rectOf();
+    if (!r0) return function () { return y; };
+    // Relative to the box's own height, so a point halfway down a line (or a
+    // picture) is still halfway down it afterwards.
+    var part = r0.height ? (y - r0.top) / r0.height : 0;
+    return function () { var r = rectOf(); return r.top + r.height * part; };
+  }
+  /** Reports the new height and asks the parent to scroll so that what is now
+   *  at y sits at wantedY again. One message, because the two depend on each
+   *  other: a pane that just got shorter has already moved its own scroll
+   *  position to the new end by the time a second message could correct it. */
+  function keepAt(y, wantedY) { reportHeight(wantedY - y); }
+
+  // ── pinch ──
+  function dist(a, b) { var dx = a.clientX - b.clientX, dy = a.clientY - b.clientY; return Math.sqrt(dx * dx + dy * dy); }
+  function mid(a, b) { return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; }
+  var rafScheduled = false;
+  // touchmove can fire more often than the screen paints; at most one style
+  // write per frame.
+  function drawPinch() {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(function () {
+      rafScheduled = false;
+      if (!pinch) return;
+      target.style.transform = 'translate(' + (pinch.m.x - pinch.cx * pinch.s) + 'px,' + (pinch.m.y - pinch.cy * pinch.s) + 'px) scale(' + pinch.s + ')';
+    });
+  }
+  function startPinch(a, b) {
+    var m = mid(a, b), left = sideScroll();
+    var picture = scale !== 1 || baseWide || onPicture(m.x, m.y);
+    pinch = {
+      d0: Math.max(1, dist(a, b)), s0: scale, s: scale, m: m,
+      // the content point under the fingers, which stays under them
+      cx: (m.x + left) / scale, cy: m.y / scale,
+      picture: picture, marked: mark(m.x, m.y),
+      min: baseWide ? Math.min(scale, fitScale()) : TEXT_MIN / textZoom,
+      max: picture ? MAX_SCALE : TEXT_MAX / textZoom
+    };
+    target.style.willChange = 'transform';
+    // The sideways scroll is folded into the transform for the duration, so
+    // the range it is clamped to cannot shift under the fingers.
+    root.classList.add('hmelj-zoomed');
+    root.scrollLeft = 0;
+    drawPinch();
+    document.addEventListener('touchmove', onPinchMove, { passive: false });
+  }
+  function onPinchMove(e) {
+    if (!pinch || e.touches.length < 2) return;
+    if (e.cancelable) e.preventDefault();
+    pinch.s = clamp(pinch.s0 * dist(e.touches[0], e.touches[1]) / pinch.d0, pinch.min, pinch.max);
+    pinch.m = mid(e.touches[0], e.touches[1]);
+    drawPinch();
+  }
+  function endPinch() {
+    var p = pinch;
+    pinch = null;
+    document.removeEventListener('touchmove', onPinchMove, { passive: false });
+    if (!p) return;
+    if (!baseWide && scale === 1 && (!p.picture || p.s < 1)) {
+      // The line under the fingers stays under them, although everything
+      // above it has just been wrapped differently.
+      var next = clamp(Math.round(textZoom * boost * p.s * 20) / 20, TEXT_MIN, TEXT_MAX);
+      rest(1, 0);
+      setTextZoom(next);
+      keepAt(p.marked(), p.m.y);
+      try { parent.postMessage({ type: 'hmelj-textzoom', value: next }, '*'); } catch (e) {}
+      return;
     }
-  }
-  // Registered only WHILE an actual pinch/pan gesture is in progress
-  // (attached above in touchstart, detached below in touchend) — NEVER
-  // sitting on document at rest, so it can never interfere with the native
-  // horizontal scroll a plain one-finger drag now uses (overflow-x:auto —
-  // see the <style> above) at the normal, unzoomed scale. A non-passive
-  // touchmove listener present at rest would force the browser to run this
-  // handler (a main-thread round trip) before it can even START that native
-  // scroll, on every touchmove.
-  var moveAttached = false;
-  function attachMove() {
-    if (moveAttached) return;
-    moveAttached = true;
-    document.addEventListener('touchmove', onTouchMove, { passive: false });
-  }
-  function detachMove() {
-    if (!moveAttached) return;
-    moveAttached = false;
-    document.removeEventListener('touchmove', onTouchMove, { passive: false });
+    var s = Math.abs(p.s - 1) < 0.05 ? 1 : p.s;
+    rest(s, p.cx * s - p.m.x);
+    keepAt(p.cy * s, p.m.y);
   }
 
+  function setTextZoom(v) {
+    textZoom = clamp(+v || 1, TEXT_MIN, TEXT_MAX);
+    boost = 1;
+    applyText();
+  }
+
+  // ── double tap: closer, and back ──
+  // Passing, unlike the pinch: it is a second look at this message, so it is
+  // not remembered as the text size for all of them.
+  function doubleTap(x, y) {
+    if (baseWide || scale !== 1 || onPicture(x, y)) {
+      var s = scale === 1 ? 2 : 1, cx = (x + sideScroll()) / scale, cy = y / scale;
+      rest(s, cx * s - x);
+      keepAt(cy * s, y);
+      return;
+    }
+    var marked = mark(x, y);
+    boost = boost === 1 ? 1.5 : 1;
+    applyText();
+    keepAt(marked(), y);
+  }
+
+  // touchstart has to be able to cancel (passive: false), or none of this is
+  // reliable: once the browser has decided that two fingers are a scroll, every
+  // touchmove after that arrives late and can no longer be stopped. The handler
+  // does next to nothing for a single finger, whose scroll stays native.
+  var tap = null, lastTap = null;
+  document.addEventListener('touchstart', function (e) {
+    if (e.touches.length === 2) {
+      if (e.cancelable) e.preventDefault();
+      tap = lastTap = null;
+      startPinch(e.touches[0], e.touches[1]);
+    } else if (e.touches.length === 1) {
+      tap = { x: e.touches[0].clientX, y: e.touches[0].clientY, sx: e.touches[0].screenX, sy: e.touches[0].screenY, at: Date.now() };
+    } else tap = null;
+  }, { passive: false });
   document.addEventListener('touchend', function (e) {
-    if (e.touches.length < 2) pinchStartDist = 0;
-    if (e.touches.length === 0) { panStart = null; detachMove(); if (scale <= 1) resetZoom(); }
-  }, { passive: true });
+    if (pinch) { if (e.touches.length < 2) endPinch(); return; }
+    var t = tap, c = e.changedTouches[0];
+    tap = null;
+    if (!t || !c || e.touches.length) return;
+    // A tap: short, and it did not travel. screenX/Y, because a scroll moves
+    // this frame under the finger and clientY would say it stood still.
+    var still = Math.abs(c.screenX - t.sx) < 12 && Math.abs(c.screenY - t.sy) < 12 && Date.now() - t.at < 350;
+    var onControl = e.target && e.target.closest && e.target.closest('a[href], button, input, select, textarea, label');
+    if (!still || onControl) { lastTap = null; return; }
+    if (lastTap && Date.now() - lastTap.at < 350 && Math.abs(t.sx - lastTap.x) < 40 && Math.abs(t.sy - lastTap.y) < 40) {
+      lastTap = null;
+      if (e.cancelable) e.preventDefault(); // no click, no word selected
+      doubleTap(t.x, t.y);
+    } else lastTap = { x: t.sx, y: t.sy, at: Date.now() };
+  }, { passive: false });
+  document.addEventListener('touchcancel', function () { tap = lastTap = null; endPinch(); }, { passive: true });
+
+  // The parent's buttons and keys, and the size another message was pinched to.
+  // 'y' is the line to hold still (the top of what is on screen), if any.
+  window.addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data || e.data.type !== 'hmelj-set-textzoom') return;
+    if (e.data.value === textZoom && boost === 1) return;
+    var y = typeof e.data.y === 'number' ? e.data.y : null;
+    var marked = y === null ? null : mark(root.clientWidth / 3, y);
+    setTextZoom(e.data.value);
+    if (marked) keepAt(marked(), y); else reportHeight();
+  });
+
+  // Turning the phone (or opening a folded card, which had no width at all
+  // before) can make a narrow message wide or the other way round.
+  var lastWidth = window.innerWidth;
+  window.addEventListener('resize', function () {
+    if (window.innerWidth === lastWidth) return;
+    lastWidth = window.innerWidth;
+    measureWide();
+    if (scale < 1) rest(Math.max(scale, fitScale()), sideScroll());
+  });
+  // Called once, at the very end of this document's script: after the font
+  // override below, whose sizes are the ones to start from.
+  window.hmeljInitZoom = function (v) {
+    measureWide();
+    setTextZoom(v);
+    reportHeight();
+  };
 
   // A plain mouse drag used to pan a too-wide message sideways. It doesn't
   // any more — it selects text, like a drag anywhere else on the web. The
@@ -806,9 +1030,11 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
   // measurement approach that caused so much trouble above: scrollHeight
   // has no equivalent "which element, which axis" ambiguity, and nothing
   // here depends on knowing whether content overflows horizontally at all.
-  function reportHeight() {
+  function reportHeight(dy) {
     try {
-      parent.postMessage({ type: 'hmelj-resize', height: document.body.scrollHeight * scale }, '*');
+      // 'dy' only from keepAt (a zoom); as an event listener this is handed an
+      // event, which is no distance.
+      parent.postMessage({ type: 'hmelj-resize', height: document.body.scrollHeight * scale, dy: typeof dy === 'number' ? dy : 0 }, '*');
     } catch (e) {}
   }
   reportHeight();
@@ -1106,6 +1332,7 @@ ${fontOverride ? `
     }
   } catch (e) {}
 })();` : ''}
+window.hmeljInitZoom(${Number(textZoom) || 1});
 </script>
 </html>`;
   }
@@ -1183,7 +1410,16 @@ ${fontOverride ? `
           // horizontally *inside* the frame's own body instead — see
           // buildDoc()'s overflow-x:auto + Ctrl-drag-to-pan handling above —
           // only height is ever reported/applied here.
+          const dy = +e.data.dy || 0;
+          const before = dy ? findVerticalScroller(f) : null;
+          const top = before?.scrollTop;
           f.style.height = Math.max(40, +e.data.height || 0) + 'px';
+          scrollerMemo = null; // what scrolls depends on how tall this is
+          if (dy) {
+            const el = findVerticalScroller(f);
+            // From where it was: getting shorter may have clamped it already.
+            el.scrollTop = (el === before ? top : el.scrollTop) - dy;
+          }
         } else if (e.data.type === 'hmelj-pan') {
           // The vertical half of a Ctrl-drag inside the frame — it can only
           // scroll itself sideways, so the up/down part lands here. Content
@@ -1191,6 +1427,18 @@ ${fontOverride ? `
           // above, which is a SMALLER scrollTop.
           const el = verticalScrollerFor(f);
           if (el) el.scrollTop -= +e.data.dy || 0;
+        } else if (e.data.type === 'hmelj-anchor') {
+          // A jump inside the message; only this side can scroll to it.
+          const el = verticalScrollerFor(f);
+          if (el) {
+            const bar = document.querySelector('#message-view > .mv-toolbar');
+            const covered = bar && el.contains(bar) ? bar.offsetHeight : 0;
+            el.scrollTop += f.getBoundingClientRect().top + (+e.data.y || 0) - el.getBoundingClientRect().top - covered;
+          }
+        } else if (e.data.type === 'hmelj-textzoom') {
+          // Pinched to a new text size in there; messageZoom.js remembers it
+          // and tells the other bodies on screen.
+          for (const cb of textZoomListeners) cb(f, +e.data.value || 1);
         } else if (e.data.type === 'hmelj-link') {
           openLink(e.data.href);
         } else if (e.data.type === 'hmelj-input') {
@@ -1210,6 +1458,24 @@ ${fontOverride ? `
         }
       }
     });
+  }
+
+  /** A mailto: link's recipients, subject and text (RFC 6068). Not
+   *  URLSearchParams: there a "+" would turn into a space. */
+  function parseMailto(url) {
+    const dec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+    const [to, query = ''] = String(url).replace(/^mailto:/i, '').split(/\?(.*)/s);
+    const out = { to: dec(to), cc: '', bcc: '', subject: '', text: '' };
+    for (const part of query.split('&')) {
+      const at = part.indexOf('=');
+      if (at < 0) continue;
+      const key = dec(part.slice(0, at)).toLowerCase();
+      const value = dec(part.slice(at + 1));
+      if (key === 'body') out.text = value.replace(/\r\n?/g, '\n');
+      else if (key === 'subject') out.subject = value.replace(/[\r\n]+/g, ' ');
+      else if (key === 'to' || key === 'cc' || key === 'bcc') out[key] = [out[key], value].filter(Boolean).join(', ');
+    }
+    return out;
   }
 
   /**
@@ -1234,13 +1500,32 @@ ${fontOverride ? `
    */
   function openLink(href) {
     const url = String(href || '');
-    if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
+    if (/^mailto:/i.test(url) && composeMailto(url)) return;
     const bridge = window.AndroidApp || window.AndroidCodexa;
+    // A phone number: the dialler. Not a new tab, which would stay behind empty.
+    if (/^tel:/i.test(url)) {
+      if (bridge?.openLink) bridge.openLink(url);
+      else window.location.href = url;
+      return;
+    }
+    if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     try {
       if (bridge?.openLink) { bridge.openLink(url); return; }
       if (bridge?.openExternal && /^https:/i.test(url)) { bridge.openExternal(url); return; }
     } catch (e) { /* bridge threw — fall through to the ordinary path */ }
     window.open(url, '_blank', 'noopener');
+  }
+
+  /** Write to a mailto: address here: Hmelj is the mail program. False where
+   *  there is no composer (a message in a window of its own). */
+  function composeMailto(url) {
+    if (typeof Compose === 'undefined') return false;
+    (async () => {
+      // A message somebody is still writing is kept, not replaced.
+      if (Compose.hasUnsavedText() && !await Compose.saveOpenDraft()) return;
+      Compose.openMailto(parseMailto(url));
+    })();
+    return true;
   }
 
   const findListeners = new Set();
@@ -1252,6 +1537,15 @@ ${fontOverride ? `
    *  message body. public/js/shortcuts.js is the only subscriber; see the
    *  forwarder in buildDoc for why this channel has to exist at all. */
   function onKeyMessage(cb) { keyListeners.add(cb); return () => keyListeners.delete(cb); }
+
+  const textZoomListeners = new Set();
+  /** cb(frame, factor) when a body was pinched to a new text size. */
+  function onTextZoom(cb) { textZoomListeners.add(cb); return () => textZoomListeners.delete(cb); }
+  /** Set one body's text size. `y`: the line (in the frame's own coordinates)
+   *  to keep where it is while the text around it wraps again. */
+  function setTextZoom(frame, value, y = null) {
+    try { frame.contentWindow?.postMessage({ type: 'hmelj-set-textzoom', value, y }, '*'); } catch { /* frame torn down */ }
+  }
 
   const inputListeners = new Set();
   /** cb() the moment a wheel, touch, key or click happens inside ANY message
@@ -1271,10 +1565,17 @@ ${fontOverride ? `
     iframe.className = 'mv-body-frame';
     iframe.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
     iframe.style.cssText = 'width:100%;border:0;overflow:hidden;display:block;';
-    iframe.srcdoc = buildDoc(opts);
+    // Read here rather than handed in by each caller, so every body anywhere in
+    // the app opens at the text size this device was left at.
+    const textZoom = opts.textZoom ?? (typeof MessageZoom !== 'undefined' ? MessageZoom.factor() : 1);
+    iframe.srcdoc = buildDoc({ ...opts, textZoom });
     return iframe;
   }
 
-  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, sendFind, openLink, scrollerFor: verticalScrollerFor };
+  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, composeMailto, scrollerFor: verticalScrollerFor };
 })();
-if (typeof window !== 'undefined') window.MessageFrame = MessageFrame;
+if (typeof window !== 'undefined') {
+  window.MessageFrame = MessageFrame;
+  // The Android app asks for a mailto: link that is not in a message (MainActivity).
+  window.__hmeljMailto = MessageFrame.composeMailto;
+}

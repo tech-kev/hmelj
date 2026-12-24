@@ -11,6 +11,13 @@
          so backgrounded sync / notifications aren't killed by Doze on some OEMs. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- The app's own connection to the server (PushConnectionService): new mail
+         arrives with the app closed and without Firebase. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Package visibility (Android 11+): without this, queryIntentActivities/ACTION_VIEW
          can't see the PDF readers and other viewer apps installed on the device, so the
          "Open with…" chooser for a downloaded attachment comes up empty. -->
@@ -19,11 +26,17 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="*/*" />
         </intent>
+        <!-- Which browser offers Custom Tabs, for single sign-on (SsoLogin.kt). -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
     </queries>
 
     <application
         android:name=".HmeljApplication"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -35,15 +48,39 @@
              (so onNewIntent never fires and the WebView reloads from scratch, losing the
              message you were reading); with singleTop the existing instance is reused and
              onNewIntent delivers the routing data as intended. -->
+        <!-- configChanges: everything a phone or tablet can change while the app is open.
+             What is not listed here recreates the activity, and with it the page: the
+             open message was gone and so was a half-written one, just because the system
+             went dark at sunset. MainActivity#onConfigurationChanged passes on what the
+             WebView does not pick up by itself. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The way back from single sign-on in the browser (SsoLogin.kt). The scheme
+             is the application id, so a debug build next to the release does not get
+             the other one's answer. server/oidcApp.js knows both. -->
+        <activity
+            android:name=".SsoRedirectActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="auth"
+                    android:scheme="${applicationId}" />
             </intent-filter>
         </activity>
 
@@ -77,6 +114,30 @@
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
+
+        <!-- The connection that brings new mail with the app closed. Type specialUse,
+             because no other type fits: dataSync ends after six hours a day and may not
+             be started after a reboot (Android 15), remoteMessaging is for handing text
+             messages from one device to another. Android asks for the reason in words. -->
+        <service
+            android:name=".PushConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a connection to the user's own mail server open so that new mail is announced immediately, without a push service of a third party." />
+        </service>
+
+        <!-- After a reboot or an update the connection comes back by itself; the app's
+             own alarm looks after it in between. Not exported: the system reaches it anyway. -->
+        <receiver
+            android:name=".PushReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Real push (FCM). No-op unless app/google-services.json is present (see
              app/google-services.json.example.txt) — Firebase simply won't initialize

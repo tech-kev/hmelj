@@ -555,7 +555,43 @@ export function createMockImap({ mailbox = 'basic', users = null, now = new Date
     storage: richStorage(),
   });
   seedMailbox(server, mailbox, { now });
+  realRename(server);
   return server;
+}
+
+/** RENAME as RFC 3501 has it: the folder and everything below it, whatever its
+ *  parent. hoodiecrow re-reads its whole tree for one, and loses every folder
+ *  below INBOX on the way. Its command calls deleteMailbox(from, true),
+ *  createMailbox(to, box) and indexFolders(), so those three do it instead. */
+function realRename(server) {
+  const { deleteMailbox, createMailbox } = server;
+  const parentOf = (p) => server.folderCache[p.slice(0, Math.max(0, p.lastIndexOf('/')))] || server.storage[''];
+  const leaf = (p) => p.slice(p.lastIndexOf('/') + 1);
+  let from = null;
+  server.deleteMailbox = function (path, keepContents) {
+    if (!keepContents) return deleteMailbox.call(server, path);
+    if (!server.folderCache[path] || path.toUpperCase() === 'INBOX') throw new Error('Mailbox does not exist');
+    from = path;
+  };
+  server.createMailbox = function (path, box) {
+    if (from === null) return createMailbox.call(server, path, box);
+    const old = from;
+    from = null;
+    if (server.folderCache[path]) throw new Error('Mailbox already exists');
+    const up = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+    if (up && !server.folderCache[up]) createMailbox.call(server, up);
+    delete parentOf(old).folders?.[leaf(old)];
+    const target = parentOf(path);
+    (target.folders ||= {})[leaf(path)] = server.folderCache[old];
+    for (const p of Object.keys(server.folderCache)) {
+      if (p !== old && !p.startsWith(old + '/')) continue;
+      const b = server.folderCache[p];
+      delete server.folderCache[p];
+      b.path = path + p.slice(old.length);
+      server.folderCache[b.path] = b;
+    }
+  };
+  server.indexFolders = () => {};
 }
 
 /** An SMTP sink that accepts any login and logs what it was handed. */
@@ -565,9 +601,17 @@ export function createMockSmtp({ log = console.log, insecure = false } = {}) {
     ...(insecure ? { allowInsecureAuth: true, disabledCommands: ['STARTTLS'] } : {}),
     onAuth(auth, session, cb) { cb(null, { user: auth.username }); },
     onData(stream, session, cb) {
-      let size = 0;
-      stream.on('data', (c) => (size += c.length));
-      stream.on('end', () => { log(`SMTP accepted message (${size} bytes) to`, session.envelope.rcptTo.map((r) => r.address).join(', ')); cb(); });
+      const chunks = [];
+      stream.on('data', (c) => chunks.push(c));
+      stream.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        // Who it is from, twice: the envelope and the header are set
+        // separately, and a catch-all sender has to be right in both.
+        const from = /^From: ?(.*(?:\r\n[ \t].*)*)/mi.exec(raw.toString('latin1'))?.[1].replace(/\r\n[ \t]+/g, ' ') || '';
+        log(`SMTP accepted message (${raw.length} bytes) to`, session.envelope.rcptTo.map((r) => r.address).join(', '),
+          `— envelope from ${session.envelope.mailFrom?.address || ''}, From: ${from}`);
+        cb();
+      });
     },
   });
 }

@@ -59,6 +59,23 @@ const badPw = await failure(session.runAsUser(user, () => accounts.testConnectio
 })));
 ok(badPw && /rejected these credentials/.test(badPw), 'a real SMTP AUTH rejection is still reported as credentials', badPw || 'passed?!');
 
+console.log('editing a stored account without retyping the password');
+await session.runAsUser(user, async () => {
+  const base = { email: 'ana@example.com', senderName: 'Ana', imap: imapIn, smtp: { sameCredentials: true, host: '127.0.0.1', port: smtpPort, secure: false } };
+  const { id } = accounts.saveAccount({ ...base, label: 'A' });
+  const blank = { ...base, id, imap: { ...imapIn, pass: '' } };
+  ok(!(await failure(accounts.testConnection(blank))), 'a blank password is tested with the stored one');
+  ok(/right|reject|auth/i.test(await failure(accounts.testConnection({ ...blank, imap: { ...imapIn, pass: 'wrong' } })) || ''), 'a typed password is tested as typed');
+  ok(await failure(accounts.testConnection({ ...blank, id: undefined })), 'without a stored account a blank password fails');
+  const { store } = await import(new URL('../server/store.js', import.meta.url).href);
+  const own = () => store.getIdentities().find((i) => i.accountId === id);
+  store.saveIdentities(store.getIdentities().map((i) => (i.accountId === id ? { ...i, name: 'Own name' } : i)));
+  accounts.saveAccount({ ...blank, label: 'B' }, id);
+  ok(own().name === 'Own name', 'saving another field keeps the name set on the Identities page', own().name);
+  accounts.saveAccount({ ...blank, senderName: 'Ana B.' }, id);
+  ok(own().name === 'Ana B.', 'changing the sender name still reaches the identity', own().name);
+});
+
 imap.close?.(); smtp.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

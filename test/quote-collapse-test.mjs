@@ -36,6 +36,12 @@ for (const [name, marker] of [
   ['Outlook underscore rule', '________________________________'],
   ['Outlook header block (From:)', 'From: Janez Novak <janez@example.com>'],
   ['Outlook header block (Od:)', 'Od: Janez Novak <janez@example.com>'],
+  ['German attribution (verb before the name)', 'Am 12.01.2027 um 09:15 schrieb Erika Muster <erika@example.com>:'],
+  ['German attribution (Gmail)', 'Am Di., 12. Jan. 2027 um 09:15 Uhr schrieb Erika Muster <erika@example.com>:'],
+  ['German Outlook original-message rule', '-----Ursprüngliche Nachricht-----'],
+  ['German forwarded-message rule', '-------- Weitergeleitete Nachricht --------'],
+  ['German Outlook header block', 'Von: Erika Muster <erika@example.com>\nGesendet: Dienstag, 12. Januar 2027 09:15'],
+  ['German Outlook header block, bold', '*Von:* Erika Muster <erika@example.com>\n*Gesendet:* Dienstag, 12. Januar 2027 09:15'],
 ]) {
   const r = splitQuotedText(quote(marker));
   ok(r && r.above.trim() === body && r.below.startsWith(marker), name, r ? JSON.stringify(r.above.slice(0, 30)) : 'not split');
@@ -56,11 +62,26 @@ ok(splitQuotedText('Ok') === null && splitQuotedText('') === null && splitQuoted
 ok(splitQuotedText(`Cenik:\nFrom: 10 EUR\nTo: 50 EUR\nvse ostalo po dogovoru, javi se mi kdaj ti ustreza za sestanek jutri`) === null,
   'a "From:" line in the middle of real text does not start a quote on its own', 'needs 120+ chars of quote below it');
 
+const long = 'Hier folgt noch viel eigener Text, der auf keinen Fall hinter dem Knopf verschwinden darf, weil ihn der Absender geschrieben hat. '.repeat(2);
+ok(splitQuotedText(`${body}\nAm Montag schrieb ich folgendes:\n${long}`) === null, 'a German sentence that only sounds like an attribution');
+ok(splitQuotedText(`${body}\nVon: Berlin nach München\n${long}`) === null, 'a "Von:" line that is not an Outlook header block');
+
 console.log('the split itself');
 const r = splitQuotedText(quote('-----Original Message-----'));
 ok(!r.below.includes(body), 'the visible half is not repeated inside the collapsed half');
 ok(r.above.split('\n').length === 4, 'the blank line before the marker stays with the visible half',
   JSON.stringify(r.above.split('\n')));
+
+console.log('mailto: links');
+const { parseMailto } = ctx.MessageFrame;
+const same = (url, want, name) => { const got = parseMailto(url); ok(Object.entries({ to: '', cc: '', bcc: '', subject: '', text: '', ...want }).every(([k, v]) => got[k] === v), name, JSON.stringify(got)); };
+same('mailto:erika@example.com', { to: 'erika@example.com' }, 'a bare address');
+same('mailto:a%2Bb@example.com?subject=Gr%C3%BC%C3%9Fe%20%26%20mehr&body=Zeile%201%0D%0AZeile%202',
+  { to: 'a+b@example.com', subject: 'Grüße & mehr', text: 'Zeile 1\nZeile 2' }, 'subject and text, decoded');
+same('MAILTO:?to=a@example.com&CC=b@example.com&bcc=c@example.com&subject=1+1', { to: 'a@example.com', cc: 'b@example.com', bcc: 'c@example.com', subject: '1+1' },
+  'recipients in the query, a plus stays a plus');
+same('mailto:a@example.com?subject=100%&body=x=y', { to: 'a@example.com', subject: '100%', text: 'x=y' }, 'broken escapes and "=" in the text');
+same('mailto:a@example.com?subject=x%0D%0ABcc:%20evil@example.com', { to: 'a@example.com', subject: 'x Bcc: evil@example.com' }, 'no line break in the subject');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

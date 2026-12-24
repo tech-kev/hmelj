@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. The credential of this device's connection to the server
+     belongs to this one phone: restored on another, two phones would take turns
+     throwing each other off the same connection. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="hmelj_push.xml" />
+</full-backup-content>
