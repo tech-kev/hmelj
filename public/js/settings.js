@@ -2600,20 +2600,24 @@ const Settings = (() => {
    * "do something about this sender" usually means "get it out of my Inbox",
    * and pre-selecting the Inbox itself — what + Add filter does — would offer a
    * filter that moves mail to where it already is.
+   *
+   * `rules` adds ready-made ones (the search panel, advancedSearch.js), and
+   * `everyAccount` scopes the filter to all accounts instead of one.
    */
-  async function newFilterFrom({ accountId = null, from = '', name = '', subject = '', moveTo = '' } = {}) {
+  async function newFilterFrom({ accountId = null, from = '', name = '', subject = '', moveTo = '', rules: extra = [], everyAccount = false } = {}) {
     await open('filters');
     const account = state.accounts.find((a) => a.id === accountId);
     const rules = [
       ...(from ? [{ field: 'from', op: 'contains', value: from }] : []),
       ...(subject ? [{ field: 'subject', op: 'contains', value: subject }] : []),
+      ...extra,
     ];
     const f = {
       id: uid(),
       name: name || from || I18n.t('New filter'),
       enabled: true,
       match: 'all',
-      accountId: account ? account.id : defaultFilterAccountId(),
+      accountId: account ? account.id : everyAccount ? null : defaultFilterAccountId(),
       rules: rules.length ? rules : [{ field: 'subject', op: 'contains', value: '' }],
       actions: [{ type: 'move', value: moveTo || account?.archiveFolder || 'INBOX' }],
     };

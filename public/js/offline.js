@@ -629,60 +629,40 @@ const Offline = (() => {
 
   /* ---------- building a list locally ---------- */
 
-  /**
-   * A search string, as much of it as can be answered from envelopes.
-   *
-   * The server's own query language (server/searchQuery.js) is richer than
-   * this, and pretending otherwise would be the wrong kind of clever: what is
-   * supported here is the handful of terms that carry most searches —
-   * from:/to:/subject:, is:unread, is:starred, has:attachment — plus bare words
-   * matched against subject, correspondents and (where the body is cached) the
-   * message text. Everything is AND-ed, quotes group.
-   */
-  function parseQuery(q) {
-    const terms = [];
-    const re = /"([^"]+)"|(\S+)/g;
-    let m;
-    while ((m = re.exec(q || '')) !== null) {
-      const raw = (m[1] ?? m[2]).trim();
-      if (!raw) continue;
-      const f = raw.match(/^(from|to|subject|is|has):(.*)$/i);
-      if (f) terms.push({ field: f[1].toLowerCase(), value: f[2].replace(/^"|"$/g, '').toLowerCase() });
-      else terms.push({ field: 'any', value: raw.toLowerCase() });
-    }
-    return terms;
+  /* The search language is the server's own — both sides run the same file
+     (searchSyntax.js). What differs is only what there is to look at: the rows
+     saved on this device, and the text of the messages whose bodies are. */
+
+  /** The folders of one account as far as this device knows them: the saved
+   *  folder list, or failing that the folders its saved messages sit in. */
+  async function foldersOf(account, all) {
+    const rec = await OfflineDb.get('kv', urlKey(`/api/folders?account=${encodeURIComponent(account)}`));
+    if (Array.isArray(rec?.data) && rec.data.length) return rec.data;
+    return [...new Set(all.filter((e) => e.account === account).map((e) => e.folder))]
+      .map((path) => ({ path, name: path.split(/[/.]/).pop() }));
   }
 
-  function matches(env, terms) {
-    const msg = env.msg || {};
-    const people = (list) => (list || []).map((p) => `${p?.name || ''} ${p?.address || ''}`).join(' ').toLowerCase();
-    for (const t of terms) {
-      switch (t.field) {
-        case 'from':
-          if (!people(msg.from ? [msg.from] : []).includes(t.value)) return false;
-          break;
-        case 'to':
-          if (!people(msg.to).includes(t.value)) return false;
-          break;
-        case 'subject':
-          if (!String(msg.subject || '').toLowerCase().includes(t.value)) return false;
-          break;
-        case 'is':
-          if (t.value === 'unread' && msg.seen) return false;
-          if (t.value === 'read' && !msg.seen) return false;
-          if ((t.value === 'starred' || t.value === 'flagged') && !isFlagged(msg)) return false;
-          break;
-        case 'has':
-          if (t.value === 'attachment' && !msg.hasAttachment) return false;
-          break;
-        default:
-          if (!env.search.includes(t.value)) return false;
-      }
+  /** The mailboxes an `in:` search means, for every account the view covers. */
+  async function namedScopes(terms, accountIds, all) {
+    const accounts = await accountsForPrefetch();
+    const scopes = [];
+    const unknown = new Map();
+    for (const id of accountIds) {
+      const r = SearchSyntax.resolveFolders(terms, await foldersOf(id, all), accounts.find((a) => a.id === id));
+      for (const folder of r.paths) scopes.push({ account: id, folder });
+      for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
     }
-    return true;
+    // As on the server: only a name no account knows is worth mentioning.
+    return { scopes, unknown: [...unknown].filter(([, n]) => n === accountIds.length).map(([name]) => name) };
   }
 
-  const isFlagged = (m) => (m.flags || []).some((f) => String(f).toLowerCase() === '\\flagged');
+  /** Accounts with messages in reach that a term could not be checked against,
+   *  because the saved row does not say (no size, no attachment names). */
+  function unanswered(rows, terms, fields, missing, accounts) {
+    if (![...terms.required, ...terms.excluded].some((t) => fields.includes(t.field))) return [];
+    const ids = new Set(rows.filter((e) => missing(e.msg)).map((e) => e.account));
+    return accounts.filter((a) => ids.has(a.id)).map((a) => a.label || a.email);
+  }
 
   /**
    * Build a message list out of cached envelopes.
@@ -703,14 +683,20 @@ const Offline = (() => {
     if (!await usable()) return null;
     const all = await envelopes();
     if (!all.length) return null;
-    const want = scopes?.length ? new Set(scopes.map((s) => `${s.account}\u0000${s.folder}`)) : null;
-    const terms = parseQuery(q);
-    const hits = all.filter((e) => {
-      if (want && !want.has(`${e.account}\u0000${e.folder}`)) return false;
-      if (unread && e.msg.seen) return false;
-      if (flagged && !isFlagged(e.msg)) return false;
-      return matches(e, terms);
-    });
+    const { terms: inTerms, rest } = SearchSyntax.splitFolderTerms(q);
+    let unknownFolders = [];
+    if (inTerms.length) {
+      const ids = [...new Set((scopes?.length ? scopes : all).map((s) => s.account))];
+      ({ scopes, unknown: unknownFolders } = await namedScopes(inTerms, ids, all));
+    }
+    const want = inTerms.length || scopes?.length ? new Set(scopes.map((s) => `${s.account}\u0000${s.folder}`)) : null;
+    const terms = SearchSyntax.parse(SearchSyntax.resolveDates(rest));
+    const inScope = all.filter((e) => (!want || want.has(`${e.account}\u0000${e.folder}`))
+      && !(unread && e.msg.seen) && !(flagged && !e.msg.flagged));
+    const hits = inScope.filter((e) => SearchSyntax.matches(e.msg, terms, { text: e.search }));
+    const accounts = await accountsForPrefetch();
+    const notSearched = unanswered(inScope, terms, ['filename', 'filetype'], (m) => m.hasAttachment && m.attachmentNames == null, accounts);
+    const notSearchedSize = unanswered(inScope, terms, ['larger', 'smaller'], (m) => !(m.size > 0), accounts);
     hits.sort((a, b) => (b.date || 0) - (a.date || 0));
     // The queue is applied HERE rather than to the finished list, because only
     // the envelope knows which account its row belongs to — a locally-built
@@ -738,6 +724,9 @@ const Offline = (() => {
       total: live.length, page, pageSize,
       messages: live.slice(start, start + pageSize),
       scope: 'offline', _local: true, _cachedAt: Date.now(),
+      ...(unknownFolders.length ? { unknownFolders } : {}),
+      ...(notSearched.length ? { notSearched } : {}),
+      ...(notSearchedSize.length ? { notSearchedSize } : {}),
     };
   }
 

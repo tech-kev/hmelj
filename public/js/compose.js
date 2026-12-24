@@ -1614,8 +1614,10 @@ const Compose = (() => {
     });
     // The first match starts highlighted, so Tab/Enter always has something
     // to commit without arrowing down first — the common case is that the
-    // top match IS the one being typed towards.
-    setContactSuggestIndex(0);
+    // top match IS the one being typed towards. Not in a search field, see
+    // attachRecipients.
+    if (searchFields.has(inputEl)) { contactSuggestIndex = -1; paintContactSuggestRows(); }
+    else setContactSuggestIndex(0);
   }
   /** Writes each row's label, which is the highlight state plus — for a row
    *  armed by a first Delete press — the confirm prompt in place of it. */
@@ -1660,10 +1662,11 @@ const Compose = (() => {
     const opt = contactSuggestOptions[i];
     const inputEl = contactSuggestInput;
     if (!opt || !inputEl) return;
-    inputEl.value = opt.value + ', ';
+    inputEl.value = searchFields.has(inputEl) ? opt.value : opt.value + ', ';
     inputEl.dispatchEvent(new Event('input', { bubbles: true })); // keeps dirty/suggestions in sync, same as a real keystroke
     inputEl.focus();
     inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    if (searchFields.has(inputEl)) closeContactSuggest(); // the address just filled in would suggest itself
   }
 
   /* ---------- removing a contact from the dropdown ----------
@@ -1731,12 +1734,13 @@ const Compose = (() => {
     if (!contactSuggestBox || contactSuggestInput !== inputEl) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setContactSuggestIndex(contactSuggestIndex + (e.key === 'ArrowDown' ? 1 : -1));
+      setContactSuggestIndex(contactSuggestIndex < 0 && e.key === 'ArrowUp' ? -1 : contactSuggestIndex + (e.key === 'ArrowDown' ? 1 : -1));
     } else if (e.key === 'Enter' || e.key === 'Tab') {
       // Tab completes rather than leaving the field — the user asked for the
       // highlighted contact, not the next form control. Shift+Tab is left
       // alone so going back is never hijacked into a completion.
       if (e.key === 'Tab' && e.shiftKey) return;
+      if (contactSuggestIndex < 0) return; // nothing picked: the key keeps its own meaning
       e.preventDefault();
       // stopPropagation for the same reason the Escape branch below has it:
       // this keypress is SPENT. It matters somewhere compose never goes — the
@@ -2413,6 +2417,7 @@ const Compose = (() => {
      passes through that, so a "👥 Team" left in an attendee list would be sent
      to the calendar server verbatim as an address that is not one. */
   const noGroupFields = new WeakSet();
+  const searchFields = new WeakSet(); // attachRecipients({ search: true })
 
   /**
    * Wires any text field as an address field: contact and group autocomplete,
@@ -2427,9 +2432,21 @@ const Compose = (() => {
    *
    * `groups:false` for anywhere that is not composing mail — see noGroupFields.
    * `grow:true` for the composer's own textareas, which size to their content.
+   * `search:true` for a search field: it looks for people rather than writing to
+   * them, so a pick fills in the bare address, nothing is preselected (a half
+   * typed name is a complete search, and Enter belongs to the search), and the
+   * list-of-recipients keys below do not apply.
    */
-  function attachRecipients(inputEl, { groups = true, grow = false } = {}) {
+  function attachRecipients(inputEl, { groups = true, grow = false, search = false } = {}) {
     if (!inputEl) return;
+    if (search) {
+      searchFields.add(inputEl);
+      noGroupFields.add(inputEl);
+      inputEl.addEventListener('input', () => updateContactSuggestions(inputEl));
+      inputEl.addEventListener('blur', () => closeContactSuggest());
+      inputEl.addEventListener('keydown', (e) => onContactSuggestKeydown(e, inputEl));
+      return;
+    }
     if (!groups) noGroupFields.add(inputEl);
     inputEl.addEventListener('focus', () => updateContactSuggestions(inputEl));
     inputEl.addEventListener('input', () => {
@@ -2468,7 +2485,8 @@ const Compose = (() => {
     // recipientStart rather than a lastIndexOf pair, so this and the Backspace
     // handler above agree on where a recipient begins — and so a quoted display
     // name containing a comma stops being read as two half-recipients.
-    const splitAt = recipientStart(value, value.length);
+    const searching = searchFields.has(inputEl);
+    const splitAt = searching ? 0 : recipientStart(value, value.length);
     const prefix = value.slice(0, splitAt);
     const typed = value.slice(splitAt).trim().toLowerCase();
     if (!typed) { closeContactSuggest(); return; }
@@ -2488,7 +2506,7 @@ const Compose = (() => {
       // it can put the address on its own line when there is no width for both
       // (see paintContactSuggestRows), while `value` — what goes into the field
       // — stays the one canonical "Name <addr>" string it always was.
-      return { label: full, name: name || '', email: email || '', value: prefix ? `${prefix} ${full}` : full, ...extra };
+      return { label: full, name: name || '', email: email || '', value: searching ? email : prefix ? `${prefix} ${full}` : full, ...extra };
     };
     // Contact groups (server/contactGroups.js). Matched on the group's NAME —
     // it has no address of its own, and it is the name the server resolves at
