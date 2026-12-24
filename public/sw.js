@@ -398,6 +398,7 @@ async function handlePush(data) {
   const seq = Number(data.seq) || 0;
   const seen = seq ? await lastSeq() : 0;
   let silent = focused;
+  let gapOpen = false;
   if (seq && seen && !data.test) {
     if (seq <= seen) {
       // Told already, or on screen in the meantime. It still has to show
@@ -408,10 +409,12 @@ async function handlePush(data) {
       for (const m of missed?.events || []) await showPush(m.payload, { silent: true });
       // Read on another device while this was under way.
       if (missed && !missed.news) silent = true;
+      // Could not ask: the number stays where it is, so the next push asks again.
+      gapOpen = !missed && Number(data.prev) > seen;
     }
   }
   await showPush(data, { silent });
-  if (seq) await storeSeq(seq);
+  if (seq && !gapOpen) await storeSeq(seq);
   if (data.testId) await ackTest(data.testId);
 }
 

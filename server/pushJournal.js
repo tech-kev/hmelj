@@ -192,7 +192,7 @@ export function moreText(lang, n, folder = '') {
   const key = folder
     ? (n === 1 ? '1 more new message in {folder}' : '{n} more new messages in {folder}')
     : (n === 1 ? '1 more new message' : '{n} more new messages');
-  return pushI18n.t(lang, key).replace('{n}', n).replace('{folder}', folder);
+  return pushI18n.t(lang, key).replace('{n}', n).replace('{folder}', folder === 'INBOX' ? pushI18n.t(lang, 'Inbox') : folder);
 }
 
 function totalFor(uKey) {
