@@ -2130,7 +2130,9 @@
     "Device": "Appareil",
     "This file is not a font": "Ce fichier n'est pas une police",
     "Your mailbox password": "Votre mot de passe de messagerie",
-    "No server filled in": "sans serveur prérempli"
+    "No server filled in": "sans serveur prérempli",
+    "That period is already over — no replies are sent": "Cette période est déjà terminée – aucune réponse ne sera envoyée",
+    "The address this message was to be sent from no longer exists": "L’adresse depuis laquelle ce message devait partir n’existe plus"
   },
   "prefixes": [
     [

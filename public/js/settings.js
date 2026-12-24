@@ -955,9 +955,12 @@ const Settings = (() => {
    * because "will this still work if the server is off?" has a different
    * answer for each. See server/outOfOffice.js.
    */
-  async function editOutOfOffice(accountId) {
+  async function editOutOfOffice(accountId, draft = null) {
     let cur;
     try { cur = await API.outOfOffice(accountId); } catch (e) { toast(e.message, 5000); return; }
+    // Refused values come back into the form — a typed reply must not be lost to
+    // a mistyped date.
+    if (draft) cur = { ...cur, ...draft };
     const fld = (label, html, hint = '') => `<label class="set-field"><span class="set-label">${esc(label)}</span>${html}${hint ? `<span class="set-hint">${esc(hint)}</span>` : ''}</label>`;
     const how = cur.via === 'exchange'
       ? I18n.t('Saved on Exchange, which sends the replies itself — they keep going out even when Hmelj is not running, and Outlook shows the same setting.')
@@ -983,12 +986,16 @@ const Settings = (() => {
       }),
     });
     if (!vals || vals === 'cancel') return;
-    if (Number.isNaN(vals.start) || Number.isNaN(vals.end)) { toast(I18n.t('That is not a valid date')); return; }
+    if (Number.isNaN(vals.start) || Number.isNaN(vals.end)) {
+      toast(I18n.t('That is not a valid date'));
+      return editOutOfOffice(accountId, { ...vals, start: vals.start || null, end: vals.end || null });
+    }
     try {
       const saved = await API.saveOutOfOffice(accountId, vals);
-      toast(saved.enabled ? (saved.active ? I18n.t('Out-of-office reply is on') : I18n.t('Out-of-office reply is scheduled')) : I18n.t('Out-of-office reply is off'));
+      toast(saved.enabled ? (saved.active ? I18n.t('Out-of-office reply is on') : saved.end && saved.end <= Date.now() ? I18n.t('That period is already over — no replies are sent') : I18n.t('Out-of-office reply is scheduled')) : I18n.t('Out-of-office reply is off'));
     } catch (e) {
       toast(I18n.t('Could not save the out-of-office reply: ') + e.message, 6000);
+      return editOutOfOffice(accountId, vals);
     }
   }
 

@@ -2130,7 +2130,9 @@
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
     "Your mailbox password": "Vaše geslo poštnega predala",
-    "No server filled in": "brez privzetega strežnika"
+    "No server filled in": "brez privzetega strežnika",
+    "That period is already over — no replies are sent": "To obdobje je že minilo – odgovori se ne pošiljajo",
+    "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več"
   },
   "prefixes": [
     [
