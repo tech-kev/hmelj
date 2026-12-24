@@ -1941,7 +1941,9 @@
     "Collecting the selected messages": "Zbiranje izbranih sporočil",
     "Delete everything in this list ({n})?": "Izbrisati vse na tem seznamu ({n})?",
     "Working on it": "V obdelavi",
-    "What was here is being handled in the background.": "Kar je bilo tukaj, se obdeluje v ozadju."
+    "What was here is being handled in the background.": "Kar je bilo tukaj, se obdeluje v ozadju.",
+    "Archive the mail of {name}": "Arhiviranje pošte od {name}",
+    "Delete the mail of {name}": "Brisanje pošte od {name}"
   },
   "prefixes": [
     [

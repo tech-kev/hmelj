@@ -10148,6 +10148,7 @@ function applyToList(wanted, { gone = false, seen = true, all = false }) {
     state.listPending = out.size;
   }
   setSelectMode(false);
+  if (gone && all) renderPager({ total: 0, page: 1, pageSize: 50 });
   if (openGone) closeMessage();
 }
 

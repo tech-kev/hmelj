@@ -591,6 +591,7 @@ export function pendingSenders(userId, accountId) {
     for (const s of job.payload.senders) {
       const i = items.get(s.address);
       if (!i || i.status === 'sending') out[s.address] = 'unsubscribe';
+      else if (!i.removed && (job.payload.deleteMode === 'always' || (job.payload.deleteMode === 'success' && LEFT.has(i.status)))) out[s.address] = 'delete';
     }
   }
   return out;

@@ -4886,7 +4886,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .tasks-pill .app-icon { font-size: calc(17px * var(--ui-scale)); color: var(--accent); flex: none; }
 .tasks-pill[data-tone="warn"] .app-icon { color: var(--danger); }
 .tasks-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tasks-pill-pct { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tasks-pill-pct { color: var(--text-dim); white-space: nowrap; min-width: 2.9em; text-align: right; }
 .tasks-pill-pct:empty { display: none; }
 .tasks-ring {
   flex: none; width: 18px; height: 18px; border-radius: 50%;
@@ -4905,7 +4905,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 }
 .tasks-head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 16px; border-bottom: 1px solid var(--border); }
 .tasks-head h2 { flex: 1; margin: 0; font-size: calc(15px * var(--ui-scale)); font-weight: 600; }
-.tasks-head .link-btn { font-size: calc(13px * var(--ui-scale)); }
+.tasks-head .link-btn { font-size: calc(13px * var(--ui-scale)); white-space: nowrap; }
 .tasks-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; }
 .tasks-none { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 16px; color: var(--text-dim); font-size: calc(13.5px * var(--ui-scale)); }
 .tasks-none[hidden] { display: none; }
@@ -4918,7 +4918,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .task-text { flex: 1; min-width: 0; }
 .task-title { font-weight: 600; font-size: calc(14px * var(--ui-scale)); overflow-wrap: anywhere; }
 .task-account, .task-sub, .task-dim { color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
-.task-sub { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.task-sub { margin-top: 2px; }
 .task-x { flex: none; margin-top: -4px; }
 .task-bar { height: 5px; margin: 9px 6px 0 28px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--text) 12%, transparent); }
 .task-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s ease; }
@@ -4934,7 +4934,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .task-sender-who > b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-sender-who > span { color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); overflow-wrap: anywhere; }
 .task-sender[data-status="failed"] .task-sender-who > span { color: var(--danger); }
-.task-link { flex: none; text-decoration: none; }
+.task-link { flex: none; text-decoration: none; display: inline-flex; align-items: center; }
 
 /* A question comes first: nothing floats over a dialog. */
 body:has(.dialog-backdrop) .tasks-pill, body:has(.dialog-backdrop) .tasks-panel { display: none; }
@@ -4967,7 +4967,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 /* Subscriptions tab: the bar that acts on the ticked senders stays in view
    while hundreds of them scroll by under it. */
 #analytics-modal .an-subbar {
-  position: sticky; top: 0; z-index: 2; margin: 0 0 8px; padding: 10px 0; row-gap: 8px;
+  position: sticky; top: -16px; z-index: 2; margin: 0 0 8px; padding: 10px 0; row-gap: 8px; /* -16px: .modal-body's own padding */
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .an-subbar .mini-toggle { margin-left: 0; }
@@ -4978,6 +4978,13 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .an-sub-state.left { color: var(--accent); font-weight: 600; }
 .an-sub-state.warn { color: var(--danger); font-weight: 600; }
 .an-sub-state .list-spinner { width: 12px; height: 12px; }
+/* Name and buttons share the first line where both fit, the figures get the
+   second: with hundreds of senders every line of height counts. */
+@media (min-width: 601px) {
+  .an-sub-row .an-sub-who { flex: 1 1 15em; }
+  .an-sub-row .an-sub-acts { order: 1; }
+  .an-sub-row .an-sub-meta { order: 2; flex: 1 1 100%; padding-left: 24px; }
+}
 .an-sub-row.busy .an-sub-who, .an-sub-row.busy .an-sub-meta > span:not(.an-sub-state) { opacity: .55; }
 .an-plan { margin: 0 0 10px; padding-left: 20px; }
 .an-plan li { margin: 3px 0; }

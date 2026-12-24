@@ -3363,7 +3363,7 @@ function startAnalyticsJob(op, acc, req, extra = {}) {
   const plan = analytics.planDelete(currentUser().userKey, acc.id, { ...req, skipFolders: extra.skipFolders });
   const senders = (Array.isArray(req.filter?.fromAny) ? req.filter.fromAny : []).map((a) => String(a).toLowerCase());
   return bulkJobs.startMail({ op, target: extra.target, groups: plan.groups }, {
-    senders, params: { ...(senders.length ? { senders: senders.length } : {}), ...(extra.target ? { archive: true } : {}) },
+    senders, params: { ...(senders.length ? { senders: senders.length } : {}), ...(senders.length === 1 ? { name: senders[0] } : {}), ...(extra.target ? { archive: true } : {}) },
   });
 }
 

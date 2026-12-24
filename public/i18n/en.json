@@ -1941,7 +1941,9 @@
     "Collecting the selected messages": "Collecting the selected messages",
     "Delete everything in this list ({n})?": "Delete everything in this list ({n})?",
     "Working on it": "Working on it",
-    "What was here is being handled in the background.": "What was here is being handled in the background."
+    "What was here is being handled in the background.": "What was here is being handled in the background.",
+    "Archive the mail of {name}": "Archive the mail of {name}",
+    "Delete the mail of {name}": "Delete the mail of {name}"
   },
   "prefixes": [
     [

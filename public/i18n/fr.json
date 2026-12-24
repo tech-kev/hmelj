@@ -1941,7 +1941,9 @@
     "Collecting the selected messages": "Collecte des messages sélectionnés",
     "Delete everything in this list ({n})?": "Supprimer tout le contenu de cette liste ({n}) ?",
     "Working on it": "En cours",
-    "What was here is being handled in the background.": "Ce qui se trouvait ici est traité en arrière-plan."
+    "What was here is being handled in the background.": "Ce qui se trouvait ici est traité en arrière-plan.",
+    "Archive the mail of {name}": "Archiver les e-mails de {name}",
+    "Delete the mail of {name}": "Supprimer les e-mails de {name}"
   },
   "prefixes": [
     [

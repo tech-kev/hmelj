@@ -34,6 +34,7 @@ const Tasks = (() => {
 
   /* ---------- words ---------- */
 
+  const box = (path) => (/^inbox$/i.test(path || '') ? I18n.t('Inbox') : path || '');
   const isUnread = (p) => (p.remove || []).includes('\\Seen');
   function title(job) {
     const p = job.params || {};
@@ -44,10 +45,11 @@ const Tasks = (() => {
       return tr(del ? 'Unsubscribe from {n} newsletters and delete their mail' : 'Unsubscribe from {n} newsletters', { n: num(p.senders || job.total) });
     }
     if (p.undo) return tr('Put {n} messages back', { n });
-    if (p.whole) return tr('Empty the folder “{folder}”', { folder: p.folder || '' });
+    if (p.whole) return tr('Empty the folder “{folder}”', { folder: box(p.folder) });
+    if (p.senders === 1 && p.name) return tr(p.op === 'move' ? 'Archive the mail of {name}' : 'Delete the mail of {name}', { name: p.name });
     if (p.senders) return tr(p.op === 'move' ? 'Archive the mail of {n} senders' : 'Delete the mail of {n} senders', { n: num(p.senders) });
-    if (p.archive && !p.count) return tr('Archive old messages from “{folder}”', { folder: p.folder || '' });
-    if (p.op === 'move') return p.archive ? tr('Archive {n} messages', { n }) : tr('Move {n} messages to “{folder}”', { n, folder: p.target || '' });
+    if (p.archive && !p.count) return tr('Archive old messages from “{folder}”', { folder: box(p.folder) });
+    if (p.op === 'move') return p.archive ? tr('Archive {n} messages', { n }) : tr('Move {n} messages to “{folder}”', { n, folder: box(p.target) });
     if (p.op === 'flags') return tr(isUnread(p) ? 'Mark {n} messages as unread' : 'Mark {n} messages as read', { n });
     return tr('Delete {n} messages', { n });
   }
@@ -105,10 +107,10 @@ const Tasks = (() => {
     if (panelOpen) return;
     const tail = needsYou(job) || job.type === 'unsubscribe';
     if (job.status === 'cancelled') return toast(I18n.t('Task stopped'), 5000, () => open(job.id), I18n.t('Show'));
-    if (job.undoable && !tail) return toast(`${title(job)} — ${subline(job)}`, 9000, () => undo(job.id), I18n.t('Undo'));
+    if (job.undoable && !tail) return toast(`${title(job)} — ${I18n.t('Done')}`, 9000, () => undo(job.id), I18n.t('Undo'));
     if (job.type === 'unsubscribe') return toast(subline(job), 9000, () => open(job.id), I18n.t('Show'));
     if (tail) return toast(`${title(job)} — ${subline(job)}`, 9000, () => open(job.id), I18n.t('Show'));
-    toast(`${title(job)} — ${subline(job)}`, 5000);
+    toast(`${title(job)} — ${I18n.t('Done')}`, 5000);
   }
 
   function take(job) {
@@ -351,7 +353,8 @@ const Tasks = (() => {
     const running = [...locals.values(), ...[...jobs.values()].filter((j) => ACTIVE.has(j.status))];
     const seen = seenIds();
     const attention = [...jobs.values()].filter((j) => needsYou(j) && !seen.has(j.id));
-    const fresh = [...jobs.values()].some((j) => Date.now() - (finishedAt.get(j.id) || 0) < FADE_MS);
+    const fresh = [...jobs.values()].filter((j) => Date.now() - (finishedAt.get(j.id) || 0) < FADE_MS)
+      .sort((a, b) => finishedAt.get(b.id) - finishedAt.get(a.id))[0];
     let tone = null, text = '', pct = null;
     if (running.length) {
       tone = 'active';
@@ -363,8 +366,8 @@ const Tasks = (() => {
     } else if (attention.length) {
       tone = 'warn';
       text = attention.length > 1 ? tr('{n} tasks need a look', { n: attention.length }) : I18n.t('One task needs a look');
-    } else if (fresh) { tone = 'done'; text = I18n.t('Done'); }
-    else if (panelOpen) { tone = 'done'; text = I18n.t('Background tasks'); }
+    } else if (panelOpen) { tone = 'done'; text = I18n.t('Background tasks'); }
+    else if (fresh) { tone = 'done'; text = I18n.t(fresh.status === 'cancelled' ? 'Task stopped' : 'Done'); }
     const show = !!tone;
     pill.hidden = !show;
     document.body.classList.toggle('has-tasks', show);
