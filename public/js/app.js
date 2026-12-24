@@ -7427,6 +7427,8 @@ function navCollapseOneLevel() {
   if (ctxMenu) { ctxMenuBack(); return true; }
   //     The composer's sender picker is on the same layer (fromPicker.js).
   if (FromPicker.isOpen()) { FromPicker.close(); return true; }
+  //     So are its font, colour and emoji panels and the spelling suggestions.
+  if (Compose.closePicker()) return true;
   //  1. A Dialog.* confirm/prompt (dismissed as a cancel — never as an
   //     implicit OK, so back can't confirm a delete no one meant to confirm).
   //     Also covers compose's own close prompt, which is why compose sits

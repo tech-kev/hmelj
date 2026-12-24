@@ -1817,7 +1817,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 .editor-toolbar button.active:hover:not(:disabled) { background: var(--accent-soft); }
 .editor-toolbar select { font-size: calc(12px * var(--ui-scale)); padding: 3px 4px; }
 .editor-toolbar .tb-sep { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--border); flex: 0 0 auto; }
-.editor-toolbar .mini-toggle { padding: 0 6px; }
+.editor-toolbar .mini-toggle { padding: 0 6px; white-space: nowrap; }
 /* The chevron on a button that opens a picker: present so the button reads as
    a dropdown rather than a toggle, small enough not to compete with its label. */
 .editor-toolbar button .tb-caret { font-size: calc(11px * var(--ui-scale)); opacity: .6; }

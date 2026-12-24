@@ -2150,6 +2150,14 @@ const Compose = (() => {
     panelEl = panelBackdrop = null;
   }
 
+  /** Closes the picker or spelling menu lying over the editor, for Escape and
+   *  the back key. False when there was none. */
+  function closePicker() {
+    if (!panelEl) return Proofread.closeMenu();
+    closeToolbarPanel();
+    return true;
+  }
+
   /**
    * Opens `html` in a panel under `anchorEl`. Returns the element so the caller
    * can wire its own clicks.
@@ -3397,10 +3405,9 @@ const Compose = (() => {
     // Escape closes a picker without closing the composer — compose's own
     // document-level Escape handler would otherwise take the same keypress.
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !panelEl) return;
+      if (e.key !== 'Escape' || !closePicker()) return;
       e.preventDefault();
       e.stopPropagation();
-      closeToolbarPanel();
     }, true);
 
     document.getElementById('c-plain').addEventListener('change', (e) => togglePlain(e.target.checked));
@@ -3650,7 +3657,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
+  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, closePicker, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see
