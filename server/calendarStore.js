@@ -262,6 +262,12 @@ export function saveSource(input, existingId = null) {
     }]);
   }
 
+  // A calendar kept in Hmelj is named once, on its source. There is no server to
+  // rename it on, so the new name has to reach the calendar it was given to.
+  if (kind === 'local' && existing && rec.label !== existing.label) {
+    for (const c of rec.calendars) if (c.href === `local:${rec.id}` && c.displayName === existing.label) c.displayName = rec.label;
+  }
+
   saveAllFor(uKey, existing ? list.map((s) => (s.id === rec.id ? rec : s)) : [...list, rec]);
   return publicView(rec);
 }

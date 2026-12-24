@@ -587,16 +587,19 @@ export async function createEventFor(uKey, calendarId, input, { backendFor, with
   }
 
   const uid = `${crypto.randomUUID()}@hmelj`;
-  const ical = await copiedDocument(uKey, input.copyOf, { uid, next: input, organizer, timezone, backendFor, withSource })
-    || serializeCalendar({ ...next, uid, sequence: 0, organizer });
+  const copied = await copiedDocument(uKey, input.copyOf, { uid, next: input, organizer, timezone, backendFor, withSource });
+  const ical = copied || serializeCalendar({ ...next, uid, sequence: 0, organizer });
 
   const res = await withSource(uKey, source, (ctx) =>
     backend.createEvent({ ...ctx, uKey }, calendar, { uid, ical }));
 
-  await itip.maybeInvite({
-    uKey, backend, method: 'REQUEST', organizer,
-    attendees: next.attendees, ical, summary: next.summary,
-  });
+  // Filing somebody else's meeting in another calendar invites nobody to it.
+  if (!copied || !isForeign(parseCalendar(copied).events[0]?.organizer, own)) {
+    await itip.maybeInvite({
+      uKey, backend, method: 'REQUEST', organizer,
+      attendees: next.attendees, ical, summary: next.summary,
+    });
+  }
   return { uid, ...res };
 }
 
