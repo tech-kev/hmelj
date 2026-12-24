@@ -144,6 +144,9 @@ function summarize(rec) {
     to: p.to || '',
     cc: p.cc || '',
     identityId: p.identityId || null,
+    // A catch-all identity's own choice for this message (server/catchAll.js).
+    fromAddress: p.fromAddress || '',
+    fromName: p.fromName || '',
     attachmentCount: (p.attachments || []).length,
     // An "undo send" hold rather than a message someone deliberately scheduled.
     // Same record, same queue, same runner — but the Scheduled view filters

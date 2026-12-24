@@ -4828,7 +4828,11 @@ function renderScheduledPreview(view, data, item) {
   const fontSize = state.settings.messageFontSize || 15;
   const fontOverride = !!state.settings.messageFontOverride;
   const a = scheduledAccount(item);
-  const ident = (state.identities || []).find((i) => i.id === data.identityId);
+  // As the server will send it: a catch-all identity can carry another address
+  // and name for this one message.
+  const own = (state.identities || []).find((i) => i.id === data.identityId);
+  const ident = own && FromAddress.allows(own, state.accounts)
+    ? { ...own, name: data.fromName || own.name, email: data.fromAddress || own.email } : own;
   const late = data.sendAt < Date.now() - 60e3;
   const unresolved = data.state === 'unresolved';
   const prio = data.priority && data.priority !== 'normal'

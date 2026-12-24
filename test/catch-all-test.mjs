@@ -134,6 +134,15 @@ console.log('\na follow-up does not mistake your own alias for a reply');
   ok(cache.hasReplyInThread(U, A, T, SENT, { ...opts, ownDomains: ['example.com'] }), 'and a real reply still counts');
 }
 
+console.log('\nthe composer asks for exactly that');
+{
+  const js = (f) => fs.readFileSync(new URL('../public/js/' + f, import.meta.url), 'utf8');
+  const compose = js('compose.js');
+  ok(!/c-identity|c-from-alias/.test(compose + js('settings.js') + js('app.js') + fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')), 'nothing still reads the old <select>');
+  ok(/fromAddress: fromAliasAddress\(\)/.test(compose) && /fromName: fromAliasName\(\)/.test(compose), 'payload() carries the address and the name');
+  ok(/const ident = own && FromAddress\.allows\(own, state\.accounts\)/.test(js('app.js')), 'a scheduled message is previewed with the address it goes out from');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
