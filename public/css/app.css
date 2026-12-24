@@ -5114,16 +5114,19 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
   box-sizing: border-box; min-width: 0; min-height: 38px; border-radius: 10px; background: var(--surface-2);
 }
 .as-fields input[aria-invalid="true"] { border-color: var(--danger); }
-.as-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.as-row > select { flex: 0 1 auto; }
+/* Under .as-panel: the account switcher (js/accountSwitcher.js) has .as-row and
+   .as-check too, and its full-width row squeezed the period to "Any tim". */
+.as-panel .as-row { display: flex; align-items: center; gap: 8px; width: auto; min-width: 0; }
+.as-panel .as-row > select { flex: 0 1 auto; }
 #as-size { flex: 1 1 60px; }
-#as-around, #as-range { flex: 1 1 auto; }
+#as-around, #as-range { flex: 1 1 0; }
+.as-sheet #as-around, .as-sheet #as-range { flex-basis: auto; }
 #as-around input, #as-range input { flex: 1 1 0; }
 .as-between { color: var(--text-dim); white-space: nowrap; }
 .as-note { grid-column: 2; margin: -4px 0 0; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
 .as-error { color: var(--danger); }
 .as-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 4px; }
-.as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.as-panel .as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: inherit; cursor: pointer; }
 .as-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
 .as-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--border); }
 .as-foot .link-btn, .as-foot .send-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; font-weight: 600; }
@@ -5563,6 +5566,10 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .update-bar:not([hidden]) ~ .main { --sat: 0px; }
 #app.offline .update-bar { --sat: 0px; }
 @media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }
+
+/* ---------- links inside settings hints (sign-in page, provider help) ----------
+   The browser's own link blue is unreadable on the dark theme. */
+.set-hint a, .wiz-status a { color: var(--accent); }
 
 /* ---------- notification schedule inside a dialog (js/settings.js) ----------
    Two times and a dash belong on one line; `.dialog input` makes every field

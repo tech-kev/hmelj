@@ -48,7 +48,6 @@
     "Send this message at": "Send this message at",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Your server has to be running then — if it is not, the message goes out as soon as it is back.",
     "That is not a valid date": "That is not a valid date",
-    "That time has already passed": "That time has already passed",
     "Open": "Open",
     "Remove from contacts?": "Remove from contacts?",
     "press Del again": "press Del again",
@@ -2104,6 +2103,15 @@
     "{i} of {n}": "{i} of {n}",
     "This is the last message": "This is the last message",
     "This is the first message": "This is the first message",
+    "No contact with an e-mail address in that file": "No contact with an e-mail address in that file",
+    "1 row": "1 row",
+    "Stop syncing {name}?": "Stop syncing {name}?",
+    "Invalid URL": "Invalid URL",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
+    "Generic IMAP server": "Generic IMAP server",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.",
     "Reload now": "Reload now",
     "Reload anyway?": "Reload anyway?",
@@ -2117,18 +2125,22 @@
     "Del": "Del",
     "Ctrl": "Ctrl",
     "My contacts": "My contacts",
-    "Generic IMAP server": "Generic IMAP server",
     "No senders selected": "No senders selected",
-    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
-    "Attachments are still loading…": "Attachments are still loading…",
-    "That is not a web or email address": "That is not a web or email address",
-    "Too large for the server": "Too large for the server",
     "That code was already used — wait for the next one": "That code was already used — wait for the next one",
     "Device": "Device",
     "This file is not a font": "This file is not a font",
     "Your mailbox password": "Your mailbox password",
+    "No server filled in": "No server filled in",
+    "That period is already over — no replies are sent": "That period is already over — no replies are sent",
+    "The address this message was to be sent from no longer exists": "The address this message was to be sent from no longer exists",
+    "{n} min ago": "{n} min ago",
+    "{n} h ago": "{n} h ago",
+    "{n} d ago": "{n} d ago",
+    "This account is already yours": "This account is already yours",
+    "That time has already passed": "That time has already passed",
+    "Attachments are still loading…": "Attachments are still loading…",
+    "That is not a web or email address": "That is not a web or email address",
+    "Too large for the server": "Too large for the server",
     "The invitation names no organizer to answer": "The invitation names no organizer to answer",
     "The connection to the mail server was lost": "The connection to the mail server was lost",
     "Choose a folder": "Choose a folder",
@@ -2172,18 +2184,7 @@
     "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
     "[blocked image]": "[blocked image]",
-    "Saved back to Drafts.": "Saved back to Drafts.",
-    "No contact with an e-mail address in that file": "No contact with an e-mail address in that file",
-    "1 row": "1 row",
-    "Stop syncing {name}?": "Stop syncing {name}?",
-    "Invalid URL": "Invalid URL",
-    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.",
-    "No server filled in": "No server filled in",
-    "That period is already over — no replies are sent": "That period is already over — no replies are sent",
-    "The address this message was to be sent from no longer exists": "The address this message was to be sent from no longer exists",
-    "{n} min ago": "{n} min ago",
-    "{n} h ago": "{n} h ago",
-    "{n} d ago": "{n} d ago"
+    "Saved back to Drafts.": "Saved back to Drafts."
   },
   "prefixes": [
     [
@@ -2245,6 +2246,10 @@
     [
       "Microsoft import failed: ",
       "Microsoft import failed: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "SMTP connection failed: "
     ],
     [
       "IMAP connection failed: ",
@@ -2425,10 +2430,6 @@
     [
       "The mail server refused: ",
       "The mail server refused: "
-    ],
-    [
-      "SMTP connection failed: ",
-      "SMTP connection failed: "
     ]
   ],
   "regexes": [
@@ -2593,24 +2594,12 @@
       "Scheduled message \"$1\" could not be sent"
     ],
     [
-      "^\"(.*)\" was not accepted for every recipient$",
-      "\"$1\" was not accepted for every recipient"
-    ],
-    [
       "^Filters could not run on (.*)$",
       "Filters could not run on $1"
     ],
     [
       "^Out-of-office reply to (.*) failed$",
       "Out-of-office reply to $1 failed"
-    ],
-    [
-      "^pattern is too slow \\(.*$",
-      "the pattern is too slow and would stall the server on every message"
-    ],
-    [
-      "^the text to find is longer than (\\d+) characters$",
-      "the text to find is longer than $1 characters"
     ],
     [
       "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
@@ -2738,11 +2727,23 @@
     ],
     [
       "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
-      "Microsoft refused access to this mailbox (403). Sign in again, or ask your administrator to allow Hmelj."
+      "Microsoft refused access (403). Sign in again, or ask your administrator to allow Hmelj."
     ],
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
       "Microsoft Graph $1: $2"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "\"$1\" was not accepted for every recipient"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "the pattern is too slow and would stall the server on every message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "the text to find is longer than $1 characters"
     ]
   ]
 }

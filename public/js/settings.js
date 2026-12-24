@@ -959,6 +959,12 @@ const Settings = (() => {
     return accountsView === 'wizard' ? renderAccountWizard() : renderAccountsList();
   }
 
+  /** The accounts changed elsewhere (shared, taken back, left): redraw the list
+   *  if that is what is on screen — never the form somebody is typing in. */
+  function accountsUpdated() {
+    if (isOpen() && accountsView !== 'wizard' && body().querySelector('#ac-add')) renderAccountsList();
+  }
+
   /**
    * The out-of-office form for one account. Exchange accounts store it on
    * Exchange (which then answers by itself, even while Hmelj is down); every
@@ -979,7 +985,7 @@ const Settings = (() => {
         ? I18n.t('Saved on your mail server, which sends the replies itself — they keep going out even when Hmelj is not running, and the server\'s own web interface shows the same setting.')
       : I18n.t('Hmelj sends the replies as new mail arrives, so they go out only while Hmelj is running. Each sender gets one reply; mailing lists, newsletters and other automatic mail never do.');
     const bodyHtml = `
-      <label class="set-field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ooo-on" ${cur.enabled ? 'checked' : ''}> ${esc(I18n.t('Send an out-of-office reply'))}</label>
+      <label class="set-field" style="display:flex;flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ooo-on" ${cur.enabled ? 'checked' : ''}> ${esc(I18n.t('Send an out-of-office reply'))}</label>
       ${fld(I18n.t('From'), TimeField.dateTimeHtml('ooo-start', cur.start || null), I18n.t('Leave empty to start now.'))}
       ${fld(I18n.t('Until'), TimeField.dateTimeHtml('ooo-end', cur.end || null), I18n.t('Leave empty to keep it on until you turn it off.'))}
       ${cur.via === 'exchange' ? '' : fld(I18n.t('Subject'), `<input id="ooo-subject" value="${escAttr(cur.subject || '')}" placeholder="${escAttr(I18n.t('Re: the original subject'))}">`)}
@@ -7458,5 +7464,5 @@ const Settings = (() => {
     if (btn) btn.hidden = !isAdmin;
   }
 
-  return { init, open, close, isOpen, collapseOneLevel, accountWizard, setAdmin, newFilterFrom };
+  return { init, open, close, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
 })();
