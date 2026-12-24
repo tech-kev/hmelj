@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Heute",
     "Remind me": "Erinnere mich",
-    "Stay quiet when mail notifications are": "Nicht stören, wenn Mail-Benachrichtigungen",
+    "Stay quiet when mail notifications are": "Ruhig bleiben, wenn auch Mail-Benachrichtigungen ruhen",
     "Whatever the event asks for": "Wie vom Termin vorgegeben",
     "At the time of the event": "Zum Zeitpunkt des Termins",
     "minutes before": "Minuten vorher",
@@ -2131,7 +2131,25 @@
     "Device": "Gerät",
     "This file is not a font": "Diese Datei ist keine Schriftart",
     "Your mailbox password": "Dein Postfachpasswort",
-    "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund."
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
+    "The invitation names no organizer to answer": "In der Einladung steht kein Organisator, dem man antworten könnte",
+    "The connection to the mail server was lost": "Die Verbindung zum Mailserver ist abgebrochen",
+    "Choose a folder": "Ordner wählen",
+    "Fill in at least one rule, or choose “All messages”.": "Fülle mindestens eine Regel aus oder wähle „Alle Nachrichten“.",
+    "Add at least one action.": "Füge mindestens eine Aktion hinzu.",
+    "Choose a folder for the action.": "Wähle einen Ordner für die Aktion.",
+    "Enter a valid email address to redirect to.": "Gib eine gültige E-Mail-Adresse zum Umleiten ein.",
+    "Write the text of the automatic reply.": "Schreibe den Text der automatischen Antwort.",
+    "Not a valid regular expression": "Kein gültiger regulärer Ausdruck",
+    "not a valid regular expression": "kein gültiger regulärer Ausdruck",
+    "nothing to find": "es fehlt der zu suchende Text",
+    "Rule {n}": "Regel {n}",
+    "What is in Trash already is deleted permanently.": "Was schon im Papierkorb liegt, wird endgültig gelöscht.",
+    "The end is before the start": "Das Ende liegt vor dem Beginn",
+    "Unknown time zone": "Unbekannte Zeitzone",
+    "Delete “{title}”?": "„{title}“ löschen?",
+    "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt."
   },
   "prefixes": [
     [
@@ -2365,6 +2383,10 @@
     [
       "To: ",
       "An: "
+    ],
+    [
+      "The mail server refused: ",
+      "Der Mailserver hat abgelehnt: "
     ]
   ],
   "regexes": [
@@ -2559,6 +2581,14 @@
     [
       "^\"(.*)\" may or may not have been sent$",
       "„$1“ wurde möglicherweise gesendet, möglicherweise nicht"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "der Ausdruck ist zu langsam und würde den Server bei jeder Mail aufhalten"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "der zu suchende Text ist länger als $1 Zeichen"
     ]
   ]
 }

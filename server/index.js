@@ -19,6 +19,7 @@ import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
+import { answerByMail } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
@@ -2456,7 +2457,10 @@ app.post('/api/calendars/sources/:id/sync', wrap(async (req, res) => {
   const result = await calendarSync.syncSourceNow(currentUser().viewerKey, req.params.id, {
     force: !!req.body?.force, interactive: true,
   });
-  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars() });
+  // What happened to each, on the calendar it happened to: the list alone said
+  // "already up to date" about a calendar the server had just refused.
+  const outcome = new Map((result?.calendars || []).map(({ calendarId, error, added }) => [calendarId, { error, added }]));
+  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars().map((c) => ({ ...c, ...outcome.get(c.id) })) });
 }));
 
 /**
@@ -2596,10 +2600,13 @@ function calendarOrganizer() {
 /** The arguments every write shares. `withSource` and `backendFor` come from
  *  the dispatcher rather than being rebuilt here, so the write path resolves
  *  credentials exactly the way the sync path does. */
-const writeDeps = () => ({
+const writeDeps = (req) => ({
   backendFor: calendarBackends.backendFor,
   withSource: calendarBackends.withSource,
   organizer: calendarOrganizer(),
+  // Every address that is this person, to tell their meetings from others'.
+  own: [...store.getIdentities(), ...accounts.listAccounts()].map((x) => String(x.email || '').toLowerCase()).filter(Boolean),
+  timezone: viewerTimezone(req),
 });
 
 /** Re-reads the one calendar a write touched, so the new state is visible
@@ -2637,7 +2644,7 @@ function applyEventColor(uKey, calendarId, uid, input) {
 app.post('/api/calendar/events', wrap(async (req, res) => {
   const uKey = currentUser().viewerKey;
   const { calendarId, ...input } = req.body || {};
-  const result = await calendarWrite.createEventFor(uKey, calendarId, input, writeDeps());
+  const result = await calendarWrite.createEventFor(uKey, calendarId, input, writeDeps(req));
   applyEventColor(uKey, calendarId, result?.uid, input);
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
@@ -2660,7 +2667,7 @@ app.put('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
   const result = await calendarWrite.updateEventFor(uKey, calendarId, req.params.uid, input, {
-    scope, occurrenceStart, ...writeDeps(),
+    scope, occurrenceStart, ...writeDeps(req),
   });
   // `result.uid` rather than the one in the URL: a "this and following" split
   // writes a NEW series under a new uid, and the colour belongs to the half the
@@ -2680,7 +2687,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   const result = await calendarWrite.deleteEventFor(uKey, calendarId, req.params.uid, {
     scope,
     occurrenceStart: req.query.start ? Number(req.query.start) : null,
-    ...writeDeps(),
+    ...writeDeps(req),
   });
   // Only when the whole event went. Deleting ONE occurrence, or capping a
   // series, leaves the rest of it on the calendar still wanting its colour.
@@ -4464,9 +4471,9 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
  * this possible with no calendar of our own — full calendaring is a separate,
  * later thing.
  *
- * An IMAP account has no such server-side operation: answering there means
- * composing an iTIP METHOD:REPLY message by hand. Not built yet, and this says
- * so plainly rather than appearing to work.
+ * An IMAP or JMAP account has no such server-side operation: there the answer is
+ * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail). The
+ * invitation itself stays in the mailbox.
  */
 app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
@@ -4484,7 +4491,10 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   if (!isActionable(msg.invitation)) {
     return res.status(400).json({ error: 'This message is not a meeting invitation that can be answered' });
   }
-  const result = await imap.respondToMeeting(folder, uid, { action, comment: String(comment || '').slice(0, 4000), sendResponse: sendResponse !== false });
+  const answer = { action, comment: String(comment || '').slice(0, 4000), sendResponse: sendResponse !== false };
+  const result = imap.canRespondToMeeting()
+    ? await imap.respondToMeeting(folder, uid, answer)
+    : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
 
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send',

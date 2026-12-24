@@ -209,6 +209,10 @@ export async function sendMail(payload) {
     mail.text = payload.text || '';
   }
 
+  // An answer to an invitation (itip.js). As an alternative of the text, not
+  // just an attached file: that is the part a calendar looks for.
+  if (payload.calendar) mail.icalEvent = { method: payload.calendar.method, filename: 'invite.ics', content: payload.calendar.content };
+
   if (from.organization) mail.headers['Organization'] = from.organization;
   // An out-of-office reply (server/outOfOffice.js) says what it is, so the
   // other side's auto-responder does not answer it back (RFC 3834).

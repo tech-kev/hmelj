@@ -377,8 +377,10 @@ const API = {
   // The browser's own zone rides along so the server can resolve floating
   // events and decide which DAY each occurrence belongs to — neither of which
   // the browser should be doing for itself (see server/calendarEvents.js).
+  /** Settings › Calendars › Time zone, or this device's when that is empty. */
+  calendarZone: () => state.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
   calendarEvents: (from, to, calendarIds = null) => API.get('/api/calendar/events?from=' + from + '&to=' + to
-    + '&tz=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || '')
+    + '&tz=' + encodeURIComponent(API.calendarZone())
     + (calendarIds?.length ? '&calendars=' + encodeURIComponent(calendarIds.join(',')) : '')),
   // ---- writing ----
   // `scope` is required rather than defaulted on both of these: on a repeating

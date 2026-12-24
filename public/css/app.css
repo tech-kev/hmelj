@@ -3654,15 +3654,16 @@ body.calendar-mode .calendar-pane { display: flex; }
 
 /* An event, filled with its calendar's colour. --on-c is the ink that reads on
    it (calendar.js#inkOn). */
+/* The time comes first and small, and the chip is wider than the cell's own
+   padding would have it: a column is about 120px, and the title needs them. */
 .cal-chip {
-  display: flex; align-items: baseline; width: 100%; min-width: 0; margin-top: 4px; padding: 3px 8px;
+  display: flex; align-items: baseline; gap: 4px; width: calc(100% + 8px); min-width: 0; margin: 4px -4px 0; padding: 3px 4px 3px 6px;
   border-radius: 7px; background: var(--c, var(--accent)); color: var(--on-c, var(--on-accent));
   font-size: calc(13px * var(--ui-scale)); font-weight: 500; line-height: 1.4; text-align: left;
 }
 .cal-chip:hover { filter: brightness(1.08); }
 .cal-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; }
-.cal-chip-time::before { content: ', '; }
+.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; font-size: .85em; }
 .cal-more { margin-top: 4px; padding: 3px 8px; border-radius: 7px; color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); font-weight: 500; line-height: 1.4; }
 .cal-more:hover { background: var(--hover); }
 
@@ -5493,6 +5494,13 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .views-section + .saved-section { margin-top: 6px; }
 }
 
+/* ===== Kalender: kurze Termine im Zeitraster (SOF-192) ===== */
+.cal-block.short { flex-direction: row; gap: 5px; padding-block: 2px; }
+.cal-block.short .cal-block-title { white-space: nowrap; min-width: 0; }
+.cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
+/* What is wrong, above a dialog's buttons (dialog.js#complain). */
+.dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
+
 /* ---------- a new version is waiting (js/appUpdate.js) ----------
    In the flow at the top, like the offline bar: it must never cover the text it
    is waiting for. */
@@ -5515,3 +5523,20 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
    Two times and a dash belong on one line; `.dialog input` makes every field
    full width, which stacked them. */
 .dialog .sched-editor input[data-hm-time]:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { width: 90px; flex: 0 0 auto; }
+
+/* A question that lists what it is about, one folder per line (mass delete and
+   archive in the mailbox analytics), is shown with its line breaks. */
+.dialog-message:not(.an-plan-body) { white-space: pre-line; }
+
+/* Mailbox analytics: the hint keeps its distance from the search box. */
+.an-search + .set-hint { margin-top: 8px; }
+/* The head of the task list wraps before its close button is pushed out. */
+.tasks-head { flex-wrap: wrap; position: relative; padding-right: 52px; }
+.tasks-head [data-act="close"] { position: absolute; right: 8px; top: 8px; }
+@media (max-width: 900px) {
+  /* A folder's name has the line to itself: beside its numbers it was squeezed
+     down to a letter or two. */
+  #analytics-modal .an-table .an-c-name { flex: 1 0 100%; }
+  /* A filter's name before its buttons, which then share the next line. */
+  .f-row .row > b.grow { flex: 1 1 60%; }
+}
