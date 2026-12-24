@@ -4010,7 +4010,7 @@ const Settings = (() => {
   async function askPassword(title, okLabel) {
     return Dialog.form(
       I18n.t(title),
-      `<label class="dialog-label">${esc(I18n.t('Your Hmelj password'))}</label>
+      `<label class="dialog-label">${esc(I18n.t(state.session?.authMode === 'imap' ? 'Your mailbox password' : 'Your Hmelj password'))}</label>
        <input class="dialog-input" type="password" id="totp-pass" autocomplete="current-password">`,
       { okLabel: I18n.t(okLabel), getValue: (root) => root.querySelector('#totp-pass').value },
     );
