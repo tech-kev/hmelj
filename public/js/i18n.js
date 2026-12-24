@@ -176,6 +176,8 @@ const I18n = (() => {
     t,
     lang: () => lang,
     months: () => months,
+    // Numbers follow the app's language, not the browser's: 1,5 MB in German.
+    num: (n, digits = 0) => (Number(n) || 0).toLocaleString(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }),
     languages: LANGUAGES,
   };
 })();

@@ -33,6 +33,8 @@
 //    need a ChangeKey at all (no "which version" ambiguity for removing or
 //    relocating an object, only for editing its fields), so only setFlags
 //    pays for this.
+import http from 'node:http';
+import https from 'node:https';
 import httpntlm from 'httpntlm';
 import { XMLParser } from 'fast-xml-parser';
 import { currentUser } from './session.js';
@@ -48,36 +50,56 @@ const ilog = log.scope('ews');
 
 // ---------- SOAP transport ----------
 
-// NTLM's handshake (Type1/Type2/Type3 message exchange) is per-TCP-connection,
-// so connection reuse matters — but it turns out there's nothing for THIS
-// file to manage: httpntlm@1.4.1 builds its own keep-alive agent internally
-// on every call (via the `agentkeepalive` package, unconditionally — it
-// never reads any `agent` option a caller passes in), so a per-account pool
-// here would just be dead code sitting next to the one httpntlm actually
-// uses. Confirmed against a real server, the hard way: an earlier version of
-// this file DID try to pass its own https.Agent through, which crashed the
-// whole process with `ERR_INVALID_PROTOCOL: Protocol "https:" not supported.
-// Expected "http:"` — not because of anything passed in, but because
-// httpntlm's OWN internal agent (agentkeepalive ~0.1.5, pinned by httpntlm's
-// package.json since ~2013) predates Node's https.Agent.protocol convention
-// and fails Node 22's stricter agent/protocol validation. Fixed at the
-// dependency level instead — see package.json's "overrides": forces
-// agentkeepalive to a modern 4.x tree-wide, which httpntlm's own
-// `require('agentkeepalive').HttpsAgent` picks up transparently (that
-// top-level shape has stayed stable across agentkeepalive's majors
-// specifically for old consumers like this one) — no code here needed to
-// change once that's in place.
+// NTLM's handshake (Type1/Type2/Type3 message exchange) is per-TCP-connection:
+// both requests have to travel over the same socket, hence one throwaway
+// keep-alive agent with a single socket per call.
 //
-// One real consequence of not controlling httpntlm's request options
-// ourselves: it does not forward a rejectUnauthorized/cert-validation
-// override anywhere in its public API (confirmed by reading its source —
-// neither of its two internal httpreq calls receives one). The wizard's
-// "Allow self-signed certificate" checkbox is therefore not wired to
-// anything real yet; it's stored on the account but has no effect on
-// requests. If a self-signed Exchange cert turns out to matter here, this
-// needs either patching httpntlm/httpreq's call sites directly or replacing
-// the transport, not a caller-side option — flagging rather than silently
-// pretending it works.
+// Only the message building comes from `httpntlm`. Its own request function is
+// not used: it parses the server's Type2 message inside a callback chain and,
+// when there is none (NTLM switched off, a proxy's bare 401, an ordinary web
+// server), throws where nobody can catch it — one mistyped Exchange address
+// took the whole server down. It also has no way to accept a self-signed
+// certificate, which the account wizard offers.
+const { ntlm } = httpntlm;
+
+function httpCall(creds, agent, method, headers, body) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(creds.url);
+    const req = (u.protocol === 'https:' ? https : http).request(u, {
+      method, agent, headers,
+      ...(u.protocol === 'https:' ? { rejectUnauthorized: creds.tlsRejectUnauthorized !== false } : {}),
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+/** One POST, authenticated with NTLM. Resolves with the answer to the second,
+ *  authenticated request whatever its status is. */
+async function ntlmPost(creds, headers, text, agent) {
+  const options = { username: creds.user, password: creds.pass, domain: creds.domain || '', workstation: '' };
+  const challenge = await httpCall(creds, agent, 'GET', { Connection: 'keep-alive', Authorization: ntlm.createType1Message(options) });
+  const offered = String(challenge.headers['www-authenticate'] || '');
+  // A Type2 message is at least 32 bytes; the parser reads fixed offsets.
+  const token = /NTLM ([A-Za-z0-9+/=]+)/.exec(offered)?.[1] || '';
+  if (Buffer.from(token, 'base64').length < 32) {
+    throw new Error(challenge.statusCode === 401 || challenge.statusCode === 200
+      ? 'This address does not offer Exchange sign-in (NTLM). Check the server URL — it usually ends in /EWS/Exchange.asmx.'
+      : `Exchange HTTP ${challenge.statusCode}: ${challenge.body.slice(0, 500)}`);
+  }
+  const type2 = ntlm.parseType2Message(`NTLM ${token}`, (e) => { throw e; });
+  const body = Buffer.from(text, 'utf8');
+  return httpCall(creds, agent, 'POST', {
+    ...headers, 'Content-Length': body.length, Connection: 'Close', Authorization: ntlm.createType3Message(type2, options),
+  }, body);
+}
+
 function acctKey(acc) {
   return `${currentUser().userKey}:${acc.id}`;
 }
@@ -97,8 +119,7 @@ function soapEnvelope(body) {
 </soap:Envelope>`;
 }
 
-// Same reasoning as imapClient.js's own socketTimeout: httpntlm has no
-// built-in timeout, and a silently-hanging request against an unreachable or
+// Same reasoning as imapClient.js's own socketTimeout: a silently-hanging request against an unreachable or
 // misbehaving Exchange server would otherwise block the caller (and, for an
 // interactive request, the user) indefinitely instead of failing visibly.
 const REQUEST_TIMEOUT_MS = 30000;
@@ -108,34 +129,27 @@ const REQUEST_TIMEOUT_MS = 30000;
 // calls throughout this file (pass acc.ews) AND accounts.js's wizard "test
 // connection" probe, which runs before any account row (or ALS accountId)
 // exists at all.
-function soapRequest(creds, soapAction, soapBody) {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(`Exchange request timed out after ${REQUEST_TIMEOUT_MS / 1000}s (${soapAction})`));
-    }, REQUEST_TIMEOUT_MS);
-    httpntlm.post({
-      url: creds.url,
-      username: creds.user,
-      password: creds.pass,
-      domain: creds.domain || '',
-      workstation: '',
-      headers: {
+async function soapRequest(creds, soapAction, soapBody) {
+  const options = { keepAlive: true, maxSockets: 1 };
+  const agent = /^https:/i.test(creds.url) ? new https.Agent(options) : new http.Agent(options);
+  let timer;
+  try {
+    const res = await Promise.race([
+      ntlmPost(creds, {
         'Content-Type': 'text/xml; charset=utf-8',
         'SOAPAction': `http://schemas.microsoft.com/exchange/services/2006/messages/${soapAction}`,
-      },
-      body: soapEnvelope(soapBody),
-    }, (err, res) => {
-      if (settled) return; // timer already fired and rejected — ignore a late callback
-      settled = true;
-      clearTimeout(timer);
-      if (err) return reject(err);
-      if (res.statusCode !== 200) return reject(new Error(`Exchange HTTP ${res.statusCode}: ${(res.body || '').slice(0, 500)}`));
-      resolve(res.body);
-    });
-  });
+      }, soapEnvelope(soapBody), agent),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Exchange request timed out after ${REQUEST_TIMEOUT_MS / 1000}s (${soapAction})`)), REQUEST_TIMEOUT_MS);
+      }),
+    ]);
+    if (res.statusCode === 401) throw new Error('The mail server rejected these credentials (Exchange HTTP 401).');
+    if (res.statusCode !== 200) throw new Error(`Exchange HTTP ${res.statusCode}: ${(res.body || '').slice(0, 500)}`);
+    return res.body;
+  } finally {
+    clearTimeout(timer);
+    agent.destroy(); // also ends a request the timeout gave up on
+  }
 }
 
 // removeNSPrefix strips the m:/t:/soap: namespace prefixes EWS's XML uses

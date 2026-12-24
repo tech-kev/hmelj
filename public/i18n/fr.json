@@ -481,7 +481,7 @@
     "Same server as IMAP": "Même serveur que l'IMAP",
     "Same credentials as IMAP": "Mêmes identifiants que l'IMAP",
     "Provider": "Fournisseur",
-    "Choose to prefill server settings…": "Choisir pour préremplir les paramètres du serveur…",
+    "Choose to prefill server settings…": "Choisir un fournisseur…",
     "Testing connection…": "Test de la connexion…",
     "Testing connection… this can take a while for a large mailbox.": "Test de la connexion… cela peut prendre un moment pour une grosse boîte.",
     "Mail account saved": "Compte de messagerie enregistré",
@@ -2119,9 +2119,9 @@
     "My contacts": "Mes contacts",
     "Generic IMAP server": "Autre serveur IMAP",
     "No senders selected": "Aucun expéditeur sélectionné",
-    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google n'accepte plus votre mot de passe habituel ici. Activez la validation en deux étapes, créez un mot de passe d'application sur myaccount.google.com/apppasswords et collez ce code de 16 caractères comme mot de passe ci-dessous. Ou évitez tout cela : choisissez le type de compte « Gmail (connexion avec Google) » et connectez-vous simplement — mêmes serveurs, sans mot de passe d'application (un client OAuth doit avoir été configuré une fois dans Paramètres → Administration).",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. ime.priimek@t-2.net) et le mot de passe celui du webmail T-2.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant que la connexion fonctionne. Le nom d'utilisateur est votre adresse GMX complète.",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google n'accepte plus votre mot de passe habituel ici. Activez la validation en deux étapes, créez un mot de passe d'application sur myaccount.google.com/apppasswords et collez ce code de 16 caractères comme mot de passe ci-dessous. Plus simple : choisissez le type de compte « Gmail (connexion avec Google) » et connectez-vous (un client OAuth doit être configuré une fois dans Paramètres → Admin).",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d’utilisateur est votre adresse e-mail complète (par ex. prenom.nom@t-2.net), le mot de passe est celui du webmail T-2.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant de pouvoir se connecter. Le nom d'utilisateur est votre adresse GMX complète.",
     "Attachments are still loading…": "Les pièces jointes sont encore en cours de chargement…",
     "That is not a web or email address": "Ce n'est ni une adresse web ni une adresse e-mail",
     "Too large for the server": "Trop volumineux pour le serveur",
@@ -2160,7 +2160,30 @@
     "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Reporté dans Hmelj : dans {folder} jusque-là, puis de retour dans {target}.",
     "Nothing snoozed. Press and hold a message to snooze it.": "Rien de reporté. Appuyez longuement sur un message pour le reporter.",
     "the file is empty": "le fichier est vide",
-    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici"
+    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Les contacts Exchange sont en lecture seule dans Hmelj — modifiez-les dans Outlook, la prochaine synchronisation les reprendra.",
+    "No server address given": "Aucune adresse de serveur indiquée",
+    "A calendar needs a name": "Un calendrier doit avoir un nom",
+    "Message failed to send": "Échec de l’envoi du message",
+    "Scheduled message failed": "Échec du message programmé",
+    "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
+    "it is still in {folder}": "il se trouve toujours dans {folder}",
+    "This date does not exist": "Cette date n’existe pas",
+    "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
+    "[blocked image]": "[image bloquée]",
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons.",
+    "No contact with an e-mail address in that file": "Aucun contact avec une adresse e-mail dans ce fichier",
+    "1 row": "1 ligne",
+    "Stop syncing {name}?": "Arrêter la synchronisation de {name} ?",
+    "Invalid URL": "Ce n'est pas une adresse valide",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. prenom.nom@t-2.net), le mot de passe est celui du webmail T-2.",
+    "No server filled in": "sans serveur prérempli",
+    "That period is already over — no replies are sent": "Cette période est déjà terminée – aucune réponse ne sera envoyée",
+    "The address this message was to be sent from no longer exists": "L’adresse depuis laquelle ce message devait partir n’existe plus",
+    "{n} min ago": "il y a {n} min",
+    "{n} h ago": "il y a {n} h",
+    "{n} d ago": "il y a {n} j"
   },
   "prefixes": [
     [
@@ -2402,6 +2425,10 @@
     [
       "The mail server refused: ",
       "Le serveur de messagerie a refusé : "
+    ],
+    [
+      "SMTP connection failed: ",
+      "Échec de la connexion SMTP : "
     ]
   ],
   "regexes": [
@@ -2578,36 +2605,148 @@
       "Échec de la réponse d'absence à $1"
     ],
     [
-      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
-      "« $1 » est en lecture seule sur le serveur — Hmelj ne peut pas le modifier."
-    ],
-    [
-      "^\"(.*)\" is a reserved font name$",
-      "« $1 » est un nom de police réservé"
-    ],
-    [
-      "^\"(.*)\": not a valid regular expression$",
-      "« $1 » : expression régulière non valide"
-    ],
-    [
-      "^\"(.*)\": nothing to find$",
-      "« $1 » : rien à rechercher"
-    ],
-    [
-      "^\"(.*)\": pattern is too slow .*$",
-      "« $1 » : le motif est trop lent et bloquerait le serveur à chaque message"
-    ],
-    [
-      "^\"(.*)\" may or may not have been sent$",
-      "« $1 » a peut-être été envoyé, peut-être pas"
-    ],
-    [
       "^pattern is too slow \\(.*$",
       "l'expression est trop lente et bloquerait le serveur à chaque message"
     ],
     [
       "^the text to find is longer than (\\d+) characters$",
       "le texte à rechercher dépasse $1 caractères"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filtre « $1 » : échec de l’action ($2)"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "Le serveur a refusé le nom d'utilisateur ou le mot de passe ($1). Avec l'authentification à deux facteurs (iCloud, Fastmail, Nextcloud), seul un mot de passe d'application créé chez le fournisseur fonctionne ici."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "Le serveur a accepté la connexion mais refuse l'accès à $1. En général, la collection appartient à un autre compte."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 n'existe pas sur le serveur. Vérifiez l'adresse, ou si la collection a été supprimée ou renommée."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 semble être une page web ordinaire, pas une adresse CalDAV/CardDAV."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "Cette entrée a été modifiée ailleurs entre-temps. Votre modification n'a pas été enregistrée, la version du serveur est affichée."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "Le serveur n'a plus d'espace de stockage ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 ne répond pas ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 a répondu par l'erreur $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Le nom d'utilisateur ou le mot de passe manque"
+    ],
+    [
+      "^getaddrinfo (?:ENOTFOUND|EAI_AGAIN) (.*)$",
+      "Serveur « $1 » introuvable. Vérifiez l'adresse."
+    ],
+    [
+      "^connect ECONNREFUSED (\\S+)$",
+      "$1 refuse la connexion. Vérifiez le serveur et le port."
+    ],
+    [
+      "^connect (?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH) (\\S+).*$",
+      "$1 est injoignable. Vérifiez le serveur et le port."
+    ],
+    [
+      "^[0-9A-F]+:error:[\\s\\S]*(?:packet length too long|wrong version number|unknown protocol|record layer failure)[\\s\\S]*$",
+      "Le serveur ne parle pas TLS sur ce port. Utilisez le port TLS ou désactivez « Utiliser TLS »."
+    ],
+    [
+      "^(?:self[- ]signed certificate.*|unable to verify the first certificate|unable to get local issuer certificate)$",
+      "Le certificat du serveur n'est pas approuvé. S'il s'agit de votre propre serveur, activez « Autoriser un certificat auto-signé »."
+    ],
+    [
+      "^Hostname/IP does not match certificate's altnames: .*$",
+      "Le certificat appartient à un autre nom de serveur. Vérifiez l'adresse du serveur."
+    ],
+    [
+      "^(?:Failed to receive greeting from server in required time\\..*|Greeting never received|Connection timeout|Invalid greeting[\\s\\S]*)$",
+      "Aucun serveur de messagerie ne répond sur ce port. Vérifiez le port et TLS."
+    ],
+    [
+      "^The mail server rejected these credentials \\(([\\s\\S]*)\\)\\.$",
+      "Le serveur de messagerie a refusé ces identifiants ($1). Vérifiez le nom d'utilisateur et le mot de passe."
+    ],
+    [
+      "^This address does not offer Exchange sign-in \\(NTLM\\)\\..*$",
+      "Cette adresse ne propose pas de connexion Exchange (NTLM). Vérifiez l'URL du serveur, elle se termine en général par /EWS/Exchange.asmx."
+    ],
+    [
+      "^Exchange HTTP (\\d+): [\\s\\S]*$",
+      "Exchange a répondu par l'erreur $1. Vérifiez l'URL du serveur, elle se termine en général par /EWS/Exchange.asmx."
+    ],
+    [
+      "^Cannot find (.*) — check the server address\\.$",
+      "Serveur « $1 » introuvable. Vérifiez l'adresse."
+    ],
+    [
+      "^(\\S+) refused the connection — check the address and port\\.$",
+      "$1 refuse la connexion. Vérifiez le serveur et le port."
+    ],
+    [
+      "^(\\S+) presented a certificate that is not trusted \\((.*?)\\)\\..*$",
+      "Le certificat de $1 n'est pas approuvé. S'il s'agit de votre propre serveur, activez « Autoriser un certificat auto-signé »."
+    ],
+    [
+      "^Cannot reach (\\S+): (.*)$",
+      "$1 est injoignable ($2)"
+    ],
+    [
+      "^Not a valid JMAP URL: (.*)$",
+      "« $1 » n'est pas une adresse valide"
+    ],
+    [
+      "^(\\S+) did not return a JMAP session\\..*$",
+      "Il n'y a pas de serveur JMAP à l'adresse $1. Vérifiez l'adresse du serveur."
+    ],
+    [
+      "^JMAP .* failed: HTTP (\\d+) — [\\s\\S]*$",
+      "Le serveur JMAP a répondu par l'erreur $1"
+    ],
+    [
+      "^Not found on the mail server: .*$",
+      "Le serveur de messagerie ne connaît pas cette adresse. Vérifiez l'adresse du serveur."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "Vous vous êtes connecté en tant que $1, mais ce compte est configuré pour $2. Recommencez et choisissez le bon compte."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Le fournisseur a refusé la connexion (HTTP $1). Réessayez."
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1 : la connexion a expiré. Ouvrez Paramètres → Comptes et reconnectez-vous."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "La connexion a été refusée ($1). Si Google affiche « Application non validée », continuez via « Paramètres avancés » → « Accéder à … (non sécurisé) »."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft refuse l’accès à cette boîte (403). Reconnectez-vous ou demandez à votre administrateur d’autoriser Hmelj."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft a refusé la requête ($1) : $2"
     ]
   ]
 }

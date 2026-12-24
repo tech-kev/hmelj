@@ -47,6 +47,8 @@ const Shortcuts = (() => {
     if (document.querySelector('.dialog-backdrop')) return true;
     if (document.querySelector('#theme-picker-backdrop')) return true;
     if (document.querySelector('.ctx-menu')) return true;
+    // Its entries have the arrow keys; Delete there must not reach the mail behind.
+    if (document.querySelector('#user-menu-backdrop.open')) return true;
     if (typeof AttachmentViewer !== 'undefined' && AttachmentViewer.isOpen()) return true;
     if (typeof Compose !== 'undefined' && Compose.isOpen()) return true;
     if (typeof Settings !== 'undefined' && Settings.isOpen()) return true;

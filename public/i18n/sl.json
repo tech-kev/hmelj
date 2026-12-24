@@ -482,7 +482,7 @@
     "Same server as IMAP": "Isti strežnik kot IMAP",
     "Same credentials as IMAP": "Isti podatki za prijavo kot IMAP",
     "Provider": "Ponudnik",
-    "Choose to prefill server settings…": "Izberite za samodejno izpolnitev nastavitev strežnika …",
+    "Choose to prefill server settings…": "Izberite ponudnika …",
     "Testing connection…": "Preizkušanje povezave …",
     "Testing connection… this can take a while for a large mailbox.": "Preizkušanje povezave … za velik poštni predal lahko traja dlje časa.",
     "Mail account saved": "Poštni račun shranjen",
@@ -2118,10 +2118,10 @@
     "Ctrl": "Ctrl",
     "My contacts": "Moji stiki",
     "Generic IMAP server": "Drug strežnik IMAP",
-    "No senders selected": "Izbran ni noben pošiljatelj",
-    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več običajnega gesla. Vklopite preverjanje v dveh korakih, nato na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in to 16-mestno kodo prilepite spodaj kot geslo. Ali pa vse to preskočite: izberite vrsto računa »Gmail (prijava z Googlom)« in se preprosto prijavite — isti strežniki, brez gesla za aplikacijo (enkrat je treba v Nastavitve → Skrbništvo nastaviti odjemalca OAuth).",
+    "No senders selected": "Ni izbranih pošiljateljev",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več vašega običajnega gesla. Vklopite preverjanje v dveh korakih, na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in 16-mestno kodo prilepite spodaj kot geslo. Ali preprosteje: izberite vrsto računa »Gmail (prijava z Googlom)« in se prijavite (odjemalca OAuth je treba enkrat nastaviti v Nastavitve → Admin).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), preden se povezava vzpostavi. Uporabniško ime je vaš celoten naslov GMX.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), sicer povezava ne bo delovala. Uporabniško ime je vaš celoten naslov GMX.",
     "Attachments are still loading…": "Priponke se še nalagajo …",
     "That is not a web or email address": "To ni spletni ali e-poštni naslov",
     "Too large for the server": "Preveliko za strežnik",
@@ -2160,7 +2160,30 @@
     "Follow up on a message": "Vrni se k sporočilu",
     "Snoozed in Hmelj.": "Preloženo v Hmelju.",
     "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Preloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}.",
-    "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite."
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite.",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Stiki Exchange so v Hmelju samo za branje – spremenite jih v Outlooku, naslednja sinhronizacija jih bo prevzela.",
+    "No server address given": "Naslov strežnika ni naveden",
+    "A calendar needs a name": "Koledar potrebuje ime",
+    "Message failed to send": "Sporočila ni bilo mogoče poslati",
+    "Scheduled message failed": "Načrtovanega sporočila ni bilo mogoče poslati",
+    "A snoozed message could not come back": "Odloženega sporočila ni bilo mogoče vrniti",
+    "it is still in {folder}": "še vedno je v mapi {folder}",
+    "This date does not exist": "Ta datum ne obstaja",
+    "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Nečesa v odhodni pošti ni bilo mogoče izvesti. Odpri odhodno pošto, tam je razlog.",
+    "[blocked image]": "[blokirana slika]",
+    "Saved back to Drafts.": "Znova shranjeno med osnutke.",
+    "No contact with an e-mail address in that file": "V tej datoteki ni stika z e-poštnim naslovom",
+    "1 row": "1 vrstica",
+    "Stop syncing {name}?": "Ustaviti sinhronizacijo za {name}?",
+    "Invalid URL": "To ni veljaven naslov",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
+    "No server filled in": "brez privzetega strežnika",
+    "That period is already over — no replies are sent": "To obdobje je že minilo – odgovori se ne pošiljajo",
+    "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več",
+    "{n} min ago": "pred {n} min",
+    "{n} h ago": "pred {n} h",
+    "{n} d ago": "pred {n} d"
   },
   "prefixes": [
     [
@@ -2402,6 +2425,10 @@
     [
       "The mail server refused: ",
       "Poštni strežnik je zavrnil: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "Povezava SMTP ni uspela: "
     ]
   ],
   "regexes": [
@@ -2578,36 +2605,148 @@
       "Odgovor o odsotnosti za $1 ni uspel"
     ],
     [
-      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
-      "»$1« je na strežniku samo za branje — Hmelj ga ne more spremeniti."
-    ],
-    [
-      "^\"(.*)\" is a reserved font name$",
-      "»$1« je rezervirano ime pisave"
-    ],
-    [
-      "^\"(.*)\": not a valid regular expression$",
-      "»$1«: neveljaven regularni izraz"
-    ],
-    [
-      "^\"(.*)\": nothing to find$",
-      "»$1«: manjka iskano besedilo"
-    ],
-    [
-      "^\"(.*)\": pattern is too slow .*$",
-      "»$1«: vzorec je prepočasen in bi ob vsakem sporočilu ustavil strežnik"
-    ],
-    [
-      "^\"(.*)\" may or may not have been sent$",
-      "»$1« je bilo morda poslano, morda pa ne"
-    ],
-    [
       "^pattern is too slow \\(.*$",
       "izraz je prepočasen in bi ob vsakem sporočilu zaustavil strežnik"
     ],
     [
       "^the text to find is longer than (\\d+) characters$",
       "iskano besedilo je daljše od $1 znakov"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter »$1«: dejanje ni uspelo ($2)"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "Strežnik je zavrnil uporabniško ime ali geslo ($1). Pri dvostopenjskem preverjanju (iCloud, Fastmail, Nextcloud) tukaj deluje samo geslo za aplikacije iz nastavitev ponudnika."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "Strežnik je sprejel prijavo, vendar je zavrnil dostop do $1. Običajno zbirka pripada drugemu računu."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 na strežniku ne obstaja. Preverite naslov oziroma ali je bila zbirka izbrisana ali preimenovana."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 je videti kot navadna spletna stran, ne naslov CalDAV/CardDAV."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "Ta vnos je bil medtem spremenjen drugje. Vaša sprememba ni bila shranjena, prikazana je različica s strežnika."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "Strežniku je zmanjkalo prostora ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 se ne odziva ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 je odgovoril z napako $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Manjka uporabniško ime ali geslo"
+    ],
+    [
+      "^getaddrinfo (?:ENOTFOUND|EAI_AGAIN) (.*)$",
+      "Strežnika »$1« ni mogoče najti. Preverite naslov."
+    ],
+    [
+      "^connect ECONNREFUSED (\\S+)$",
+      "$1 zavrača povezavo. Preverite strežnik in vrata."
+    ],
+    [
+      "^connect (?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH) (\\S+).*$",
+      "$1 ni dosegljiv. Preverite strežnik in vrata."
+    ],
+    [
+      "^[0-9A-F]+:error:[\\s\\S]*(?:packet length too long|wrong version number|unknown protocol|record layer failure)[\\s\\S]*$",
+      "Strežnik na teh vratih ne uporablja TLS. Uporabite vrata za TLS ali izklopite »Uporabi TLS«."
+    ],
+    [
+      "^(?:self[- ]signed certificate.*|unable to verify the first certificate|unable to get local issuer certificate)$",
+      "Potrdilo strežnika ni zaupanja vredno. Če je to vaš strežnik, vklopite »Dovoli samopodpisano potrdilo«."
+    ],
+    [
+      "^Hostname/IP does not match certificate's altnames: .*$",
+      "Potrdilo pripada drugemu imenu strežnika. Preverite naslov strežnika."
+    ],
+    [
+      "^(?:Failed to receive greeting from server in required time\\..*|Greeting never received|Connection timeout|Invalid greeting[\\s\\S]*)$",
+      "Na teh vratih se ne odziva noben poštni strežnik. Preverite vrata in TLS."
+    ],
+    [
+      "^The mail server rejected these credentials \\(([\\s\\S]*)\\)\\.$",
+      "Poštni strežnik je zavrnil te prijavne podatke ($1). Preverite uporabniško ime in geslo."
+    ],
+    [
+      "^This address does not offer Exchange sign-in \\(NTLM\\)\\..*$",
+      "Ta naslov ne ponuja prijave v Exchange (NTLM). Preverite URL strežnika, običajno se konča z /EWS/Exchange.asmx."
+    ],
+    [
+      "^Exchange HTTP (\\d+): [\\s\\S]*$",
+      "Exchange je odgovoril z napako $1. Preverite URL strežnika, običajno se konča z /EWS/Exchange.asmx."
+    ],
+    [
+      "^Cannot find (.*) — check the server address\\.$",
+      "Strežnika »$1« ni mogoče najti. Preverite naslov."
+    ],
+    [
+      "^(\\S+) refused the connection — check the address and port\\.$",
+      "$1 zavrača povezavo. Preverite strežnik in vrata."
+    ],
+    [
+      "^(\\S+) presented a certificate that is not trusted \\((.*?)\\)\\..*$",
+      "Potrdilo strežnika $1 ni zaupanja vredno. Če je to vaš strežnik, vklopite »Dovoli samopodpisano potrdilo«."
+    ],
+    [
+      "^Cannot reach (\\S+): (.*)$",
+      "$1 ni dosegljiv ($2)"
+    ],
+    [
+      "^Not a valid JMAP URL: (.*)$",
+      "»$1« ni veljaven naslov"
+    ],
+    [
+      "^(\\S+) did not return a JMAP session\\..*$",
+      "Na naslovu $1 ni strežnika JMAP. Preverite naslov strežnika."
+    ],
+    [
+      "^JMAP .* failed: HTTP (\\d+) — [\\s\\S]*$",
+      "Strežnik JMAP je odgovoril z napako $1"
+    ],
+    [
+      "^Not found on the mail server: .*$",
+      "Poštni strežnik ne pozna tega naslova. Preverite naslov strežnika."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "Prijavili ste se kot $1, ta račun pa se nastavlja za $2. Začnite znova in izberite pravi račun."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Ponudnik je zavrnil prijavo (HTTP $1). Poskusite znova."
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1: prijava je potekla. Odprite Nastavitve → Računi in se znova prijavite."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "Prijava je bila zavrnjena ($1). Če Google pokaže »Ta aplikacija ni preverjena«, nadaljujte prek »Napredno« → »Pojdi na … (ni varno)«."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft zavrača dostop do tega nabiralnika (403). Znova se prijavite ali prosite skrbnika, naj dovoli Hmelj."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft je zavrnil zahtevo ($1): $2"
     ]
   ]
 }

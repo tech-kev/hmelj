@@ -274,6 +274,30 @@ const Dialog = (() => {
   return { prompt, confirm, alert, form, choose, cancelTop };
 })();
 
+/* ---------- Tab stays in the window on top ----------
+ * Settings, the mailbox analysis and every dialog cover the app; Tab past
+ * their last control used to walk on into the page behind, out of sight. Menus
+ * and pickers opened over one of them sit in <body> and keep their own keys. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const top = [...document.querySelectorAll('[aria-modal="true"]')].filter(shown).pop();
+  if (!top) return;
+  const at = document.activeElement;
+  const inside = top.contains(at);
+  if (!inside && at !== document.body && !at.closest('#app, [aria-modal="true"]')) return;
+  const stops = [...top.querySelectorAll('a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable="true"]')]
+    .filter((el) => el.tabIndex >= 0 && !el.disabled && shown(el)
+      // Of a radio group only the picked one is a stop.
+      && !(el.type === 'radio' && !el.checked && el.name && top.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]:checked`)));
+  if (!stops.length) return;
+  const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+  // `at === top`: the window itself has the focus (a dialog that focuses its box).
+  if (inside && at !== edge && !(e.shiftKey && at === top)) return;
+  e.preventDefault();
+  (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+});
+
 /** UUID that also works on plain-HTTP origins where crypto.randomUUID is unavailable. */
 function uid() {
   if (window.crypto?.randomUUID) return crypto.randomUUID();

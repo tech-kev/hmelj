@@ -45,6 +45,7 @@ const pushServer = https.createServer({ key: fs.readFileSync(path.join(certDir, 
     hits.push({ path: req.url, headers: req.headers, body: Buffer.concat(chunks) });
     const list = answers.get(req.url) || [{ status: 201 }];
     const a = list.length > 1 ? list.shift() : list[0];
+    if (a.silent) return;
     res.writeHead(a.status, a.headers || {}); res.end(a.body || '');
   });
 });
@@ -163,6 +164,42 @@ try {
     r = await sendMail(A, own, 2);
     ok(r[0].status === 'queued', 'no connection → tried again later');
     push.removeSubscription(A, s.endpoint);
+  }
+  { // the service is down and Hmelj is restarted before the retry
+    push.setRetryDelays([60e3]);
+    answers.set('/later', [{ status: 503 }, { status: 201 }]);
+    const s = subscription('/later');
+    push.addSubscription(A, s, 'later');
+    mail(own, 3); mail(own, 4);
+    await sendMail(A, own, 3);
+    await sendMail(A, own, 4); // this one goes through
+    const pending = () => store.getPushSubscriptionsFor(A).find((x) => x.endpoint === s.endpoint).pending;
+    ok(pending()?.length === 1, 'what is still to be sent is written down with the device', JSON.stringify(pending()));
+    ok(!JSON.stringify(push.listSubscriptions(A)).includes('pending'), 'which is nobody else’s business');
+    await push.resumePending(); // what a start does
+    ok(hitsOf('/later').length === 3 && !pending(), 'the next start sends it');
+    await push.resumePending();
+    ok(hitsOf('/later').length === 3, 'once');
+    push.removeSubscription(A, s.endpoint);
+    push.setRetryDelays([60, 60, 60]);
+  }
+  { // one push service accepts the connection and says nothing
+    const deaf = subscription('/deaf'), fine = subscription('/fine');
+    answers.set('/deaf', [{ silent: true }]);
+    push.addSubscription(A, deaf, 'deaf'); push.addSubscription(A, fine, 'fine');
+    const t1 = Date.now();
+    for (const u of [5, 6, 7, 8]) { mail(own, u); await sendMail(A, own, u); }
+    ok(hitsOf('/fine').length === 4 && Date.now() - t1 < 6000, 'does not make the other devices wait', `${Date.now() - t1} ms`);
+    push.removeSubscription(A, deaf.endpoint); push.removeSubscription(A, fine.endpoint);
+  }
+  { // the same mail under another uid
+    const m = { messageId: '<x@y>', internalDate: '2026-12-24T10:00:00.500Z' };
+    const k = journal.mailKey('acc', m);
+    ok(k === journal.mailKey('acc', { ...m, uid: 99, internalDate: '2026-12-24T10:00:00Z' }), 'a mail is recognised after a move');
+    ok(k !== journal.mailKey('acc', { ...m, internalDate: '2026-12-24T11:00:00Z' }), 'a sender that never changes its Message-ID is still announced every time');
+    ok(journal.mailKey('acc', { uid: 1 }) === null, 'without a Message-ID nothing is taken for known');
+    journal.markTold(A, [k, null]);
+    ok(journal.toldSet(A).has(k) && !journal.toldSet(A).has(null) && !journal.toldSet(B).has(k), 'remembered per person');
   }
   const big = subscription('/big');
   push.addSubscription(A, big, 'big');

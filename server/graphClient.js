@@ -162,7 +162,10 @@ async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, c
       // refresh, then believe the second answer.
       refreshed = true;
       oauth.forgetTokens(uKey, acc.id);
-      await oauth.refresh(acc, uKey).catch(() => {});
+      // `acc` still carries the dead token, so the retry has to be handed the
+      // new one (refresh caches it). A withdrawn sign-in is the real answer:
+      // the retry could only say "401" where that error says what to do.
+      await oauth.refresh(acc, uKey).catch((e) => { if (e.needsReauth) throw e; });
       continue;
     }
 

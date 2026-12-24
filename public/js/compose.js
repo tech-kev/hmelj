@@ -424,8 +424,19 @@ const Compose = (() => {
     if (wasPristine) pristinePayload = JSON.stringify(payload());
   }
 
+  /** Sending adds new recipients to the address book ON THE SERVER, once the
+   *  undo window has passed — so the list this page loaded is behind from the
+   *  first message on, and the person just written to was not offered again
+   *  until a reload. Re-read when the next composer opens. */
+  let contactsMayHaveGrown = false;
+  function refreshContacts() {
+    if (!contactsMayHaveGrown || state.settings?.autoAddContacts === false) return;
+    API.contacts().then((l) => { state.contacts = l; }).catch(() => {});
+  }
+
   /** After a message was handed over: its sender is one worth offering again. */
   function noteSenderUsed(p) {
+    contactsMayHaveGrown = true;
     if (p.fromAddress) FromPicker.remember(p.fromAddress, p.fromName || '');
   }
 
@@ -900,10 +911,12 @@ const Compose = (() => {
   /** `plain` only for a message that comes back as what it was; anything new
    *  opens in the format from Settings. */
   function open({ to = '', cc = '', bcc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '', plain = state.settings.composeFormat === 'plain' } = {}) {
+    if (!requireAccount()) return; // the `c` key, a mailto: link, /?compose=1
     keepOpenMessage();
     const w = el();
     w.hidden = false;
     w.classList.remove('minimized');
+    refreshContacts();
     attachments = [];
     draft = newDraft();
     partsLoading = null;
@@ -1070,7 +1083,14 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    return MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n')).textContent;
+    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&')
+      .replace(/<\/t[dh]>(?=\s*<t[dh]\b)/gi, ' $&'));
+    // Quoted text says so in plain text the way it always has: "> ". Innermost
+    // first, so an older reply inside a reply ends up as ">> ".
+    for (const q of [...box.querySelectorAll('blockquote')].reverse()) {
+      q.textContent = q.textContent.replace(/\n+$/, '').split('\n').map((l) => (l.startsWith('>') ? '>' : '> ') + l).join('\n') + '\n';
+    }
+    return box.textContent;
   }
 
   function quoteBlock(msg) {
@@ -2692,11 +2712,14 @@ const Compose = (() => {
       .slice(0, 20);
     const row = (name, email, extra) => {
       const full = name ? `${name} <${email}>` : email;
+      // "Müller, Hans" goes in quoted, or its comma ends the recipient there and
+      // Backspace takes away half of him (see recipientStart).
+      const typedIn = name && /[,;]/.test(name) ? `"${name.replace(/["\\]/g, '')}" <${email}>` : full;
       // name/email kept apart as well as joined: the ROW needs them separate so
       // it can put the address on its own line when there is no width for both
       // (see paintContactSuggestRows), while `value` — what goes into the field
-      // — stays the one canonical "Name <addr>" string it always was.
-      return { label: full, name: name || '', email: email || '', value: searching ? email : prefix ? `${prefix} ${full}` : full, ...extra };
+      // — stays the one canonical "Name <addr>" string.
+      return { label: full, name: name || '', email: email || '', value: searching ? email : prefix ? `${prefix} ${typedIn}` : typedIn, ...extra };
     };
     // Contact groups (server/contactGroups.js). Matched on the group's NAME —
     // it has no address of its own, and it is the name the server resolves at

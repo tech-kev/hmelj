@@ -56,5 +56,19 @@ ok(await dialog().enter(new El('textarea')) === 'open', 'Enter in a text area is
   ok(await dialog().enter(copy) === 'open' && copied === 1, 'Enter on a button in the body (Copy) presses it and leaves the dialog open');
 }
 
+// Tab in the window on top (Settings, a dialog) goes round inside it.
+{
+  let key, active; const el = (over = {}) => Object.assign({ tabIndex: 0, checkVisibility: () => true, focus() { active = this; }, closest: () => null }, over);
+  const [a, b, c] = [el(), el(), el()], behind = el({ closest: () => ({}) }), menu = el();
+  const box = el({ contains: (x) => [a, b, c, box].includes(x), querySelectorAll: () => [a, b, c], querySelector: () => null });
+  const document = { body: {}, get activeElement() { return active; }, querySelectorAll: () => [box], addEventListener: (_, fn) => { key = fn; } };
+  vm.runInContext(fs.readFileSync(new URL('../public/js/dialog.js', import.meta.url), 'utf8'), vm.createContext({ document, window: {}, CSS: { escape: String } }));
+  const tab = (from, shiftKey = false) => { active = from; let stopped = false; key({ key: 'Tab', shiftKey, preventDefault: () => { stopped = true; } }); return stopped ? active : 'browser'; };
+  ok(tab(c) === a && tab(a, true) === c, 'Tab goes from the last control to the first, Shift+Tab back');
+  ok(tab(b) === 'browser', 'and in between the browser moves on by itself');
+  ok(tab(behind) === a, 'focus behind the window is brought into it');
+  ok(tab(menu) === 'browser', 'a menu opened over it keeps its own keys');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

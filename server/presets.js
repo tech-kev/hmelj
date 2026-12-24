@@ -26,7 +26,7 @@ const BUILTIN_PRESETS = [
     id: 't-2', name: 'T-2 (Slovenija)',
     imapHost: 'imap.t-2.net', imapPort: 993, imapTls: true,
     smtpHost: 'smtp.t-2.net', smtpPort: 465, smtpTls: true,
-    helpText: 'Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.',
+    helpText: 'The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.',
     helpUrl: 'https://www.t-2.net/t-2-elektronska-posta',
   },
   {

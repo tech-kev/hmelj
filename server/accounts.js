@@ -920,7 +920,9 @@ export function saveAccount(input, existingId = null) {
     };
     ids.push(defaultIdentity);
     store.saveIdentities(ids);
-  } else if (input.senderName !== undefined && defaultIdentity.name !== acc.senderName) {
+  } else if (input.senderName !== undefined && acc.senderName !== (prev?.senderName ?? '')) {
+    // Only when it was changed here: the identity's own name may have been set
+    // on the Identities page, and saving a new color must not undo that.
     defaultIdentity.name = acc.senderName;
     store.saveIdentities(ids);
   }
@@ -1182,15 +1184,10 @@ export async function testConnection(input) {
     imapIn: input.imap, smtpIn: input.smtp, ews: input.ews, jmap: input.jmap,
   }, input.id ? getAccount(input.id) : null);
 
-  // A password left blank on an edit means "the stored one". The wizard only
-  // sends `id` with a blank password when it is switching an account between
-  // IMAP and JMAP, where the stored password — of either kind — is the same
-  // server login and is what the test has to use.
-  const storedPass = () => {
-    if (!input.id) return '';
-    const stored = getAccount(input.id);
-    return stored.jmap?.pass || stored.imap?.pass || '';
-  };
+  // A password left blank on an edit means "the stored one". Between IMAP and
+  // JMAP (an account being switched) that is the same server login.
+  const stored = input.id ? getAccount(input.id) : null;
+  const storedPass = () => stored?.jmap?.pass || stored?.imap?.pass || '';
 
   if (input.type === 'jmap') {
     const creds = {
@@ -1213,7 +1210,7 @@ export async function testConnection(input) {
   if (input.type === 'ews') {
     alog.debug(`Testing connection: ews=${input.ews.url} user=${input.ews.user || input.email} domain=${input.ews.domain || '(none)'}`);
     try {
-      const special = await ewsTestConnection(input.ews);
+      const special = await ewsTestConnection({ ...input.ews, user: input.ews.user || input.email, pass: input.ews.pass || stored?.ews?.pass || '' });
       alog.debug(`EWS test OK for ${input.ews.url}`);
       return { ok: true, ...special };
     } catch (e) {
@@ -1302,7 +1299,7 @@ export async function testConnection(input) {
       ? { type: 'OAuth2', user: imapIn.user || input.email, accessToken }
       : {
         user: smtpIn.sameCredentials ? (imapIn.user || input.email) : (smtpIn.user || imapIn.user || input.email),
-        pass: smtpIn.sameCredentials ? imapIn.pass : (smtpIn.pass || imapIn.pass),
+        pass: smtpIn.sameCredentials ? imapIn.pass : (smtpIn.pass || (stored?.smtp?.sameCredentials ? '' : stored?.smtp?.pass) || imapIn.pass),
       },
     tls: { rejectUnauthorized: imapIn.tlsRejectUnauthorized !== false },
   });

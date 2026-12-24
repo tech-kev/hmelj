@@ -18,6 +18,13 @@
 // account explicitly per-call sidesteps the shared-mutable-state race
 // entirely rather than trying to serialize around it.
 const API = {
+  /** Translated here and not where it is shown: most places put it behind a text
+   *  of their own ("Could not save that: …"), and the page translator only knows
+   *  whole sentences. */
+  _offlineText() {
+    const text = 'No connection to the Hmelj server';
+    return typeof I18n === 'undefined' ? text : I18n.t(text);
+  },
   account: null, // current mail account id ('all' handled by the app via unified endpoints)
   _acct(url, accountId) {
     // null/undefined both mean "no override" -> fall back to the ambient
@@ -38,7 +45,7 @@ const API = {
    * rejects outright. */
   _offlineError() {
     window.Connection?.noteFailure();
-    return Object.assign(new Error('No connection to the Hmelj server'), { offline: true });
+    return Object.assign(new Error(API._offlineText()), { offline: true });
   },
 
   /** Nothing answered. For a GET that is a question the offline cache may be
@@ -58,7 +65,7 @@ const API = {
     // every few seconds — with a full reconnect refresh on every flip. What the
     // app itself asks for, and connection.js's own probe, decide this.
     const err = background
-      ? Object.assign(new Error('No connection to the Hmelj server'), { offline: true })
+      ? Object.assign(new Error(API._offlineText()), { offline: true })
       : API._offlineError();
     if (method !== 'GET') throw err;
     const hit = await window.Offline?.recall?.(url);
@@ -120,7 +127,7 @@ const API = {
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(msg), { status: res.status });
+      throw Object.assign(new Error(API._say(msg)), { status: res.status });
     }
     const data = await res.json();
     // Remember it, so the same question can be answered with no server. Not
@@ -132,6 +139,11 @@ const API = {
     if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
     return data;
   },
+
+  /** A server message in the user's language. Here and not at the toast: most
+   *  callers glue it to a prefix they have already translated, and I18n only
+   *  recognises the two halves while both are still English. */
+  _say: (msg) => (typeof I18n === 'undefined' ? msg : I18n.t(msg)),
 
   /**
    * A 5xx that did not come from Hmelj.
@@ -296,7 +308,13 @@ const API = {
   },
   clearUserLog: () => API.del('/api/log'),
   settings: () => API.get('/api/settings'),
-  saveSettings: (s, opts) => API._req('PUT', '/api/settings', s, opts),
+  saveSettings: async (s, opts) => {
+    const next = await API._req('PUT', '/api/settings', s, opts);
+    // The copy an offline start reads. Without this it came up in the language
+    // and the design from before the last change.
+    window.Offline?.remember?.('/api/settings', next);
+    return next;
+  },
   identities: () => API.get('/api/identities'),
   saveIdentities: (l) => API.put('/api/identities', l),
   contacts: () => API.get('/api/contacts'),
@@ -440,7 +458,7 @@ const API = {
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
-  saveHolidayOverrides: (map) => API._req('PATCH', '/api/holidays', map),
+  saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
@@ -658,7 +676,7 @@ const API = {
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(msg), { status: res.status });
+      throw Object.assign(new Error(API._say(msg)), { status: res.status });
     }
     return res.json();
   },

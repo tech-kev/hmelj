@@ -155,7 +155,7 @@ const DragMove = (() => {
     el.className = 'drag-ghost' + (d.count > 1 ? ' many' : '');
     el.setAttribute('aria-hidden', 'true');
     el.setAttribute('data-no-i18n', '');
-    const title = many ? I18n.t('{n} mails').replace('{n}', d.count.toLocaleString()) : shownSubject(d.m.subject);
+    const title = many ? I18n.t('{n} mails').replace('{n}', d.count.toLocaleString(I18n.lang())) : shownSubject(d.m.subject);
     el.innerHTML = `<div class="dg-card">${iconHtml('mail', 'dg-icon')}<span class="dg-title">${esc(title)}</span>`
       + (!many && d.count > 1 ? `<span class="dg-count">${d.count}</span>` : '')
       + '</div><div class="dg-hint"></div>';

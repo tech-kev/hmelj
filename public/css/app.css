@@ -279,11 +279,17 @@ body {
    scroll container. Firefox/current Chrome+Edge read scrollbar-color
    directly; the ::-webkit-scrollbar rules are for engines that don't (or
    want finer width control than scrollbar-width:thin gives). */
-:root { scrollbar-color: var(--text-dim) var(--surface-2); scrollbar-width: thin; }
-::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-track { background: var(--surface-2); }
-::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* With a mouse only: a phone's own bar is thin and fades away, and any styling
+   (a WebView especially) turns it into a wide one that never does. */
+@media (hover: hover) and (pointer: fine) {
+  :root { scrollbar-color: var(--text-dim) var(--surface-2); scrollbar-width: thin; }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-track { background: var(--surface-2); }
+  ::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+}
+/* The flash under a finger in the app's own colour; Android's default is teal. */
+:root { -webkit-tap-highlight-color: color-mix(in srgb, var(--accent) 16%, transparent); }
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 /* Native dropdown lists are drawn by the browser, not by our rules above. A
@@ -2957,7 +2963,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      to a bottom bar — see "Redesign: phone shell" at the end of the file. */
   .col-resizer { display: none; }        /* drag-resize is a desktop affordance */
   .col-resize { display: none; }
-  .wiz-grid { grid-template-columns: 1fr; }
 
   /* ---- list vs. full-screen message: only one pane at a time ---- */
   .content { padding: 0; gap: 0; }
@@ -3441,16 +3446,17 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * uses the same classes and keeps working unchanged either way. */
 .wiz-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; margin-top: 6px; }
 .wiz-grid .full { grid-column: 1 / -1; }
+@media (max-width: 900px) { .wiz-grid { grid-template-columns: 1fr; } }
 /* Grid tracks default to content-based (min-width:auto) sizing, and a plain
    <input>/<select> has its own non-zero intrinsic minimum width regardless
    of width:100% (a longstanding form-control default in every browser) —
    without this, that minimum could force a grid track (and the whole modal)
    wider than the viewport on mobile. .w-imap-fields/.w-ews-fields/
-   .w-oauth-fields/.w-imap-only use display:contents (see below) to let the
+   .w-oauth-fields use display:contents (see below) to let the
    Type selector show/hide a whole field group at once — their OWN children
    become the real grid items once promoted, not the display:contents wrapper
    itself, so this needs to target both levels explicitly. */
-.wiz-grid > *, .w-imap-fields > *, .w-ews-fields > *, .w-oauth-fields > *, .w-imap-only > * { min-width: 0; }
+.wiz-grid > *, .w-imap-fields > *, .w-ews-fields > *, .w-jmap-fields > *, .w-oauth-fields > * { min-width: 0; }
 /* :not(.mini-toggle) so this doesn't clobber the TLS/self-signed checkbox
  * labels, which are <label> too but need their own inline-flex layout. */
 .wiz-grid label:not(.mini-toggle) { font-size: calc(12.5px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); display: block; margin-bottom: 6px; letter-spacing: .1px; }
@@ -3477,8 +3483,8 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
 }
 .wiz-grid input[type="checkbox"], .wiz-grid input[type="radio"] { width: auto; flex: 0 0 auto; margin: 0; }
 .wiz-section { grid-column: 1 / -1; font-weight: 600; font-size: calc(13px * var(--ui-scale)); margin-top: 10px; padding-bottom: 6px; color: var(--text); border-bottom: 1px solid var(--border); }
-/* Account-type field groups (.w-imap-fields / .w-ews-fields / .w-oauth-fields
- * / .w-imap-only)
+/* Account-type field groups (.w-imap-fields / .w-ews-fields / .w-jmap-fields /
+ * .w-oauth-fields)
  * wrap several of .wiz-grid's own direct children (field rows, section
  * headers) so the wizard's Type selector can show/hide one whole group at
  * once — display:contents makes the wrapper itself invisible to the grid,
@@ -3488,13 +3494,13 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * because it has to beat the plain class selector above on specificity —
  * otherwise the two rules tie and source order alone decides, which isn't
  * reliable against the browser's own UA stylesheet [hidden] rule. */
-.w-imap-fields, .w-ews-fields, .w-oauth-fields, .w-imap-only { display: contents; }
-.w-imap-fields[hidden], .w-ews-fields[hidden], .w-oauth-fields[hidden], .w-imap-only[hidden] { display: none; }
+.w-imap-fields, .w-ews-fields, .w-jmap-fields, .w-oauth-fields { display: contents; }
+.w-imap-fields[hidden], .w-ews-fields[hidden], .w-jmap-fields[hidden], .w-oauth-fields[hidden] { display: none; }
 /* The sign-in block's explanatory paragraphs are prose, not fields — half-width
  * grid tracks would set them as two narrow columns side by side. (display:
  * contents on the wrapper doesn't affect selector matching, only layout, so
  * these are matched here and laid out as direct grid items.) */
-.w-oauth-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
+.w-oauth-fields > p.set-hint, .w-ews-fields > p.set-hint, .w-jmap-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
 .wiz-status { grid-column: 1 / -1; font-size: calc(13px * var(--ui-scale)); min-height: 18px; }
 .wiz-status.ok { color: var(--ok); }
 .wiz-status.err { color: var(--danger); }
@@ -4587,7 +4593,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 }
 
 /* -- navigation -- */
-#settings-modal .set-nav { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
+#settings-modal .set-nav { width: clamp(280px, calc(280px * var(--ui-scale)), 370px); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
 #settings-modal .set-nav-head { display: flex; align-items: center; padding: 20px 20px 12px; }
 #settings-modal .set-nav-head h2 { flex: 1; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
 #settings-modal .set-nav-close { display: none; }
@@ -4621,7 +4627,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-nav-item.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 #settings-modal .set-nav-item[hidden] { display: none; }
 #settings-modal .set-nav-ic { display: grid; place-items: center; flex: none; font-size: 17px; }
-#settings-modal .set-nav-label { flex: 1; min-width: 0; }
+#settings-modal .set-nav-label { flex: 1; min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 #settings-modal .set-nav-chev { display: none; }
 #settings-modal .set-hit { padding-block: 6px; }
 #settings-modal .set-hit-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -4632,7 +4638,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 #settings-modal .set-page-head { display: flex; align-items: flex-start; gap: 8px; padding: 20px 20px 8px 32px; }
 #settings-modal .set-page-titles { flex: 1; min-width: 0; }
-#settings-modal .set-page-titles h2 { margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
+#settings-modal .set-page-titles h2 { overflow-wrap: anywhere; hyphens: auto; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
 #settings-modal .set-page-titles p { margin: 4px 0 0; color: var(--text-dim); }
 #settings-modal .set-page-head .icon-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--text-dim); font-size: 20px; flex: none; }
 #settings-modal .set-back { display: none; }
@@ -4731,7 +4737,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-theme-pv .pv-acc { height: 5px; width: 70%; border-radius: 3px; background: var(--accent); }
 #settings-modal .set-theme-pv .pv-ln { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text) 16%, var(--surface)); }
 #settings-modal .set-theme-pv .pv-short { width: 85%; }
-#settings-modal .set-theme-name { display: block; padding: 8px 0 4px; font-weight: 600; font-size: calc(14px * var(--ui-scale)); }
+#settings-modal .set-theme-name { overflow-wrap: anywhere; hyphens: auto; display: block; padding: 8px 0 4px; font-weight: 600; font-size: calc(14px * var(--ui-scale)); }
 #settings-modal .set-theme-custom { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 8px; }
 #settings-modal .set-theme-custom[hidden] { display: none; }
 #settings-modal .set-theme-custom label { display: flex; align-items: center; gap: 8px; font-size: calc(14px * var(--ui-scale)); }
@@ -4785,11 +4791,16 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-foot { display: none; }
 
   #settings-modal .set-grid { background: var(--surface); border-radius: 18px; padding: 2px 16px; }
-  #settings-modal .set-row { gap: 14px; min-height: 68px; }
+  /* With a large app font a name can need the whole width: the control then
+     goes under it. */
+  #settings-modal .set-row { gap: 6px 10px; min-height: 68px; flex-wrap: wrap; justify-content: flex-end; }
   #settings-modal .set-grid > .set-row:last-child { border-bottom: 0; }
   #settings-modal .set-row-text > label { font-size: calc(16px * var(--ui-scale)); }
+  /* A one-word name keeps its ? beside it instead of under the control. */
+  #settings-modal .set-row-text { min-width: min-content; }
   #settings-modal .set-sub { font-size: calc(14px * var(--ui-scale)); line-height: 1.3; overflow-wrap: anywhere; }
   #settings-modal .set-row-ctl { max-width: 58%; }
+  #settings-modal .set-row:has(.set-help) > .set-row-ctl:has(> select) { max-width: 48%; }
   #settings-modal .set-row-ctl select,
   #settings-modal .set-row-ctl input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { height: 44px; font-size: 16px; }
   #settings-modal .set-row-ctl select { max-width: 100%; }
@@ -4850,7 +4861,6 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .as-quick { flex: none; display: flex; margin-left: auto; margin-right: -6px; }
   .as-other { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; }
   .as-other:active { background: var(--hover); }
-  .as-other .acct-avatar { opacity: .8; }
   .as-dot { position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
   .as-current:focus-visible, .as-other:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .as-from-right { animation: as-in-right .2s ease-out; }
@@ -5281,7 +5291,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .nt-ic { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 14px; font-size: 22px; background: var(--surface); color: var(--text-dim); }
 .nt-state.is-on .nt-ic, .nt-state.is-warn .nt-ic { background: var(--accent-soft); color: var(--accent-ink); }
 .nt-words { min-width: 0; flex: 1; }
-.nt-words h3 { margin: 0 0 2px; font-size: calc(17px * var(--ui-scale)); font-weight: 650; line-height: 1.3; }
+.nt-words h3 { overflow-wrap: anywhere; hyphens: auto; margin: 0 0 2px; font-size: calc(17px * var(--ui-scale)); font-weight: 650; line-height: 1.3; }
 .nt-text { margin: 0; color: var(--text-dim); font-size: calc(14px * var(--ui-scale)); line-height: 1.45; overflow-wrap: anywhere; }
 .nt-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 14px 0 0; font-size: calc(14px * var(--ui-scale)); line-height: 1.4; }
 .nt-warn > .app-icon { flex: none; font-size: 18px; color: var(--danger); }
@@ -5512,6 +5522,29 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
 /* What is wrong, above a dialog's buttons (dialog.js#complain). */
 .dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
+/* ==== Rows outside a card (settings pages, dialogs) ====
+   `.row` is only laid out inside a `.card`; the contact list's search, sort and
+   selection bars, the account form's buttons and the rows of a dialog sat in
+   plain text flow. :where() keeps this weaker than every more specific rule. */
+:where(#settings-body, .dialog) :where(.row) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+:where(#settings-body, .dialog) :where(.row) > :where(.grow) { flex: 1 1 0; min-width: 120px; }
+/* A label stays with its own select when the bar wraps. */
+.ct-ctl { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 900px) {
+  /* Name over address: side by side, no address fitted its half of a phone. */
+  #ct-list .card .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  #ct-list .card .row > * { grid-row: 1; }
+  #ct-list .card .row > .ct-name { grid-column: 2; }
+  #ct-list .card .row > .ct-email { grid-column: 2; grid-row: 2; }
+  #ct-groups .cg-name { flex: 1 0 calc(100% - 40px); }
+}
+/* The matches in a group's "add people" dialog read as a list, not a poster. */
+.cg-editor .cg-pick { text-align: left; }
+/* Settings fields used in a dialog: the label belongs to its own input, not to
+   the one above it. */
+.dialog .set-row { margin-bottom: 12px; }
+.dialog .set-row-text { margin-bottom: 6px; }
+.dialog-error { margin: 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
 
 /* ---------- a new version is waiting (js/appUpdate.js) ----------
    In the flow at the top, like the offline bar: it must never cover the text it
@@ -5530,6 +5563,11 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .update-bar:not([hidden]) ~ .main { --sat: 0px; }
 #app.offline .update-bar { --sat: 0px; }
 @media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }
+
+/* ---------- notification schedule inside a dialog (js/settings.js) ----------
+   Two times and a dash belong on one line; `.dialog input` makes every field
+   full width, which stacked them. */
+.dialog .sched-editor input[data-hm-time]:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { width: 90px; flex: 0 0 auto; }
 
 /* A question that lists what it is about, one folder per line (mass delete and
    archive in the mailbox analytics), is shown with its line breaks. */

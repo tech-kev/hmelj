@@ -42,7 +42,7 @@ const AttachmentViewer = (() => {
     if (!(n > 0)) return '';
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    return `${I18n.num(n / 1024 / 1024, 1)} MB`;
   }
 
   /* ---------- the bytes we already have ----------
@@ -368,7 +368,7 @@ const AttachmentViewer = (() => {
     return `<div class="attach-viewer-status">
       <div class="attach-viewer-fallback-icon"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></div>
       <p class="attach-viewer-status-name">${esc(filename || '')}</p>
-      <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(message) : ''}</p>
+      <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(t(message)) : ''}</p>
       <div class="attach-viewer-status-actions">
         <button class="btn-sm" data-av="retry">${esc(t('Retry'))}</button>
         <button class="btn-sm" data-av="save">${esc(t('Download'))}</button>

@@ -37,6 +37,8 @@ import { log } from './log.js';
 import { listUsers, runAsAccount, userKey } from './session.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
+import * as pushI18n from './pushI18n.js';
+import { store } from './store.js';
 
 const snlog = log.scope('snooze');
 
@@ -225,6 +227,15 @@ export function forget(uKey, id) {
   removeRecord(uKey, id);
 }
 
+/** Drops every snooze in an account that has just been removed, whoever snoozed
+ *  it: the message stays in the mailbox's snooze folder, but Hmelj has no way
+ *  left to bring it back, and the row would only offer actions that fail. */
+export function forgetAccount(accountId) {
+  for (const { uKey } of queues()) {
+    for (const rec of allRecords(uKey)) if (rec.accountId === accountId) removeRecord(uKey, rec.id);
+  }
+}
+
 /** Moves a snooze to a new time, leaving the message where it is. */
 export function resnooze(uKey, id, wakeAt) {
   assertId(id);
@@ -272,6 +283,8 @@ export function setHooks(h) { hooks = { ...hooks, ...h }; }
 
 /* ---------- the runner ---------- */
 
+const langOf = (uKey) => store.getSettingsFor(uKey).language || 'en';
+
 let started = false;
 let timer = null;
 let busy = false; // one wake at a time, process-wide
@@ -311,7 +324,7 @@ async function attemptWake(uKey, rec, now = Date.now()) {
     }
     snlog.info(`Woke "${rec.subject || '(no subject)'}" back into ${rec.fromFolder}`);
     await push.sendPushToUser(uKey, {
-      title: rec.subject || '(no subject)',
+      title: rec.subject || pushI18n.t(langOf(uKey), '(no subject)'),
       body: rec.fromName || rec.fromAddr || '',
       icon: '/icons/icon-192.png',
       // Per snooze, so two coming back at once do not replace each other.
@@ -335,8 +348,8 @@ async function attemptWake(uKey, rec, now = Date.now()) {
           + `The message is safe — it is still in ${rec.snoozeFolder}, and you can move it back yourself.`,
       });
       await push.sendPushToUser(uKey, {
-        title: 'A snoozed message could not come back',
-        body: `${rec.subject || '(no subject)'} — it is still in ${rec.snoozeFolder}`,
+        title: pushI18n.t(langOf(uKey), 'A snoozed message could not come back'),
+        body: `${rec.subject || pushI18n.t(langOf(uKey), '(no subject)')} — ${pushI18n.t(langOf(uKey), 'it is still in {folder}').replace('{folder}', rec.snoozeFolder)}`,
         icon: '/icons/icon-192.png',
         tag: `hmelj-snooze-fail-${rec.id}`,
         data: {},

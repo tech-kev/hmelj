@@ -43,6 +43,40 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Fixed: actions made offline go out right after the connection is back instead of up to 30 seconds later
 
+### Mail invitations: accept, decline or answer "maybe" now really reaches the organiser, also for one date of a series and for addresses other than the main one
+
+### Plain text replies mark the quoted message with "> "
+
+### Fixed: Enter on Cancel in a dialog no longer runs the action
+
+### Fixed: "All in this list" no longer deletes other messages of an answered conversation from Sent
+
+### Fixed: a deletion the mail server refused is reported instead of counting as done
+
+### Fixed: a rule with an empty condition matched every message; "is exactly" never matched for sender, recipient and size; "All accounts" rules really run first
+
+### Fixed: archived messages came back in All inboxes
+
+### Fixed: drafts — switching the sender could delete another draft, a second message overwrote a minimised one, and Bcc, priority and the reply reference were lost on reopening
+
+### Fixed: a send time in the past sent at once, and a scheduled message of a removed account went out from another address
+
+### Fixed: refused recipients are reported and the message stays in Drafts; the outbox no longer sends twice with several tabs open
+
+### Fixed: calendar — editing one, following or all dates of a series lost or doubled events, deleting one date cancelled the whole series, "at the time" reminders never came, and the time zone setting had no effect
+
+### Fixed: security — an event title could run code, a two-factor code worked more than once, "busy only" sharing gave away titles through reminders, and a new share without a choice shared everything
+
+### Fixed: app passwords for contacts (CardDAV) did not work
+
+### Fixed: PDF preview was blank; the message window marks as read, shows Cc and can load blocked images
+
+### Fixed: changed server settings of an account are checked before they are saved
+
+### Fixed: dates, times, numbers and error messages follow the chosen language and format everywhere
+
+### Fixed: large app font sizes, keyboard focus and screen reader names in Settings and dialogs
+
 ## 1.4.0 — 2026-12-24
 
 ### New look for the whole app: a rail on the left, the folder column, the list and the message as cards, new colours for light, dark, sepia and midnight, one set of line icons and Instrument Sans as the bundled app font (the system font stays available in Settings › Appearance)

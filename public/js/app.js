@@ -143,7 +143,10 @@ function toast(msg, ms = 2600, onTap = null, actionLabel = '') {
   t.textContent = '';
   const label = document.createElement('span');
   label.className = 'toast-msg';
-  label.textContent = msg;
+  // "Could not …: <reason>" arrives with its first half translated and the
+  // reason still as the server (or api.js) words it. Whole phrases only: a
+  // single word after the colon may be a name the user gave something.
+  label.textContent = String(msg ?? '').replace(/: (\S+ .+)$/, (all, reason) => `: ${I18n.t(reason)}`);
   t.appendChild(label);
   const withAction = !!(onTap && actionLabel);
   if (withAction) {
@@ -316,6 +319,9 @@ function deriveCustomTheme(bg, fg) {
   // The light and the dark theme's own accent: one blue for both would be
   // unreadable as text on one of them.
   const light = isLightColor(bg);
+  // Two (almost) equal colours would make every word in the app invisible,
+  // including the way back to another theme.
+  if (contrastRatio(bg, fg) < 1.8) fg = light ? '#1f1f1f' : '#f1f3f7';
   const accent = light ? '#3157d5' : '#8fabff';
   return {
     '--bg': bg,
@@ -342,6 +348,9 @@ function applyCustomTheme() {
   const vars = deriveCustomTheme(state.settings?.customThemeBg || '#1b1f24', state.settings?.customThemeFg || '#e3e6ea');
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+  // For the pages' head scripts (index.html, message.html): they paint before
+  // this file has loaded, or without it, and cannot derive the palette.
+  try { localStorage.setItem('hmelj-custom-theme', JSON.stringify(vars)); } catch { /* only costs a flash */ }
 }
 /** Inline style always wins over a stylesheet rule at equal specificity —
  * switching away from 'custom' to any other theme must explicitly drop these
@@ -394,7 +403,20 @@ function isLightColor(hex) {
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 140;
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+/** WCAG contrast of two '#rrggbb' colours, 1 (the same) to 21. */
+function contrastRatio(a, b) {
+  const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  applyTheme();
+  // The System preview on the Appearance page follows too.
+  const tile = $('.set-theme[data-theme-value="system"] .set-theme-pv');
+  if (tile) tile.dataset.theme = resolveTheme('system');
+});
 
 /** A message body's iframe bakes its colors into a static srcdoc at render
  * time (see MessageFrame.create in buildMessageCard) — changing the theme
@@ -838,21 +860,40 @@ function requireAccount() {
   return false;
 }
 
-/** Opens the wizard and, if a mailbox actually gets added, brings the app the
- *  rest of the way up — the same steps init() does after its own wizard. */
-async function addFirstAccount() {
-  const added = await Settings.accountWizard();
-  if (!added) return false;
-  state.accounts = await API.accounts();
-  state.identities = await API.identities();
+/** Opens the account form. Saving it runs accountsChanged(), which brings the
+ *  rest of the app up. */
+function addFirstAccount() { Settings.accountWizard(); }
+
+/**
+ * Catches the screen up with the list of accounts after one was added, removed
+ * or switched off here, or shared by (or taken back from) somebody else.
+ *
+ * Every way of getting a first mailbox ends up here, so it is also what
+ * finishes boot(): without that, an account added after the first form was
+ * closed showed its mail but got no live updates until the page was reloaded.
+ */
+async function accountsChanged() {
+  const had = !document.body.classList.contains('no-accounts');
+  [state.accounts, state.identities] = await Promise.all([API.accounts(), API.identities()]);
   Compose.setIdentities(state.identities);
-  const active = activeAccounts();
-  state.currentAccount = active.length > 1 ? 'all' : (active[0]?.id || 'all');
   applyAccountGate();
   renderAccounts();
-  await loadFolders();
-  await loadMessages();
-  return true;
+  if (hasNoAccounts()) {
+    state.currentAccount = 'all';
+    API.account = null;
+    state.messages = [];
+    if (!inCalendar()) closeMessage();
+    return;
+  }
+  if (!state.mailStarted) { await startMail(); return; }
+  if (!had) { await switchAccount(AccountSwitcher.home()); return; }
+  // The account being viewed was deleted, OR just disabled (it is about to
+  // disappear from the sidebar either way).
+  if (state.currentAccount !== 'all' && !activeAccounts().some((a) => a.id === state.currentAccount)) {
+    await switchAccount(activeAccounts()[0]?.id || 'all');
+    return;
+  }
+  scheduleReconcile();
 }
 
 /**
@@ -1434,7 +1475,7 @@ function paintListTitle() {
   if (h.textContent !== title) h.textContent = title;
   const sub = $('#list-sub');
   sub.setAttribute('data-no-i18n', '');
-  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString()) : ''].filter(Boolean).join(' · ');
+  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString(I18n.lang())) : ''].filter(Boolean).join(' · ');
   if (sub.textContent !== text) sub.textContent = text;
 }
 
@@ -3734,7 +3775,7 @@ function fmtBytes(n) {
   if (!n) return '';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${I18n.num(n / 1024 / 1024, n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
 /** The icon (public/images/<name>.svg) a file type gets in the Attachments
@@ -4642,27 +4683,28 @@ function paintOutboxBadge() {
 function describeOutboxOp(op) {
   const p = op.payload || {};
   const n = p.uids?.length || 1;
+  const box = (path) => (path === 'INBOX' ? I18n.t('Inbox') : path);
   const many = (one, more) => (n === 1 ? I18n.t(one) : `${I18n.t(more)} (${n})`);
   switch (op.type) {
     case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: shownSubject(p.payload?.subject) };
     case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: shownSubject(p.payload?.subject) };
-    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: p.folder };
-    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
-    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
+    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: box(p.folder) };
+    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${box(p.folder)} → ${box(p.target)}` };
+    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${box(p.folder)} → ${box(p.target)}` };
     case 'refile': return {
       icon: p.box === 'junk' ? 'spam' : 'archive',
       title: I18n.t(p.box === 'junk'
         ? (p.revert ? 'Not spam' : 'Mark as spam')
         : (p.revert ? 'Move out of Archive' : 'Move to Archive')),
-      detail: p.folder,
+      detail: box(p.folder),
     };
     case 'flags': {
       const has = (list, f) => (list || []).some((x) => String(x).toLowerCase() === f);
-      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: p.folder };
-      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
-      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: p.folder };
-      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: p.folder };
-      return { icon: 'filter', title: I18n.t('Change flags'), detail: p.folder };
+      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: box(p.folder) };
+      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: box(p.folder) };
+      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: box(p.folder) };
+      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: box(p.folder) };
+      return { icon: 'filter', title: I18n.t('Change flags'), detail: box(p.folder) };
     }
     default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }
@@ -4730,7 +4772,7 @@ function renderOutbox() {
       title: esc(d.title), translateTitle: true,
       time: esc(fmtListTime(op.at)), timeTitle: fmtDate(op.at, { long: true }),
       sub: esc(d.detail || ''),
-      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : '',
+      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(I18n.t(op.lastError))}</span>` : '',
     });
     const menu = (x, y) => openCtxMenu(outboxMenuItems(op), x, y, { title: d.title, subtitle: d.detail || '' });
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
@@ -5217,6 +5259,9 @@ async function loadMessages() {
   const loadingTimer = setTimeout(() => {
     if (seq === loadMessagesSeq) ul.innerHTML = listLoadingHtml();
   }, 150);
+  // The views below paint themselves and return, so they get here what the mail
+  // list gets further down: a new view starts at its top.
+  if ([SCHEDULED_FOLDER, TODAY_FOLDER, ATTACH_FOLDER, OUTBOX_FOLDER].includes(state.currentFolder)) scrollListToTopOnNavigation();
   if (state.currentFolder === SCHEDULED_FOLDER) {
     clearTimeout(loadingTimer);
     return renderScheduled();
@@ -5853,7 +5898,8 @@ async function flushOutbox() {
       `${I18n.t('Some queued actions could not be applied — those messages are no longer where they were')} (${dropped.length})`,
       6000),
   });
-  if (r.sent) toast(r.sent === 1
+  if (r.refused) toast(I18n.t('Something in the Outbox could not be done. Open the Outbox to see why.'), 8000);
+  else if (r.sent) toast(r.sent === 1
     ? I18n.t('Queued action sent')
     : `${I18n.t('Queued actions sent')} (${r.sent})`);
   scheduleReconcile();
@@ -6031,7 +6077,7 @@ function connectEvents() {
     const label = state.accounts.find((a) => a.id === d.accountId)?.label || '';
     if (d.error) toast(`${I18n.t('Analytics scan failed')} — ${label}: ${d.error}`, 6000);
     else if (d.cancelled) toast(`${I18n.t('Analytics scan stopped')} — ${label}`);
-    else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString()} ${I18n.t('messages indexed')}`, 6000);
+    else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString(I18n.lang())} ${I18n.t('messages indexed')}`, 6000);
     Analytics.onScanFinished(d.accountId);
   });
   // A background task moved on (server/jobs.js) — see js/tasks.js.
@@ -6065,6 +6111,8 @@ function connectEvents() {
       if (mutedChanged) { state.page = 1; loadMessages(); refreshUnread(); }
     } catch { /* offline or logged out — next boot picks it up */ }
   });
+  // Somebody shared an account with this user, or took one back.
+  eventSource.addEventListener('accounts-changed', () => { accountsChanged().catch(() => { /* offline — next boot picks it up */ }); });
   // EventSource retries a dropped connection on its own, but ONLY for a
   // transport-level drop. A non-2xx response or a wrong Content-Type — an
   // expired session answering 401, a proxy 502, a login redirect serving
@@ -6178,19 +6226,13 @@ if ('serviceWorker' in navigator) {
     } else if (e.data?.type === 'hmelj-open-calendar') {
       // A tapped calendar reminder. The calendar is a view rather than a
       // folder, so this is a navigation and not a message open.
-      openFolder(CALENDAR_FOLDER);
+      booted.then(() => openFolder(CALENDAR_FOLDER));
     } else if (e.data?.type === 'hmelj-open-followup') {
       // A tapped "No reply yet" (server/followUps.js) — straight to the list.
-      openFolder(FOLLOWUP_FOLDER);
+      booted.then(() => openFolder(FOLLOWUP_FOLDER));
     }
   });
 }
-
-/** Settled once boot() has the first list on screen (or has given up). Whatever
- * a notification asks for waits for this: boot ends by opening the inbox, and
- * that closed the message a tap on a slow phone had opened just before. */
-let markListReady;
-const listReady = new Promise((resolve) => { markListReady = resolve; });
 
 /** Open a specific message by raw ids alone — no list-row object on hand
  * (the notification that sent us here only carries account/folder/uid), used
@@ -6198,8 +6240,8 @@ const listReady = new Promise((resolve) => { markListReady = resolve; });
  * msgUid= boot-time deep link (a fresh window opened because no existing
  * Hmelj tab was found to postMessage into instead — see sw.js). */
 async function openMessageDeepLink(accountId, folder, uid) {
-  if (!accountId || !folder || uid === undefined) return;
-  await listReady;
+  if (!accountId || !folder || uid === undefined || uid === null) return;
+  await booted;
   if (state.currentAccount !== accountId) await switchAccount(accountId);
   window.focus();
   openMessage({ uid, folder, account: { id: accountId }, seen: false });
@@ -6494,11 +6536,11 @@ function paintSelectAllBanner(pageAll, all) {
   const el = $('#select-all-banner');
   if (!el) return;
   if (!state.selectMode || !pageAll || !listHasMorePages()) { el.hidden = true; el.innerHTML = ''; return; }
-  const total = Number(state.total).toLocaleString();
+  const total = Number(state.total).toLocaleString(I18n.lang());
   el.innerHTML = all
     ? `<span>${esc(I18n.t('All {n} in this list are selected.').replace('{n}', total))}</span>
        <button class="link-btn" data-act="page">${esc(I18n.t('Select only this page'))}</button>`
-    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString()))}</span>
+    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString(I18n.lang())))}</span>
        <button class="link-btn" data-act="list">${esc(I18n.t('Select all {n} in this list').replace('{n}', total))}</button>`;
   el.hidden = false;
 }
@@ -6741,6 +6783,11 @@ function fmtListTime(date) {
 function clockOf(d) {
   // fmtDate's long form always ends in the time ("… 17:20" or "… 5:20 PM").
   return fmtDate(d, { long: true }).split(' ').slice(state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
+}
+
+/** Just the date, in the chosen order. */
+function dayOf(d) {
+  return fmtDate(d, { long: true }).split(' ').slice(0, state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
 }
 
 /** The heading over one day group. Not a .msg-row: renderedRows(), the
@@ -7482,7 +7529,7 @@ function renderPager(data) {
   $('#pg-next', pager)?.addEventListener('click', () => { state.page++; loadMessages(); });
   $('#pager-total', pager)?.addEventListener('click', () => {
     const msg = I18n.t('{cached} messages are cached locally for fast browsing. {total} total on the mail server.')
-      .replace('{cached}', data.total.toLocaleString()).replace('{total}', data.realTotal.toLocaleString());
+      .replace('{cached}', data.total.toLocaleString(I18n.lang())).replace('{total}', data.realTotal.toLocaleString(I18n.lang()));
     Dialog.alert(msg, { title: I18n.t('Cached messages') });
   });
   placePagerRow();
@@ -7867,9 +7914,9 @@ const MORE_PAGES = {
   notifications: ['Notifications', 'bell'], scheduler: ['Scheduler', 'mute'],
   security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Writing', 'compose'],
   identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
-  filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
+  filters: ['Filters', 'filter'], subject: ['Subject rules', 'subject-rules'], saved: ['Saved searches', 'search'],
   accounts: ['Mail accounts', 'mail'], contacts: ['Contacts', 'contacts'], calendars: ['Calendars', 'calendar'],
-  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Admin', 'shield'], log: ['Log', 'list'],
+  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Administration', 'shield'], log: ['Log', 'list'],
 };
 // These three pages are also user-menu entries with their own guards and
 // handlers (#btn-folders-manage refuses without a mailbox, say): the page
@@ -8077,7 +8124,7 @@ function syncReadingNav() {
   const at = rows.findIndex((x) => x.key === state.openKey);
   const paging = listPaging(rows.length);
   const p = SinglePane.position(at, paging);
-  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString()).replace('{n}', p.n.toLocaleString()) : '';
+  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString(I18n.lang())).replace('{n}', p.n.toLocaleString(I18n.lang())) : '';
   const known = at >= 0 || state.openRowIndex >= 0;
   for (const [act, delta] of [['prev', -1], ['next', 1]]) {
     const b = $(`#message-view .mv-tb-nav[data-act="${act}"]`);
@@ -8779,7 +8826,7 @@ function eventFromMessage(msg) {
   // Where it came from, as the last line of the notes — the message is how
   // anyone looking at the event later finds out what it was about.
   const sender = fromList[0] ? (fromList[0].name || fromList[0].address) : '';
-  const when = msg.date ? new Date(msg.date).toLocaleString() : '';
+  const when = fmtDate(msg.date, { long: true });
   const origin = `${I18n.t('Message')}: ${shownSubject(msg.subject)}${sender ? ' — ' + sender : ''}${when ? ', ' + when : ''}`;
   // 2000 characters is a long note and a short email. Past that it is being
   // stored rather than read.
@@ -10331,7 +10378,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
   if (!total) return toast('Nothing selected');
   if (op === 'delete' && confirm) {
     // The whole list is counted in rows, and a row can be a conversation.
-    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString())
+    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString(I18n.lang()))
       : total === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', total);
     if (!await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
   }
@@ -10828,6 +10875,27 @@ function applyUsername() {
 }
 
 /* ---------- boot ---------- */
+/* Where a start was asked to lead (a notification, a shortcut, a home screen
+ * widget) has to wait until boot has opened the Inbox: its last step closes
+ * whatever is on screen by then. On a phone it is slower than any fixed delay,
+ * and a tapped notification ended up in the list instead of in the message.
+ * Settled as well when boot has given up. */
+let bootDone;
+const booted = new Promise((resolve) => { bootDone = resolve; });
+/** The query of this start. Kept for the length of it, because the login page and
+ *  an app update both load the page anew; taken out of the address, because
+ *  reloading an hour later must not open the same message again. */
+const START_QUERY_KEY = 'hmelj-start-query';
+const startQuery = (() => {
+  if (location.search) return location.search;
+  try { return sessionStorage.getItem(START_QUERY_KEY) || ''; } catch { return ''; }
+})();
+function keepStartQuery() {
+  if (!/[?&](compose|msgUid|view)=/.test(location.search)) return;
+  try { sessionStorage.setItem(START_QUERY_KEY, location.search); } catch { return; }
+  history.replaceState(history.state, '', location.pathname);
+}
+
 async function boot() {
   Connection.start();
   // A failed session read used to be indistinguishable from "not logged in", so
@@ -10844,6 +10912,7 @@ async function boot() {
     if (!session) { Connection.showBootOffline(); return; }
     state.offlineBoot = true;
   }
+  keepStartQuery();
   if (!session.loggedIn) { location.replace('/login.html'); return; }
   // Before anything reads or writes the offline store: it binds to this login,
   // and wipes itself if the last person to use this device was someone else.
@@ -10874,10 +10943,6 @@ async function boot() {
   if (session.version) {
     $('#brand-version').textContent = 'v' + session.version;
     $('#user-menu-version').textContent = 'Hmelj v' + session.version;
-    // The version used to sit next to the name in the sidebar; the rail has
-    // only the logo, so it rides on the logo's tooltip.
-    const logo = $('#btn-reload-app');
-    logo.title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
   }
 
   state.settings = await API.settings();
@@ -10890,6 +10955,9 @@ async function boot() {
   localStorage.removeItem('hmelj-lang');
   await migrateUiRevision();
   await I18n.init(state.settings.language);
+  // The version used to sit next to the name in the sidebar; the rail has only
+  // the logo, so it rides on the logo's tooltip. After the catalogue is loaded.
+  if (session.version) $('#btn-reload-app').title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
   // Before applyUiFont() — migrateFontValue() (used there) needs to already
   // know the custom-font list to correctly keep a custom family selected
   // instead of momentarily falling back to system-ui.
@@ -10959,20 +11027,23 @@ async function boot() {
   state.accounts = await API.accounts();
   applyAccountGate();
   if (!state.accounts.length) {
-    // First run for this user: offer the wizard straight away.
+    // First run for this user: offer the wizard straight away. Cancelling it is
+    // allowed — applyAccountGate() has already put the app in its no-mailbox
+    // state, which offers the wizard again. Either way there is no mail to load
+    // yet: accountsChanged() goes on from here once there is a mailbox, be it
+    // added here or shared by somebody else (hence the live connection).
     renderAccounts();
-    const added = await Settings.accountWizard();
-    if (!added) {
-      // Cancelled — which is allowed. applyAccountGate() has already put the app
-      // in its no-mailbox state: the list explains what is missing and offers the
-      // wizard again, and every mail action does the same. Stop here rather than
-      // loading mail there is none of.
-      return;
-    }
-    state.accounts = await API.accounts();
-    state.identities = await API.identities();
-    applyAccountGate();
+    connectEvents();
+    addFirstAccount();
+    bootDone(); // the calendar does without a mailbox
+    return;
   }
+  await startMail();
+}
+
+/** The second half of boot(): everything that needs a mailbox. Runs once. */
+async function startMail() {
+  state.mailStarted = true;
   // After state.accounts resolves either way (not before — see the
   // reported bug) — Compose.setIdentities groups the From dropdown by
   // account (an <optgroup> per account, matched via each identity's own
@@ -11005,7 +11076,7 @@ async function boot() {
   // launch sitting at rest has no history entry of ours to catch that
   // press at all yet (see the block above closeMessage()).
   navPush();
-  markListReady();
+  bootDone();
 
   // periodic refresh of folder counts — skipped entirely while the server is
   // unreachable, so an outage doesn't turn into a "Cannot load folders" toast
@@ -11071,13 +11142,14 @@ async function boot() {
 /** Tapping a native notification hands its routing data here (the same payload
  * sw.js gets) — the browser equivalent of the ?msgAccount= deep link handled at
  * the bottom of this file. */
-window.onCodexaPushTapped = (data) => {
+window.onCodexaPushTapped = async (data) => {
   const d = typeof data === 'string' ? (() => { try { return JSON.parse(data); } catch { return null; } })() : data;
   if (!d) return;
+  await booted; // the shell calls this as soon as the page has loaded
   // A calendar reminder carries no folder at all, so the mail check below would
   // silently swallow it — the tap would do nothing and nothing would say why.
-  if (d.kind === 'calendar') { listReady.then(() => openFolder(CALENDAR_FOLDER)); return; }
-  if (d.kind === 'followup') { listReady.then(() => openFolder(FOLLOWUP_FOLDER)); return; }
+  if (d.kind === 'calendar') { openFolder(CALENDAR_FOLDER); return; }
+  if (d.kind === 'followup') { openFolder(FOLLOWUP_FOLDER); return; }
   if (!d.folder || d.uid === undefined) return;
   openMessageDeepLink(d.accountId, d.folder, d.uid);
 };
@@ -11156,31 +11228,18 @@ function initListHeader() {
   }
 }
 
-// PWA shortcut: /?compose=1 opens a blank composer
-if (new URLSearchParams(location.search).get('compose')) {
-  addEventListener('load', () => setTimeout(() => Compose.open(), 300));
-}
-
-// Notification deep link: sw.js opens /?msgAccount=&msgFolder=&msgUid= when
-// a notification is tapped and no existing Hmelj tab was found to hand the
-// message to directly instead (see openMessageDeepLink + the SW's
-// 'notificationclick' handler). Same 300ms settle delay as ?compose=1 above
-// — boot() needs to have picked an account/loaded folders first.
+// Where this start leads, once boot is through (see `booted`): a home screen
+// shortcut (/?compose=1), or a notification that sw.js opened a window for
+// because there was none to hand it to — /?msgAccount=&msgFolder=&msgUid= for a
+// message, /?view=calendar and /?view=followup for the two kinds of reminder.
 {
-  const qs = new URLSearchParams(location.search);
+  const qs = new URLSearchParams(startQuery);
+  const go = (fn) => booted.then(() => { try { sessionStorage.removeItem(START_QUERY_KEY); } catch { /* none kept */ } return fn(); });
   const msgAccount = qs.get('msgAccount'), msgFolder = qs.get('msgFolder'), msgUid = qs.get('msgUid');
-  if (msgAccount && msgFolder && msgUid !== null) {
-    openMessageDeepLink(msgAccount, msgFolder, msgUid);
-  }
-  // The same thing for a tapped calendar reminder, which sw.js opens as
-  // /?view=calendar when it found no tab to hand the event to instead.
-  if (qs.get('view') === 'calendar') {
-    listReady.then(() => openFolder(CALENDAR_FOLDER));
-  }
-  // …and for a tapped follow-up reminder, opened as /?view=followup.
-  if (qs.get('view') === 'followup') {
-    listReady.then(() => openFolder(FOLLOWUP_FOLDER));
-  }
+  if (qs.get('compose')) go(() => Compose.open());
+  else if (msgAccount && msgFolder && msgUid !== null) go(() => openMessageDeepLink(msgAccount, msgFolder, msgUid));
+  else if (qs.get('view') === 'calendar') go(() => openFolder(CALENDAR_FOLDER));
+  else if (qs.get('view') === 'followup') go(() => openFolder(FOLLOWUP_FOLDER));
   // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
   // sends a code, never text, so only these sentences can appear.
   const linkResult = qs.get('oidc_link');
@@ -11219,4 +11278,4 @@ boot().catch((e) => {
   // reloads by itself the moment the server answers.
   if (!Connection.isOnline()) return Connection.showBootOffline();
   toast('Startup error: ' + e.message, 8000);
-}).finally(markListReady);
+}).finally(bootDone);

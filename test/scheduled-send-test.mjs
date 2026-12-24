@@ -121,6 +121,21 @@ ok(ss.isPermanent({ responseCode: 501 }), 'so is any other 5xx');
 ok(!ss.isPermanent({ responseCode: 451 }), 'a 4xx is SMTP saying try again later, so it is NOT');
 ok(!ss.isPermanent({ code: 'ECONNREFUSED' }), 'a socket error carries no reply code and is the most transient thing there is');
 ok(!ss.isPermanent({}), 'an error with nothing on it is treated as transient');
+ok(ss.isPermanent({ permanent: true }), 'and one marked as final is not retried either');
+
+console.log('\nthe identity it was written from is gone');
+{
+  const { resolveIdentityAndAccount } = await import(new URL('../server/smtpClient.js', import.meta.url).href);
+  const accounts = await import(new URL('../server/accounts.js', import.meta.url).href);
+  session.runAsUser({ id: u.id, username: 'sender' }, () => {
+    const { id } = accounts.saveAccount({ label: 'A', email: 'a@one.test', imap: { host: 'h', port: 993, user: 'a', pass: 'x' }, smtp: { sameCredentials: true, host: 'h', port: 465 } });
+    ok(resolveIdentityAndAccount({}).acc.id === id, 'no identity named: the default one, as before');
+    let err = null;
+    try { resolveIdentityAndAccount({ identityId: 'gone' }); } catch (e) { err = e; }
+    ok(err?.permanent && err.status === 400, 'a named one that no longer exists is refused, not swapped for another address');
+    ok(resolveIdentityAndAccount({ identityId: 'gone' }, { anyIdentity: true }).acc.id === id, 'but it can still be kept as a draft');
+  });
+}
 ok(ss.isExhausted(1, { responseCode: 550 }), 'a permanent failure gives up on the FIRST attempt');
 ok(!ss.isExhausted(1, {}), 'a transient one does not');
 ok(ss.isExhausted(16, {}), 'but sixteen transient attempts do');

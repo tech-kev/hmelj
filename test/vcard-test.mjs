@@ -157,5 +157,12 @@ const q = { version: '3.0', props: [{ group: null, name: 'X-T', params: { P: ['a
 ok(serializeCard(q).includes('X-T;P="a,b":v'), 'a parameter value containing a comma is re-quoted',
   /X-T[^\r]*/.exec(serializeCard(q))?.[0]);
 
+console.log('vCard 2.1 as old phones wrap it');
+const wrapped = parseCard('BEGIN:VCARD\r\nVERSION:2.1\r\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:J=C3=BCrgen =\r\nM=C3=BC=\r\nller\r\nEMAIL;INTERNET:j@example.com\r\nEND:VCARD');
+ok(cardName(wrapped) === 'Jürgen Müller', 'quoted-printable soft line breaks are joined', cardName(wrapped));
+ok(cardEmails(wrapped)[0]?.email === 'j@example.com', 'and the property after it is intact');
+const eq = parseCard('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:a=\r\nEMAIL:e@example.com\r\nEND:VCARD');
+ok(cardName(eq) === 'a=' && cardEmails(eq).length === 1, 'a trailing = without that encoding is data');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
