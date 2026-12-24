@@ -7,6 +7,42 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.5.0 — 2026-12-24
+
+### Messages open in the same window: the list uses the full width, a click opens the message in its place, and Back returns to where the list was. Existing users are switched once; right, below and a window of its own stay in Settings › Reading
+
+### Sidebar: the mailboxes come first, right under New message; everything else is in a Views group that folds. Starred is a filter above the list only
+
+### New colours: cool greys with a blue accent instead of green, in the app, the logo, the icons, the sign-in page and the Android app. The Green theme is still there
+
+### Search options: the slider icon in the search box opens a form for sender, recipient, subject, words, size, date and folder, and writes the query for you
+
+### Drag and drop: move one message, a selection or a conversation by dropping it on a folder
+
+### Subscriptions: unsubscribe, or unsubscribe and delete, with one click, for one sender or many at once
+
+### Deleting, moving or marking 100 messages or more runs in the background with a progress display; the page stays usable and the job survives a reload
+
+### Notifications: work without any setup on the server, are retried and caught up on after an interruption, and Settings › Notifications shows per device whether they arrive, with a test. A how-to is in docs/benachrichtigungen.md
+
+### Android app 1.2.0: notifications over its own connection to the server, no Firebase needed; single sign-on through the browser
+
+### Phone and app: an account switcher above the list — tap it, tap another account's tile, or swipe across it
+
+### Message text size: A− / A+ in the message menu, or pinch on a phone; the size is remembered
+
+### Log out is named, says who is signed in, and asks first
+
+### Send as: a searchable list of senders with name and address, and any address of a catch-all mailbox can be typed
+
+### Fixed: CSS inside a quoted mail could leak into the app while replying and make text all over the page disappear
+
+### Fixed: an action on a conversation whose newest message is in Sent could reach the wrong messages
+
+### Fixed: undoing the deletion of several messages brings unread ones back as unread
+
+### Fixed: actions made offline go out right after the connection is back instead of up to 30 seconds later
+
 ## 1.4.0 — 2026-12-24
 
 ### New look for the whole app: a rail on the left, the folder column, the list and the message as cards, new colours for light, dark, sepia and midnight, one set of line icons and Instrument Sans as the bundled app font (the system font stays available in Settings › Appearance)
