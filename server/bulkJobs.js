@@ -479,7 +479,12 @@ jobs.register('unsubscribe', {
       toDelete = [];
       if (!batch.length || ctx.cancelled) return;
       // Looked up now, by sender, exactly as the confirmation counted them.
-      const plan = await ctx.inAccount(({ ownerKey }) => analytics.planDelete(ownerKey, job.accountId, { filter: { fromAny: batch } }));
+      // What lies in Trash stays there: deleting it once more would remove it
+      // for good, and one click on a newsletter does not ask for that.
+      const plan = await ctx.inAccount(({ ownerKey }) => analytics.planDelete(ownerKey, job.accountId, {
+        filter: { fromAny: batch },
+        skipFolders: (store.getSettings().deleteBehavior || 'trash') === 'trash' ? [accounts.currentAccount()?.trashFolder].filter(Boolean) : [],
+      }));
       let failed = 0;
       for (const [n, chunk] of chunksOf(plan.groups, { op: 'delete' }).entries()) {
         if (ctx.cancelled) return;

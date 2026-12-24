@@ -120,7 +120,7 @@
   API.account = parts[2] ? decodeURIComponent(parts[2]) : null;
   const view = document.getElementById('message-view');
   try {
-    const msg = await API.message(folder, uid, false);
+    let msg = await API.message(folder, uid, false);
     loaded = true; // from here on, a reconnect just drops the banner — no reload
     document.title = msg.subject + ' — Hmelj';
     const from = msg.from?.[0] || {};
@@ -134,6 +134,9 @@
       : (words[0] || String(from.address || '?').split('@')[0]).slice(0, words.length ? 1 : 2)).toUpperCase();
     const icon = (n) => `<span class="app-icon" style="--icon:url(/images/${n}.svg)" aria-hidden="true"></span>`;
     const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    // Pictures drawn inside the text are not attachments too (app.js does the same).
+    const files = msg.attachments.filter((a) => !a.inlineUsed);
+    const cc = (msg.cc || []).map((t) => t.address).join(', ');
     view.innerHTML = `
       <h1 class="mv-title" data-no-i18n>${esc(msg.subject)}</h1>
       <article class="mv-card">
@@ -142,15 +145,17 @@
             <span class="mv-avatar" style="--av:${palette[h % palette.length]}" aria-hidden="true">${esc(ini)}</span>
             <div class="mv-sender-main">
               <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${esc(from.name || from.address || '')}</span></div>
-              <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}</span></div>
+              <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}${cc ? ` · ${esc(I18n.t('Cc'))}: ${esc(cc)}` : ''}</span></div>
               <div class="mv-date mv-date-under">${esc(new Date(msg.date).toLocaleString())}</div>
             </div>
             <div class="mv-sender-side"><span class="mv-date">${esc(new Date(msg.date).toLocaleString())}</span>
               <button type="button" class="icon-btn mv-popout-zoom" id="btn-text-size" title="${escAttr(I18n.t('Text size'))}" aria-label="${escAttr(I18n.t('Text size'))}">${icon('text-size')}</button></div>
           </div>
         </div>
+        ${msg.blockedRemote > 0 ? `<div class="mv-banner">${icon('image')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
+          <span class="mv-banner-acts"><button type="button" class="btn-sm" id="btn-show-images">${esc(I18n.t('Show images'))}</button></span></div>` : ''}
         <div class="mv-body" id="mv-body-slot"></div>
-        ${msg.attachments.length ? '<div class="mv-attachments">' + msg.attachments.map((a) =>
+        ${files.length ? '<div class="mv-attachments">' + files.map((a) =>
           `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}" title="${escAttr(a.filename)}"><span class="attach-ico">${icon('file')}</span><span class="attach-text"><span class="attach-name" data-no-i18n>${esc(a.filename)}</span><span class="attach-size">${esc(size(a.size))}</span></span></a>`).join('') + '</div>' : ''}
       </article>`;
     const cs = getComputedStyle(document.documentElement);
@@ -170,7 +175,7 @@
     const knownFont = settings.messageFont === 'system-ui' || settings.messageFont === 'serif'
       || settings.messageFont === 'sans-serif' || settings.messageFont === 'monospace' || settings.messageFont === 'cursive'
       || customFonts.some((f) => f.family === settings.messageFont);
-    document.getElementById('mv-body-slot').appendChild(MessageFrame.create({
+    const showBody = () => document.getElementById('mv-body-slot').replaceChildren(MessageFrame.create({
       html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize,
       bg: v('--surface', '#ffffff'), fg: v('--text', '#1f1f1f'), link: v('--accent', '#3157d5'), dim: v('--text-dim', '#888888'),
       fonts: customFonts,
@@ -179,6 +184,15 @@
       // inThread in app.js).
       expandQuote: true,
     }));
+    showBody();
+    document.getElementById('btn-show-images')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try {
+        msg = await API.message(folder, uid, true);
+        view.querySelector('.mv-banner').remove();
+        showBody();
+      } catch { e.target.disabled = false; }
+    });
     document.getElementById('btn-text-size').addEventListener('click', () => MessageZoom.open({ ms: 8000 }));
     // The main window's keys for this (shortcuts.js, which is not loaded here),
     // from this page and from inside the message.
@@ -196,7 +210,7 @@
     }));
     if (settings.autoMarkRead !== 'never' && settings.autoMarkRead !== 'manual') {
       const delay = settings.autoMarkRead === 'immediate' ? 0 : settings.autoMarkReadDelay * 1000;
-      setTimeout(() => API.flags(folder, [uid], ['\\\\Seen'], []).catch(() => {}), delay);
+      setTimeout(() => API.flags(folder, [uid], ['\\Seen'], []).catch(() => {}), delay);
     }
   } catch (e) {
     if (e.offline) { offlineView(); return; }

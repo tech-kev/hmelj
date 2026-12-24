@@ -25,39 +25,41 @@
 import { sendMail } from './smtpClient.js';
 import { parseCalendar } from './icalendar.js';
 import { store } from './store.js';
+import { effectiveFrom } from './catchAll.js';
 import * as pushI18n from './pushI18n.js';
+import { escapeText, foldLine } from './contentLine.js';
 import { log } from './log.js';
 
 const ilog = log.scope('itip');
 
 /** METHODs Hmelj sends. REPLY is sent by the ANSWERING side and is handled by
- *  the existing invitation path in server/index.js, not from here. */
+ *  answerByMail below. */
 const SENDABLE = new Set(['REQUEST', 'CANCEL']);
 
-/**
- * A `text/calendar` part carries its METHOD in the content type as well as in
- * the body, and several clients (Outlook among them) read only the header. A
- * REQUEST that arrives as a plain attachment with no method parameter is shown
- * as a file rather than as an invitation with buttons.
- */
-const calendarPart = (ical, method) => ({
-  filename: 'invite.ics',
-  // server/smtpClient.js takes attachment bodies as base64 — see the payload
-  // shape documented above sendMail. Handing it a raw string produces an
-  // attachment full of the string "[object Object]"-adjacent garbage rather
-  // than a parse error, which is the kind of bug that ships.
-  contentBase64: Buffer.from(ical, 'utf8').toString('base64'),
-  contentType: `text/calendar; charset=utf-8; method=${method}`,
-});
+/** The time as somebody reads it: "Friday, 26 March 2027, 17:30 – 18:30
+ *  (Europe/Berlin)". On the event's own clock, else on the sender's — the
+ *  recipient's is not known, which is why the zone is named beside it. */
+function whenText(lang, ev, timezone, t) {
+  const start = Date.parse(ev.start?.iso), end = Date.parse(ev.end?.iso);
+  if (!Number.isFinite(start)) return '';
+  if (ev.allDay) {
+    // The stored end names the day AFTER the last one.
+    const f = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC' });
+    return `${f.formatRange(start, Math.max(start, (end || 0) - 86400000))} (${t('All day')})`;
+  }
+  const own = ev.start.zone && ev.start.zone !== 'UTC' ? ev.start.zone : null;
+  const zone = ev.start.floating ? 'UTC' : own || timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const f = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeStyle: 'short', timeZone: zone });
+  const said = end > start ? f.formatRange(start, end) : f.format(start);
+  return ev.start.floating ? said : `${said} (${zone})`;
+}
 
 /** What a person sees if their client cannot render the invitation itself —
  *  which is still most webmail. Plain text on purpose: an invitation body that
  *  is a wall of HTML is worse than four lines that say when and where. */
-function humanBody(lang, method, ev, organizer) {
+export function humanBody(lang, method, ev, organizer, timezone = null) {
   const t = (s) => pushI18n.t(lang, s);
-  const when = ev.allDay
-    ? `${ev.start?.iso || ''} (${t('All day')})`
-    : `${ev.start?.iso || ''} – ${ev.end?.iso || ''}`;
+  const when = whenText(lang, ev, timezone, t);
   const lines = [
     method === 'CANCEL' ? t('This event has been cancelled.') : t('You have been invited to an event.'),
     '',
@@ -112,8 +114,8 @@ export async function maybeInvite({ uKey, backend, method, organizer, attendees,
       // attendee's reply should come back to.
       to: to.join(', '),
       subject: `${subjectPrefix}: ${summary || ev.summary || pushI18n.t(lang, '(no title)')}`,
-      text: humanBody(lang, method, ev, organizer),
-      attachments: [calendarPart(body, method)],
+      text: humanBody(lang, method, ev, organizer, store.getSettingsFor(uKey).timezone),
+      calendar: { method, content: body },
       // Not a draft, not scheduled, and never added to the address book: an
       // attendee list is not the same act as writing to somebody, which is the
       // distinction server/contacts.js is built around.
@@ -145,14 +147,73 @@ export function buildReply({ invitation, me, partstat, comment = '' }) {
   lines.push(`ATTENDEE;PARTSTAT=${partstat}:mailto:${me}`);
   // Which occurrence is being answered. Without it, declining one week of a
   // weekly meeting declines the whole series.
-  if (invitation.recurrenceIdRaw) lines.push(`RECURRENCE-ID:${invitation.recurrenceIdRaw}`);
-  if (comment) lines.push(`COMMENT:${String(comment).replace(/[\r\n]+/g, ' ')}`);
+  if (invitation.recurrenceId) lines.push(recurrenceLine(invitation.recurrenceId));
+  if (invitation.summary) lines.push(`SUMMARY:${escapeText(invitation.summary)}`);
+  if (comment) lines.push(`COMMENT:${escapeText(comment)}`);
   lines.push(`DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, '')}`);
   lines.push('END:VEVENT', 'END:VCALENDAR');
-  return lines.join('\r\n') + '\r\n';
+  return lines.map(foldLine).join('\r\n') + '\r\n';
 }
 
-/** The `text/calendar` attachment for a reply, for a caller that is sending one
- *  itself (server/index.js's invitation route, for an IMAP account that has no
- *  server to answer on its behalf). */
-export const replyPart = (ical) => calendarPart(ical, 'REPLY');
+/** A date as iCalendar writes it. A floating one keeps its wall clock: nobody
+ *  knows which instant it is, and the organizer only compares the text. */
+function recurrenceLine({ iso, allDay, floating }) {
+  if (allDay) return `RECURRENCE-ID;VALUE=DATE:${String(iso).slice(0, 10).replace(/-/g, '')}`;
+  const compact = (v) => v.replace(/[-:]|\.\d+/g, '');
+  return `RECURRENCE-ID:${floating ? compact(String(iso).slice(0, 19)) : compact(new Date(iso).toISOString())}`;
+}
+
+const ANSWERS = {
+  accept: { partstat: 'ACCEPTED', word: 'Accepted' },
+  tentative: { partstat: 'TENTATIVE', word: 'Maybe' },
+  decline: { partstat: 'DECLINED', word: 'Declined' },
+};
+
+/**
+ * Answers an invitation from an account whose server cannot do it (IMAP, JMAP):
+ * a mail to the organizer, sent as the address that was invited — an answer
+ * from any other one is an answer from a stranger to most calendars.
+ *
+ * Without `sendResponse` there is nothing to do: with no server-side calendar
+ * behind the account there is nowhere to record it.
+ */
+export async function answerByMail({ acc, uKey, msg, action, comment = '', sendResponse = true }) {
+  if (!sendResponse) return { sent: false, consumed: false };
+  const { invitation } = msg;
+  const to = invitation.organizer?.address;
+  if (!to) throw Object.assign(new Error('The invitation names no organizer to answer'), { status: 400 });
+
+  const { identity, me } = invitedAs(store.getIdentities().filter((i) => i.accountId === acc.id), acc, invitation.attendees);
+  const { partstat, word } = ANSWERS[action];
+  const said = pushI18n.t(store.getSettingsFor(uKey).language || 'en', word);
+  const text = String(comment || '').trim();
+  await sendMail({
+    identityId: identity?.id,
+    fromAddress: me,
+    to,
+    subject: `${said}: ${invitation.summary || msg.subject || ''}`.trim(),
+    text: text || said,
+    inReplyTo: msg.messageId || undefined,
+    references: msg.messageId || undefined,
+    calendar: { method: 'REPLY', content: buildReply({ invitation, me, partstat, comment: text }) },
+    prefilledRecipients: [to],
+  });
+  ilog.info(`REPLY (${partstat}) sent for "${invitation.summary || invitation.uid}"`);
+  return { sent: true, consumed: false };
+}
+
+/** Which of the account's identities the invitation went to, and the exact
+ *  address. A catch-all one answers as whatever address was invited. */
+export function invitedAs(identities, acc, attendees = []) {
+  const invited = attendees.map((a) => String(a?.address || '').trim()).filter(Boolean);
+  for (const address of invited) {
+    const identity = identities.find((i) => i.email?.toLowerCase() === address.toLowerCase());
+    if (identity) return { identity, me: identity.email };
+  }
+  for (const address of invited) {
+    const identity = identities.find((i) => effectiveFrom(i, acc, address).toLowerCase() === address.toLowerCase());
+    if (identity) return { identity, me: address };
+  }
+  const identity = identities.find((i) => i.default) || identities[0] || null;
+  return { identity, me: identity?.email || acc.email };
+}

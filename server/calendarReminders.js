@@ -33,6 +33,7 @@ import { listUsers, userKey, runAsUser } from './session.js';
 import * as cache from './cache.js';
 import * as store from './calendarStore.js';
 import * as calendarEvents from './calendarEvents.js';
+import { wallToInstant } from './icalendar.js';
 import * as accounts from './accounts.js';
 import * as schedule from './schedule.js';
 import * as push from './push.js';
@@ -138,6 +139,14 @@ function leadText(lang, minutes) {
   return `${pushI18n.t(lang, 'in')} ${d} ${pushI18n.t(lang, d === 1 ? 'day' : 'days')}`;
 }
 
+/** When an occurrence begins for the person being reminded. An all-day event is
+ *  kept as UTC midnight, but its day begins at midnight where they are. */
+function startOf(ev, timezone) {
+  if (!ev.allDay) return ev.start;
+  const d = new Date(ev.start);
+  return wallToInstant({ y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate() }, timezone);
+}
+
 function payloadFor(uKey, ev, minutes, lang) {
   const lead = leadText(lang, minutes);
   const where = ev.location ? ` · ${ev.location}` : '';
@@ -181,10 +190,12 @@ export async function runFor(uKey, { now = Date.now(), send = true } = {}) {
   const nowDate = new Date(now);
   const quiet = quietNow(uKey, nowDate);
 
-  // Everything that could have a reminder due: from now (an event already under
-  // way needs none) out to the largest offset anybody can set.
+  // Everything that could have a reminder due: out to the largest offset anybody
+  // can set, and from a moment ago, because "at the time of the event" is due
+  // only once an event has begun — and one with no length is over by then. A day
+  // more either way for all-day events, which are kept in UTC (see startOf).
   const occurrences = calendarEvents.occurrencesIn(
-    uKey, [...byId.keys()], now, now + MAX_LEAD_MS, { timezone },
+    uKey, [...byId.keys()], now - 86400000, now + MAX_LEAD_MS + 86400000, { timezone },
   );
 
   const toPrime = [];
@@ -194,14 +205,13 @@ export async function runFor(uKey, { now = Date.now(), send = true } = {}) {
     // Cancelled occurrences are holes in a series, not events.
     if (ev.status === 'CANCELLED') continue;
     const calendar = byId.get(ev.calendarId);
+    const startsAt = startOf(ev, timezone);
     for (const minutes of remindersFor(ev, calendar)) {
-      const fireAt = ev.start - minutes * 60000;
+      const fireAt = startsAt - minutes * 60000;
       if (fireAt > now) continue;                     // not yet
-      if (fireAt < cutoff) {                          // too late to be useful
-        toPrime.push({ userKey: uKey, calendarId: ev.calendarId, uid: ev.uid, occurrenceStart: ev.start, minutesBefore: minutes });
-        continue;
-      }
-      if (priming) {
+      // Too late to be useful, or the event has begun: that leaves only the
+      // reminder that is meant for this very moment.
+      if (fireAt < cutoff || startsAt <= now - (minutes ? 0 : FIRST_TICK_GRACE_MS)) {
         toPrime.push({ userKey: uKey, calendarId: ev.calendarId, uid: ev.uid, occurrenceStart: ev.start, minutesBefore: minutes });
         continue;
       }
@@ -224,7 +234,7 @@ export async function runFor(uKey, { now = Date.now(), send = true } = {}) {
     cache.clearSnooze(uKey, s.calendar_id, s.uid, s.occurrence_start);
     const ev = calendarEvents.eventDetail(uKey, s.calendar_id, s.uid, { occurrenceStart: s.occurrence_start, timezone });
     if (!ev) continue;
-    const minutes = Math.max(0, Math.round((ev.start - now) / 60000));
+    const minutes = Math.max(0, Math.round((startOf(ev, timezone) - now) / 60000));
     if (send) {
       await push.sendPushToUser(uKey, payloadFor(uKey, ev, minutes, lang)).catch((e) =>
         rlog.warn(`Could not deliver a snoozed reminder: ${e.message}`));

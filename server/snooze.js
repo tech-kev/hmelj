@@ -242,6 +242,19 @@ export function resnooze(uKey, id, wakeAt) {
   return summarize(rec);
 }
 
+/** A folder of this mail account got a new path (`move` maps old to new):
+ *  everything due to come back to it, or waiting in it, has to know. Every
+ *  user's queue, since somebody the account is shared with may have snoozed. */
+export function folderMoved(accountId, move) {
+  for (const { uKey } of queues()) {
+    for (const rec of allRecords(uKey)) {
+      if (rec.accountId !== accountId) continue;
+      const fromFolder = move(rec.fromFolder), snoozeFolder = move(rec.snoozeFolder);
+      if (fromFolder !== rec.fromFolder || snoozeFolder !== rec.snoozeFolder) writeRecord(uKey, { ...rec, fromFolder, snoozeFolder });
+    }
+  }
+}
+
 /** Is this message snoozed? Answered by (account, folder, uid) — what the
  *  message list has — so a row can be drawn as snoozed and offer "un-snooze"
  *  instead of "snooze". */
