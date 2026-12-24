@@ -2106,7 +2106,29 @@
     "The end is before the start": "Konec je pred začetkom",
     "Unknown time zone": "Neznan časovni pas",
     "Delete “{title}”?": "Izbrišem »{title}«?",
-    "Stop sharing {name}?": "Preneham deliti »{name}«?"
+    "Stop sharing {name}?": "Preneham deliti »{name}«?",
+    "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Nova različica Hmelja je pripravljena. Naložila se bo sama, ko ne bo odprto nič neshranjenega.",
+    "Reload now": "Osveži zdaj",
+    "Reload anyway?": "Vseeno osvežiti?",
+    "What you have not saved yet in the open window will be lost.": "Kar v odprtem oknu še ni shranjeno, bo izgubljeno.",
+    "The message you are writing could not be saved to Drafts. Reloading would lose it.": "Sporočila, ki ga pišete, ni bilo mogoče shraniti med osnutke. Ob osvežitvi bi bilo izgubljeno.",
+    "The message you were writing is in Drafts": "Sporočilo, ki ste ga pisali, je med osnutki",
+    "Allowed: {min} to {max}": "Dovoljeno: od {min} do {max}",
+    "Hmelj calendar": "Koledar Hmelj",
+    "Google Calendar": "Google Koledar",
+    "Google Contacts": "Google Stiki",
+    "Del": "Del",
+    "Ctrl": "Ctrl",
+    "My contacts": "Moji stiki",
+    "Generic IMAP server": "Drug strežnik IMAP",
+    "No senders selected": "Izbran ni noben pošiljatelj",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več običajnega gesla. Vklopite preverjanje v dveh korakih, nato na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in to 16-mestno kodo prilepite spodaj kot geslo. Ali pa vse to preskočite: izberite vrsto računa »Gmail (prijava z Googlom)« in se preprosto prijavite — isti strežniki, brez gesla za aplikacijo (enkrat je treba v Nastavitve → Skrbništvo nastaviti odjemalca OAuth).",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), preden se povezava vzpostavi. Uporabniško ime je vaš celoten naslov GMX.",
+    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
+    "Device": "Naprava",
+    "This file is not a font": "Ta datoteka ni pisava",
+    "Your mailbox password": "Vaše geslo poštnega predala"
   },
   "prefixes": [
     [
@@ -2510,6 +2532,30 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Odgovor o odsotnosti za $1 ni uspel"
+    ],
+    [
+      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
+      "»$1« je na strežniku samo za branje — Hmelj ga ne more spremeniti."
+    ],
+    [
+      "^\"(.*)\" is a reserved font name$",
+      "»$1« je rezervirano ime pisave"
+    ],
+    [
+      "^\"(.*)\": not a valid regular expression$",
+      "»$1«: neveljaven regularni izraz"
+    ],
+    [
+      "^\"(.*)\": nothing to find$",
+      "»$1«: manjka iskano besedilo"
+    ],
+    [
+      "^\"(.*)\": pattern is too slow .*$",
+      "»$1«: vzorec je prepočasen in bi ob vsakem sporočilu ustavil strežnik"
+    ],
+    [
+      "^\"(.*)\" may or may not have been sent$",
+      "»$1« je bilo morda poslano, morda pa ne"
     ]
   ]
 }

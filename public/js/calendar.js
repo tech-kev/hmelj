@@ -275,6 +275,7 @@ const Calendar = (() => {
     el('cal-period').textContent = periodLabel();
     // The design's quiet "Heute, Mittwoch 23." — here it is also the way back.
     const now = nowHere();
+    el('cal-today').title = I18n.t('Today');
     el('cal-today').textContent = isNarrow() ? I18n.t('Today')
       : `${I18n.t('Today')}, ${intl(now, { weekday: 'long' })} ${now.getDate()}.`;
     for (const b of el('cal-views').querySelectorAll('button')) {

@@ -180,7 +180,7 @@ const Outbox = (() => {
         // draftUid honest: it still names the server-side copy, if any.
         return { uid: payload.payload?.previousUid ?? null, queued: true };
       case 'send':
-        return { queued: true };
+        return { queued: true, offline: true };
       case 'delete':
         return { queued: true, count: payload.uids?.length || 0 };
       default:

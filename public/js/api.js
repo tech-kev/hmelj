@@ -588,7 +588,7 @@ const API = {
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert })),
   // Queued rather than failed when there is no server: the composed message is
   // kept whole (recipients, body, attachments) and goes out on reconnect. The
-  // response carries `queued: true` — compose.js says so instead of "Sending…",
+  // response carries `offline: true` — compose.js says so instead of "Sending…",
   // which offline would be a promise nothing was keeping.
   send: (payload, accountId) => API._write(
     'send', accountId || '', { payload },

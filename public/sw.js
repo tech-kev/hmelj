@@ -23,6 +23,7 @@ const SHELL = [
   // reason connection.js is: without them the app loads and then cannot read a
   // single cached message, which is precisely the situation they exist for.
   '/js/searchSyntax.js',
+  '/js/settingLimits.js',
   '/js/offlineDb.js',
   '/js/offline.js',
   '/js/outbox.js',
@@ -48,6 +49,7 @@ const SHELL = [
   // but a global script all the same — missing offline it is an undefined
   // global the moment somebody opens Settings and picks a file.
   '/js/csv.js',
+  '/js/contactDraft.js',
   '/js/settings.js',
   '/js/analytics.js',
   '/js/tasks.js',
@@ -69,6 +71,7 @@ const SHELL = [
   '/js/unreadFirst.js',
   '/js/advancedSearch.js',
   '/js/notifications.js',
+  '/js/appUpdate.js',
   '/js/app.js',
   // Every icon in public/images. They are in the shell rather than left to
   // runtime caching because a runtime-cached file is only there after it has
@@ -161,6 +164,11 @@ function offlineStandIn() {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
+
+  // The live event stream stays open for as long as the page does. Answered
+  // from here it would keep this worker busy that whole time, and an update
+  // would wait behind it (skipWaiting waits for pending fetches to finish).
+  if (url.pathname === '/api/events') return;
 
   // Mail data: network only, structured offline error.
   if (url.pathname.startsWith('/api/')) {

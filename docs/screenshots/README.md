@@ -9,9 +9,9 @@ Nothing depends on the exact size; the documentation site scales them.
 
 | File | What it should show |
 |---|---|
-| `inbox.png` | The three-pane view: folder sidebar, message list, reading pane |
+| `inbox.png` | One account's inbox: folder sidebar and the full-width message list |
 | `unified.png` | "All inboxes" with a coloured account chip on every row |
-| `reading.png` | A message open in the reading pane, header chips and attachments visible |
+| `reading.png` | A message open in place of the list, header chips and attachments visible |
 | `conversation.png` | Conversation view: newest message expanded, older ones collapsed above it |
 | `compose.png` | The floating composer with the formatting toolbar open |
 | `compose-toolbar.png` | The composer with a picker open — the colour swatches or the emoji grid — over a part-written message |

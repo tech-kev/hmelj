@@ -2106,7 +2106,29 @@
     "The end is before the start": "The end is before the start",
     "Unknown time zone": "Unknown time zone",
     "Delete “{title}”?": "Delete “{title}”?",
-    "Stop sharing {name}?": "Stop sharing “{name}”?"
+    "Stop sharing {name}?": "Stop sharing “{name}”?",
+    "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.",
+    "Reload now": "Reload now",
+    "Reload anyway?": "Reload anyway?",
+    "What you have not saved yet in the open window will be lost.": "What you have not saved yet in the open window will be lost.",
+    "The message you are writing could not be saved to Drafts. Reloading would lose it.": "The message you are writing could not be saved to Drafts. Reloading would lose it.",
+    "The message you were writing is in Drafts": "The message you were writing is in Drafts",
+    "Allowed: {min} to {max}": "Allowed: {min} to {max}",
+    "Hmelj calendar": "Hmelj calendar",
+    "Google Calendar": "Google Calendar",
+    "Google Contacts": "Google Contacts",
+    "Del": "Del",
+    "Ctrl": "Ctrl",
+    "My contacts": "My contacts",
+    "Generic IMAP server": "Generic IMAP server",
+    "No senders selected": "No senders selected",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "The username is your full email address (e.g. ime.priimek@t-2.net), and the password is the one for T-2 webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
+    "That code was already used — wait for the next one": "That code was already used — wait for the next one",
+    "Device": "Device",
+    "This file is not a font": "This file is not a font",
+    "Your mailbox password": "Your mailbox password"
   },
   "prefixes": [
     [
@@ -2510,6 +2532,30 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Out-of-office reply to $1 failed"
+    ],
+    [
+      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
+      "$1 is read-only on the server — Hmelj cannot change it."
+    ],
+    [
+      "^\"(.*)\" is a reserved font name$",
+      "\"$1\" is a reserved font name"
+    ],
+    [
+      "^\"(.*)\": not a valid regular expression$",
+      "\"$1\": not a valid regular expression"
+    ],
+    [
+      "^\"(.*)\": nothing to find$",
+      "\"$1\": nothing to find"
+    ],
+    [
+      "^\"(.*)\": pattern is too slow .*$",
+      "\"$1\": the pattern is too slow — it would stall the server on every message"
+    ],
+    [
+      "^\"(.*)\" may or may not have been sent$",
+      "\"$1\" may or may not have been sent"
     ]
   ]
 }
