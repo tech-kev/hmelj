@@ -241,6 +241,15 @@ try {
   cache.deleteCalendar(UK, 'src-1', CAL);
   ok(between('2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z').length === 0, 'deleting a calendar clears its events');
   ok(occurrencesIn(UK, [], 0, Date.now()).length === 0, 'and asking about no calendars is not an error');
+  console.log('an occurrence moved out of the window it is asked about');
+  store('/c/away.ics', ics(
+    ...vevent('UID:away', 'SUMMARY:Weekly', 'DTSTART:20270104T080000Z', 'DTEND:20270104T090000Z', 'RRULE:FREQ=WEEKLY;COUNT=3'),
+    ...vevent('UID:away', 'SUMMARY:Moved', 'RECURRENCE-ID:20270111T080000Z', 'DTSTART:20270505T080000Z', 'DTEND:20270505T090000Z')));
+  const january = between('2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z').filter((e) => e.uid === 'away');
+  ok(january.length === 2, 'is not still drawn where it used to be', String(january.length));
+  const may = between('2027-05-01T00:00:00Z', '2027-06-01T00:00:00Z').filter((e) => e.uid === 'away');
+  ok(may.length === 1 && may[0].rrule === 'FREQ=WEEKLY;COUNT=3',
+    'and still says which rule it belongs to — the edit form would otherwise save "does not repeat" over the series');
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
 }
