@@ -1427,6 +1427,7 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
    */
   function openLink(href) {
     const url = String(href || '');
+    if (/^mailto:/i.test(url) && composeMailto(url)) return;
     if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     const bridge = window.AndroidApp || window.AndroidCodexa;
     try {
@@ -1434,6 +1435,33 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
       if (bridge?.openExternal && /^https:/i.test(url)) { bridge.openExternal(url); return; }
     } catch (e) { /* bridge threw — fall through to the ordinary path */ }
     window.open(url, '_blank', 'noopener');
+  }
+
+  /** What a mailto: link asks for: {to, cc, subject, body}. A '+' in it is a plus
+   *  (RFC 6068), which URLSearchParams would read as a space. */
+  function parseMailto(url) {
+    const [, path = '', query = ''] = /^mailto:([^?]*)\??(.*)$/is.exec(url) || [];
+    const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+    const q = {};
+    for (const [k, v] of new URLSearchParams(query.replace(/\+/g, '%2B'))) if (!(k.toLowerCase() in q)) q[k.toLowerCase()] = v;
+    return {
+      to: [decode(path), q.to].filter(Boolean).join(', '),
+      cc: q.cc || '', subject: q.subject || '', body: q.body || '',
+    };
+  }
+
+  /** Write to a mailto: address here: Hmelj is the mail program. False where
+   *  there is no composer (a message in a window of its own). */
+  function composeMailto(url) {
+    if (typeof Compose === 'undefined') return false;
+    const { to, cc, subject, body } = parseMailto(url);
+    const bodyHtml = body ? body.split(/\r?\n/).map((l) => `<div>${esc(l) || '<br>'}</div>`).join('') : '';
+    (async () => {
+      // A message somebody is still writing is kept, not replaced.
+      if (Compose.hasUnsavedText() && !await Compose.saveOpenDraft()) return;
+      Compose.open({ to, cc, subject, bodyHtml });
+    })();
+    return true;
   }
 
   const findListeners = new Set();
@@ -1480,6 +1508,10 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     return iframe;
   }
 
-  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, scrollerFor: verticalScrollerFor };
+  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, composeMailto, scrollerFor: verticalScrollerFor };
 })();
-if (typeof window !== 'undefined') window.MessageFrame = MessageFrame;
+if (typeof window !== 'undefined') {
+  window.MessageFrame = MessageFrame;
+  // The Android app asks for a mailto: link that is not in a message (MainActivity).
+  window.__hmeljMailto = MessageFrame.composeMailto;
+}

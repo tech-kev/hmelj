@@ -29,7 +29,7 @@
   .login-card button { width: 100%; margin-top: 22px; padding: 12px; font-size: calc(15px * var(--ui-scale)); font-weight: 500;
     background: var(--accent); color: var(--on-accent, #fff); border: 0; border-radius: 24px; cursor: pointer; }
   .login-card button:disabled { opacity: .6; cursor: default; }
-  .login-error { color: var(--danger); font-size: calc(13px * var(--ui-scale)); margin-top: 14px; text-align: center; min-height: 18px; }
+  .login-error { color: var(--danger); font-size: calc(13px * var(--ui-scale)); margin-top: 14px; text-align: center; min-height: 18px; scroll-margin: 16px; }
   .lang-row { display: flex; justify-content: flex-end; }
   .lang-row select { font-size: calc(12.5px * var(--ui-scale)); padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
   /* flex, not text-align: the two-step screen shows two of these side by side
@@ -227,6 +227,11 @@
    */
   let ticket = null;
   let recoveryMode = false;
+
+  // Whatever goes wrong is said below the buttons, and on a phone that is behind
+  // the keyboard: a wrong password looked as if nothing had happened at all.
+  new MutationObserver(() => { if (err.textContent) err.scrollIntoView({ block: 'nearest' }); })
+    .observe(err, { childList: true });
 
   function showTotpStep(on) {
     $('step-password').hidden = on;
