@@ -2160,7 +2160,10 @@
     "Follow up on a message": "Follow up on a message",
     "Snoozed in Hmelj.": "Snoozed in Hmelj.",
     "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.",
-    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it."
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it.",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.",
+    "No server address given": "No server address given",
+    "A calendar needs a name": "A calendar needs a name"
   },
   "prefixes": [
     [

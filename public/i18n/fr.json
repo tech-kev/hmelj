@@ -2160,7 +2160,10 @@
     "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Reporté dans Hmelj : dans {folder} jusque-là, puis de retour dans {target}.",
     "Nothing snoozed. Press and hold a message to snooze it.": "Rien de reporté. Appuyez longuement sur un message pour le reporter.",
     "the file is empty": "le fichier est vide",
-    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici"
+    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Les contacts Exchange sont en lecture seule dans Hmelj — modifiez-les dans Outlook, la prochaine synchronisation les reprendra.",
+    "No server address given": "Aucune adresse de serveur indiquée",
+    "A calendar needs a name": "Un calendrier doit avoir un nom"
   },
   "prefixes": [
     [

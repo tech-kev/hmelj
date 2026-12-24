@@ -215,6 +215,14 @@ console.log('\nkeys pressed inside the message body are forwarded, not lost');
   ok(calls.reply?.uid === 2, 'a key from inside the body still acts', calls.error);
 }
 
+console.log('\nthe open user menu has the keyboard to itself');
+{
+  const { calls, ctx, fire } = makeCtx({ messages: MSGS, openUid: 2, open: { uid: 2 } });
+  ctx.document.querySelector = (sel) => (sel === '#user-menu-backdrop.open' ? {} : null);
+  fire('Delete');
+  ok(!calls.del.length, 'Delete does not reach the mail behind it', calls.del.join());
+}
+
 console.log('\nevery binding is reachable and documented');
 {
   const { ctx } = makeCtx({ messages: MSGS });

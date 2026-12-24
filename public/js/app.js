@@ -143,7 +143,10 @@ function toast(msg, ms = 2600, onTap = null, actionLabel = '') {
   t.textContent = '';
   const label = document.createElement('span');
   label.className = 'toast-msg';
-  label.textContent = msg;
+  // "Could not …: <reason>" arrives with its first half translated and the
+  // reason still as the server (or api.js) words it. Whole phrases only: a
+  // single word after the colon may be a name the user gave something.
+  label.textContent = String(msg ?? '').replace(/: (\S+ .+)$/, (all, reason) => `: ${I18n.t(reason)}`);
   t.appendChild(label);
   const withAction = !!(onTap && actionLabel);
   if (withAction) {
@@ -316,6 +319,9 @@ function deriveCustomTheme(bg, fg) {
   // The light and the dark theme's own accent: one blue for both would be
   // unreadable as text on one of them.
   const light = isLightColor(bg);
+  // Two (almost) equal colours would make every word in the app invisible,
+  // including the way back to another theme.
+  if (contrastRatio(bg, fg) < 1.8) fg = light ? '#1f1f1f' : '#f1f3f7';
   const accent = light ? '#3157d5' : '#8fabff';
   return {
     '--bg': bg,
@@ -342,6 +348,9 @@ function applyCustomTheme() {
   const vars = deriveCustomTheme(state.settings?.customThemeBg || '#1b1f24', state.settings?.customThemeFg || '#e3e6ea');
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+  // For the pages' head scripts (index.html, message.html): they paint before
+  // this file has loaded, or without it, and cannot derive the palette.
+  try { localStorage.setItem('hmelj-custom-theme', JSON.stringify(vars)); } catch { /* only costs a flash */ }
 }
 /** Inline style always wins over a stylesheet rule at equal specificity —
  * switching away from 'custom' to any other theme must explicitly drop these
@@ -394,7 +403,20 @@ function isLightColor(hex) {
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 140;
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+/** WCAG contrast of two '#rrggbb' colours, 1 (the same) to 21. */
+function contrastRatio(a, b) {
+  const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  applyTheme();
+  // The System preview on the Appearance page follows too.
+  const tile = $('.set-theme[data-theme-value="system"] .set-theme-pv');
+  if (tile) tile.dataset.theme = resolveTheme('system');
+});
 
 /** A message body's iframe bakes its colors into a static srcdoc at render
  * time (see MessageFrame.create in buildMessageCard) — changing the theme
@@ -1434,7 +1456,7 @@ function paintListTitle() {
   if (h.textContent !== title) h.textContent = title;
   const sub = $('#list-sub');
   sub.setAttribute('data-no-i18n', '');
-  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString()) : ''].filter(Boolean).join(' · ');
+  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString(I18n.lang())) : ''].filter(Boolean).join(' · ');
   if (sub.textContent !== text) sub.textContent = text;
 }
 
@@ -3734,7 +3756,7 @@ function fmtBytes(n) {
   if (!n) return '';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${I18n.num(n / 1024 / 1024, n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
 /** The icon (public/images/<name>.svg) a file type gets in the Attachments
@@ -6028,7 +6050,7 @@ function connectEvents() {
     const label = state.accounts.find((a) => a.id === d.accountId)?.label || '';
     if (d.error) toast(`${I18n.t('Analytics scan failed')} — ${label}: ${d.error}`, 6000);
     else if (d.cancelled) toast(`${I18n.t('Analytics scan stopped')} — ${label}`);
-    else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString()} ${I18n.t('messages indexed')}`, 6000);
+    else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString(I18n.lang())} ${I18n.t('messages indexed')}`, 6000);
     Analytics.onScanFinished(d.accountId);
   });
   // A background task moved on (server/jobs.js) — see js/tasks.js.
@@ -6484,11 +6506,11 @@ function paintSelectAllBanner(pageAll, all) {
   const el = $('#select-all-banner');
   if (!el) return;
   if (!state.selectMode || !pageAll || !listHasMorePages()) { el.hidden = true; el.innerHTML = ''; return; }
-  const total = Number(state.total).toLocaleString();
+  const total = Number(state.total).toLocaleString(I18n.lang());
   el.innerHTML = all
     ? `<span>${esc(I18n.t('All {n} in this list are selected.').replace('{n}', total))}</span>
        <button class="link-btn" data-act="page">${esc(I18n.t('Select only this page'))}</button>`
-    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString()))}</span>
+    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString(I18n.lang())))}</span>
        <button class="link-btn" data-act="list">${esc(I18n.t('Select all {n} in this list').replace('{n}', total))}</button>`;
   el.hidden = false;
 }
@@ -6731,6 +6753,11 @@ function fmtListTime(date) {
 function clockOf(d) {
   // fmtDate's long form always ends in the time ("… 17:20" or "… 5:20 PM").
   return fmtDate(d, { long: true }).split(' ').slice(state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
+}
+
+/** Just the date, in the chosen order. */
+function dayOf(d) {
+  return fmtDate(d, { long: true }).split(' ').slice(0, state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
 }
 
 /** The heading over one day group. Not a .msg-row: renderedRows(), the
@@ -7472,7 +7499,7 @@ function renderPager(data) {
   $('#pg-next', pager)?.addEventListener('click', () => { state.page++; loadMessages(); });
   $('#pager-total', pager)?.addEventListener('click', () => {
     const msg = I18n.t('{cached} messages are cached locally for fast browsing. {total} total on the mail server.')
-      .replace('{cached}', data.total.toLocaleString()).replace('{total}', data.realTotal.toLocaleString());
+      .replace('{cached}', data.total.toLocaleString(I18n.lang())).replace('{total}', data.realTotal.toLocaleString(I18n.lang()));
     Dialog.alert(msg, { title: I18n.t('Cached messages') });
   });
   placePagerRow();
@@ -7857,9 +7884,9 @@ const MORE_PAGES = {
   notifications: ['Notifications', 'bell'], scheduler: ['Scheduler', 'mute'],
   security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Writing', 'compose'],
   identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
-  filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
+  filters: ['Filters', 'filter'], subject: ['Subject rules', 'subject-rules'], saved: ['Saved searches', 'search'],
   accounts: ['Mail accounts', 'mail'], contacts: ['Contacts', 'contacts'], calendars: ['Calendars', 'calendar'],
-  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Admin', 'shield'], log: ['Log', 'list'],
+  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Administration', 'shield'], log: ['Log', 'list'],
 };
 // These three pages are also user-menu entries with their own guards and
 // handlers (#btn-folders-manage refuses without a mailbox, say): the page
@@ -8067,7 +8094,7 @@ function syncReadingNav() {
   const at = rows.findIndex((x) => x.key === state.openKey);
   const paging = listPaging(rows.length);
   const p = SinglePane.position(at, paging);
-  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString()).replace('{n}', p.n.toLocaleString()) : '';
+  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString(I18n.lang())).replace('{n}', p.n.toLocaleString(I18n.lang())) : '';
   const known = at >= 0 || state.openRowIndex >= 0;
   for (const [act, delta] of [['prev', -1], ['next', 1]]) {
     const b = $(`#message-view .mv-tb-nav[data-act="${act}"]`);
@@ -8761,7 +8788,7 @@ function eventFromMessage(msg) {
   // Where it came from, as the last line of the notes — the message is how
   // anyone looking at the event later finds out what it was about.
   const sender = fromList[0] ? (fromList[0].name || fromList[0].address) : '';
-  const when = msg.date ? new Date(msg.date).toLocaleString() : '';
+  const when = fmtDate(msg.date, { long: true });
   const origin = `${I18n.t('Message')}: ${shownSubject(msg.subject)}${sender ? ' — ' + sender : ''}${when ? ', ' + when : ''}`;
   // 2000 characters is a long note and a short email. Past that it is being
   // stored rather than read.
@@ -10313,7 +10340,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
   if (!total) return toast('Nothing selected');
   if (op === 'delete' && confirm) {
     // The whole list is counted in rows, and a row can be a conversation.
-    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString())
+    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString(I18n.lang()))
       : total === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', total);
     if (!await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
   }

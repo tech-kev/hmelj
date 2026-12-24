@@ -3789,7 +3789,9 @@ app.get('/api/storage', (req, res) => {
   report.accounts = report.accounts.map((r) => ({
     ...r, label: byId[r.accountId]?.label || r.accountId, color: byId[r.accountId]?.color || null,
   }));
-  report.contentCacheLimit = store.getSettings().contentCacheLimit;
+  // Bodies are only ever kept for messages the folder list itself keeps.
+  const { contentCacheLimit, syncBackfillLimit } = store.getSettings();
+  report.contentCacheLimit = Math.min(contentCacheLimit, syncBackfillLimit);
   res.json(report);
 });
 

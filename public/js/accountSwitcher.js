@@ -73,7 +73,7 @@ const AccountSwitcher = (() => {
   const avatar = (a) => (a
     ? `<span class="acct-avatar" style="--acct:${escAttr(a.color || '')}" aria-hidden="true" data-no-i18n>${esc(initial(a))}</span>`
     : `<span class="acct-avatar as-all" aria-hidden="true">${iconHtml('all-inboxes')}</span>`);
-  const unreadText = (n) => I18n.t('{n} unread').replace('{n}', n.toLocaleString());
+  const unreadText = (n) => I18n.t('{n} unread').replace('{n}', n.toLocaleString(I18n.lang()));
 
   let drawn = '';
   /** Called with every repaint of the list's title, so it follows the view,
@@ -105,7 +105,7 @@ const AccountSwitcher = (() => {
   function sheetRow({ lead, name, sub, count, on }) {
     return `<span class="as-row"${on ? ' data-on' : ''} data-no-i18n>${lead}<span class="as-row-text"><span class="as-row-name">${esc(name)}</span>`
       + `${sub ? `<span class="as-row-sub">${esc(sub)}</span>` : ''}</span>`
-      + `${count ? `<span class="as-count" aria-label="${escAttr(unreadText(count))}">${count.toLocaleString()}</span>` : ''}`
+      + `${count ? `<span class="as-count" aria-label="${escAttr(unreadText(count))}">${count.toLocaleString(I18n.lang())}</span>` : ''}`
       + `${on ? iconHtml('check', 'as-check') : ''}</span>`;
   }
 

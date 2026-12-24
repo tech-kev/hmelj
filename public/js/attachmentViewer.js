@@ -42,7 +42,7 @@ const AttachmentViewer = (() => {
     if (!(n > 0)) return '';
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    return `${I18n.num(n / 1024 / 1024, 1)} MB`;
   }
 
   /* ---------- the bytes we already have ----------
