@@ -39,6 +39,7 @@ const SHELL = [
   '/js/scheduleUtil.js',
   '/js/messageFrame.js',
   '/js/messageZoom.js',
+  '/js/mailHtml.js',
   '/js/messageFind.js',
   '/js/attachmentViewer.js',
   '/js/oauth.js',
@@ -55,6 +56,7 @@ const SHELL = [
   // line, not just the calendar.
   '/js/eventTime.js',
   '/js/fromAddress.js',
+  '/js/fromPicker.js',
   '/js/calendar.js',
   '/js/shortcuts.js',
   '/js/accountSwitcher.js',

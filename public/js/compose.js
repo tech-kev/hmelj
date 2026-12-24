@@ -284,18 +284,24 @@ const Compose = (() => {
     growRecipients();
   }
 
+  // Who this message goes out as. `fromAddress` and `fromName` only for a
+  // catch-all identity (server/catchAll.js) writing as another address at its
+  // domain, and '' otherwise. The chip in the From row (#c-from) shows it and
+  // opens the picker that changes it (public/js/fromPicker.js).
+  let sender = { identityId: null, fromAddress: '', fromName: '' };
+
+  /** Called at boot and after Settings saves — possibly with a message open, so
+   *  its sender is kept as long as it still exists. */
   function setIdentities(list) {
     identities = list;
-    const sel = document.getElementById('c-identity');
-    const opt = (i) => `<option value="${i.id}" ${i.default ? 'selected' : ''}>${esc(i.name || '')} &lt;${esc(i.email)}&gt;${i.organization ? ' — ' + esc(i.organization) : ''}</option>`;
-    const groups = (state.accounts || []).map((a) => ({ account: a, items: list.filter((i) => i.accountId === a.id) })).filter((g) => g.items.length);
-    const orphans = list.filter((i) => !(state.accounts || []).some((a) => a.id === i.accountId));
-    sel.innerHTML = groups.map((g) => `<optgroup label="${escAttr(g.account.label)}">${g.items.map(opt).join('')}</optgroup>`).join('')
-      + (orphans.length ? `<optgroup label="${escAttr(I18n.t('Other'))}">${orphans.map(opt).join('')}</optgroup>` : '');
+    if (!identities.some((i) => i.id === sender.identityId)) {
+      sender = { identityId: (list.find((i) => i.default) || list[0])?.id ?? null, fromAddress: '', fromName: '' };
+    }
+    paintSender();
   }
 
   function currentIdentity() {
-    return identities.find((i) => i.id === document.getElementById('c-identity').value) || identities[0] || {};
+    return identities.find((i) => i.id === sender.identityId) || identities[0] || {};
   }
 
   /** Best identity for a given mail account: its own default, else its
@@ -317,64 +323,99 @@ const Compose = (() => {
 
   /* ---------- catch-all identities (public/js/fromAddress.js) ----------
    * An identity that names a catch-all domain may send as any address at it.
-   * The From row then grows a small "Send as [local] @domain" box; for every
-   * other identity that box stays hidden, payload() carries no fromAddress,
-   * and nothing about the composer is different.
+   * For every other identity payload() carries neither fromAddress nor
+   * fromName, and nothing about the message is different.
    */
 
-  /** The catch-all domain of the identity in the From select, or ''. */
+  /** The catch-all domain of the message's identity, or ''. */
   function fromAliasDomain() {
     const id = currentIdentity();
     return FromAddress.allows(id, state.accounts) ? FromAddress.domainOf(id) : '';
   }
 
-  /** Show or hide the box for the selected identity and fill it in: with the
-   *  alias a reply or a reopened draft asked for, else the identity's own. */
-  function syncFromAlias(fromAddress = '') {
-    syncFromDot();
-    const box = document.getElementById('c-from-alias');
-    const domain = fromAliasDomain();
-    box.hidden = !domain;
-    if (!domain) return;
-    document.getElementById('c-from-domain').textContent = '@' + domain;
-    const own = FromAddress.atDomain(currentIdentity().email, domain) ? FromAddress.localPart(currentIdentity().email) : '';
-    document.getElementById('c-from-local').value =
-      FromAddress.atDomain(fromAddress, domain) ? FromAddress.localPart(fromAddress) : own;
-  }
-
-  /** The From row's dot: the colour of the account the selected identity sends
-   *  through, the same colour that account wears in the sidebar and the list.
-   *  Runs wherever the identity changes, which is exactly where syncFromAlias
-   *  runs, so it is called from there. */
-  function syncFromDot() {
-    const dot = document.getElementById('c-from-dot');
-    if (!dot) return;
-    const acct = (state.accounts || []).find((a) => a.id === currentIdentity().accountId);
-    dot.style.background = acct?.color || '';
-    dot.hidden = !acct?.color;
-  }
-
-  /** What payload() sends as `fromAddress`: nothing unless the box is showing
-   *  a valid address that is not simply the identity's own. */
+  /** What payload() sends as `fromAddress`: nothing unless it is a possible
+   *  address that is not simply the identity's own. Asked again each time, not
+   *  only when it was picked: Settings can take the domain off the identity
+   *  while the message is open. */
   function fromAliasAddress() {
     const domain = fromAliasDomain();
-    if (!domain) return undefined;
-    const local = document.getElementById('c-from-local').value.trim();
-    if (!FromAddress.validLocal(local)) return undefined;
-    const address = `${local}@${domain}`;
-    return address.toLowerCase() === String(currentIdentity().email || '').toLowerCase() ? undefined : address;
+    if (!domain || !FromAddress.atDomain(sender.fromAddress, domain)) return undefined;
+    return sender.fromAddress.toLowerCase() === String(currentIdentity().email || '').toLowerCase() ? undefined : sender.fromAddress;
   }
 
-  /** Before sending: a box that holds something which is not an address says
-   *  so, instead of the message quietly going out from the identity's own.
-   *  (An autosaved draft does fall back quietly — it must never be refused.) */
-  function fromAliasInvalid() {
-    if (!fromAliasDomain()) return false;
-    const local = document.getElementById('c-from-local').value.trim();
-    if (!local || FromAddress.validLocal(local)) return false;
-    toast(I18n.t('That is not a valid sender address'), 5000);
-    document.getElementById('c-from-local').focus();
-    return true;
+  /** …and as `fromName`: a display name typed in the picker. */
+  function fromAliasName() {
+    const name = fromAliasDomain() ? sender.fromName.trim() : '';
+    return name && name !== currentIdentity().name ? name : undefined;
+  }
+
+  /** Puts a sender on the message without touching anything else on it. An
+   *  identity that does not exist (any more) leaves the one there is. */
+  function putSender({ identityId = null, fromAddress = '', fromName = '' } = {}) {
+    if (identityId && identities.some((i) => i.id === identityId)) sender = { identityId, fromAddress: fromAddress || '', fromName: fromName || '' };
+    else sender = { ...sender, fromAddress: fromAddress || '', fromName: fromName || '' };
+    paintSender();
+  }
+
+  /** The From chip: the account's colour (the one it wears in the sidebar and
+   *  the list), the name and the address the message really goes out with. */
+  function paintSender() {
+    const chip = document.getElementById('c-from');
+    if (!chip) return;
+    const id = currentIdentity();
+    const name = fromAliasName() || id.name || '';
+    const email = fromAliasAddress() || id.email || '';
+    const color = (state.accounts || []).find((a) => a.id === id.accountId)?.color || '';
+    const dot = chip.querySelector('.c-from-dot');
+    dot.style.background = color;
+    dot.hidden = !color;
+    chip.querySelector('.c-from-name').textContent = name || email;
+    chip.querySelector('.c-from-addr').textContent = name ? email : '';
+    const said = name ? `${name} <${email}>` : email;
+    chip.title = said;
+    chip.setAttribute('aria-label', `${I18n.t('From')}: ${said}`);
+  }
+
+  function openFromPicker() {
+    FromPicker.open({
+      anchor: document.getElementById('c-from'),
+      identities, accounts: state.accounts || [],
+      current: { identityId: currentIdentity().id, fromAddress: fromAliasAddress() || '', fromName: fromAliasName() || '' },
+      onPick: setFrom,
+    });
+  }
+
+  /** Another sender, chosen in the picker while the message is open. */
+  function setFrom(next) {
+    // Whether there's any REAL content yet (recipients, subject, typed
+    // body — anything beyond whatever open() auto-filled) has to be
+    // judged from BEFORE the signature swap below, not after — the swap
+    // itself always changes the payload (a different signature), which
+    // would otherwise make this look like "real content was just added"
+    // even when literally nothing but the From identity was touched.
+    const wasPristine = JSON.stringify(payload()) === pristinePayload;
+    const before = currentIdentity().id;
+    putSender(next);
+    // Swaps the signature for the newly-selected identity — see
+    // applySignatureForIdentity's own doc comment for exactly what
+    // "swap" means when the previous one has since been edited/removed.
+    // Another address of the SAME identity has the same signature, and one the
+    // user has deleted from this message must not come back for it.
+    if (currentIdentity().id !== before) applySignatureForIdentity(currentIdentity(), composeContext);
+    dirty = true;
+    // Nothing but the auto-managed signature changed so far — advance the
+    // pristine baseline to match it, so switching identities alone never
+    // looks like a real edit worth autosaving or prompting to discard on
+    // close (the reported bug: picking an identity with a signature was
+    // silently creating a signature-only draft). If real content already
+    // existed before this switch, leave the baseline alone — that's a
+    // genuine, unrelated edit that still needs to be tracked as dirty.
+    if (wasPristine) pristinePayload = JSON.stringify(payload());
+  }
+
+  /** After a message was handed over: its sender is one worth offering again. */
+  function noteSenderUsed(p) {
+    if (p.fromAddress) FromPicker.remember(p.fromAddress, p.fromName || '');
   }
 
   /** Is this address at one of the user's catch-all domains? Added to the
@@ -438,8 +479,13 @@ const Compose = (() => {
     if (on) growRecipients();
   }
 
+  /** The one way a body gets into the editor. Cleaned here whatever it is — a
+   *  quote, a draft another client wrote, a message taken back from the queue
+   *  (public/js/mailHtml.js): what is in the editor is in the app's own page. */
   function setBodyHtml(html) {
-    document.getElementById('c-editor').innerHTML = html;
+    const ed = document.getElementById('c-editor');
+    ed.innerHTML = MailHtml.clean(html, { wrap: true });
+    MailHtml.markPaper(ed);
   }
   function getBody() {
     if (isPlain()) {
@@ -451,6 +497,7 @@ const Compose = (() => {
     // replace the images the user is looking at, and getBody() runs on every
     // autosave, not just on send.
     const out = ed.cloneNode(true);
+    MailHtml.unmarkPaper(out); // how a quote is shown here, not part of the message
     for (const img of out.querySelectorAll('img[data-hmelj-cid]')) {
       img.setAttribute('src', 'cid:' + img.getAttribute('data-hmelj-cid'));
       img.removeAttribute('data-hmelj-cid');
@@ -497,9 +544,7 @@ const Compose = (() => {
    *  body HTML, so running the same htmlToText over just that suffix produces
    *  exactly the substring the textarea ends with. */
   function quotedTailText(html) {
-    const d = document.createElement('div');
-    d.innerHTML = html || '';
-    const q = d.lastElementChild;
+    const q = MailHtml.inert(html).lastElementChild;
     if (!q || !q.classList.contains(QUOTE_CLASS)) return '';
     return htmlToText(q.outerHTML);
   }
@@ -543,7 +588,7 @@ const Compose = (() => {
     // `\n` line breaks and need converting; ones from the newer rich HTML
     // editor (Settings > Identities) already contain real markup and should
     // pass through untouched.
-    const body = /<[a-z][\s\S]*>/i.test(sig.html) ? sig.html : sig.html.replace(/\n/g, '<br>');
+    const body = MailHtml.clean(/<[a-z][\s\S]*>/i.test(sig.html) ? sig.html : sig.html.replace(/\n/g, '<br>'));
     // The "-- " (dash-dash-space) delimiter is a long-standing email
     // convention (RFC 3676) — some mail clients use it to auto-strip a
     // signature when quoting on reply, and lightly de-emphasize text after
@@ -561,8 +606,8 @@ const Compose = (() => {
 
   /** Inserts (or removes, if the newly-selected identity's own settings say
    * not to add one) the signature for `id`/`context` — called both by
-   * open() for the initial insert and by the From/identity <select>'s
-   * change handler, so switching identity mid-compose actually swaps the
+   * open() for the initial insert and by setFrom() when another sender is
+   * picked, so switching identity mid-compose actually swaps the
    * signature instead of leaving whichever one was there when the window
    * first opened (the reported bug).
    *
@@ -688,6 +733,7 @@ const Compose = (() => {
       ta.focus();
       ta.selectionStart = ta.selectionEnd = at + plain.length;
     } else {
+      const html = MailHtml.clean(t.html);
       const ed = document.getElementById('c-editor');
       const host = ed.querySelector(`:scope > .${BODY_CLASS}`) || ed;
       // Reached from the ⋯ menu now, which took focus off the editor on its way
@@ -699,15 +745,13 @@ const Compose = (() => {
       const inBody = sel?.rangeCount && host.contains(sel.getRangeAt(0).commonAncestorContainer);
       if (inBody) {
         ed.focus();
-        document.execCommand('insertHTML', false, t.html || '');
+        document.execCommand('insertHTML', false, html);
       } else {
         // Before the signature if there is one, so a template never lands under
         // the sign-off.
         const sig = host.querySelector(`:scope > .${SIGNATURE_WRAP}`);
-        const frag = document.createElement('div');
-        frag.innerHTML = t.html || '';
-        if (sig) sig.insertAdjacentHTML('beforebegin', frag.innerHTML);
-        else host.insertAdjacentHTML('beforeend', frag.innerHTML);
+        if (sig) sig.insertAdjacentHTML('beforebegin', html);
+        else host.insertAdjacentHTML('beforeend', html);
       }
     }
     dirty = true;
@@ -843,7 +887,7 @@ const Compose = (() => {
     openCtxMenu(items, r.left, r.top, { anchor: btn, title: 'Insert and options', subtitle: 'Templates, signature and more' });
   }
 
-  function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '' } = {}) {
+  function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '' } = {}) {
     const w = el();
     w.hidden = false;
     w.classList.remove('minimized');
@@ -877,10 +921,8 @@ const Compose = (() => {
     }
     closeContactSuggest();
     renderAttachments();
-    const idSel = document.getElementById('c-identity');
-    const wantId = identityId || defaultIdentityId();
-    if (wantId && idSel.querySelector(`option[value="${CSS.escape(wantId)}"]`)) idSel.value = wantId;
-    syncFromAlias(fromAddress);
+    FromPicker.close();
+    putSender({ identityId: identityId || defaultIdentityId(), fromAddress, fromName });
     document.getElementById('c-to').value = to;
     document.getElementById('c-cc').value = cc;
     document.getElementById('c-bcc').value = '';
@@ -932,8 +974,8 @@ const Compose = (() => {
     // configured default, whose real effect lives in freshBody()'s wrapper.
     applyDefaultFont();
     // Appends the current identity's signature (if its own settings call
-    // for one in this context) — same path the From <select>'s change
-    // handler below uses to swap it when the identity changes mid-compose.
+    // for one in this context) — same path setFrom() uses to swap it when the
+    // identity changes mid-compose.
     applySignatureForIdentity(currentIdentity(), context);
     matchNormalHeight(); // setSize above measured the window before it was filled
     startAutosave();
@@ -1014,34 +1056,7 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    const d = document.createElement('div');
-    d.innerHTML = (html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote)>/gi, '\n');
-    return d.textContent;
-  }
-
-  /** Undoes Hmelj's own quote collapsing (server/quoteCollapse.js) in a message
-   *  that is about to be quoted into a new one.
-   *
-   *  That collapsing is a rendering decision made for the READING pane, and it
-   *  is made with an inline display:none!important plus a button that only does
-   *  anything inside the sandboxed message frame. Carried into an outgoing
-   *  message, both stop being decorations: the recipient's client has no such
-   *  handler, so the forwarded mail leaves here permanently invisible with a
-   *  dead ⋯ where it should have been. Reply to a reply, or forward anything
-   *  that was itself a reply, and this is the difference between sending the
-   *  conversation and sending a button. */
-  function unhideCollapsedQuote(html) {
-    if (!html || !html.includes('hmelj-quote')) return html;
-    const d = document.createElement('div');
-    d.innerHTML = html;
-    for (const b of d.querySelectorAll('.hmelj-quote-toggle')) b.remove();
-    for (const el of d.querySelectorAll('.hmelj-quoted, .hmelj-quote-shown')) {
-      el.classList.remove('hmelj-quoted', 'hmelj-quote-shown');
-      if (!el.getAttribute('class')) el.removeAttribute('class');
-      el.style.removeProperty('display');
-      if (!el.getAttribute('style')) el.removeAttribute('style');
-    }
-    return d.innerHTML;
+    return MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote)>/gi, '\n')).textContent;
   }
 
   function quoteBlock(msg) {
@@ -1052,7 +1067,9 @@ const Compose = (() => {
     // for whoever reads the reply, instead of quietly demoting them to text.
     // Only quoted mail — editDraft() below deliberately leaves the user's own
     // draft byte-for-byte as they wrote it.
-    const inner = unhideCollapsedQuote(msg.html) || `<pre>${MessageFrame.linkifyText(msg.text)}</pre>`;
+    // MailHtml.clean on its own first, not only in setBodyHtml: what the message
+    // says about its <body> belongs around the quote, not around the reply.
+    const inner = (msg.html && MailHtml.clean(msg.html, { wrap: true })) || `<pre>${MessageFrame.linkifyText(msg.text)}</pre>`;
     // Written into the outgoing mail, so translated HERE: the page translator
     // never touches the editor's contents (i18n.js skips .compose-editor), and
     // must not — everything else in there is what the user typed.
@@ -1207,6 +1224,7 @@ const Compose = (() => {
       context: 'new',
       identityId: p.identityId || null,
       fromAddress: p.fromAddress || '',
+      fromName: p.fromName || '',
     });
     // Everything open() doesn't take as an argument, and the two fields it
     // deliberately resets (attachments, replyMeta) — restored after, not before.
@@ -1284,7 +1302,12 @@ const Compose = (() => {
     const pick = FromAddress.pickForMessage({ identities, accounts: state.accounts, accountId, addresses: from });
     const matched = pick.fromAddress || identities.some((i) => i.id === pick.identityId
       && String(i.email || '').toLowerCase() === String(from[0].address || '').toLowerCase());
-    return matched ? pick : {};
+    if (!matched) return {};
+    // A name typed in the From picker is only in the draft's From line. For any
+    // other identity the name is the one in Settings, whatever the draft says.
+    const id = identities.find((i) => i.id === pick.identityId);
+    const name = String(from[0].name || '').trim();
+    return name && name !== id?.name && FromAddress.allows(id, state.accounts) ? { ...pick, fromName: name } : pick;
   }
 
   /** A blob as the base64 the send payload carries. */
@@ -2177,6 +2200,22 @@ const Compose = (() => {
     more?.addEventListener('mousedown', (e) => e.preventDefault());
     more?.addEventListener('click', () => openMoreMenu(more, menu));
 
+    // Foreign HTML from the clipboard goes in cleaned (mailHtml.js), with its
+    // stylesheet written onto the elements. A clipboard with files and no HTML
+    // is the composer's own business (acceptFiles).
+    editor.addEventListener('paste', (e) => {
+      const html = !e.defaultPrevented && e.clipboardData?.getData('text/html');
+      if (!html) return;
+      e.preventDefault();
+      const clean = MailHtml.cleanPaste(html);
+      if (clean) document.execCommand('insertHTML', false, clean);
+    });
+    // HTML dragged in from another window is inserted by the browser. Cleaned
+    // right after, in the same task, so nothing in it is ever painted.
+    editor.addEventListener('input', (e) => {
+      if (e.inputType === 'insertFromDrop' || e.inputType === 'insertFromPaste') MailHtml.scrub(editor);
+    });
+
     editor.dataset.richEditor = '1'; // how the one selectionchange listener below finds us
     editor.addEventListener('focus', () => { activeEditor = editor; syncToolbarState(); });
     editor.addEventListener('input', () => {
@@ -2550,10 +2589,12 @@ const Compose = (() => {
   function payload() {
     const { html, text } = getBody();
     return {
-      identityId: document.getElementById('c-identity').value,
+      identityId: currentIdentity().id || '',
       // Only ever set for a catch-all identity sending as another address at
-      // its domain; undefined — and so absent from the request — otherwise.
+      // its domain (or under another name); undefined — and so absent from the
+      // request — otherwise.
       fromAddress: fromAliasAddress(),
+      fromName: fromAliasName(),
       to: document.getElementById('c-to').value.trim(),
       cc: document.getElementById('c-cc').value.trim() || undefined,
       bcc: document.getElementById('c-bcc').value.trim() || undefined,
@@ -2634,6 +2675,17 @@ const Compose = (() => {
     if (secs > 0) autosaveTimer = setInterval(() => saveDraftNow(true), secs * 1000);
   }
 
+  function clearEditors() {
+    document.getElementById('c-editor').innerHTML = '';
+    document.getElementById('c-editor-plain').value = '';
+    insertedSignatureNode = null;
+    insertedSignaturePlainText = '';
+    plainQuoteTail = '';
+    savedRange = null;
+    attachments = [];
+    renderAttachments();
+  }
+
   /** Actually closes the window — no prompts, no save/discard decision of
    * its own. Callers are expected to have already resolved whatever
    * happens to the draft (sent, saved, or explicitly discarded) before
@@ -2642,7 +2694,11 @@ const Compose = (() => {
     clearInterval(autosaveTimer);
     // The highlight ranges point at text nodes this window is done with.
     Proofread.close();
+    FromPicker.close();
     el().hidden = true;
+    // Nothing of a finished message stays behind in a hidden window — not its
+    // quote, whose images would go on loading, and not its attachments.
+    clearEditors();
     // Whatever just happened here — saved, sent, discarded, scheduled — is what
     // decides whether the message being answered wears a ✎ in the list behind
     // this window (see server/draftLinks.js). One place rather than five,
@@ -3077,7 +3133,6 @@ const Compose = (() => {
   async function sendAt(at) {
     const p = payload();
     if (!p.to) return toast('Add at least one recipient');
-    if (fromAliasInvalid()) return;
     const btn = document.getElementById('btn-send-later');
     btn.disabled = true;
     try {
@@ -3085,6 +3140,7 @@ const Compose = (() => {
         currentIdentity().accountId || state.accounts[0]?.id);
       dirty = false;
       noteFollowUpArmed(p);
+      noteSenderUsed(p);
       close();
       toast(`${I18n.t('Will send')} ${fmtDate(at, { long: true })}`, 5000);
       loadFolders();
@@ -3159,8 +3215,7 @@ const Compose = (() => {
     document.getElementById('btn-send').addEventListener('click', async () => {
       const p = payload();
       if (!p.to) return toast('Add at least one recipient');
-      if (fromAliasInvalid()) return;
-      if (!await attachmentCheck(p)) return;
+        if (!await attachmentCheck(p)) return;
       if (!await subjectCheck(p)) return;
       const btn = document.getElementById('btn-send');
       // Only guards against a double-click firing two sends in the brief
@@ -3178,6 +3233,7 @@ const Compose = (() => {
         const r = await API.send({ ...p, previousUid: draftUid }, currentIdentity().accountId || state.accounts[0]?.id);
         dirty = false;
         noteFollowUpArmed(p);
+        noteSenderUsed(p);
         close();
         // With an undo window configured the server has QUEUED the message
         // rather than sent it (server/index.js's undo branch), and hands back
@@ -3290,8 +3346,7 @@ const Compose = (() => {
     document.getElementById('btn-send-later').addEventListener('click', (e) => {
       const p = payload();
       if (!p.to) return toast('Add at least one recipient');
-      if (fromAliasInvalid()) return;
-      const r = e.currentTarget.getBoundingClientRect();
+        const r = e.currentTarget.getBoundingClientRect();
       showSendLaterMenu(r.left, r.top);
     });
 
@@ -3316,31 +3371,7 @@ const Compose = (() => {
       await discardDraft();
       toast('Draft discarded');
     });
-    document.getElementById('c-identity').addEventListener('change', () => {
-      // Whether there's any REAL content yet (recipients, subject, typed
-      // body — anything beyond whatever open() auto-filled) has to be
-      // judged from BEFORE the signature swap below, not after — the swap
-      // itself always changes the payload (a different signature), which
-      // would otherwise make this look like "real content was just added"
-      // even when literally nothing but the From identity was touched.
-      const wasPristine = JSON.stringify(payload()) === pristinePayload;
-      // A different identity means a different (or no) catch-all domain: the
-      // "Send as" box follows, starting again from that identity's own address.
-      syncFromAlias();
-      // Swaps the signature for the newly-selected identity — see
-      // applySignatureForIdentity's own doc comment for exactly what
-      // "swap" means when the previous one has since been edited/removed.
-      applySignatureForIdentity(currentIdentity(), composeContext);
-      dirty = true;
-      // Nothing but the auto-managed signature changed so far — advance the
-      // pristine baseline to match it, so switching identities alone never
-      // looks like a real edit worth autosaving or prompting to discard on
-      // close (the reported bug: picking an identity with a signature was
-      // silently creating a signature-only draft). If real content already
-      // existed before this switch, leave the baseline alone — that's a
-      // genuine, unrelated edit that still needs to be tracked as dirty.
-      if (wasPristine) pristinePayload = JSON.stringify(payload());
-    });
+    document.getElementById('c-from').addEventListener('click', openFromPicker);
     // Only while compose is actually open and not just minimized in the
     // corner — otherwise Escape pressed for an unrelated reason (closing a
     // message view, a context menu) while a draft sits minimized would

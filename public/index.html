@@ -388,19 +388,16 @@
     </div>
     <div class="compose-body" id="compose-body">
       <div class="compose-row c-from-row">
-        <label for="c-identity">From</label>
-        <!-- The account colour of the selected identity (compose.js#syncFromDot). -->
-        <span class="c-from-dot" id="c-from-dot" aria-hidden="true"></span>
-        <select id="c-identity"></select>
-        <span class="app-icon c-from-caret" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span>
-        <!-- Only for an identity with a catch-all domain (Settings → Identities):
-             the part before the @ of the address this message goes out from.
-             Hidden for every other identity — see compose.js#syncFromAlias. -->
-        <span class="c-from-alias" id="c-from-alias" hidden>
-          <span class="c-from-as">Send as</span>
-          <input id="c-from-local" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64">
-          <span class="c-from-domain" id="c-from-domain" data-no-i18n></span>
-        </span>
+        <label for="c-from">From</label>
+        <!-- Who the message goes out as: account colour, name, address
+             (compose.js#paintSender). Opens the picker with every identity and,
+             for a catch-all domain, any address at it (js/fromPicker.js). -->
+        <button type="button" class="c-from-chip" id="c-from" aria-haspopup="dialog" aria-expanded="false" data-no-i18n>
+          <span class="c-from-dot" aria-hidden="true"></span>
+          <span class="c-from-name"></span>
+          <span class="c-from-addr"></span>
+          <span class="app-icon c-from-caret" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span>
+        </button>
       </div>
       <div class="compose-row">
         <label for="c-to">To</label>
@@ -646,6 +643,7 @@
 <script src="/js/scheduleUtil.js"></script>
 <script src="/js/messageFrame.js"></script>
 <script src="/js/messageZoom.js"></script>
+<script src="/js/mailHtml.js"></script>
 <script src="/js/messageFind.js"></script>
 <script src="/js/attachmentViewer.js"></script>
 <script src="/js/oauth.js"></script>
@@ -658,6 +656,7 @@
 <script src="/js/compose.js"></script>
 <script src="/js/eventTime.js"></script>
 <script src="/js/fromAddress.js"></script>
+<script src="/js/fromPicker.js"></script>
 <script src="/js/calendar.js"></script>
 <script src="/js/shortcuts.js"></script>
 <script src="/js/accountSwitcher.js"></script>

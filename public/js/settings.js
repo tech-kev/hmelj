@@ -1895,7 +1895,7 @@ const Settings = (() => {
       + `<button type="button" class="sig-source" title="${escAttr(I18n.t('View HTML source'))}" tabindex="-1">&lt;/&gt;</button>`;
     return `<div class="sig-editor">
       <div class="editor-toolbar sig-toolbar"><div class="tb-scroll">${Compose.richToolbarHtml({ extras })}</div></div>
-      <div class="sig-rich" id="${key}-rich" contenteditable="true" data-no-i18n>${html}</div>
+      <div class="sig-rich" id="${key}-rich" contenteditable="true" data-no-i18n>${MailHtml.clean(html)}</div>
       <textarea class="sig-src" id="${key}-src" hidden>${esc(html)}</textarea>
       <input type="file" class="sig-img-input" accept="image/*" hidden>
       <input type="hidden" id="${key}" value="${escAttr(html)}">
@@ -2002,7 +2002,7 @@ const Settings = (() => {
 
       wrap.querySelector('.sig-source').addEventListener('click', () => {
         if (rich.hidden) { // currently showing source -> switch back to rich
-          rich.innerHTML = src.value;
+          rich.innerHTML = MailHtml.clean(src.value);
           rich.hidden = false; src.hidden = true;
         } else { // currently showing rich -> switch to source
           src.value = rich.innerHTML;

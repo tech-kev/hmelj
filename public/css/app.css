@@ -1709,31 +1709,6 @@ button.mr-av:hover { filter: brightness(1.08); }
 .compose-row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 .c-subject-row input { font-weight: 600; }
 .compose-row input::placeholder, .compose-row textarea::placeholder { color: var(--text-dim); font-weight: 400; opacity: 1; }
-/* From reads as text with the account's dot in front, the way the design
-   draws it; the caret after it says it is still a choice. */
-.compose-row select {
-  -webkit-appearance: none; appearance: none; cursor: pointer;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.compose-row select option, .compose-row select optgroup { background: var(--surface); color: var(--text); }
-.c-from-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
-.c-from-dot[hidden] { display: none; }
-.c-from-caret { color: var(--text-dim); font-size: calc(16px * var(--ui-scale)); pointer-events: none; margin-left: -8px; }
-/* "Send as [local] @domain", beside the From select for a catch-all identity
-   only (compose.js#syncFromAlias). It takes what it needs and no more, so the
-   select keeps the row; on a phone the pair drops to its own line. */
-.c-from-alias { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
-.c-from-alias[hidden] { display: none; }
-.compose-row .c-from-alias input {
-  flex: 0 1 12ch; width: 12ch; min-width: 6ch; text-align: right; color: var(--text);
-  border-bottom: 1px dashed var(--border);
-}
-.c-from-domain { white-space: nowrap; color: var(--text); }
-@media (max-width: 600px) {
-  .compose-row:has(.c-from-alias:not([hidden])) { flex-wrap: wrap; padding-bottom: 8px; }
-  .c-from-alias { flex: 1 1 100%; padding-left: calc(64px * var(--ui-scale)); }
-  .compose-row .c-from-alias input { flex: 1 1 auto; width: auto; font-size: 16px; }
-}
 /* To/Cc/Bcc are textareas, not inputs, for one reason: an input cannot wrap. A
    reply-all to a message with a dozen people on it put them all on one line
    that had to be scrolled sideways to read. Height is set from the content by
@@ -3226,8 +3201,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 
   .compose-window.large:not(.minimized) .compose-row { min-height: 52px; font-size: calc(16px * var(--ui-scale)); gap: 0; }
   .compose-window.large:not(.minimized) .compose-row label { width: calc(68px * var(--ui-scale)); }
-  .compose-window.large:not(.minimized) .c-from-dot { margin-right: 10px; }
-  .compose-window.large:not(.minimized) .c-from-caret { margin-left: 4px; }
   .compose-window.large:not(.minimized) .compose-row:has(textarea) { padding: 15px 0; }
   .compose-window.large:not(.minimized) .c-cc-toggle { min-height: 36px; margin-top: -8px; margin-bottom: -8px; }
   .compose-window.large:not(.minimized) .compose-editor { font-size: calc(17px * var(--ui-scale)); }
@@ -4993,4 +4966,137 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
 .drag-ghost[data-tone="no"] .dg-hint { color: var(--danger); }
 @media (prefers-reduced-motion: reduce) {
   .drag-ghost, .sidebar .tree-row, .sidebar .acct-head { transition: none; }
+}
+
+/* ===== SOF-196/197/203: composer — foreign HTML, From field ===== */
+/* Whatever a quoted message's own styles say (position, negative margins,
+   transforms), it is clipped to the editor it is in and cannot be drawn over
+   Send, the head or the app. The other half of public/js/mailHtml.js. */
+.compose-editor, .sig-rich { contain: paint; }
+.compose-editor .quoted-block > blockquote { contain: paint; }
+/* A quote written for white paper (dark text without a ground of its own), in a
+   theme where that would be dark on dark: shown on light paper. System colours,
+   so nothing here is a colour of the theme; the attribute is never sent
+   (mailHtml.js#markPaper). */
+.compose-editor blockquote[data-hmelj-paper] {
+  color-scheme: light; background: Canvas; color: CanvasText !important; /* over the quote's inline `inherit` */
+  border-radius: 10px; padding-block: 10px; padding-right: 10px;
+}
+.compose-editor blockquote[data-hmelj-paper] a { color: LinkText; }
+
+/* The sender, as a chip: account colour, name, address. It takes what it needs
+   and gives way from the address first, then the name. */
+.c-from-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%;
+  height: 32px; padding: 0 10px; margin-left: -10px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: calc(14px * var(--ui-scale)); cursor: pointer;
+}
+.c-from-chip:hover, .c-from-chip[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.c-from-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.c-from-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.c-from-dot[hidden] { display: none; }
+.c-from-name { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.c-from-addr { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.c-from-addr:empty { display: none; }
+.c-from-chip:hover .c-from-addr, .c-from-chip[aria-expanded="true"] .c-from-addr { color: inherit; }
+.c-from-caret { flex: none; font-size: calc(15px * var(--ui-scale)); color: var(--text-dim); transition: transform .15s; }
+.c-from-chip[aria-expanded="true"] .c-from-caret { transform: rotate(180deg); }
+
+/* The picker it opens (js/fromPicker.js): same card and layer as .ctx-menu. */
+.from-pop {
+  position: fixed; z-index: 250; width: 400px; display: flex; flex-direction: column; box-sizing: border-box;
+  max-width: calc(100vw - var(--sal) - var(--sar) - 16px);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 18px; box-shadow: var(--shadow-pop); overflow: hidden;
+  font-size: calc(14px * var(--ui-scale)); line-height: 1.4;
+}
+.from-pop:focus { outline: none; }
+.fp-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.fp-alias { padding: 14px 16px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.fp-label { display: block; margin-bottom: 6px; font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
+.fp-field {
+  position: relative; display: flex; align-items: center; height: 42px; box-sizing: border-box; padding: 0 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+}
+.fp-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fp-field.bad { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.fp-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.fp-name-toggle { flex: none; font-size: calc(13px * var(--ui-scale)); padding: 0; }
+.fp-name-toggle[hidden], .fp-name-part[hidden] { display: none; }
+.fp-name-part { margin-top: 12px; }
+.fp-field input {
+  flex: 1 1 0; min-width: 8ch; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text);
+  font: inherit; font-size: calc(15px * var(--ui-scale));
+}
+.fp-field input::placeholder, .fp-search input::placeholder { color: var(--text-dim); opacity: 1; }
+#fp-local { font-weight: 600; }
+#fp-local::placeholder { font-weight: 400; }
+.fp-domain { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: calc(15px * var(--ui-scale)); }
+.fp-domain-sel { -webkit-appearance: none; appearance: none; border: 0; background: none; font-family: inherit; padding: 0 20px 0 0; height: 100%; cursor: pointer; }
+.fp-domain-sel option { background: var(--surface); color: var(--text); }
+.fp-domain-sel:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+.fp-domain-caret { position: absolute; right: 12px; pointer-events: none; color: var(--text-dim); }
+.fp-alias-foot { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.fp-preview { flex: 1 1 auto; min-width: 0; margin: 0; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); overflow-wrap: anywhere; }
+.fp-preview-who { color: var(--text); font-weight: 600; }
+.fp-preview.fp-error { color: var(--danger); }
+.fp-use { flex: none; height: 38px; padding: 0 18px; border-radius: 12px; font-size: calc(14px * var(--ui-scale)); }
+.fp-use:disabled { opacity: .45; cursor: default; }
+.fp-search { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 48px; background: var(--surface); border-bottom: 1px solid var(--border); color: var(--text-dim); }
+.fp-search .app-icon { flex: none; font-size: calc(17px * var(--ui-scale)); }
+.fp-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.fp-search:focus-within .app-icon { color: var(--accent-ink); }
+.fp-list { padding: 6px 8px 10px; }
+.fp-heading { padding: 10px 10px 4px; font-size: calc(12px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-row { display: flex; align-items: center; gap: 12px; min-height: 46px; box-sizing: border-box; padding: 6px 10px; border-radius: 11px; cursor: pointer; }
+.fp-row.active { background: var(--hover); }
+.fp-row.sel { background: var(--accent-soft); color: var(--accent-ink); }
+.fp-row.sel.active { box-shadow: inset 0 0 0 2px var(--accent); }
+.fp-dot { width: 10px; height: 10px; margin: 0 4px; border-radius: 50%; flex: none; }
+.fp-ic { flex: none; font-size: calc(18px * var(--ui-scale)); color: var(--text-dim); }
+.fp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fp-title, .fp-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-title { font-weight: 500; }
+.fp-row.sel .fp-title { font-weight: 600; }
+.fp-sub { font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+.fp-row.sel .fp-sub { color: inherit; opacity: .8; }
+.fp-check { flex: none; font-size: calc(18px * var(--ui-scale)); }
+.fp-note { margin: 0; padding: 16px 10px; color: var(--text-dim); }
+
+.from-pop.from-sheet {
+  left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; border: 0; border-radius: 26px 26px 0 0;
+  max-height: calc(100% - var(--sat) - 48px); font-size: calc(16px * var(--ui-scale));
+  animation: ctx-sheet-in .2s ease-out;
+}
+.from-sheet .ctx-grip { flex: none; }
+.fp-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 8px 20px; }
+.fp-head-title { font-weight: 700; font-size: calc(18px * var(--ui-scale)); }
+.fp-close { width: 44px; height: 44px; font-size: calc(22px * var(--ui-scale)); color: var(--text-dim); }
+.from-sheet .fp-scroll { padding: 0 calc(8px + var(--sar)) calc(16px + var(--sab)) calc(8px + var(--sal)); }
+.from-sheet .fp-alias { margin: 0 8px 6px; border: 0; border-radius: 18px; }
+.from-sheet .fp-field { height: 50px; border-radius: 14px; }
+/* 16px keeps iOS from zooming in on a focused field. */
+.from-sheet .fp-field input, .from-sheet .fp-search input, .from-sheet .fp-domain { font-size: max(16px, calc(16px * var(--ui-scale))); }
+.from-sheet .fp-label { font-size: calc(14px * var(--ui-scale)); }
+.from-sheet .fp-preview { font-size: calc(14px * var(--ui-scale)); }
+.from-sheet .fp-alias-foot { flex-direction: column; align-items: stretch; }
+.from-sheet .fp-use { height: 46px; padding: 0 22px; border-radius: 14px; font-size: calc(16px * var(--ui-scale)); }
+.from-sheet .fp-search { height: 54px; }
+.from-sheet .fp-row { min-height: 56px; border-radius: 14px; }
+.from-sheet .fp-heading { font-size: calc(14px * var(--ui-scale)); }
+.from-sheet .fp-sub { font-size: calc(14px * var(--ui-scale)); }
+@media (prefers-reduced-motion: reduce) { .from-pop.from-sheet { animation: none; } .c-from-caret { transition: none; } }
+@media (max-width: 900px) {
+  /* Name over address: side by side a phone cuts both of them short. */
+  .compose-window.large:not(.minimized) .c-from-chip {
+    display: inline-grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 10px; align-content: center;
+    height: 48px; padding: 0 14px; margin: 6px 0 6px -14px; border-radius: 16px; text-align: left; line-height: 1.3;
+    font-size: calc(15px * var(--ui-scale));
+  }
+  .compose-window.large .c-from-dot, .compose-window.large .c-from-caret { grid-row: 1 / 3; align-self: center; }
+  .compose-window.large .c-from-dot { grid-column: 1; }
+  .compose-window.large .c-from-caret { grid-column: 3; }
+  .compose-window.large .c-from-name { grid-area: 1 / 2; }
+  .compose-window.large .c-from-addr { grid-area: 2 / 2; font-size: calc(13px * var(--ui-scale)); }
+  .compose-window.large .c-from-name:has(+ .c-from-addr:empty) { grid-row: 1 / 3; }
 }

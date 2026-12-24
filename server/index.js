@@ -25,7 +25,7 @@ import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
 import * as outOfOffice from './outOfOffice.js';
-import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, assertFrom } from './catchAll.js';
+import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, effectiveName, assertFrom } from './catchAll.js';
 import {
   requireAuth, createSession, destroySession, sessionFromRequest,
   setSessionCookie, clearSessionCookie, parseCookies, COOKIE_NAME,
@@ -5149,8 +5149,9 @@ async function saveDraft(payload, acc, previousUid) {
   // a draft save is automatic, and an address that is not allowed simply falls
   // back to the identity's own rather than losing what somebody wrote.
   const fromEmail = effectiveFrom(identity, acc, payload.fromAddress);
+  const fromName = effectiveName(identity, acc, payload.fromName);
   const raw = await buildRaw({
-    from: identity.name ? { name: identity.name, address: fromEmail } : fromEmail,
+    from: fromName ? { name: fromName, address: fromEmail } : fromEmail,
     to: payload.to || undefined,
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
