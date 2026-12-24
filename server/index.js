@@ -1229,6 +1229,8 @@ app.patch('/api/accounts/:id', (req, res) => {
   if (accounts.isOwnAccount(viewerKey, id)) {
     const allowed = ['label', 'color', 'sentFolder', 'draftsFolder', 'trashFolder', 'junkFolder', 'archiveFolder', 'autoArchiveDays', 'hiddenFolders', 'disabled', 'monitorMode', 'pollIntervalMs', 'notificationSchedule', 'folderNotificationSchedules', 'searchIndex', 'snoozeFolder', 'authservId'];
     const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
+    // Before it is written: see store.js#getHolidayRegionFor.
+    if ('notificationSchedule' in patch || 'folderNotificationSchedules' in patch) store.pinHolidayRegion();
     const wasIndexed = !!accounts.getAccount(id)?.searchIndex;
     accounts.updateAccountFields(id, patch);
     // Turning full-text search OFF takes effect at once, and means it: the
@@ -1444,7 +1446,7 @@ function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flagg
 // reasoning as queryUnifiedGrouped above, but no merge/slice needed since a
 // Set union is trivially correct regardless of which group a pair came from.
 function mutedPairsForGroups(groups) {
-  const opts = { holidayOverrides: store.getHolidayOverrides(), customHolidays: store.getCustomHolidays() };
+  const opts = { holidayOverrides: store.getHolidayOverrides(), customHolidays: store.getCustomHolidays(), holidayRegion: store.getHolidayRegion() };
   const pairs = new Set();
   for (const [groupKey, groupAccounts] of groups) {
     for (const p of schedule.mutedFolderPairsFor(groupKey, groupAccounts, opts)) pairs.add(p);
@@ -3032,8 +3034,13 @@ app.delete('/api/trusted-senders/:address', (req, res) => {
 app.get('/api/filters', (req, res) => res.json(store.getFilters()));
 app.put('/api/filters', (req, res) => res.json(store.saveFilters(req.body || [])));
 app.post('/api/filters/run', wrap(async (req, res) => {
-  const { folder = 'INBOX' } = req.body || {};
-  const result = await runFilters(folder);
+  const { folder = 'INBOX', filterIds } = req.body || {};
+  // Anything but a list must not turn into "all of them": somebody who unticked
+  // filters would have them run after all.
+  if (filterIds != null && !(Array.isArray(filterIds) && filterIds.every((id) => typeof id === 'string'))) {
+    return res.status(400).json({ error: 'filterIds must be a list' });
+  }
+  const result = await runFilters(folder, { only: filterIds ?? null });
   // Same cache maintenance the interactive move route does, for the same
   // reason: filters.js moves messages on the mail server but owns no cache, so
   // without this the source folder keeps a row for a message that has left it
@@ -3058,8 +3065,7 @@ app.post('/api/filters/run', wrap(async (req, res) => {
 }));
 
 // ---------- notification scheduler: holiday calendar ----------
-// Built-in Slovenian calendar (server/holidays.js, hardcoded — a full country selector
-// is a bigger feature this doesn't attempt) merged with this login's own per-date
+// Built-in calendar of the chosen region (server/holidays.js) merged with this login's own per-date
 // work-free overrides for those AND their own custom holidays (recurring every year,
 // month/day only — see holidays.js#resolveHolidaysForYear and store.js's
 // getCustomHolidays/getHolidayOverrides). See server/schedule.js for how a schedule's
@@ -3067,7 +3073,7 @@ app.post('/api/filters/run', wrap(async (req, res) => {
 app.get('/api/holidays', (req, res) => {
   const year = +(req.query.year) || new Date().getFullYear();
   const overrides = store.getHolidayOverrides();
-  const list = holidays.resolveHolidaysForYear(year, store.getCustomHolidays()).map((h) => ({
+  const list = holidays.resolveHolidaysForYear(year, store.getCustomHolidays(), store.getHolidayRegion()).map((h) => ({
     ...h,
     // A custom entry's own workFree field is authoritative — no separate override layer
     // for those (see holidays.js's doc comment on resolveHolidaysForYear).
@@ -3075,15 +3081,30 @@ app.get('/api/holidays', (req, res) => {
   }));
   res.json(list);
 });
-// The map is complete for ONE year, the one Settings has on screen; what was
-// chosen for the others stays.
+// The map is complete for ONE year, the one Settings has on screen, and for the
+// calendar in use; what was chosen for other years, or for a day only another
+// country's calendar has, stays.
 app.patch('/api/holidays', (req, res) => {
   const year = String(+req.query.year || '');
-  const others = year ? Object.entries(store.getHolidayOverrides()).filter(([date]) => !date.startsWith(`${year}-`)) : [];
+  const region = store.pinHolidayRegion();
+  const shown = new Set(year ? holidays.getHolidaysForYear(+year, region).map((h) => h.date) : []);
+  const others = year ? Object.entries(store.getHolidayOverrides()).filter(([date]) => !shown.has(date)) : [];
   res.json(store.saveHolidayOverrides({ ...Object.fromEntries(others), ...(req.body || {}) }));
 });
 
-// Custom (user-added, non-Slovenian-specific) holidays — {month, day, name, workFree},
+// Whose holidays: {country: 'DE'|'SI'|'none', state}. `states` is what there is to
+// choose from in Germany, in the order of the names.
+app.get('/api/holidays/region', (_req, res) => res.json({
+  ...store.getHolidayRegion(),
+  states: Object.entries(holidays.GERMAN_STATES).map(([code, name]) => ({ code, name })),
+}));
+app.put('/api/holidays/region', (req, res) => {
+  const region = holidays.normalizeRegion(req.body);
+  if (!region) return res.status(400).json({ error: 'Unknown country or state' });
+  res.json(store.saveHolidayRegion(region));
+});
+
+// Custom (user-added, not tied to a country) holidays — {month, day, name, workFree},
 // no year: recurs every year automatically, same as the built-in entries.
 app.post('/api/holidays/custom', (req, res) => {
   const { month, day, name, workFree } = req.body || {};
@@ -3097,7 +3118,7 @@ app.post('/api/holidays/custom', (req, res) => {
 });
 // Only workFree is ever patched today (the Scheduler UI's per-holiday checkbox — a
 // custom entry's own field, not the separate holiday-overrides map the built-in
-// Slovenian entries use, see holidays.js#resolveHolidaysForYear), but takes a generic
+// entries use, see holidays.js#resolveHolidaysForYear), but takes a generic
 // patch object for the same reason server/accounts.js's updateAccountFields does.
 app.patch('/api/holidays/custom/:id', (req, res) => {
   const list = store.getCustomHolidays();
@@ -3151,6 +3172,7 @@ app.get('/api/folders', wrap(async (req, res) => {
         new Date().getFullYear(),
         store.getHolidayOverridesFor(viewerKey),
         store.getCustomHolidaysFor(viewerKey),
+        store.getHolidayRegionFor(viewerKey),
       ),
     }
     : null;

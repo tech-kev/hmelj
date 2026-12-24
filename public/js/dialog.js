@@ -7,6 +7,48 @@ const Dialog = (() => {
   // topmost one, the same as its Escape key / backdrop tap would.
   const open = [];
 
+  /** Calls `leave` for a click beside the window: both ends of it on the
+   *  backdrop itself, not just the press. Selecting an address out of an event's
+   *  notes and releasing past the edge of the dialog is a drag that ENDS on the
+   *  backdrop — closing there throws away the selection and the dialog with it,
+   *  which is what makes text look uncopyable. And a press that dismissed
+   *  something on top (a menu, another dialog) has not started here, so one
+   *  click only ever closes one layer. */
+  function onOutsideClick(backdrop, leave) {
+    let pressed = false;
+    backdrop.addEventListener('mousedown', (e) => { pressed = e.target === backdrop && !e.button; });
+    backdrop.addEventListener('mouseup', (e) => {
+      const both = pressed && e.target === backdrop;
+      pressed = false;
+      if (both) leave();
+    });
+  }
+
+  /** Watches what is typed under `root`; the answer says whether any of it is
+   *  still there. Ticks and selections do not count: they are quickly made again. */
+  function watchTyping(root) {
+    const typed = new Set();
+    root.addEventListener('input', (e) => typed.add(e.target));
+    return () => [...typed].some((el) => el.isConnected && !['checkbox', 'radio', 'range', 'color', 'search'].includes(el.type) && el.tagName !== 'SELECT'
+      && (el.isContentEditable ? !!el.textContent.trim() : el.value !== el.defaultValue));
+  }
+  const discardTyped = () => confirm(I18n.t('What you typed here has not been saved.'), { title: I18n.t('Discard your input?'), okLabel: I18n.t('Discard'), danger: true });
+
+  /** Remembers who has the keyboard; the answer gives it back, to be called once
+   *  the window that took it is gone. A button that was drawn again meanwhile is
+   *  found by its id; one inside a menu that has closed hands over to `fallback`.
+   *  Not into a text field on a touch screen, which would bring the keyboard up. */
+  function keepFocus(fallback = null) {
+    const from = document.activeElement;
+    return () => {
+      if (!from || from === document.body) return;
+      const shown = (el) => el?.isConnected && el.checkVisibility();
+      const to = [from, from.id && document.getElementById(from.id), fallback && document.querySelector(fallback)].find(shown);
+      if (!to || (to.matches('input, textarea, [contenteditable="true"]') && matchMedia('(hover: none)').matches)) return;
+      to.focus({ preventScroll: true });
+    };
+  }
+
   // `title` is TEXT and escaped here: it is routinely something out of a mail or
   // a calendar somebody else writes to (an event's title, a folder's name).
   function build({ title, bodyHtml, buttons, expandable = false }) {
@@ -39,8 +81,11 @@ const Dialog = (() => {
     return backdrop;
   }
 
+  // `keep`: what is shown exists nowhere else (recovery codes, a new app
+  // password), so a click beside the window does nothing.
   function run(opts) {
     return new Promise((resolve) => {
+      const giveFocusBack = keepFocus('#btn-user-menu');
       const backdrop = build(opts);
       const modal = backdrop.querySelector('.dialog');
       const input = backdrop.querySelector('input, textarea, select');
@@ -70,6 +115,7 @@ const Dialog = (() => {
         backdrop.remove();
         const i = open.indexOf(entry);
         if (i !== -1) open.splice(i, 1);
+        giveFocusBack();
         resolve(value);
       };
       // `validate` answers with what is wrong, or nothing. The form then stays
@@ -151,15 +197,13 @@ const Dialog = (() => {
           else if (v === 'cancel') finish(null);
           else finish(v);
         }));
-      // Both ends on the backdrop, not just the press. Selecting an address out
-      // of an event's notes and releasing past the edge of the dialog is a drag
-      // that ENDS on the backdrop — closing there throws away the selection and
-      // the dialog with it, which is what makes text look uncopyable.
-      let pressedBackdrop = false;
-      backdrop.addEventListener('mousedown', (e) => { pressedBackdrop = e.target === backdrop; });
-      backdrop.addEventListener('mouseup', (e) => {
-        if (pressedBackdrop && e.target === backdrop) finish(null);
-        pressedBackdrop = false;
+      // Beside the window is Cancel — unless that would lose something typed,
+      // which a stray click should not do without asking.
+      const typed = watchTyping(modal);
+      onOutsideClick(backdrop, async () => {
+        if (opts.keep || submitting) return;
+        if (typed() && !await discardTyped()) return;
+        finish(null);
       });
       modal.addEventListener('keydown', (e) => {
         // stopPropagation, because this keypress is now SPENT. finish() removes
@@ -218,10 +262,11 @@ const Dialog = (() => {
    *  is a field to copy out of rather than a sentence. Only one of the two is
    *  ever used, and `message` is escaped; `bodyHtml` is not, so it must never
    *  carry anything a user typed. */
-  function alert(message, { title = '', bodyHtml = null, onOpen = null } = {}) {
+  function alert(message, { title = '', bodyHtml = null, onOpen = null, keep = false } = {}) {
     return run({
       title,
       onOpen,
+      keep,
       bodyHtml: bodyHtml ?? `<div class="dialog-message">${esc(message)}</div>`,
       buttons: [{ label: 'OK', value: 'ok', primary: true }],
     });
@@ -263,15 +308,15 @@ const Dialog = (() => {
   }
 
   /** Arbitrary form dialog: bodyHtml + getValue(root). Used by the account wizard. */
-  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false, validate = null, submit = null } = {}) {
-    return run({ title, onOpen, validate, submit, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
+  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false, validate = null, submit = null, keep = false } = {}) {
+    return run({ title, onOpen, validate, submit, keep, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true, danger }],
       getValue });
   }
 
   function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
 
-  return { prompt, confirm, alert, form, choose, cancelTop };
+  return { prompt, confirm, alert, form, choose, cancelTop, onOutsideClick, watchTyping, discardTyped, keepFocus };
 })();
 
 /* ---------- Tab stays in the window on top ----------

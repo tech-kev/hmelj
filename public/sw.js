@@ -64,6 +64,7 @@ const SHELL = [
   '/js/calendar.js',
   '/js/shortcuts.js',
   '/js/accountSwitcher.js',
+  '/js/runFilters.js',
   '/js/logout.js',
   '/js/dragMove.js',
   '/js/singlePane.js',

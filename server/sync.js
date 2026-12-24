@@ -281,7 +281,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   if (effective) {
     const holidayOverrides = store.getHolidayOverridesFor(uKey);
     const customHolidays = store.getCustomHolidaysFor(uKey);
-    const workFreeDateSet = schedule.workFreeDateSetFor(new Date().getFullYear(), holidayOverrides, customHolidays);
+    const workFreeDateSet = schedule.workFreeDateSetFor(new Date().getFullYear(), holidayOverrides, customHolidays, store.getHolidayRegionFor(uKey));
     if (schedule.isMutedNow(effective, { now: new Date(), workFreeDateSet })) {
       keptQuiet();
       slog.debug(`${account.label}/${folder.path}: notification muted by schedule — skipping push for ${freshMessages.length} message(s)`);
