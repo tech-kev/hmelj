@@ -2124,7 +2124,8 @@
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
-    "Your mailbox password": "Vaše geslo poštnega predala"
+    "Your mailbox password": "Vaše geslo poštnega predala",
+    "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili"
   },
   "prefixes": [
     [

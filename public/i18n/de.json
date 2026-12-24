@@ -2124,7 +2124,8 @@
     "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
     "Device": "Gerät",
     "This file is not a font": "Diese Datei ist keine Schriftart",
-    "Your mailbox password": "Dein Postfachpasswort"
+    "Your mailbox password": "Dein Postfachpasswort",
+    "The invitation names no organizer to answer": "In der Einladung steht kein Organisator, dem man antworten könnte"
   },
   "prefixes": [
     [

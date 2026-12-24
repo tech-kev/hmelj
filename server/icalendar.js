@@ -518,6 +518,9 @@ export function parseInvitation(text) {
     description: ev.description || '',
     status: ev.status || null,
     recurrence: ev.rrule || null,
+    // Set when the invitation is about ONE date of a series; the answer has to
+    // name the same date (itip.js#buildReply).
+    recurrenceId: ev.recurrenceId || null,
     start: ev.start,
     end: ev.end,
     allDay: !!ev.allDay,

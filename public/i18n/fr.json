@@ -2124,7 +2124,8 @@
     "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
     "Device": "Appareil",
     "This file is not a font": "Ce fichier n'est pas une police",
-    "Your mailbox password": "Votre mot de passe de messagerie"
+    "Your mailbox password": "Votre mot de passe de messagerie",
+    "The invitation names no organizer to answer": "L’invitation ne nomme aucun organisateur à qui répondre"
   },
   "prefixes": [
     [

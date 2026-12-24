@@ -19,6 +19,7 @@ import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
+import { answerByMail } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
@@ -4458,9 +4459,9 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
  * this possible with no calendar of our own — full calendaring is a separate,
  * later thing.
  *
- * An IMAP account has no such server-side operation: answering there means
- * composing an iTIP METHOD:REPLY message by hand. Not built yet, and this says
- * so plainly rather than appearing to work.
+ * An IMAP or JMAP account has no such server-side operation: there the answer is
+ * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail). The
+ * invitation itself stays in the mailbox.
  */
 app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
@@ -4478,7 +4479,10 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   if (!isActionable(msg.invitation)) {
     return res.status(400).json({ error: 'This message is not a meeting invitation that can be answered' });
   }
-  const result = await imap.respondToMeeting(folder, uid, { action, comment: String(comment || '').slice(0, 4000), sendResponse: sendResponse !== false });
+  const answer = { action, comment: String(comment || '').slice(0, 4000), sendResponse: sendResponse !== false };
+  const result = imap.canRespondToMeeting()
+    ? await imap.respondToMeeting(folder, uid, answer)
+    : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
 
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send',

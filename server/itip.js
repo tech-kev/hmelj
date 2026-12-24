@@ -25,13 +25,15 @@
 import { sendMail } from './smtpClient.js';
 import { parseCalendar } from './icalendar.js';
 import { store } from './store.js';
+import { effectiveFrom } from './catchAll.js';
 import * as pushI18n from './pushI18n.js';
+import { escapeText, foldLine } from './contentLine.js';
 import { log } from './log.js';
 
 const ilog = log.scope('itip');
 
 /** METHODs Hmelj sends. REPLY is sent by the ANSWERING side and is handled by
- *  the existing invitation path in server/index.js, not from here. */
+ *  answerByMail below. */
 const SENDABLE = new Set(['REQUEST', 'CANCEL']);
 
 /**
@@ -145,14 +147,73 @@ export function buildReply({ invitation, me, partstat, comment = '' }) {
   lines.push(`ATTENDEE;PARTSTAT=${partstat}:mailto:${me}`);
   // Which occurrence is being answered. Without it, declining one week of a
   // weekly meeting declines the whole series.
-  if (invitation.recurrenceIdRaw) lines.push(`RECURRENCE-ID:${invitation.recurrenceIdRaw}`);
-  if (comment) lines.push(`COMMENT:${String(comment).replace(/[\r\n]+/g, ' ')}`);
+  if (invitation.recurrenceId) lines.push(recurrenceLine(invitation.recurrenceId));
+  if (invitation.summary) lines.push(`SUMMARY:${escapeText(invitation.summary)}`);
+  if (comment) lines.push(`COMMENT:${escapeText(comment)}`);
   lines.push(`DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, '')}`);
   lines.push('END:VEVENT', 'END:VCALENDAR');
-  return lines.join('\r\n') + '\r\n';
+  return lines.map(foldLine).join('\r\n') + '\r\n';
 }
 
-/** The `text/calendar` attachment for a reply, for a caller that is sending one
- *  itself (server/index.js's invitation route, for an IMAP account that has no
- *  server to answer on its behalf). */
-export const replyPart = (ical) => calendarPart(ical, 'REPLY');
+/** A date as iCalendar writes it. A floating one keeps its wall clock: nobody
+ *  knows which instant it is, and the organizer only compares the text. */
+function recurrenceLine({ iso, allDay, floating }) {
+  if (allDay) return `RECURRENCE-ID;VALUE=DATE:${String(iso).slice(0, 10).replace(/-/g, '')}`;
+  const compact = (v) => v.replace(/[-:]|\.\d+/g, '');
+  return `RECURRENCE-ID:${floating ? compact(String(iso).slice(0, 19)) : compact(new Date(iso).toISOString())}`;
+}
+
+const ANSWERS = {
+  accept: { partstat: 'ACCEPTED', word: 'Accepted' },
+  tentative: { partstat: 'TENTATIVE', word: 'Maybe' },
+  decline: { partstat: 'DECLINED', word: 'Declined' },
+};
+
+/**
+ * Answers an invitation from an account whose server cannot do it (IMAP, JMAP):
+ * a mail to the organizer, sent as the address that was invited — an answer
+ * from any other one is an answer from a stranger to most calendars.
+ *
+ * Without `sendResponse` there is nothing to do: with no server-side calendar
+ * behind the account there is nowhere to record it.
+ */
+export async function answerByMail({ acc, uKey, msg, action, comment = '', sendResponse = true }) {
+  if (!sendResponse) return { sent: false, consumed: false };
+  const { invitation } = msg;
+  const to = invitation.organizer?.address;
+  if (!to) throw Object.assign(new Error('The invitation names no organizer to answer'), { status: 400 });
+
+  const { identity, me } = invitedAs(store.getIdentities().filter((i) => i.accountId === acc.id), acc, invitation.attendees);
+  const { partstat, word } = ANSWERS[action];
+  const said = pushI18n.t(store.getSettingsFor(uKey).language || 'en', word);
+  const text = String(comment || '').trim();
+  await sendMail({
+    identityId: identity?.id,
+    fromAddress: me,
+    to,
+    subject: `${said}: ${invitation.summary || msg.subject || ''}`.trim(),
+    text: text || said,
+    inReplyTo: msg.messageId || undefined,
+    references: msg.messageId || undefined,
+    calendar: { method: 'REPLY', content: buildReply({ invitation, me, partstat, comment: text }) },
+    prefilledRecipients: [to],
+  });
+  ilog.info(`REPLY (${partstat}) sent for "${invitation.summary || invitation.uid}"`);
+  return { sent: true, consumed: false };
+}
+
+/** Which of the account's identities the invitation went to, and the exact
+ *  address. A catch-all one answers as whatever address was invited. */
+export function invitedAs(identities, acc, attendees = []) {
+  const invited = attendees.map((a) => String(a?.address || '').trim()).filter(Boolean);
+  for (const address of invited) {
+    const identity = identities.find((i) => i.email?.toLowerCase() === address.toLowerCase());
+    if (identity) return { identity, me: identity.email };
+  }
+  for (const address of invited) {
+    const identity = identities.find((i) => effectiveFrom(i, acc, address).toLowerCase() === address.toLowerCase());
+    if (identity) return { identity, me: address };
+  }
+  const identity = identities.find((i) => i.default) || identities[0] || null;
+  return { identity, me: identity?.email || acc.email };
+}
