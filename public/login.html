@@ -22,6 +22,7 @@
   .login-card .logo img { width: 64px; height: 64px; }
   .login-card h1 { font-size: calc(22px * var(--ui-scale)); font-weight: 600; letter-spacing: -.01em; text-align: center; margin: 8px 0 4px; color: var(--text); }
   .login-card .sub { text-align: center; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); margin-bottom: 24px; }
+  #totp-hint { margin: 8px 0 0; }
   .login-card label { display: block; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); margin: 14px 0 4px; }
   .login-card input { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: calc(15px * var(--ui-scale));
     border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); }
@@ -175,7 +176,11 @@
     modeBtn.hidden = !allowSignup;
     modeBtn.textContent = I18n.t(signupMode ? 'I already have an account' : 'Create account');
   };
-  modeBtn.addEventListener('click', () => { signupMode = !signupMode; applyMode(); });
+  modeBtn.addEventListener('click', () => {
+    signupMode = !signupMode;
+    document.getElementById('error').textContent = ''; // it was about the other form
+    applyMode();
+  });
   applyMode();
 
   /* ---------- single sign-on (server/oidc.js) ----------
