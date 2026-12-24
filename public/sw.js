@@ -58,6 +58,7 @@ const SHELL = [
   '/js/shortcuts.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
+  '/js/notifications.js',
   '/js/app.js',
   // Every icon in public/images. They are in the shell rather than left to
   // runtime caching because a runtime-cached file is only there after it has
@@ -94,6 +95,10 @@ const SHELL = [
   '/icons/icon-512.png',
 ];
 
+// What this browser has been told so far (see "Web Push" below). Not part of
+// the app shell, so an update must not throw it away with the old one.
+const PUSH_STATE = 'hmelj-push-state';
+
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -101,7 +106,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== PUSH_STATE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -214,110 +219,183 @@ async function setBadge(total) {
 // notification or a single "while you were away" line.
 const STALE_PUSH_MS = 20 * 60e3;
 
+/* ---------- nothing lost, nothing twice ----------
+ * Every notification carries its number in this login's journal (`seq`) and the
+ * number of the one before it (`prev`, see server/pushJournal.js). The last
+ * number seen here is kept, so a push whose predecessor never arrived — the
+ * push service dropped it, folded several into one, or this browser was closed
+ * for longer than it keeps them — is noticed, and what is missing is fetched
+ * from the server, which only returns mail that is still unread. app.js moves
+ * the number forward whenever the message list is on screen
+ * (Notifications.markSeen): what somebody has had in front of them is not
+ * announced to them afterwards.
+ */
+async function lastSeq() {
+  try { return Number(await (await (await caches.open(PUSH_STATE)).match('/seq'))?.text()) || 0; } catch { return 0; }
+}
+async function storeSeq(seq) {
+  try {
+    if (seq > await lastSeq()) await (await caches.open(PUSH_STATE)).put('/seq', new Response(String(seq)));
+  } catch { /* storage refused: catching up is off, everything else works */ }
+}
+
+/** `{ events, news }` from the server, or null when it cannot be asked (no
+ *  connection, no session). It gets a few seconds: the notification in hand is
+ *  waiting for the answer. */
+async function fetchMissed(since, current) {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 6000);
+    const res = await fetch(`/api/push/missed?since=${since}&current=${current}`, { signal: ctl.signal }).finally(() => clearTimeout(timer));
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
+}
+
+/** Tells the server that a test notification really is on this screen — the
+ *  only honest answer to "did it work?" (server/push.js#sendTest). */
+async function ackTest(testId) {
+  try {
+    const sub = await self.registration.pushManager.getSubscription();
+    if (sub) await apiPost('/api/push/ack', { testId, endpoint: sub.endpoint });
+  } catch { /* Settings then says it was accepted but not confirmed */ }
+}
+
+function showPush(data, { silent = false } = {}) {
+  return self.registration.showNotification(data.title || 'Hmelj', {
+    body: data.body || '',
+    icon: data.icon || '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: data.tag,
+    silent,
+    // Without this, a second notification reusing the same `tag` (the
+    // test button always does — 'hmelj-test' every time; real mail never
+    // does, each message has its own uid-based tag) silently replaces the
+    // first in the tray with no new alert/heads-up, so repeat presses
+    // after the first one can look like they simply stopped arriving.
+    // Pointless (and contradictory) when we've deliberately gone silent —
+    // and without a tag, which some browsers refuse outright.
+    renotify: !silent && !!data.tag,
+    ...(data.sentAt ? { timestamp: Number(data.sentAt) } : {}),
+    data: data.data || {},
+    // Mark as read / Delete — see the notificationclick handler below.
+    // Titles arrive already translated into the recipient's own Hmelj
+    // language (server/sync.js#notificationActions): nothing of ours is
+    // running on this device to translate them afterwards, and I18n isn't
+    // loaded in a service worker anyway.
+    //
+    // Rendered as real buttons by Chrome/Edge (desktop and Android, tab or
+    // installed PWA). Firefox and iOS Safari have never implemented
+    // notification actions — they ignore this array silently, leaving the
+    // default tap-to-open there, which is why the native Android app builds
+    // its own buttons from the same payload instead of relying on this.
+    actions: data.actions || [],
+  });
+}
+
+// One at a time: several queued pushes arrive together, and each decides from
+// what the one before it has just written.
+let pushQueue = Promise.resolve();
+
 self.addEventListener('push', (e) => {
   let data = {};
   // A payload that won't parse still has to end in a visible notification —
   // see the userVisibleOnly note below.
   try { data = e.data ? e.data.json() : {}; } catch { data = {}; }
-  e.waitUntil((async () => {
-    // Any open Hmelj window/tab — focused or just sitting in a background
-    // tab — gets told to quietly refresh its own counts/badges right now
-    // (reconcileMessages/reconcileFolders, see the 'hmelj-refresh' listener
-    // in app.js) instead of waiting on its own ~15s poll to eventually
-    // notice.
-    const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of clientsList) c.postMessage({ type: 'hmelj-refresh' });
+  const done = pushQueue.then(() => handlePush(data));
+  pushQueue = done.catch(() => {});
+  e.waitUntil(done);
+});
 
-    // A push the push service was holding for us while this browser wasn't
-    // running (see server/push.js's TTL/topic) can still arrive minutes
-    // late, and when several were queued they all land at once — the
-    // "switched the laptop on and Firefox replayed everything I already
-    // read on my phone" report. Those are answered with ONE collapsed
-    // entry (fixed tag, so the whole burst folds into a single tray item,
-    // silent, no repeated alert) rather than a wall of stale mail, and the
-    // badge is re-read from the server rather than trusted from a payload
-    // that was composed before any of it was read. `test` pushes are never
-    // treated this way — the whole point of that button is to see the real
-    // thing arrive.
-    const sentAt = Number(data.sentAt) || 0;
-    const staleAfter = Number(data.staleAfterMs) || STALE_PUSH_MS;
-    // A CALENDAR reminder is never collapsed. The collapse exists because a
-    // burst of stale mail notifications is noise standing for mail that is
-    // still in the mailbox; a stale reminder is different in both halves —
-    // there is never a burst of them (the server already refuses to send one
-    // whose moment has passed, see server/calendarReminders.js), and folding
-    // one into "New mail arrived while you were away" would be actively wrong.
-    const isCalendar = data.kind === 'calendar';
-    const stale = !data.test && !data.badgeOnly && !isCalendar && sentAt > 0 && Date.now() - sentAt > staleAfter;
+async function handlePush(data) {
+  // Any open Hmelj window/tab — focused or just sitting in a background
+  // tab — gets told to quietly refresh its own counts/badges right now
+  // (reconcileMessages/reconcileFolders, see the 'hmelj-refresh' listener
+  // in app.js) instead of waiting on its own ~15s poll to eventually
+  // notice.
+  const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const c of clientsList) c.postMessage({ type: 'hmelj-refresh' });
 
-    // The launcher/dock/home-screen badge, straight from the payload — this
-    // is the only thing that can keep it correct while the app is CLOSED
-    // (nothing else runs then), and it's what lets the badge go DOWN after
-    // mail is read somewhere else, not just up when mail arrives.
-    // Mail's unread count, and only mail's: a calendar reminder carries no
-    // unreadTotal and must not be able to blank the badge by omission.
-    if (!isCalendar) await setBadge(data.unreadTotal);
-    if (stale) {
-      await refreshBadgeFromServerThrottled();
-      // No action buttons here deliberately: this stands for an unknown
-      // number of messages the way the "N more" summary does, and a Delete
-      // on a notification that may be hours old and already dealt with
-      // elsewhere is the one action you can't take back.
-      return self.registration.showNotification('Hmelj', {
-        body: data.staleBody || 'New mail arrived while you were away',
-        icon: data.icon || '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
-        tag: 'hmelj-away',
-        renotify: false,
-        silent: true,
-        data: { accountId: data.data?.accountId },
-      });
-    }
+  // A push the push service was holding for us while this browser wasn't
+  // running (see server/push.js's TTL/topic) can still arrive minutes
+  // late, and when several were queued they all land at once — the
+  // "switched the laptop on and Firefox replayed everything I already
+  // read on my phone" report. Those are answered with ONE collapsed
+  // entry (fixed tag, so the whole burst folds into a single tray item,
+  // silent, no repeated alert) rather than a wall of stale mail, and the
+  // badge is re-read from the server rather than trusted from a payload
+  // that was composed before any of it was read. `test` pushes are never
+  // treated this way — the whole point of that button is to see the real
+  // thing arrive.
+  const sentAt = Number(data.sentAt) || 0;
+  const staleAfter = Number(data.staleAfterMs) || STALE_PUSH_MS;
+  // A CALENDAR reminder is never collapsed. The collapse exists because a
+  // burst of stale mail notifications is noise standing for mail that is
+  // still in the mailbox; a stale reminder is different in both halves —
+  // there is never a burst of them (the server already refuses to send one
+  // whose moment has passed, see server/calendarReminders.js), and folding
+  // one into "New mail arrived while you were away" would be actively wrong.
+  const isCalendar = data.kind === 'calendar';
+  const stale = !data.test && !data.badgeOnly && !isCalendar && sentAt > 0 && Date.now() - sentAt > staleAfter;
 
-    // IMPORTANT: every path out of this handler from here on must call
-    // showNotification(). Chrome enforces userVisibleOnly — a push that
-    // shows nothing burns budget, surfaces the "This site has been updated
-    // in the background" notification instead, and after repeated offences
-    // REVOKES the subscription outright. That is a real candidate for
-    // "notifications worked for a while and then silently stopped."
-    //
-    // This used to return early whenever any client reported .focused, to
-    // avoid a redundant popup over a window you're already looking at. Two
-    // problems: it was by far the most frequent path (so it burned budget
-    // constantly), and `focused` is unreliable on Android — a PWA the user
-    // isn't actually looking at can still report focused after a resume, so
-    // real mail was silently swallowed. Now a focused client only makes the
-    // notification silent rather than suppressing it.
-    const focused = !data.test && clientsList.some((c) => c.focused);
-    await self.registration.showNotification(data.title || 'Hmelj', {
-      body: data.body || '',
+  // The launcher/dock/home-screen badge, straight from the payload — this
+  // is the only thing that can keep it correct while the app is CLOSED
+  // (nothing else runs then), and it's what lets the badge go DOWN after
+  // mail is read somewhere else, not just up when mail arrives.
+  // Mail's unread count, and only mail's: a calendar reminder carries no
+  // unreadTotal and must not be able to blank the badge by omission.
+  if (!isCalendar) await setBadge(data.unreadTotal);
+  if (stale) {
+    await refreshBadgeFromServerThrottled();
+    if (data.seq) await storeSeq(Number(data.seq));
+    // No action buttons here deliberately: this stands for an unknown
+    // number of messages the way the "N more" summary does, and a Delete
+    // on a notification that may be hours old and already dealt with
+    // elsewhere is the one action you can't take back.
+    return self.registration.showNotification('Hmelj', {
+      body: data.staleBody || 'New mail arrived while you were away',
       icon: data.icon || '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
-      tag: data.tag,
-      silent: focused,
-      // Without this, a second notification reusing the same `tag` (the
-      // test button always does — 'hmelj-test' every time; real mail never
-      // does, each message has its own uid-based tag) silently replaces the
-      // first in the tray with no new alert/heads-up, so repeat presses
-      // after the first one can look like they simply stopped arriving.
-      // Pointless (and contradictory) when we've deliberately gone silent.
-      renotify: !focused,
-      data: data.data || {},
-      // Mark as read / Delete — see the notificationclick handler below.
-      // Titles arrive already translated into the recipient's own Hmelj
-      // language (server/sync.js#notificationActions): nothing of ours is
-      // running on this device to translate them afterwards, and I18n isn't
-      // loaded in a service worker anyway.
-      //
-      // Rendered as real buttons by Chrome/Edge (desktop and Android, tab or
-      // installed PWA). Firefox and iOS Safari have never implemented
-      // notification actions — they ignore this array silently, leaving the
-      // default tap-to-open there, which is why the native Android app builds
-      // its own buttons from the same payload instead of relying on this.
-      actions: data.actions || [],
+      tag: 'hmelj-away',
+      renotify: false,
+      silent: true,
+      data: { accountId: data.data?.accountId },
     });
-  })());
-});
+  }
+
+  // IMPORTANT: every path out of this handler from here on must call
+  // showNotification(). Chrome enforces userVisibleOnly — a push that
+  // shows nothing burns budget, surfaces the "This site has been updated
+  // in the background" notification instead, and after repeated offences
+  // REVOKES the subscription outright. That is a real candidate for
+  // "notifications worked for a while and then silently stopped."
+  //
+  // This used to return early whenever any client reported .focused, to
+  // avoid a redundant popup over a window you're already looking at. Two
+  // problems: it was by far the most frequent path (so it burned budget
+  // constantly), and `focused` is unreliable on Android — a PWA the user
+  // isn't actually looking at can still report focused after a resume, so
+  // real mail was silently swallowed. Now a focused client only makes the
+  // notification silent rather than suppressing it.
+  const focused = !data.test && clientsList.some((c) => c.focused);
+  const seq = Number(data.seq) || 0;
+  const seen = seq ? await lastSeq() : 0;
+  let silent = focused;
+  if (seq && seen && !data.test) {
+    if (seq <= seen) {
+      // Told already, or on screen in the meantime. It still has to show
+      // something (above) — the same tag, so it takes the old one's place.
+      silent = true;
+    } else if (Number(data.prev) > seen || Date.now() - sentAt > 2 * 60e3) {
+      const missed = await fetchMissed(seen, seq);
+      for (const m of missed?.events || []) await showPush(m.payload, { silent: true });
+      // Read on another device while this was under way.
+      if (missed && !missed.news) silent = true;
+    }
+  }
+  await showPush(data, { silent });
+  if (seq) await storeSeq(seq);
+  if (data.testId) await ackTest(data.testId);
+}
 
 /**
  * The browser rotated this device's push subscription out from under us.
@@ -329,18 +407,25 @@ self.addEventListener('push', (e) => {
  * page-side ensurePushRegistered() repairs it on the next load; this repairs
  * it immediately, without needing the app to be opened.
  *
- * `newSubscription` is populated by some browsers and not others, so
- * re-subscribing with the old subscription's own applicationServerKey is the
- * portable path (we can't read /api/session's VAPID key without a session).
+ * `newSubscription` is populated by some browsers and not others, so this
+ * subscribes again itself: with the key the server uses NOW, and with the old
+ * subscription's own when the server cannot be asked. The endpoint it replaces
+ * goes along, or the dead one would stay in the device list until a push to it
+ * failed.
  */
 self.addEventListener('pushsubscriptionchange', (e) => {
   e.waitUntil((async () => {
     try {
-      const key = e.oldSubscription?.options?.applicationServerKey;
-      const sub = e.newSubscription
-        || (key && await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+      let sub = e.newSubscription;
+      if (!sub) {
+        const session = await fetch('/api/session', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        // Nobody is logged in here any more: this device is nobody's.
+        if (session && !session.loggedIn) return;
+        const key = session?.vapidPublicKey || e.oldSubscription?.options?.applicationServerKey;
+        if (key) sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }
       if (!sub) return;
-      await apiPost('/api/push/subscribe', { subscription: sub.toJSON(), ua: self.navigator.userAgent });
+      await apiPost('/api/push/subscribe', { subscription: sub.toJSON(), ua: self.navigator.userAgent, replaces: e.oldSubscription?.endpoint });
     } catch { /* no session, or offline — ensurePushRegistered() catches it on the next page load */ }
   })());
 });
