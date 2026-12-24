@@ -71,12 +71,14 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
     from: parsed.from?.value || [],
     to: parsed.to?.value || [],
     cc: parsed.cc?.value || [],
+    bcc: parsed.bcc?.value || [], // only ever there on a draft or a sent copy of one's own
     replyTo: parsed.replyTo?.value || [],
     date: parsed.date || null,
     messageId: parsed.messageId || null,
     inReplyTo: parsed.inReplyTo || null,
     references: parsed.references || null,
-    priority: parsed.priority || 'normal',
+    // Only in the header map: simpleParser has no `priority` of its own.
+    priority: parsed.headers?.get('priority') || 'normal',
     html: parsed.html || null,
     // Repaired, not just passed through: a sender that writes quoted-printable
     // into a part it labelled 7bit leaves mailparser nothing to decode, and the
