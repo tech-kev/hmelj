@@ -2102,7 +2102,9 @@
     "In a new window": "In a new window",
     "{i} of {n}": "{i} of {n}",
     "This is the last message": "This is the last message",
-    "This is the first message": "This is the first message"
+    "This is the first message": "This is the first message",
+    "No contact with an e-mail address in that file": "No contact with an e-mail address in that file",
+    "1 row": "1 row"
   },
   "prefixes": [
     [

@@ -2102,7 +2102,9 @@
     "In a new window": "V novem oknu",
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
-    "This is the first message": "To je prvo sporočilo"
+    "This is the first message": "To je prvo sporočilo",
+    "No contact with an e-mail address in that file": "V tej datoteki ni stika z e-poštnim naslovom",
+    "1 row": "1 vrstica"
   },
   "prefixes": [
     [

@@ -2228,13 +2228,10 @@ app.post('/api/contacts/import', (req, res) => {
   const { text } = req.body || {};
   if (Array.isArray(req.body?.rows)) return res.json(addContacts(req.body.rows));
   const rows = [];
-  if (text && text.trimStart().startsWith('BEGIN:VCARD')) {
-    for (const card of text.split(/END:VCARD/i)) {
-      rows.push({
-        name: /FN[^:]*:(.+)/i.exec(card)?.[1]?.trim() || '',
-        email: /EMAIL[^:]*:(.+)/i.exec(card)?.[1]?.trim() || '',
-      });
-    }
+  if (/^BEGIN:VCARD/i.test(String(text || '').trimStart())) {
+    // The same reader CardDAV sync uses: quoted-printable, folded lines, a card
+    // with only N, and one row per address when a card has several.
+    for (const card of vcard.parseCards(text).cards) rows.push(...vcard.cardToRows(card));
   } else if (text) {
     const lines = text.split(/\r?\n/).filter(Boolean);
     const header = lines.shift()?.split(',') || [];
@@ -2245,7 +2242,7 @@ app.post('/api/contacts/import', (req, res) => {
       rows.push({ name: cols[nameIdx]?.trim() || '', email: cols[emailIdx]?.trim() || '' });
     }
   }
-  res.json(addContacts(rows));
+  res.json({ ...addContacts(rows), found: rows.length });
 });
 
 // ---------- contact sources (live CardDAV / Google / Microsoft / Exchange sync) ----------

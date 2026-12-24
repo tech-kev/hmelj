@@ -5492,3 +5492,19 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .saved-head { height: 32px; margin-top: 0; }
   .views-section + .saved-section { margin-top: 6px; }
 }
+
+/* ==== Rows outside a card (settings pages, dialogs) ====
+   `.row` is only laid out inside a `.card`; the contact list's search, sort and
+   selection bars, the account form's buttons and the rows of a dialog sat in
+   plain text flow. :where() keeps this weaker than every more specific rule. */
+:where(#settings-body, .dialog) :where(.row) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+:where(#settings-body, .dialog) :where(.row) > :where(.grow) { flex: 1 1 0; min-width: 120px; }
+/* A label stays with its own select when the bar wraps. */
+.ct-ctl { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 900px) {
+  /* Name over address: side by side, no address fitted its half of a phone. */
+  #ct-list .card .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  #ct-list .card .row > * { grid-row: 1; }
+  #ct-list .card .row > .ct-name { grid-column: 2; }
+  #ct-list .card .row > .ct-email { grid-column: 2; grid-row: 2; }
+}

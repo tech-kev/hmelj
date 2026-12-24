@@ -1478,7 +1478,7 @@
     "rows": "Zeilen",
     "separator": "Trennzeichen",
     "tab": "Tabulator",
-    "Will import": "Wird importiert",
+    "Will import": "Importiert werden",
     "rows with no e-mail address are skipped": "Zeilen ohne E-Mail-Adresse werden übersprungen",
     "(no name)": "(kein Name)",
     "Nothing to import yet — pick the column that holds the e-mail address.": "Noch nichts zu importieren – wähle die Spalte mit der E-Mail-Adresse.",
@@ -2102,7 +2102,9 @@
     "In a new window": "In einem neuen Fenster",
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
-    "This is the first message": "Das ist die erste Nachricht"
+    "This is the first message": "Das ist die erste Nachricht",
+    "No contact with an e-mail address in that file": "Kein Kontakt mit E-Mail-Adresse in dieser Datei",
+    "1 row": "1 Zeile"
   },
   "prefixes": [
     [

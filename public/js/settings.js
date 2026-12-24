@@ -4434,8 +4434,8 @@ const Settings = (() => {
       contactGroups.push({ id: uid(), name: '', members: [] });
       renderGroupsCard();
       const input = host.querySelector('[data-group]:last-child .cg-name');
-      input?.scrollIntoView({ block: 'nearest' });
-      input?.focus();
+      input?.scrollIntoView({ block: 'center' }); // clear of the sticky Save bar
+      input?.focus({ preventScroll: true });
     });
     host.querySelectorAll('.cg-members').forEach((b) => b.addEventListener('click', async () => {
       collectGroups();
@@ -4909,9 +4909,9 @@ const Settings = (() => {
    */
 
   // Anchored, so "E-mail Address" cannot be mistaken for a name column.
-  const CT_COL_FIRST = /^(first[\s_-]*names?|given[\s_-]*names?|fore[\s_-]*names?|name|full[\s_-]*name|display[\s_-]*name|ime|polno[\s_-]*ime|naziv)$/i;
-  const CT_COL_LAST = /^(last[\s_-]*names?|surnames?|family[\s_-]*names?|priimek)$/i;
-  const CT_COL_MAIL = /(e-?mail|e-?po[sš]ta|elektronsk)/i;
+  const CT_COL_FIRST = /^(first[\s_-]*names?|given[\s_-]*names?|fore[\s_-]*names?|name|full[\s_-]*name|display[\s_-]*name|ime|polno[\s_-]*ime|naziv|vorname|(voller|vollst[äa]ndiger)[\s_-]*name|anzeigename|pr[ée]nom)$/i;
+  const CT_COL_LAST = /^(last[\s_-]*names?|surnames?|family[\s_-]*names?|priimek|nachname|familienname|zuname|nom([\s_-]*de[\s_-]*famille)?)$/i;
+  const CT_COL_MAIL = /(e-?mail|e-?po[sš]ta|elektronsk|mail-?adresse|courriel)/i;
 
   /** The e-mail column, by header and then by what is actually IN the column.
    *
@@ -5049,7 +5049,7 @@ const Settings = (() => {
           const dataRows = hasHeader ? rows.slice(1) : rows;
           const mapped = mappedRows(dataRows, readMap(root));
           root.querySelector('#cm-count').textContent =
-            `${dataRows.length} ${I18n.t('rows')} · ${I18n.t('separator')} “${delimiterName}”`;
+            `${dataRows.length === 1 ? I18n.t('1 row') : `${dataRows.length} ${I18n.t('rows')}`} · ${I18n.t('separator')} “${delimiterName}”`;
           // Disabled rather than "Import" followed by a complaint: with no
           // e-mail column there is nothing this button could do.
           ok.disabled = !mapped.length;
@@ -5134,14 +5134,11 @@ const Settings = (() => {
         <span class="set-hint" style="margin:0">${matches.length}${matches.length !== contacts.length ? ` / ${contacts.length}` : ''}</span>
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px">
-        <label class="set-hint" style="margin:0" for="ct-sort">${I18n.t('Sort')}</label>
-        ${sel('ct-sort', CT_SORTS.map(([v, l]) => [v, I18n.t(l)]), ctSort)}
-        <label class="set-hint" style="margin:0" for="ct-filter">${I18n.t('Show')}</label>
-        ${sel('ct-filter', CT_FILTERS.map(([v, l]) => [v, I18n.t(l)]), ctFilter)}
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-sort">${I18n.t('Sort')}</label> ${sel('ct-sort', CT_SORTS.map(([v, l]) => [v, I18n.t(l)]), ctSort)}</span>
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-filter">${I18n.t('Show')}</label> ${sel('ct-filter', CT_FILTERS.map(([v, l]) => [v, I18n.t(l)]), ctFilter)}</span>
         ${ctFilter || ctSearch ? `<button type="button" class="link-btn" id="ct-reset-view">${I18n.t('Reset')}</button>` : ''}
         <span class="spacer"></span>
-        <label class="set-hint" style="margin:0" for="ct-per">${I18n.t('Per page')}</label>
-        ${sel('ct-per', CT_PAGE_SIZES.map((n) => [String(n), n ? String(n) : I18n.t('All')]), String(ctPageSize))}
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-per">${I18n.t('Per page')}</label> ${sel('ct-per', CT_PAGE_SIZES.map((n) => [String(n), n ? String(n) : I18n.t('All')]), String(ctPageSize))}</span>
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px">
         <label class="mini-toggle" style="gap:6px"
@@ -5279,8 +5276,10 @@ const Settings = (() => {
       // Focus belongs here even on a phone — unlike a page that merely opened,
       // "+ Add contact" is an explicit request to start typing.
       const name = body().querySelector('#ct-list .card .ct-name');
-      name?.scrollIntoView({ block: 'nearest' });
-      name?.focus();
+      // `center`, not `nearest`: the Save bar sticks to the bottom of the pane, so
+      // the nearest edge is exactly the strip it covers.
+      name?.scrollIntoView({ block: 'center' });
+      name?.focus({ preventScroll: true });
     });
 
     document.getElementById('ct-all').addEventListener('change', (e) => {
@@ -5339,8 +5338,9 @@ const Settings = (() => {
       if (!ctQuickDelete) return;
       const rest = body().querySelectorAll('#ct-list .ct-del');
       const next = rest[Math.min(i, rest.length - 1)];
-      next?.focus();
-      next?.scrollIntoView({ block: 'nearest' });
+      next?.focus({ preventScroll: true });
+      const row = next?.getBoundingClientRect(), bar = body().querySelector('.set-editor-foot')?.getBoundingClientRect();
+      if (row && bar && (row.bottom > bar.top || row.top < 0)) next.scrollIntoView({ block: 'center' });
     }));
     document.getElementById('ct-import').addEventListener('click', () => document.getElementById('ct-file').click());
     document.getElementById('ct-file').addEventListener('change', async (e) => {
@@ -5350,11 +5350,18 @@ const Settings = (() => {
       // wrong the first time.
       e.target.value = '';
       if (!f) return;
-      const text = await f.text();
-      if (text.trimStart().startsWith('BEGIN:VCARD')) {
+      const text = Csv.decode(await f.arrayBuffer());
+      if (/^BEGIN:VCARD/i.test(text.trimStart())) {
         // A vCard says what each field is; there is nothing to map.
-        const r = await API.importContacts(text);
-        toast(`${I18n.t('Imported')} ${r.added} ${I18n.t('contact(s)')}`);
+        let r;
+        try { r = await API.importContacts(text); } catch (err) {
+          toast(I18n.t('Could not add contacts: ') + err.message, 5000);
+          return;
+        }
+        if (!r.found) { toast(I18n.t('No contact with an e-mail address in that file'), 5000); return; }
+        const already = r.found - r.added;
+        toast(`${I18n.t('Imported')} ${r.added} ${I18n.t('contact(s)')}${
+          already ? ` — ${already} ${I18n.t('already in your contacts')}` : ''}`, 5000);
         await adoptImportedContacts();
         renderContacts();
         return;
@@ -5517,7 +5524,9 @@ const Settings = (() => {
     // keystroke, and pruning then would drop a just-added row the moment its
     // name is typed (email still empty) — its card would stay on screen but no
     // longer be in `contacts`, so Save would silently send it nowhere.
-    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email);
+    // Nor a row with only a name: searching or sorting must not eat a contact
+    // whose address is still to come. saveContactsNow asks for the address.
+    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email || c.name);
     // The group name inputs sit on this same tab and are drafted the same way.
     collectGroups();
     // The two address-book upkeep switches on this tab save themselves as
@@ -6830,8 +6839,27 @@ const Settings = (() => {
     finally { if (btn) btn.disabled = false; }
   }
 
+  /** Brings one local contact on screen, whatever the search, the filter or the
+   *  page were hiding, and puts the caret in its address. */
+  function showContactRow(id) {
+    if (tab !== 'contacts') return;
+    if (!filteredContacts().some((c) => c.id === id)) { ctSearch = ''; ctFilter = ''; }
+    const at = filteredContacts().findIndex((c) => c.id === id);
+    ctPage = ctPageSize ? Math.floor(Math.max(at, 0) / ctPageSize) : 0;
+    renderContacts();
+    const field = body().querySelector(`#ct-list .card[data-id="${CSS.escape(id)}"] .ct-email`);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus();
+  }
+
   async function saveContactsNow(btn) {
     if (tab === 'contacts') collectContacts();
+    const incomplete = contacts.find((c) => !c.synced && !String(c.email || '').includes('@'));
+    if (incomplete) {
+      toast(I18n.t('A contact needs an e-mail address'), 5000);
+      showContactRow(incomplete.id);
+      return false;
+    }
     if (btn) btn.disabled = true;
     try {
       // Only the LOCAL address book. Synced contacts belong to somebody else's

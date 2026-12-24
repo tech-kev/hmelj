@@ -2102,7 +2102,9 @@
     "In a new window": "Dans une nouvelle fenêtre",
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
-    "This is the first message": "C’est le premier message"
+    "This is the first message": "C’est le premier message",
+    "No contact with an e-mail address in that file": "Aucun contact avec une adresse e-mail dans ce fichier",
+    "1 row": "1 ligne"
   },
   "prefixes": [
     [
