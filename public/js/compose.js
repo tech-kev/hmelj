@@ -1702,6 +1702,7 @@ const Compose = (() => {
         // way of leaving the field, but must not race against selecting a
         // suggestion here.
         e.preventDefault();
+        if (e.button) return; // the right button opens the row's menu, below
         applyContactSuggestion(+b.dataset.i);
       });
       // Right-click on desktop AND long-press on mobile: WebViews dispatch
@@ -3401,6 +3402,10 @@ const Compose = (() => {
       onChange: () => { dirty = true; },
       menu: 'full', // templates and the signature picker only mean something here
     });
+
+    // Reloading or closing the page by the browser's own means asks nothing by
+    // itself; what was typed since the last autosave would just be gone.
+    addEventListener('beforeunload', (e) => { if (hasUnsavedText()) { e.preventDefault(); e.returnValue = ''; } });
 
     // Escape closes a picker without closing the composer — compose's own
     // document-level Escape handler would otherwise take the same keypress.
