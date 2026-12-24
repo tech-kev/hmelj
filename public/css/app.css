@@ -4899,7 +4899,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .as-between { color: var(--text-dim); white-space: nowrap; }
 .as-note { grid-column: 2; margin: -4px 0 0; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
 .as-error { color: var(--danger); }
-.as-checks { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 8px 20px 4px; }
+.as-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 4px; }
 .as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
 .as-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
 .as-foot { display: flex; align-items: center; gap: 8px; padding: 10px 20px 16px; }
@@ -4923,7 +4923,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .as-sheet .as-note { grid-column: 1; margin: 2px 0 0; }
 .as-sheet .as-row { flex-wrap: wrap; }
 .as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
-.as-sheet .as-checks { border-top: 1px solid var(--border); padding-top: 6px; gap: 0 20px; }
-.as-sheet .as-foot { padding: 6px 12px 14px; }
+.as-sheet .as-checks { gap: 0 20px; }
+.as-sheet .as-foot { padding: 8px 12px 14px; border-top: 1px solid var(--border); }
 .as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
 @media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }

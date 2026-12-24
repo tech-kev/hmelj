@@ -247,9 +247,9 @@ const AdvancedSearch = (() => {
         <select class="as-ctl" id="as-account">${opt('all', I18n.t('All accounts'))}${accounts.map((a) => opt(a.id, a.label || a.email, true)).join('')}</select>` : ''}
         <label class="as-label" for="as-where">${esc(I18n.t('Search in'))}</label>
         <select class="as-ctl" id="as-where"></select>
-      </div>
-      <div class="as-checks">
-        ${check('attachment', 'With attachment')}${check('unread', 'Unread only')}${check('starred', 'Starred only')}
+        <div class="as-checks">
+          ${check('attachment', 'With attachment')}${check('unread', 'Unread only')}${check('starred', 'Starred only')}
+        </div>
       </div>
       <div class="as-foot">
         <button type="button" class="link-btn" id="as-reset">${esc(I18n.t('Reset'))}</button>
