@@ -1187,10 +1187,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val immersive = shouldBeImmersive(url)
-                pendingPushTapData?.let { data ->
-                    deliverPushTapToJs(data)
-                    pendingPushTapData = null
-                }
+                pendingPushTapData?.let { deliverPushTapToJs(it) }
                 runOnUiThread {
                     setImmersiveMode(immersive)
                     // Legacy path: inject --sat/--sab/--sal/--sar CSS vars for a web UI
@@ -1654,13 +1651,18 @@ class MainActivity : AppCompatActivity() {
      * `data: {accountId, folder, uid}` object, as raw JSON) to window.onCodexaPushTapped(),
      * if the page has defined that hook — lets Hmelj's frontend jump straight to the
      * tapped email/thread instead of just opening to whatever was last on screen.
+     *
+     * Without that hook the page is not the mail UI (the offline page, the sign-in
+     * page): the tap is kept until the next page load and delivered there.
      */
     private fun deliverPushTapToJs(dataJson: String) {
         runOnUiThread {
+            pendingPushTapData = dataJson
             webView.evaluateJavascript(
-                "if(typeof window.onCodexaPushTapped==='function') window.onCodexaPushTapped($dataJson);",
-                null
-            )
+                "typeof window.onCodexaPushTapped==='function' && (window.onCodexaPushTapped($dataJson), true)"
+            ) { taken ->
+                if (taken == "true" && pendingPushTapData == dataJson) pendingPushTapData = null
+            }
         }
     }
 
