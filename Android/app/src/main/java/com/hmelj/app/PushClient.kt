@@ -61,11 +61,14 @@ object PushClient {
         val conn = open(origin, token, "/api/device/stream?since=$since", "GET")
         opened(conn)
         try {
+            // Now, not once the answer is there: a timeout set on an open connection
+            // no longer reaches its socket, and the pings are further apart than the
+            // timeout for an ordinary answer.
+            conn.readTimeout = SILENCE_TIMEOUT_MS
             conn.setRequestProperty("Accept", "text/event-stream")
             check(conn)
             // A login page of a proxy is a 200 as well.
             if (conn.contentType?.startsWith("text/event-stream") != true) throw IOException("Unexpected answer (${conn.contentType})")
-            conn.readTimeout = SILENCE_TIMEOUT_MS
             connected()
             conn.inputStream.bufferedReader().use { readEvents(it, alive, event) }
         } finally {
