@@ -3330,6 +3330,9 @@ const Compose = (() => {
         if (!value || value === 'empty') return choose(null); // cancelled, or the picker left empty
         const at = value;
         if (!Number.isFinite(at)) { toast(I18n.t('That is not a valid date')); return choose(null); }
+        // The server treats a time gone by as "now": a mistyped year sent the
+        // message on the spot. The running minute still counts as now.
+        if (at < Date.now() - 60e3) { toast(I18n.t('That time has already passed')); return choose(null); }
         choose(at);
       },
     });

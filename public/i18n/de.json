@@ -48,6 +48,7 @@
     "Send this message at": "Diese Nachricht senden am",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Dein Server muss dann laufen – falls nicht, wird die Nachricht gesendet, sobald er wieder erreichbar ist.",
     "That is not a valid date": "Das ist kein gültiges Datum",
+    "That time has already passed": "Dieser Zeitpunkt ist schon vorbei",
     "Open": "Öffnen",
     "Remove from contacts?": "Aus Kontakten entfernen?",
     "press Del again": "Entf erneut drücken",
