@@ -2193,7 +2193,10 @@
     "Tick off and sort in by date": "Abhaken und nach Datum einsortieren",
     "Ticked off": "Abgehakt",
     "Tick off a message back from snooze": "Wiedergekehrte Mail abhaken",
-    "Nothing to tick off here": "Hier gibt es nichts abzuhaken"
+    "Nothing to tick off here": "Hier gibt es nichts abzuhaken",
+    "Read: {subject}": "Gelesen: {subject}",
+    "Your message was displayed on {date}.": "Die Nachricht wurde am {date} geöffnet.",
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "Diese Lesebestätigung besagt nur, dass die Nachricht geöffnet wurde, nicht, dass sie gelesen, verstanden oder bearbeitet wurde."
   },
   "prefixes": [
     [

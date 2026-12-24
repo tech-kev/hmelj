@@ -4671,14 +4671,17 @@ app.post('/api/message/:folder/:uid/receipt', wrap(async (req, res) => {
   // the sender actually wrote to rather than whichever identity happens to be
   // the default.
   const identity = store.getIdentities().find((i) => i.accountId === acc.id) || null;
+  const lang = store.getSettings().language || 'en';
   const raw = buildMdn({
     to,
     from: identity?.email || acc.email,
     fromName: identity?.name || '',
     originalSubject: msg.subject,
     originalMessageId: msg.messageId,
-    originalDate: msg.date ? new Date(msg.date).toUTCString() : '',
+    originalDate: msg.date || null,
     originalTo: identity?.email || acc.email,
+    lang,
+    t: (key) => pushI18n.t(lang, key),
     messageId: `<mdn-${Date.now()}-${Math.random().toString(36).slice(2)}@hmelj>`,
   });
   await sendRawMessage({ accountId: acc.id, raw, to });

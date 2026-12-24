@@ -40,6 +40,11 @@ function base64Lines(text) {
   return (Buffer.from(String(text), 'utf8').toString('base64').match(/.{1,76}/g) || []).join('\r\n');
 }
 
+/** "24 December 2026 at 09:15 UTC", in the reader's language. */
+function readable(date, lang) {
+  return date.toLocaleString(lang === 'en' ? 'en-GB' : lang, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+}
+
 /**
  * The receipt for one message, as a complete raw MIME string.
  *
@@ -53,23 +58,25 @@ export function buildMdn({
   fromName = '',
   originalSubject = '',
   originalMessageId = '',
-  originalDate = '',
+  originalDate = null, // a Date, or anything `new Date` takes
   originalTo = '',    // the address the original was addressed to — the Final-Recipient
   messageId,          // this receipt's own Message-ID
   date = new Date(),
+  lang = 'en',        // the reader's language, for the two parts a person reads
+  t = (key) => key,   // …and its catalog (server/pushI18n.js)
 } = {}) {
   const boundary = '=_hmelj_mdn_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-  const subject = `Read: ${headerSafe(originalSubject) || '(no subject)'}`;
+  const title = headerSafe(originalSubject) || t('(no subject)');
+  const subject = t('Read: {subject}').replace('{subject}', () => title);
   const human = [
-    `Your message was displayed on ${date.toUTCString()}.`,
+    t('Your message was displayed on {date}.').replace('{date}', readable(date, lang)),
     '',
-    `  To:      ${headerSafe(originalTo) || headerSafe(from)}`,
-    `  Subject: ${headerSafe(originalSubject) || '(no subject)'}`,
-    originalDate ? `  Sent:    ${headerSafe(originalDate)}` : '',
+    `${t('To')}: ${headerSafe(originalTo) || headerSafe(from)}`,
+    `${t('Subject')}: ${title}`,
+    ...(originalDate ? [`${t('Date')}: ${readable(new Date(originalDate), lang)}`] : []),
     '',
-    'This is a receipt for the message you sent. It says only that the message',
-    'was opened — not that it was read, understood, or acted on.',
-  ].filter((l) => l !== null).join('\r\n');
+    t('This receipt says only that the message was opened — not that it was read, understood, or acted on.'),
+  ].join('\r\n');
 
   // Note the deliberate absence of Disposition-Notification-To on the receipt
   // itself: a receipt that asks for a receipt is how mail loops start.
