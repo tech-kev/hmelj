@@ -2,15 +2,15 @@
 <!-- Dark colours for the native parts, the same values as [data-theme="dark"] in
      public/css/app.css. See values/colors.xml. -->
 <resources>
-    <color name="color_bg">#121712</color>
-    <color name="color_surface">#1a201a</color>
-    <color name="color_surface_2">#232b23</color>
-    <color name="color_text">#e8ede4</color>
-    <color name="color_text_muted">#a3aea1</color>
-    <color name="color_border">#303a30</color>
-    <color name="color_accent">#b5db72</color>
-    <color name="color_on_accent">#16210f</color>
-    <color name="color_accent_soft">#2c3f25</color>
-    <color name="color_accent_ink">#d3ecab</color>
+    <color name="color_bg">#0f1217</color>
+    <color name="color_surface">#171b22</color>
+    <color name="color_surface_2">#212732</color>
+    <color name="color_text">#e7eaf0</color>
+    <color name="color_text_muted">#9ea7b8</color>
+    <color name="color_border">#2a313d</color>
+    <color name="color_accent">#8fabff</color>
+    <color name="color_on_accent">#0d1633</color>
+    <color name="color_accent_soft">#25315a</color>
+    <color name="color_accent_ink">#c9d6ff</color>
     <color name="color_danger">#ff9a90</color>
 </resources>

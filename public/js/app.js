@@ -305,6 +305,10 @@ function resolveTheme(pref) {
  * values, resolved lazily wherever they're actually used, so no JS-side
  * color-space math is needed here at all. */
 function deriveCustomTheme(bg, fg) {
+  // The light and the dark theme's own accent: one blue for both would be
+  // unreadable as text on one of them.
+  const light = isLightColor(bg);
+  const accent = light ? '#3157d5' : '#8fabff';
   return {
     '--bg': bg,
     '--surface': `color-mix(in srgb, white 8%, ${bg} 92%)`,
@@ -312,13 +316,15 @@ function deriveCustomTheme(bg, fg) {
     '--text': fg,
     '--text-dim': `color-mix(in srgb, ${fg} 55%, ${bg} 45%)`,
     '--border': `color-mix(in srgb, ${fg} 18%, ${bg} 82%)`,
-    '--accent': '#0b57d0',
-    '--accent-soft': `color-mix(in srgb, #0b57d0 18%, ${bg} 82%)`,
+    '--accent': accent,
+    '--on-accent': light ? '#fff' : '#0d1633',
+    '--accent-soft': `color-mix(in srgb, ${accent} 18%, ${bg} 82%)`,
     '--unread-bg': `color-mix(in srgb, white 8%, ${bg} 92%)`,
     '--read-bg': `color-mix(in srgb, ${fg} 4%, ${bg} 96%)`,
     '--hover': `color-mix(in srgb, ${fg} 8%, transparent)`,
-    '--danger': '#c5221f',
-    '--shadow': isLightColor(bg) ? '0 1px 3px rgba(0,0,0,.18)' : '0 1px 4px rgba(0,0,0,.6)',
+    '--danger': light ? '#b42318' : '#ff9a90',
+    '--ok': light ? '#1b7a48' : '#6fd3a0',
+    '--shadow': light ? '0 1px 3px rgba(0,0,0,.18)' : '0 1px 4px rgba(0,0,0,.6)',
   };
 }
 const CUSTOM_THEME_VARS = Object.keys(deriveCustomTheme('#000000', '#ffffff'));
@@ -629,7 +635,7 @@ function themeColorsForFrame() {
   return {
     bg: v('--surface', '#ffffff'),
     fg: v('--text', '#1f1f1f'),
-    link: v('--accent', '#0b57d0'),
+    link: v('--accent', '#3157d5'),
     dim: v('--text-dim', '#888888'),
   };
 }
@@ -6589,8 +6595,8 @@ function recipientsShort(names) {
 
 /** The avatar palette. Fixed colours rather than theme variables on purpose:
  *  a sender keeps the same colour in every theme, which is what makes it
- *  recognisable at a glance — and white initials read on all seven. */
-const AVATAR_PALETTE = ['#3c6e8f', '#8a5a2b', '#4d7a3a', '#8a4a6b', '#5a5fa8', '#a0522d', '#2f7a72'];
+ *  recognisable at a glance — and white initials read on all eight. */
+const AVATAR_PALETTE = ['#3b6bb0', '#84630f', '#5b5fc7', '#a8436f', '#27737f', '#a94f2a', '#8450a8', '#566179'];
 
 /** A stable colour for an address: the same sender is the same colour in the
  *  list, in the reading pane and on every device, without storing anything. */

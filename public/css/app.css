@@ -48,20 +48,25 @@
 
 /* Fallbacks for the variables only some themes set themselves: text on an
    accent fill, the darker "ink" version of the accent used on its soft tint,
-   the pop-over shadow, the left rail and the star. On the [data-theme]
+   the pop-over shadow, the left rail, the star and the success colour. On the [data-theme]
    selector and not only on :root, so that a small nested preview carrying its
    own [data-theme] (the theme swatches) computes them from ITS accent rather
    than inheriting the page's. Themes that do not set them (purple, pink, red,
-   green, custom) get rail and ink derived from their own accent. */
+   green, custom) get rail and ink derived from their own colours. */
 :root, [data-theme] {
   --on-accent: #fff;
   --accent-ink: color-mix(in srgb, var(--accent) 65%, var(--text));
   --shadow-pop: 0 16px 48px rgba(0,0,0,.24), 0 2px 8px rgba(0,0,0,.1);
-  --rail: color-mix(in srgb, var(--accent) 55%, #000);
-  --rail-text: #dfe6da;
+  /* The rail is part of the page, not a coloured band beside it: only the
+     current area and the avatar carry the accent. */
+  --rail: var(--bg);
+  --rail-text: var(--text-dim);
   --rail-on: var(--accent-soft);
   --rail-on-text: var(--accent-ink);
   --star: #e9ab1c;
+  /* "It worked": a test that passed, a connection that is up. A state, not a
+     brand colour, so it stays green in every theme. */
+  --ok: #1b7a48;
 }
 
 /* Light. Not a bare :root: a later :root rule has the same specificity as the
@@ -69,49 +74,42 @@
    purple, pink, red and green as well. Explicit [data-theme="light"] so a
    swatch preview can force light while the page is in another theme. */
 :root:not([data-theme]), [data-theme="light"] {
-  --bg: #ecefe6;
+  --bg: #f4f6fa;
   --surface: #ffffff;
-  --surface-2: #f5f7f1;
-  --text: #1a221b;
-  --text-dim: #566056;
-  --border: #dee3d6;
-  --accent: #2a5c39;
+  --surface-2: #eef1f7;
+  --text: #171b26;
+  --text-dim: #586074;
+  --border: #e0e5ee;
+  --accent: #3157d5;
   --on-accent: #fff;
-  --accent-soft: #d9e8c2;
-  --accent-ink: #1d472a;
+  --accent-soft: #e2e9fe;
+  --accent-ink: #21409f;
   --unread-bg: #fff;
   --read-bg: #fff;
-  --hover: rgba(30, 55, 30, .07);
-  --danger: #b3261e;
-  --shadow: 0 1px 3px rgba(28, 48, 30, .16);
-  --shadow-pop: 0 16px 48px rgba(28, 48, 30, .22), 0 2px 8px rgba(28, 48, 30, .1);
-  --rail: #1f3d29;
-  --rail-text: #c4d8ba;
-  --rail-on: #c2e079;
-  --rail-on-text: #1b3322;
+  --hover: rgba(35, 50, 95, .06);
+  --danger: #b42318;
+  --shadow: 0 1px 3px rgba(23, 27, 38, .14);
+  --shadow-pop: 0 16px 48px rgba(23, 27, 38, .18), 0 2px 8px rgba(23, 27, 38, .08);
 }
 
 [data-theme="dark"] {
-  --bg: #121712;
-  --surface: #1a201a;
-  --surface-2: #232b23;
-  --text: #e8ede4;
-  --text-dim: #a3aea1;
-  --border: #303a30;
-  --accent: #b5db72;
-  --on-accent: #16210f;
-  --accent-soft: #2c3f25;
-  --accent-ink: #d3ecab;
-  --unread-bg: #1a201a;
-  --read-bg: #1a201a;
-  --hover: rgba(230, 255, 220, .08);
+  --bg: #0f1217;
+  --surface: #171b22;
+  --surface-2: #212732;
+  --text: #e7eaf0;
+  --text-dim: #9ea7b8;
+  --border: #2a313d;
+  --accent: #8fabff;
+  --on-accent: #0d1633;
+  --accent-soft: #25315a;
+  --accent-ink: #c9d6ff;
+  --unread-bg: #171b22;
+  --read-bg: #171b22;
+  --hover: rgba(205, 218, 255, .07);
   --danger: #ff9a90;
+  --ok: #6fd3a0;
   --shadow: 0 1px 4px rgba(0, 0, 0, .6);
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, .6);
-  --rail: #1f3d29;
-  --rail-text: #c4d8ba;
-  --rail-on: #c2e079;
-  --rail-on-text: #1b3322;
 }
 
 /* Warm, low-blue-light paper tone — easier on tired eyes for long reading
@@ -132,10 +130,6 @@
   --hover: rgba(59, 47, 34, 0.08);
   --danger: #a33b2b;
   --shadow: 0 1px 3px rgba(59, 47, 34, .18);
-  --rail: #1f3d29;
-  --rail-text: #c4d8ba;
-  --rail-on: #c2e079;
-  --rail-on-text: #1b3322;
 }
 
 /* Near-black text on white, thicker/darker borders, saturated accent —
@@ -166,25 +160,22 @@
    OLED screens / darker rooms. */
 [data-theme="midnight"] {
   --bg: #000000;
-  --surface: #0b0d0b;
-  --surface-2: #171b17;
-  --text: #f0f2ee;
-  --text-dim: #9ba39a;
-  --border: #262b26;
-  --accent: #b5db72;
-  --on-accent: #111a0a;
-  --accent-soft: #22301c;
-  --accent-ink: #d3ecab;
-  --unread-bg: #0b0d0b;
-  --read-bg: #0b0d0b;
-  --hover: rgba(255, 255, 255, .09);
+  --surface: #0a0c10;
+  --surface-2: #171b22;
+  --text: #f0f2f6;
+  --text-dim: #9aa2b1;
+  --border: #252b35;
+  --accent: #8fabff;
+  --on-accent: #0d1633;
+  --accent-soft: #1d2748;
+  --accent-ink: #c9d6ff;
+  --unread-bg: #0a0c10;
+  --read-bg: #0a0c10;
+  --hover: rgba(215, 226, 255, .09);
   --danger: #ff9a90;
+  --ok: #6fd3a0;
   --shadow: 0 1px 4px rgba(0,0,0,.8);
   --shadow-pop: 0 16px 48px #000;
-  --rail: #1f3d29;
-  --rail-text: #c4d8ba;
-  --rail-on: #c2e079;
-  --rail-on-text: #1b3322;
 }
 
 [data-theme="purple"] {
@@ -421,7 +412,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 }
 
 .conn { font-size: calc(12px * var(--ui-scale)); color: var(--danger); flex: 0 0 auto; }
-.conn.ok { color: #188038; }
+.conn.ok { color: var(--ok); }
 .conn.offline { color: #f9a825; } /* distinct from .ok (green) and the plain-red "no accounts/error" default — this device knows it's offline, not erroring */
 @keyframes hmelj-spin { to { transform: rotate(360deg); } }
 .icon-btn.spinning { animation: hmelj-spin 0.8s linear infinite; pointer-events: none; }
@@ -440,7 +431,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .icon-btn.active { background: var(--accent-soft); color: var(--accent); }
 /* The starred-only filter keeps the list rows' own star gold when it's on, so the
    toolbar button and the thing it filters by read as the same idea. */
-#btn-starred-only.active { color: #f4b400; }
+#btn-starred-only.active { color: var(--star); }
 .icon-btn.active:hover { background: var(--accent-soft); }
 .link-btn { color: var(--accent); padding: 4px 6px; border-radius: 4px; }
 .link-btn:hover { background: var(--hover); }
@@ -663,7 +654,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .msg-row .m-subject .m-preview { font-weight: 400; color: var(--text-dim); }
 .msg-row .m-date { width: var(--col-date, 92px); flex: 0 0 var(--col-date, 92px); text-align: right; font-size: calc(12px * var(--ui-scale)); }
 .msg-row .m-star { color: var(--text-dim); flex: 0 0 20px; width: 20px; text-align: center; }
-.msg-row .m-star.on { color: #f4b400; }
+.msg-row .m-star.on { color: var(--star); }
 .msg-row .m-attach { font-size: calc(12px * var(--ui-scale)); flex: 0 0 auto; }
 /* Conversation size. Lives inside .m-subject with the reply marker below, for
    the same reasons: no layout of its own to maintain across the five row
@@ -711,7 +702,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .cb input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
 .cb input[type="checkbox"]:checked::after {
   content: '✓'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: calc(12px * var(--ui-scale)); font-weight: 700;
+  color: var(--on-accent); font-size: calc(12px * var(--ui-scale)); font-weight: 700;
 }
 
 /* ---------- message list column header (sort + resize) ---------- */
@@ -1555,7 +1546,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 .content.pane-bottom #message-view > .mv-title { margin-top: 18px; margin-bottom: 14px; }
 
 /* Phone (mobil-04): the top row replaces the toolbar; the reply bar becomes
-   the green Reply button plus archive, delete and snooze. */
+   the filled Reply button plus archive, delete and snooze. */
 @media (max-width: 900px) {
   #message-view > .mv-toolbar:not(.mv-toolbar-queue) { display: none; }
   #message-view > .mv-title,
@@ -1958,11 +1949,11 @@ button.mr-av:hover { filter: brightness(1.08); }
    chip only while they are NOT at their default — so a message going out as
    high priority, with a receipt or with a reminder armed says so before Send.
    The glyph says which priority is set and the colour how loudly: red for
-   high, green for low, nothing for normal (which is also when it is hidden). */
+   high, the accent for low, nothing for normal (which is also when it is hidden). */
 .prio-btn { flex: 0 0 auto; }
 .prio-btn[data-priority="normal"] { color: var(--text-dim); }
 .prio-btn[data-priority="high"] { color: var(--danger); }
-.prio-btn[data-priority="low"] { color: var(--ok, #0f9d58); }
+.prio-btn[data-priority="low"] { color: var(--accent); }
 .compose-footer .prio-btn[data-priority="normal"] { display: none; }
 .followup-btn { white-space: nowrap; color: var(--text-dim); }
 .followup-btn.on { color: var(--accent-ink); font-weight: 600; }
@@ -2545,12 +2536,12 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    from the bottom edge up to 900px. Sizes are the prototype's (menu.*, .mi,
    .sec in prototyp/desktop.html and mobil.html). */
 :root, [data-theme] {
-  --scrim: rgba(12, 22, 14, .5);
-  /* The toast pill: the rail's colour taken darker, its text the rail's own
-     text pushed towards white — so a theme with its own rail (purple, red, …)
-     gets a pill that belongs to it, and every one keeps its contrast. */
-  --toast-bg: color-mix(in srgb, var(--rail) 75%, #000);
-  --toast-text: color-mix(in srgb, var(--rail-text) 35%, #fff);
+  --scrim: rgba(12, 15, 24, .5);
+  /* The toast pill: dark in every theme, with a hint of the theme's own
+     accent, so it stands clear of a light page and of a dark one. */
+  --toast-bg: color-mix(in srgb, var(--accent) 14%, #20242e);
+  --toast-text: #f3f5fa;
+  --toast-act: color-mix(in srgb, var(--accent) 38%, #fff);
 }
 /* Invisible on a desktop — just a click-catcher (see openCtxMenu in app.js).
    Under a sheet it dims the page the way the prototype does, since a sheet
@@ -2852,8 +2843,8 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .swipe-action-bg { opacity: .55; transition: opacity .12s ease, font-size .12s ease; }
 .swipe-action-bg.armed { opacity: 1; font-size: calc(27px * var(--ui-scale)); }
 
-/* Toast: a dark pill at the bottom, the action (Undo) in the rail's lime
-   (--toast-bg/--toast-text, see the menus section). */
+/* Toast: a dark pill at the bottom, the action (Undo) in a light
+   accent (--toast-bg/--toast-text/--toast-act, see the menus section). */
 .toast {
   position: fixed; left: 50%; bottom: calc(28px + var(--sab)); transform: translateX(-50%);
   z-index: 200; box-sizing: border-box;
@@ -2870,7 +2861,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 /* The named action ("Undo") a toast can carry — its own affordance, so the
    message beside it stays plain text. */
 .toast-action {
-  color: var(--rail-on); font-weight: 600; white-space: nowrap;
+  color: var(--toast-act); font-weight: 600; white-space: nowrap;
   min-height: 36px; padding: 0 12px; border-radius: 9px; display: inline-flex; align-items: center;
 }
 .toast.has-action:hover .toast-action { background: color-mix(in srgb, currentColor 12%, transparent); }
@@ -2953,7 +2944,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   #user-menu-sheet .bottom-sheet-header { padding: 8px 12px 14px; border-bottom: 0; gap: 14px; }
   #user-menu-avatar-lg {
     display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
-    background: var(--rail); color: var(--rail-on); font-size: calc(22px * var(--ui-scale)); font-weight: 700;
+    background: var(--accent); color: var(--on-accent); font-size: calc(22px * var(--ui-scale)); font-weight: 700;
   }
   #user-menu-username { font-size: calc(20px * var(--ui-scale)); font-weight: 700; }
   .user-menu-sub { font-size: calc(15px * var(--ui-scale)); }
@@ -3521,7 +3512,7 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * these are matched here and laid out as direct grid items.) */
 .w-oauth-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
 .wiz-status { grid-column: 1 / -1; font-size: calc(13px * var(--ui-scale)); min-height: 18px; }
-.wiz-status.ok { color: var(--ok, #0f9d58); }
+.wiz-status.ok { color: var(--ok); }
 .wiz-status.err { color: var(--danger); }
 
 /* Host + port shown as one rounded control instead of two separate boxes —
@@ -4211,14 +4202,14 @@ body.calendar-mode .calendar-pane { display: flex; }
 .rail-btn.active { background: var(--rail-on); color: var(--rail-on-text); }
 .rail-user { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; margin-top: 6px; }
 .rail-user .user-avatar {
-  width: 40px; height: 40px; background: var(--rail-on); color: var(--rail-on-text);
+  width: 40px; height: 40px; background: var(--accent); color: var(--on-accent);
   font-size: calc(15px * var(--ui-scale)); font-weight: 700;
 }
 /* The name is for assistive tech here; the avatar is the button's face. */
 .rail-user .user-menu-label {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-.rail-logo:focus-visible, .rail-btn:focus-visible, .rail-user:focus-visible { outline: 2px solid var(--rail-on); outline-offset: 2px; }
+.rail-logo:focus-visible, .rail-btn:focus-visible, .rail-user:focus-visible { outline: 2px solid var(--rail-text); outline-offset: 2px; }
 
 /* --- folder column --- */
 .sidebar { padding: 14px 10px 0 14px; gap: 14px; }
@@ -4778,7 +4769,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   display: flex; gap: 5px; height: 76px; border-radius: 10px; padding: 8px; box-sizing: border-box;
   background: var(--bg); color: var(--text);
 }
-#settings-modal .set-theme-pv .pv-rail { width: 10px; border-radius: 4px; background: var(--rail); flex: none; }
+#settings-modal .set-theme-pv .pv-rail { width: 10px; border-radius: 4px; background: var(--accent); flex: none; }
 #settings-modal .set-theme-pv .pv-surf { flex: 1; border-radius: 5px; background: var(--surface); padding: 7px; display: flex; flex-direction: column; gap: 5px; }
 #settings-modal .set-theme-pv .pv-acc { height: 5px; width: 70%; border-radius: 3px; background: var(--accent); }
 #settings-modal .set-theme-pv .pv-ln { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text) 16%, var(--surface)); }
