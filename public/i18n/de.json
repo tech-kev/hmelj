@@ -2106,7 +2106,8 @@
     "That is not a valid folder name": "Das ist kein gültiger Ordnername",
     "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
     "This cannot be empty": "Das darf nicht leer sein",
-    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen"
+    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
+    "That time has already passed": "Dieser Zeitpunkt liegt schon in der Vergangenheit"
   },
   "prefixes": [
     [

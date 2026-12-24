@@ -2106,7 +2106,8 @@
     "That is not a valid folder name": "To ni veljavno ime mape",
     "Delete the folder “{name}” and every message in it?": "Izbrišem mapo »{name}« in vsa sporočila v njej?",
     "This cannot be empty": "To ne sme biti prazno",
-    "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati"
+    "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati",
+    "That time has already passed": "Ta čas je že mimo"
   },
   "prefixes": [
     [
