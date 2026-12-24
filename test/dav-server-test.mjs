@@ -105,7 +105,7 @@ try {
   const CAL = src.calendars[0].id;
   await as(() => calendarWrite.createEventFor(UK, CAL, {
     summary: 'Zdravnik', location: 'Klinika', description: 'Ne pozabi kartice',
-    start: AT(2026, 5, 4, 8, 0), end: AT(2026, 5, 4, 8, 30),
+    start: AT(2026, 5, 4, 8, 0), end: AT(2026, 5, 4, 8, 30), reminders: [30],
   }, { backendFor: backends.backendFor, withSource: backends.withSource, organizer: null }));
   await backends.syncSourceFor(UK, src.id, {});
   const pub = as(() => davPublish.upsert({
@@ -190,6 +190,7 @@ try {
   const busyEv = parseCalendar(got.body).events[0];
   ok(busyEv.summary === 'Busy', 'the summary is masked', busyEv.summary);
   ok(!busyEv.location && !busyEv.description, 'the location and notes are gone');
+  ok(!got.body.includes('Zdravnik') && !got.body.includes('VALARM'), 'not even the title inside its reminder', got.body);
   ok(!got.body.includes('Klinika') && !got.body.includes('kartice'),
     'and neither appears anywhere in the document — which is the whole point');
   ok(Date.parse(busyEv.start.iso) === AT(2026, 5, 4, 8, 0), 'while the TIME is exactly right', busyEv.start.iso);

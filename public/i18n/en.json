@@ -2128,7 +2128,24 @@
     "That code was already used — wait for the next one": "That code was already used — wait for the next one",
     "Device": "Device",
     "This file is not a font": "This file is not a font",
-    "Your mailbox password": "Your mailbox password"
+    "Your mailbox password": "Your mailbox password",
+    "The invitation names no organizer to answer": "The invitation names no organizer to answer",
+    "The connection to the mail server was lost": "The connection to the mail server was lost",
+    "Choose a folder": "Choose a folder",
+    "Fill in at least one rule, or choose “All messages”.": "Fill in at least one rule, or choose “All messages”.",
+    "Add at least one action.": "Add at least one action.",
+    "Choose a folder for the action.": "Choose a folder for the action.",
+    "Enter a valid email address to redirect to.": "Enter a valid email address to redirect to.",
+    "Write the text of the automatic reply.": "Write the text of the automatic reply.",
+    "Not a valid regular expression": "Not a valid regular expression",
+    "nothing to find": "nothing to find",
+    "Rule {n}": "Rule {n}",
+    "What is in Trash already is deleted permanently.": "What is in Trash already is deleted permanently.",
+    "The end is before the start": "The end is before the start",
+    "Unknown time zone": "Unknown time zone",
+    "Delete “{title}”?": "Delete “{title}”?",
+    "Stop sharing {name}?": "Stop sharing “{name}”?",
+    "A merged collection is always read-only.": "A merged collection is always read-only."
   },
   "prefixes": [
     [
@@ -2362,6 +2379,10 @@
     [
       "To: ",
       "To: "
+    ],
+    [
+      "The mail server refused: ",
+      "The mail server refused: "
     ]
   ],
   "regexes": [
@@ -2556,6 +2577,14 @@
     [
       "^\"(.*)\" may or may not have been sent$",
       "\"$1\" may or may not have been sent"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "the pattern is too slow and would stall the server on every message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "the text to find is longer than $1 characters"
     ]
   ]
 }

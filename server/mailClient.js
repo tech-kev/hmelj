@@ -88,6 +88,9 @@ export const moveMessages = (...a) => client().moveMessages(...a);
 // calendar write and organizer notification together. An IMAP account has no
 // such server to ask, so its client has no counterpart and the route below
 // reports that rather than pretending: see the note in server/index.js.
+/** Whether the mail server answers an invitation itself (Exchange, Graph). For
+ *  every other account the answer is a mail: itip.js#answerByMail. */
+export const canRespondToMeeting = () => !!client().respondToMeeting;
 export const respondToMeeting = (...a) => {
   const c = client();
   if (!c.respondToMeeting) throw Object.assign(new Error('This account type cannot answer meeting invitations yet'), { status: 400 });

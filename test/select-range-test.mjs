@@ -64,12 +64,12 @@ for (const f of ['i18n.js', 'connection.js', 'api.js', 'dialog.js', 'app.js']) {
   let src = fs.readFileSync(path.join(root, 'public/js', f), 'utf8');
   // See the header: appended INSIDE app.js's own script scope, which is the
   // only place its top-level consts are visible from.
-  if (f === 'app.js') src += '\n;globalThis.__t = { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked };';
+  if (f === 'app.js') src += '\n;globalThis.__t = { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked, collectListKeys };';
   try { vm.runInContext(src, ctx, { filename: f }); }
   catch (e) { if (f === 'app.js') throw e; }
 }
 
-const { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked } = ctx.__t;
+const { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked, collectListKeys } = ctx.__t;
 ok(typeof selectRangeTo === 'function', 'selectRangeTo is reachable at app.js top level');
 ok(state && 'selectAnchorKey' in state, 'and state carries the range anchor it reads');
 
@@ -190,6 +190,16 @@ console.log('a conversation you answered last — drawn from Sent, acted on in t
   state.selected = new Set(rowKeys(m));
   ok(rowPicked(m), 'ticked, it shows as ticked');
   eq(rowCtx({ uid: 4 }).folder, 'INBOX', 'a plain row is in the folder on screen');
+}
+
+console.log('\n"Select all in this list": the same keys as ticking every row');
+{
+  const list = [{ uid: 1, folder: 'Sent', threadUids: [25, 26], threadFolder: 'INBOX', threadCount: 3 }, { uid: 9 }];
+  const collecting = collectListKeys(async () => ({ messages: list }), 2);
+  // The person moves on while the pages are being read.
+  state.currentAccount = 'other'; state.currentFolder = 'Work';
+  const keys = await collecting;
+  eq(keys, ['acc\u0000INBOX\u000025', 'acc\u0000INBOX\u000026', 'acc\u0000INBOX\u00009'], 'a conversation answered last is deleted from the Inbox, not from Sent');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
