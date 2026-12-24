@@ -27,6 +27,8 @@ const bySender = (n) => senders[n - 1];
 const inbox = () => mail.imap.getMailbox('INBOX').messages;
 const unread = () => inbox().filter((m) => !m.flags.includes('\\Seen'));
 const trash = () => mail.imap.getMailbox('Trash').messages;
+// One newsletter had already been thrown away by hand.
+{ const i = inbox().findIndex((m) => String(m.raw).includes(`<${bySender(10).address}>`)); mail.imap.appendMessage('Trash', ['\\Seen'], new Date(), inbox()[i].raw); inbox().splice(i, 1); }
 const from = (list, s) => list.filter((m) => String(m.raw).includes(`<${s.address}>`)).length;
 
 const port = await freePort();
@@ -128,6 +130,7 @@ try {
   const anyway = await finish((await call('POST', `/api/analytics/unsubscribe?${q}`, { addresses: [bySender(10).address, bySender(8).address, bySender(2).address], deleteMode: 'always' })).id);
   eq(anyway.counts, { already: 1, failed: 1, website: 1 }, 'one of each');
   eq([10, 8, 2].map((n) => from(inbox(), bySender(n))), [0, 0, 0], 'all of their mail is gone');
+  eq(from(trash(), bySender(10)), 4, 'what was in the Trash already is still there, not deleted for good');
   eq(anyway.senders.find((s) => s.address === bySender(10).address).url, bySender(10).url, 'the website is still offered, although the mail that named it is deleted');
 
   console.log('\na mass delete from the message list');

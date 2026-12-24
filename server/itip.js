@@ -36,22 +36,6 @@ const ilog = log.scope('itip');
  *  answerByMail below. */
 const SENDABLE = new Set(['REQUEST', 'CANCEL']);
 
-/**
- * A `text/calendar` part carries its METHOD in the content type as well as in
- * the body, and several clients (Outlook among them) read only the header. A
- * REQUEST that arrives as a plain attachment with no method parameter is shown
- * as a file rather than as an invitation with buttons.
- */
-const calendarPart = (ical, method) => ({
-  filename: 'invite.ics',
-  // server/smtpClient.js takes attachment bodies as base64 — see the payload
-  // shape documented above sendMail. Handing it a raw string produces an
-  // attachment full of the string "[object Object]"-adjacent garbage rather
-  // than a parse error, which is the kind of bug that ships.
-  contentBase64: Buffer.from(ical, 'utf8').toString('base64'),
-  contentType: `text/calendar; charset=utf-8; method=${method}`,
-});
-
 /** The time as somebody reads it: "Friday, 26 March 2027, 17:30 – 18:30
  *  (Europe/Berlin)". On the event's own clock, else on the sender's — the
  *  recipient's is not known, which is why the zone is named beside it. */
@@ -131,7 +115,7 @@ export async function maybeInvite({ uKey, backend, method, organizer, attendees,
       to: to.join(', '),
       subject: `${subjectPrefix}: ${summary || ev.summary || pushI18n.t(lang, '(no title)')}`,
       text: humanBody(lang, method, ev, organizer, store.getSettingsFor(uKey).timezone),
-      attachments: [calendarPart(body, method)],
+      calendar: { method, content: body },
       // Not a draft, not scheduled, and never added to the address book: an
       // attendee list is not the same act as writing to somebody, which is the
       // distinction server/contacts.js is built around.
