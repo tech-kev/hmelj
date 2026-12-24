@@ -2107,7 +2107,10 @@
     "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
     "This cannot be empty": "Das darf nicht leer sein",
     "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
-    "That time has already passed": "Dieser Zeitpunkt liegt schon in der Vergangenheit"
+    "That time has already passed": "Dieser Zeitpunkt liegt schon in der Vergangenheit",
+    "Follow up on a message": "Nachricht nachfassen",
+    "Snoozed in Hmelj.": "In Hmelj zurückgestellt.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "In Hmelj zurückgestellt: liegt bis dahin in {folder} und kommt dann nach {target} zurück."
   },
   "prefixes": [
     [

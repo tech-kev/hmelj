@@ -2107,7 +2107,10 @@
     "Delete the folder “{name}” and every message in it?": "Izbrišem mapo »{name}« in vsa sporočila v njej?",
     "This cannot be empty": "To ne sme biti prazno",
     "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati",
-    "That time has already passed": "Ta čas je že mimo"
+    "That time has already passed": "Ta čas je že mimo",
+    "Follow up on a message": "Vrni se k sporočilu",
+    "Snoozed in Hmelj.": "Odloženo v Hmelju.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Odloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}."
   },
   "prefixes": [
     [

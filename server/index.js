@@ -5185,9 +5185,14 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
   // meant — which is most of the value gone. Trimmed, because a mail subject can
   // run to a paragraph and a calendar grid shows one line.
   const subject = String(env.subject || '').trim();
+  // In the reader's language: it is read in their calendar, often on a phone
+  // that has never seen Hmelj.
+  const lang = store.getSettingsFor(viewerKey).language || 'en';
+  const tr = (key) => pushI18n.t(lang, key);
+  const place = (path) => (String(path).toUpperCase() === 'INBOX' ? tr('Inbox') : path);
   const summary = subject
-    ? `Follow up: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
-    : 'Follow up on a message';
+    ? `${tr('Follow up')}: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
+    : tr('Follow up on a message');
   const who = env.from?.name || env.from?.address || '';
   const result = await calendarWrite.createEventFor(viewerKey, cal.id, {
     summary,
@@ -5201,11 +5206,13 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
     // inbox — it is asleep in the snooze folder, which is exactly what the
     // first version of this line got wrong by promising it was already back.
     description: [
-      subject ? `Subject: ${subject}` : null,
-      who ? `From: ${who}` : null,
+      subject ? `${tr('Subject')}: ${subject}` : null,
+      who ? `${tr('From')}: ${who}` : null,
       sleepingIn && returnsTo
-        ? `Snoozed in Hmelj: waiting in "${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''} until then, when it moves back to "${returnsTo}".`
-        : 'Snoozed in Hmelj.',
+        ? tr('Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.')
+          .replace('{folder}', () => `"${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''}`)
+          .replace('{target}', () => `"${place(returnsTo)}"`)
+        : tr('Snoozed in Hmelj.'),
     ].filter(Boolean).join('\n'),
     reminders: [0],
   }, writeDeps());
