@@ -279,9 +279,9 @@ const Analytics = (() => {
     rangeAnchor = null;
     const forAccount = accountId;
     // Nothing of the account before stays clickable while this one loads.
-    if (summaryData && summaryFor !== forAccount) {
+    if (summaryFor !== forAccount) {
       claim();
-      summaryData = null;
+      summaryData = summaryFor = null;
       body().innerHTML = `<div class="an-empty">${esc(I18n.t('Loading…'))}</div>`;
     }
     try {
@@ -1064,8 +1064,8 @@ const Analytics = (() => {
 
     const perFolder = plan.folders.map((f) => `${f.folder}: ${fmtNum(f.messages)}`).join('\n');
     const ok = await Dialog.confirm(
-      `${I18n.t('Delete')} ${fmtNum(plan.messages)} ${I18n.t('messages')}`
-      + (summaryData.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText()}`,
+      tr('Delete {n} messages', { n: fmtNum(plan.messages) })
+      + (summaryData?.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText()}`,
       { title: I18n.t('Confirm mass delete'), okLabel: I18n.t('Delete'), danger: true });
     if (!ok) return;
 

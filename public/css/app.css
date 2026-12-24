@@ -5492,3 +5492,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .saved-head { height: 32px; margin-top: 0; }
   .views-section + .saved-section { margin-top: 6px; }
 }
+
+/* A question that lists what it is about, one folder per line (mass delete and
+   archive in the mailbox analytics), is shown with its line breaks. */
+.dialog-message:not(.an-plan-body) { white-space: pre-line; }
