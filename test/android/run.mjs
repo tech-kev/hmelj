@@ -130,7 +130,7 @@ async function runSection(n, sec, attempt) {
     // Vorbereitete Abschnitte laufen erst, wenn ihr Eintrag in selectors.mjs#NEXT steht.
     if (sec.next && !S.NEXT[sec.next] && !process.env.E2E_NEXT) throw new Skip(`Funktion fehlt in diesem Stand (NEXT.${sec.next})`);
     // Gemeinsamer Ausgangszustand: Hochformat, hell, Netz und Server da.
-    device.closeShade();
+    await device.closeShade();
     device.rotate(0); device.night(false);
     if (device.isAirplane()) await device.network(true);
     await env.http.up(); await env.https.up();

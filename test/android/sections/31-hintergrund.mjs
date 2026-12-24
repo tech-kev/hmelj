@@ -23,13 +23,13 @@ export default {
       try {
         if (!D.uiFind({ text: label })) { const n = await D.uiWait({ text: new RegExp(last.subject) }); D.swipe((n.x1 + n.x2) / 2, n.y1, (n.x1 + n.x2) / 2, n.y1 + 500, 400); await t.sleep(700); }
         await D.uiTap({ text: label }, { timeout: 6000 });
-      } finally { D.closeShade(); }
+      } finally { await D.closeShade(); }
       await t.until('gelesen auf dem Server', () => env.imap('privat', async (c) => { const l = await c.getMailboxLock('INBOX'); try { for await (const m of c.fetch('1:*', { envelope: true, flags: true })) if (m.envelope.subject === last.subject) return m.flags.has('\\Seen'); return false; } finally { l.release(); } }), { timeout: 20000, every: 1000 });
       return label;
     });
     await t.step('Prozess beendet: Dienst kommt wieder, Mail wird gemeldet', async () => {
       web.drop(); const pid = D.pidOf(app.pkg); D.shq(`kill -9 ${pid}`); await t.sleep(1000);
-      const r = await app.notified(env, 'Beendet', 90000); t.assert(D.pidOf(app.pkg) !== pid, 'Prozess lief weiter'); return r.info;
+      const r = await app.notified(env, 'Beendet', 120000); t.assert(D.pidOf(app.pkg) !== pid, 'Prozess lief weiter'); return r.info;
     });
     await t.step('Ohne Netz kommt nichts, danach wird nachgeholt', async () => {
       await D.network(false); await t.sleep(2000); const subject = `Ohne Netz ${Date.now() % 100000}`; await env.deliver({ subject, sync: true }); await t.sleep(5000);
@@ -39,11 +39,11 @@ export default {
     await t.step('Server weg und wieder da: meldet weiter', async () => { await env.http.down(); await t.sleep(5000); await env.http.up(); return (await app.notified(env, 'Serverneustart', 120000)).info; });
     await t.step('Doze (Telefon liegt ungenutzt)', async () => {
       D.shq('dumpsys battery unplug; dumpsys deviceidle enable; dumpsys deviceidle force-idle'); await t.sleep(3000);
-      try { return (await app.notified(env, 'Doze', 90000)).info; } finally { D.shq('dumpsys deviceidle unforce; dumpsys battery reset'); }
+      try { return (await app.notified(env, 'Doze', 120000)).info; } finally { D.shq('dumpsys deviceidle unforce; dumpsys battery reset'); }
     });
     await t.step('Antippen öffnet genau diese Mail', async () => {
       last = await app.notified(env, 'Antippen'); await D.openShade();
-      try { await D.uiTap({ text: new RegExp(last.subject) }); } finally { D.closeShade(); }
+      try { await D.uiTap({ text: new RegExp(last.subject) }); } finally { await D.closeShade(); }
       await web.waitVisible(WEB.messageTitle, last.subject, { timeout: 30000 });
     });
     await t.step('Nach dem Abmelden: Dienst aus, nichts wird mehr gemeldet', async () => {

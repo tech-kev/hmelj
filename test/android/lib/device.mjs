@@ -268,7 +268,7 @@ export function notifications(pkg) {
   });
 }
 export async function openShade() { shq('cmd statusbar expand-notifications'); await sleep(1200); }
-export const closeShade = () => shq('cmd statusbar collapse');
+export async function closeShade() { shq('cmd statusbar collapse'); await sleep(800); }
 
 /* ---------------- App ---------------- */
 

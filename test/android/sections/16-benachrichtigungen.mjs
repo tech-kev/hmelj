@@ -21,7 +21,7 @@ export default {
     await t.step('Antippen in der Leiste öffnet die gemeldete Mail', async () => {
       if (!last) t.skip('ohne Benachrichtigung nicht prüfbar');
       D.home(); await t.sleep(800); await D.openShade(); await t.shot('leiste');
-      try { await D.uiTap({ text: new RegExp(last.subject) }, { timeout: 8000 }); } finally { D.closeShade(); }
+      try { await D.uiTap({ text: new RegExp(last.subject) }, { timeout: 8000 }); } finally { await D.closeShade(); }
       await t.until('App vorn', () => app.isFront(), { timeout: 8000 });
       await web.waitVisible(WEB.messageTitle, last.subject, { timeout: 10000 });
     });

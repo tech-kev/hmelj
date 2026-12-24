@@ -45,5 +45,10 @@ export default {
       const t0 = Date.now(); app.start(); await app.waitList();
       return `Liste nach ${((Date.now() - t0) / 1000).toFixed(1)} s`;
     });
+    await t.step('Sitzung übersteht hartes Beenden gleich nach der Anmeldung', async () => {
+      await app.toLogin(); await app.quickLogin(); app.stop(); app.start();
+      const what = await t.until('Liste oder Anmeldung', async () => ((await web.visible(WEB.row)) ? 'Liste' : (await web.visible(WEB.loginUser)) ? 'Anmeldung' : ''), { timeout: 30000 });
+      t.equal(what, 'Liste', 'Anzeige');
+    });
   },
 };

@@ -100,8 +100,9 @@ export class App {
   }
   pushService() { return /isForeground=true/.test(D.shq(`dumpsys activity services ${this.pkg}`)); }
   findNotification(subject) { return D.notifications(this.pkg).filter((n) => `${n.title} ${n.text}`.includes(subject)); }
-  /** Neue Mail zustellen, auf die Benachrichtigung warten; mehr als eine ist ein Fehler. */
-  async notified(env, label, timeout = 45000) {
+  /** Neue Mail zustellen, auf die Benachrichtigung warten; mehr als eine ist ein Fehler.
+   *  Der Server holt neue Mail im Mock nur alle 60 s ab, bis dahin kann nichts kommen. */
+  async notified(env, label, timeout = 100000) {
     const subject = `${label} ${Date.now() % 100000}`; const t0 = Date.now();
     await env.deliver({ subject });
     await until('Benachrichtigung', () => this.findNotification(subject).length, { timeout, every: 1000 })
