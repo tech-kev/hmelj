@@ -2220,7 +2220,26 @@
     "Filters run: {n} messages affected": "Filter ausgeführt: {n} Mails betroffen",
     "Filters run: no message matched": "Filter ausgeführt: Keine Mail hat gepasst",
     "{n} failed, see Settings › Log": "{n} fehlgeschlagen, siehe Einstellungen › Protokoll",
-    "not reachable: {names}": "nicht erreichbar: {names}"
+    "not reachable: {names}": "nicht erreichbar: {names}",
+    "Only the newest {held} of {total} messages were searched.": "Nur die neuesten {held} von {total} Nachrichten wurden durchsucht.",
+    "Only the newest {held} of {total} messages are sorted here.": "Sortiert sind nur die neuesten {held} von {total} Nachrichten.",
+    "Search the whole folder": "Ganzen Ordner durchsuchen",
+    "Keep more messages": "Mehr Nachrichten vorhalten",
+    "\"{name}\" needs something to search for. To delete it, use Remove.": "„{name}“ braucht eine Suchabfrage. Zum Löschen gibt es „Entfernen“.",
+    "It has subfolders: {list}": "Er hat Unterordner: {list}",
+    "Delete the subfolders and their messages too": "Unterordner mit ihren Nachrichten auch löschen",
+    "Otherwise the subfolders stay with their messages.": "Sonst bleiben die Unterordner mit ihren Nachrichten bestehen.",
+    "Its subfolders and their messages go with it: {list}": "Seine Unterordner und ihre Nachrichten werden mitgelöscht: {list}",
+    "Its subfolders stay: {list}": "Seine Unterordner bleiben bestehen: {list}",
+    "This folder cannot be deleted: a special folder of the account is inside it ({name}).": "Dieser Ordner lässt sich nicht löschen: Darin liegt ein Spezialordner des Kontos ({name}).",
+    "A special folder of this account is inside that folder": "In diesem Ordner liegt ein Spezialordner des Kontos",
+    "and {n} more": "und {n} weitere",
+    "This folder is already empty": "Dieser Ordner ist schon leer",
+    "Permanently delete the one message in “{name}”?": "Die eine Nachricht in „{name}“ endgültig löschen?",
+    "Permanently delete all {n} messages in “{name}”?": "Alle {n} Nachrichten in „{name}“ endgültig löschen?",
+    "1 message": "1 Nachricht",
+    "{n} messages": "{n} Nachrichten",
+    "A folder name cannot contain * or %": "Ein Ordnername darf kein * und kein % enthalten"
   },
   "prefixes": [
     [

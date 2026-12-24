@@ -11,8 +11,9 @@ const SearchSyntax = (() => {
   // [+-]?          optional leading sign
   // (?:name:)?     optional field prefix — letters only (plus newer_than /
   //                older_than), so "10:30" or a URL never looks like one
-  // "…" | \S+      a quoted phrase (no escaping) or a run of non-whitespace
-  const TOKEN_RE = /([+-]?)(?:([a-zA-Z]+(?:_than)?):)?(?:"([^"]*)"|(\S+))/g;
+  // "…" | \S+      a quoted phrase (no escaping; to the end if it is never closed)
+  //                or a run of non-whitespace
+  const TOKEN_RE = /([+-]?)(?:([a-zA-Z]+(?:_than)?):)?(?:"([^"]*)(?:"|$)|(\S+))/g;
 
   const TEXT_FIELDS = new Set(['from', 'to', 'subject', 'body', 'filetype', 'filename']);
   const DAY = 86400e3;
@@ -132,7 +133,9 @@ const SearchSyntax = (() => {
     let m;
     while ((m = TOKEN_RE.exec(s))) {
       const [whole, sign, prefix, quoted, bare] = m;
-      const value = quoted !== undefined ? quoted : bare;
+      // An opened quote nobody closed runs to the end, as if it had been closed there.
+      const open = quoted !== undefined && !(whole.length > 1 && whole.endsWith('"'));
+      const value = quoted !== undefined ? (open ? quoted.trimEnd() : quoted) : bare;
       if (!value) continue; // a lone "+"/"-", or an empty ""
       const known = prefix ? fieldOf(prefix, value) : null;
       out.push({

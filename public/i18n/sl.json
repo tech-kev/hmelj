@@ -2220,7 +2220,26 @@
     "Filters run: {n} messages affected": "Filtri zagnani: zadetih sporočil: {n}",
     "Filters run: no message matched": "Filtri zagnani: nobeno sporočilo ne ustreza",
     "{n} failed, see Settings › Log": "neuspešnih: {n}, glejte Nastavitve › Dnevnik",
-    "not reachable: {names}": "nedosegljivo: {names}"
+    "not reachable: {names}": "nedosegljivo: {names}",
+    "Only the newest {held} of {total} messages were searched.": "Preiskanih je bilo samo najnovejših {held} od {total} sporočil.",
+    "Only the newest {held} of {total} messages are sorted here.": "Razvrščenih je samo najnovejših {held} od {total} sporočil.",
+    "Search the whole folder": "Preišči celotno mapo",
+    "Keep more messages": "Hrani več sporočil",
+    "\"{name}\" needs something to search for. To delete it, use Remove.": "»{name}« potrebuje iskalni niz. Za brisanje uporabi »Odstrani«.",
+    "It has subfolders: {list}": "Vsebuje podmape: {list}",
+    "Delete the subfolders and their messages too": "Izbriši tudi podmape in njihova sporočila",
+    "Otherwise the subfolders stay with their messages.": "Sicer podmape s sporočili ostanejo.",
+    "Its subfolders and their messages go with it: {list}": "Z njo se izbrišejo tudi podmape in njihova sporočila: {list}",
+    "Its subfolders stay: {list}": "Podmape ostanejo: {list}",
+    "This folder cannot be deleted: a special folder of the account is inside it ({name}).": "Te mape ni mogoče izbrisati: v njej je posebna mapa računa ({name}).",
+    "A special folder of this account is inside that folder": "V tej mapi je posebna mapa računa",
+    "and {n} more": "in še {n}",
+    "This folder is already empty": "Ta mapa je že prazna",
+    "Permanently delete the one message in “{name}”?": "Trajno izbrisati edino sporočilo v mapi »{name}«?",
+    "Permanently delete all {n} messages in “{name}”?": "Trajno izbrisati vsa sporočila ({n}) v mapi »{name}«?",
+    "1 message": "1 sporočilo",
+    "{n} messages": "{n} sporočil",
+    "A folder name cannot contain * or %": "Ime mape ne sme vsebovati znakov * ali %"
   },
   "prefixes": [
     [

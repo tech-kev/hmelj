@@ -54,6 +54,14 @@ try {
   ok(list.body.messages?.length === 6, 'the inbox lists', JSON.stringify(list.body).slice(0, 200));
   const one = await call('GET', `/api/message/INBOX/${encodeURIComponent(list.body.messages[0].uid)}?account=${acc.id}`);
   ok(/Text|Ananas/.test(one.body.text || one.body.html || ''), 'and a message opens', JSON.stringify(one.body).slice(0, 200));
+
+  const sync = () => call('POST', `/api/sync-now?account=${acc.id}`);
+  await sync(); await sync();
+  const [gone] = [...ews.items.values()].filter((i) => /Exchange-Mail 3/.test(i.raw));
+  ews.items.delete(gone.id);
+  await sync();
+  const left = (await call('GET', `/api/messages/INBOX?account=${acc.id}`)).body;
+  ok(left.scope === 'cache' && left.messages.length === 5 && !left.messages.some((m) => m.subject === 'Exchange-Mail 3'), 'a message deleted in Outlook leaves the list with the next sync', `${left.scope} ${left.messages.map((m) => m.subject)}`);
 } finally {
   app.close(); await ews.close(); await secure.close();
   fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

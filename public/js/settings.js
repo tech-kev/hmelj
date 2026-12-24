@@ -3473,7 +3473,7 @@ const Settings = (() => {
         const fixed = isProtectedFolder(f.path, foldersAccountId) ? `disabled title="${escAttr(I18n.t('Special folders cannot be renamed or deleted'))}"` : '';
         return `<div class="card"><div class="row">
         <span>${esc(f.path)}</span>
-        ${f.unseen != null ? `<span class="set-hint" style="margin:0">${f.total} msgs, ${f.unseen} unread</span>` : ''}
+        ${f.unseen != null ? `<span class="set-hint" style="margin:0">${esc(FolderDialogs.countText(f))}</span>` : ''}
         ${/* A real folder on the server — which is the point, so a snoozed
               message is gone from the Inbox in Outlook and on the phone too —
               but Hmelj's, not a mailbox you keep. Named here so renaming or
@@ -3560,12 +3560,14 @@ const Settings = (() => {
         catch (e) { toast('Create failed: ' + I18n.t(e.message)); }
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
-        if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct))?.account); }); toast('Folder deleted'); }
-        catch (e) { toast('Delete failed: ' + e.message); }
+        const answer = await FolderDialogs.confirmDelete({ account: foldersAccount(), path: b.dataset.path, folders: folderList,
+          delimiter: folderDelimiter(foldersAccountId), isProtected: (p) => isProtectedFolder(p, foldersAccountId) });
+        if (!answer) return;
+        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct, answer))?.account); }); toast('Folder deleted'); }
+        catch (e) { toast('Delete failed: ' + I18n.t(e.message)); if (answer.subfolders) withPickedAccount(async () => {}).catch(() => {}); }
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {
-        if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${b.dataset.path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
+        if (!await FolderDialogs.confirmEmpty({ accountId: foldersAccountId, path: b.dataset.path })) return;
         // The server works through it by itself; the pill says how far it is.
         try { await withPickedAccount(async (acct) => { Tasks.add(await API.emptyFolder(b.dataset.path, acct)); }); }
         catch (e) { toast('Empty failed: ' + e.message); }
@@ -7076,6 +7078,17 @@ const Settings = (() => {
 
   async function saveSavedNow(btn) {
     collectSaved();
+    // The server drops an entry that searches for nothing, which from here looked
+    // like "saved" and was a deletion. Removing one has its own button.
+    const empty = savedSearches.find((sv) => !sv.query.trim());
+    if (empty) {
+      if (tab !== 'saved') switchTab('saved');
+      const field = body().querySelector(`[data-saved="${CSS.escape(empty.id)}"] .sv-query`);
+      field?.setAttribute('aria-invalid', 'true');
+      field?.focus();
+      toast(I18n.t('"{name}" needs something to search for. To delete it, use Remove.').replace('{name}', empty.name.trim() || I18n.t('Untitled')), 6000);
+      return false;
+    }
     if (btn) btn.disabled = true;
     try {
       // Adopt the server's normalised list (it drops empty queries and fills

@@ -110,10 +110,12 @@ console.log('\nsnoozed mail stays out of it until it comes back');
 console.log('\narchived mail is out of it as well');
 {
   // Once by the server's own mark, once only by the account's mapping.
-  for (const [folder, use, acc] of [['Archiv', '\\Archive', ACC], ['Ablage', null, { ...ACC, archiveFolder: 'Ablage' }]]) {
+  for (const [folder, use, acc] of [['Archiv', '\\Archive', { ...ACC }], ['Ablage', null, { ...ACC, archiveFolder: 'Ablage' }]]) {
     const q = (opts) => cache.queryUnified(UK, [acc], { box: 'inbox', pageSize: 50, ...opts });
     const before = q({}).total;
     cache.upsertMessages(UK, ACC.id, folder, use, [msg(950, { subject: `abgelegt ${folder}`, flagged: true, messageId: `<${folder}@x.example>` })]);
+    cache.upsertMessages(UK, ACC.id, `${folder}/2026`, null, [msg(951, { subject: `abgelegt ${folder}/2026`, messageId: `<${folder}-2026@x.example>` })]);
+    if (!acc.archiveFolder) acc.archiveFolder = folder;
     ok(q({}).total === before, `${folder}: not in the list`, `${before} → ${q({}).total}`);
     ok(!q({ unreadOnly: true }).messages.some((m) => m.folder === folder), `${folder}: nor among the unread`);
     ok(q({ q: 'abgelegt' }).messages.some((m) => m.folder === folder), `${folder}: but a search finds it`);
@@ -122,6 +124,8 @@ console.log('\narchived mail is out of it as well');
   const { isUnreadScope } = await import('../server/scope.js');
   ok(!isUnreadScope({ path: 'Ablage', specialUse: null }, { archiveFolder: 'Ablage' }) && isUnreadScope({ path: 'INBOX', specialUse: '\\Inbox' }, { archiveFolder: 'INBOX' }),
     'and the badge counts by the same rule');
+  ok(!isUnreadScope({ path: 'Ablage/2026', delimiter: '/' }, { archiveFolder: 'Ablage' }) && isUnreadScope({ path: 'Ablagen', delimiter: '/' }, { archiveFolder: 'Ablage' })
+    && isUnreadScope({ path: 'INBOX/Shop', delimiter: '/' }, { archiveFolder: 'INBOX' }), 'nor for a folder inside the archive');
 }
 
 console.log('\nnothing to count');
