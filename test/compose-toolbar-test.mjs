@@ -310,5 +310,14 @@ console.log('\nfull page on a phone means the footer is AT the bottom');
     'both can still shrink when the keyboard takes half the screen');
 }
 
+console.log('\na minimized window can be brought back, and does not take the bottom bar away');
+{
+  const compose = fs.readFileSync(new URL('../public/js/compose.js', import.meta.url), 'utf8');
+  // On a phone a tap on the bar did nothing, and the navigation stayed hidden.
+  ok(/bar\.addEventListener\('click'[\s\S]{0,160}contains\('minimized'\)[\s\S]{0,80}classList\.remove\('minimized'\)/.test(compose),
+    'one tap on the bar restores it');
+  ok(/#app:has\(#compose-window:not\(\[hidden\]\):not\(\.minimized\)\) \.bottom-nav,/.test(css), 'only an open window hides the bottom navigation');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -4343,7 +4343,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* Gone while a message, the composer, Settings or analytics fill the screen
      (they bring their own bottom rows), and while the keyboard is up. */
   #app:has(#content.mobile-show-message) .bottom-nav,
-  #app:has(#compose-window:not([hidden])) .bottom-nav,
+  #app:has(#compose-window:not([hidden]):not(.minimized)) .bottom-nav,
   #app:has(#settings-modal:not([hidden])) .bottom-nav,
   #app:has(#analytics-modal:not([hidden])) .bottom-nav,
   body.kbd-open .bottom-nav { display: none; }
@@ -4374,6 +4374,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* A minimized composer docks at the bottom edge; on a phone that is above
      the bar, not behind it. */
   .compose-window.minimized { bottom: var(--bnav-h); }
+  #app:has(#sidebar-backdrop:not([hidden])) .compose-window.minimized { display: none; }
 
   /* --- list head (mobil-01): title, then search, then chips --- */
   .msg-list-pane { background: var(--bg); }

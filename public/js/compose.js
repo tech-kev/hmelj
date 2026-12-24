@@ -3615,7 +3615,19 @@ const Compose = (() => {
 
     document.getElementById('btn-draft-save').addEventListener('click', () => { dirty = true; saveDraftNow(); });
     document.getElementById('btn-compose-min').addEventListener('click', () => el().classList.toggle('minimized'));
-    document.getElementById('compose-titlebar').addEventListener('dblclick', () => el().classList.toggle('minimized'));
+    // Minimized, the bar is all there is to tap: one tap brings the window back.
+    // A double click there has done that with its first click already.
+    let restoredAt = 0;
+    const bar = document.getElementById('compose-titlebar');
+    bar.addEventListener('click', (e) => {
+      if (!el().classList.contains('minimized') || e.target.closest('button')) return;
+      el().classList.remove('minimized');
+      restoredAt = Date.now();
+    });
+    bar.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button') || Date.now() - restoredAt < 600) return;
+      el().classList.toggle('minimized');
+    });
     // Desktop: normal → larger → almost the whole window → normal. Phone: full
     // page on/off. See .compose-window.large / .max in app.css for the sizing.
     document.getElementById('btn-compose-enlarge').addEventListener('click', () => {
