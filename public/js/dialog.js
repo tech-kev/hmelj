@@ -75,10 +75,21 @@ const Dialog = (() => {
       // `validate` answers with what is wrong, or nothing. The form then stays
       // open: closing it first and complaining afterwards throws away
       // everything that was typed.
-      const accept = () => {
+      // `submit` does the actual saving while the form is still there, and
+      // answers whether it may close: offline, or with a server that says no,
+      // everything that was typed stays on screen. One at a time — a second
+      // press while the first is on its way would save twice.
+      let submitting = false;
+      const accept = async () => {
+        if (submitting) return;
         const wrong = opts.validate?.(backdrop);
         if (wrong) { toast(wrong, 5000); return; }
-        finish(opts.getValue ? opts.getValue(backdrop) : true);
+        const value = opts.getValue ? opts.getValue(backdrop) : true;
+        if (opts.submit) {
+          submitting = true;
+          try { if (!await opts.submit(value)) return; } finally { submitting = false; }
+        }
+        finish(value);
       };
       const entry = { cancel: () => finish(null) };
       open.push(entry);
@@ -224,8 +235,8 @@ const Dialog = (() => {
   }
 
   /** Arbitrary form dialog: bodyHtml + getValue(root). Used by the account wizard. */
-  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false, validate = null } = {}) {
-    return run({ title, onOpen, validate, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
+  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false, validate = null, submit = null } = {}) {
+    return run({ title, onOpen, validate, submit, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true, danger }],
       getValue });
   }

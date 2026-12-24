@@ -915,7 +915,7 @@ const Calendar = (() => {
         I18n.t('Everyone listed here is emailed an invitation when you save.'))}
       ${field(I18n.t('Notes'), `<textarea id="ce-description" rows="3">${esc(existing?.description ?? prefill.description ?? '')}</textarea>`)}`;
 
-    const vals = await Dialog.form(existing ? I18n.t('Edit event') : I18n.t('New event'), bodyHtml, {
+    await Dialog.form(existing ? I18n.t('Edit event') : I18n.t('New event'), bodyHtml, {
       okLabel: I18n.t('Save'),
       wide: true,
       // The all-day box can be ticked AFTER the form is drawn, and it decides
@@ -990,14 +990,18 @@ const Calendar = (() => {
           zone: API.calendarZone(),
         };
       },
+      submit: (vals) => saveEvent(existing, vals),
     });
-    if (!vals || vals === 'cancel') return;
+  }
 
+  /** Stores what the form holds. True when the form is done with, false when
+   *  it has to stay open: nothing was saved, and what was typed is still good. */
+  async function saveEvent(existing, vals) {
     // A recurring event being edited has to say WHICH occurrences are meant.
     let scope = 'all';
     if (existing?.recurring) {
       scope = await askScope(I18n.t('This event repeats. Which occurrences should change?'));
-      if (!scope) return;
+      if (!scope) return false;
     }
 
     const { calendarId, ...event } = vals;
@@ -1008,7 +1012,7 @@ const Calendar = (() => {
     // half-done.
     if (movingTo && scope !== 'all') {
       toast(I18n.t('A repeating event can only be moved to another calendar as a whole. Choose "All events", or move it after the change.'), 8000);
-      return;
+      return false;
     }
 
     try {
@@ -1020,9 +1024,12 @@ const Calendar = (() => {
         await API.createCalendarEvent(calendarId, event);
       }
       toast(existing ? I18n.t('Event saved') : I18n.t('Event created'));
-      await load({ quiet: true });
+      load({ quiet: true });
+      return true;
     } catch (e) {
       toast(e.message, 8000);
+      // The copy did land: saving the same form again would make another one.
+      return !!e.copied;
     }
   }
 
@@ -1051,7 +1058,7 @@ const Calendar = (() => {
       await API.deleteCalendarEvent(existing.calendarId, existing.uid,
         { scope: 'all', occurrenceStart: occurrenceOf(existing) });
     } catch (e) {
-      throw new Error(`${I18n.t('The event was copied to the new calendar, but the original could not be removed')}: ${e.message}`);
+      throw Object.assign(new Error(`${I18n.t('The event was copied to the new calendar, but the original could not be removed')}: ${e.message}`), { copied: true });
     }
   }
 

@@ -55,5 +55,30 @@ vm.runInContext(`${src('dialog.js')}\nthis.Dialog = Dialog;`, dlg);
 await dlg.Dialog.form('<img src=x onerror=alert(1)>', '').catch(() => {});
 ok(made.length === 1 && !made[0].includes('<img') && made[0].includes('&#60;img'), 'a dialog title is text, never markup', made[0]?.slice(0, 200));
 
+console.log('saving with the form still open');
+// Buttons are the only elements that have to answer; everything else is there
+// so that the dialog can be built at all.
+const buttons = [];
+const live = (tag) => {
+  const el = { on: {}, dataset: {}, className: '', textContent: '', innerHTML: '', classList: { add() {} },
+    addEventListener(type, f) { this.on[type] = f; }, appendChild() {}, focus() {}, remove() {}, contains: () => false,
+    querySelector: (q) => (/dialog-expand|input/.test(q) ? null : live('div')), querySelectorAll: () => buttons };
+  if (tag === 'button') buttons.push(el);
+  return el;
+};
+const box = vm.createContext({ toast() {}, console, I18n: { t: (s) => s }, window: {}, localStorage: { getItem: () => null },
+  document: { createElement: live, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} } });
+vm.runInContext(`${src('dialog.js')}\nthis.Dialog = Dialog;`, box);
+let calls = 0, answer, closed = false;
+const shown = box.Dialog.form('x', '', { getValue: () => 'typed', submit: (v) => { calls++; return new Promise((r) => { answer = () => r(calls > 1 && v === 'typed'); }); } }).then((v) => { closed = v; });
+const save = buttons.find((b) => b.dataset.value === 'ok');
+const tick = () => new Promise((r) => setTimeout(r, 5));
+save.on.click(); save.on.click(); await tick();
+ok(calls === 1, 'pressing twice saves once', String(calls));
+answer(); await tick();
+ok(closed === false, 'nothing saved: the form stays');
+save.on.click(); await tick(); answer(); await shown;
+ok(closed === 'typed' && calls === 2, 'saved at the second try: it closes', String(closed));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
