@@ -2103,7 +2103,13 @@
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
     "This is the first message": "C’est le premier message",
-    "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue"
+    "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue",
+    "Choose a folder": "Choisir un dossier",
+    "Fill in at least one rule, or choose “All messages”.": "Remplissez au moins une règle ou choisissez « Tous les messages ».",
+    "Add at least one action.": "Ajoutez au moins une action.",
+    "Choose a folder for the action.": "Choisissez un dossier pour l’action.",
+    "Enter a valid email address to redirect to.": "Saisissez une adresse e-mail valide pour la redirection.",
+    "Write the text of the automatic reply.": "Rédigez le texte de la réponse automatique."
   },
   "prefixes": [
     [

@@ -2103,7 +2103,13 @@
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
-    "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena"
+    "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena",
+    "Choose a folder": "Izberite mapo",
+    "Fill in at least one rule, or choose “All messages”.": "Izpolnite vsaj eno pravilo ali izberite »Vsa sporočila«.",
+    "Add at least one action.": "Dodajte vsaj eno dejanje.",
+    "Choose a folder for the action.": "Izberite mapo za dejanje.",
+    "Enter a valid email address to redirect to.": "Vnesite veljaven e-poštni naslov za preusmeritev.",
+    "Write the text of the automatic reply.": "Napišite besedilo samodejnega odgovora."
   },
   "prefixes": [
     [

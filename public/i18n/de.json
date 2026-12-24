@@ -2103,7 +2103,13 @@
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
     "This is the first message": "Das ist die erste Nachricht",
-    "The connection to the mail server was lost": "Die Verbindung zum Mailserver ist abgebrochen"
+    "The connection to the mail server was lost": "Die Verbindung zum Mailserver ist abgebrochen",
+    "Choose a folder": "Ordner wählen",
+    "Fill in at least one rule, or choose “All messages”.": "Fülle mindestens eine Regel aus oder wähle „Alle Nachrichten“.",
+    "Add at least one action.": "Füge mindestens eine Aktion hinzu.",
+    "Choose a folder for the action.": "Wähle einen Ordner für die Aktion.",
+    "Enter a valid email address to redirect to.": "Gib eine gültige E-Mail-Adresse zum Umleiten ein.",
+    "Write the text of the automatic reply.": "Schreibe den Text der automatischen Antwort."
   },
   "prefixes": [
     [

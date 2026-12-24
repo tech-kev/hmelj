@@ -1213,6 +1213,7 @@ function uidMapOf(res) {
  *  even when the COPY was refused — which destroys the messages. So the two
  *  steps are taken here, the second only after the first has worked. */
 async function moveOn(c, uids, target) {
+  if (!target) throw new Error('No destination folder given'); // ImapFlow would do nothing and not say so
   if (c.capabilities.has('MOVE')) return changing(c, () => c.messageMove(uids, target, { uid: true }));
   const res = await changing(c, () => c.messageCopy(uids, target, { uid: true }));
   await changing(c, () => c.messageDelete(uids, { uid: true }));
