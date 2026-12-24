@@ -23,6 +23,7 @@ const SHELL = [
   // reason connection.js is: without them the app loads and then cannot read a
   // single cached message, which is precisely the situation they exist for.
   '/js/searchSyntax.js',
+  '/js/settingLimits.js',
   '/js/offlineDb.js',
   '/js/offline.js',
   '/js/outbox.js',
@@ -48,6 +49,7 @@ const SHELL = [
   // but a global script all the same — missing offline it is an undefined
   // global the moment somebody opens Settings and picks a file.
   '/js/csv.js',
+  '/js/contactDraft.js',
   '/js/settings.js',
   '/js/analytics.js',
   '/js/proofread.js',
@@ -66,6 +68,7 @@ const SHELL = [
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/advancedSearch.js',
+  '/js/appUpdate.js',
   '/js/app.js',
   // Every icon in public/images. They are in the shell rather than left to
   // runtime caching because a runtime-cached file is only there after it has

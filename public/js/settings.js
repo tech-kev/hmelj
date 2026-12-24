@@ -8,6 +8,9 @@ const Settings = (() => {
   // Named sets of addresses (server/contactGroups.js), drafted like `contacts`
   // above: edited here, written on this tab's Save.
   let contactGroups = [];
+  // The server's list `contacts` was last brought up to date with: what tells
+  // an edit on the page from a change on the server (contactDraft.js).
+  let contactsBase = [];
   // Mirrors server/accounts.js's ACCOUNT_COLORS — the palette offered in the
   // wizard, and what the server would pick by round-robin if none is sent.
   const ACCOUNT_COLORS = ['#0b57d0', '#0f9d58', '#e37400', '#a142f4', '#d93025', '#00897b', '#f6bf26', '#5f6368'];
@@ -260,7 +263,31 @@ const Settings = (() => {
    *  role="switch" tells a screen reader it is an on/off setting. */
   function chk(id, checked) { return `<input type="checkbox" role="switch" class="set-switch" id="${id}" ${checked ? 'checked' : ''}>`; }
   function txt(id, value, ph = '') { return `<input id="${id}" value="${escAttr(value ?? '')}" placeholder="${escAttr(ph)}">`; }
-  function num(id, value, min = 0, max = 600) { return `<input id="${id}" type="number" min="${min}" max="${max}" value="${value}">`; }
+  /** A numeric setting's field. Its limits come from the one table that also
+   *  checks what is typed (settingLimits.js). */
+  function num(id, key) {
+    const [min, max] = SettingLimits.LIMITS[key];
+    return `<input id="${id}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" required value="${SettingLimits.repair(key, draft[key])}">`;
+  }
+  /** What that field holds, as a value that may be saved. */
+  function numValue(id, key) { return SettingLimits.accept(key, document.getElementById(id).value, draft[key]); }
+  /** Puts what a number field really counts as back into it: the nearest value
+   *  its own min/max allow, or the last accepted one when it was emptied. Says
+   *  so, because a field that quietly changes what was typed looks broken. For
+   *  every number field in Settings, the account form's ports included. */
+  function settleNumber(input) {
+    if (input.type !== 'number') return;
+    const typed = input.value.trim();
+    const min = input.min === '' ? -Infinity : +input.min;
+    const max = input.max === '' ? Infinity : +input.max;
+    const n = typed === '' ? NaN : Math.round(Number(typed));
+    const settled = Number.isFinite(n) ? String(Math.min(max, Math.max(min, n))) : input.defaultValue;
+    if (settled !== typed) {
+      input.value = settled;
+      if (Number.isFinite(min) && Number.isFinite(max)) toast(I18n.t('Allowed: {min} to {max}').replace('{min}', min).replace('{max}', max), 4000);
+    }
+    input.defaultValue = settled;
+  }
 
   /** Populates the "Notification devices" list in the General tab —
    * separate async fetch from the rest of renderGeneral() (which is
@@ -379,7 +406,7 @@ const Settings = (() => {
       <p class="set-theme-note">${esc(I18n.t('Theme and fonts are kept on this device only.'))}</p>
       <div class="set-grid">
       ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface' })}
-      ${field('App font size', num('s-uifontsize', draft.uiFontSize, 11, 24), '', { sub: 'Scales everything' })}
+      ${field('App font size', num('s-uifontsize', 'uiFontSize'), '', { sub: 'Scales everything' })}
       ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
       ${field('List density', sel('s-listlayout', LIST_LAYOUTS, draft.listLayout || 'table'), '', { sub: 'Height of a row in the message list' })}
       ${field('Account colour in the list', sel('s-acctstyle', [['chip', 'Badge only'], ['bar', 'Thick side bar'], ['tint', 'Whole row tinted'], ['bartint', 'Side bar and light tint'], ['label', 'Account name as a tag']], draft.accountColorStyle || 'chip'), 'How clearly each row shows which mail account it belongs to, in the account\'s own colour (Settings › Mail accounts). With a side bar, unread mail is shown by bold text alone.')}
@@ -417,7 +444,8 @@ const Settings = (() => {
     // setting, so it should be visible straight away.
     document.getElementById('s-uifontsize').addEventListener('input', (e) => {
       const n = +e.target.value;
-      if (n >= 11 && n <= 24) document.documentElement.style.setProperty('--ui-scale', n / 14);
+      const [min, max] = SettingLimits.LIMITS.uiFontSize;
+      if (n >= min && n <= max) document.documentElement.style.setProperty('--ui-scale', n / 14);
     });
   }
 
@@ -433,16 +461,16 @@ const Settings = (() => {
       ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the theme and fonts — and only on a phone or tablet, where it means something.', { sub: 'While Hmelj is open, on this device' })}
       ${field('Week starts on', sel('s-weekstart', [['monday', 'Monday'], ['sunday', 'Sunday']], draft.weekStart || 'monday'))}
       ${field('Time format', sel('s-time', [['24', '24-hour (14:30)'], ['12', '12-hour (2:30 PM)']], draft.timeFormat))}
-      ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', '31 Dec 2026']], draft.dateFormat))}
+      ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', `31 ${I18n.months()[11]} 2026`]], draft.dateFormat))}
       <hr class="set-divider">
       ${field('Unread first', chk('s-unreadfirst', !!draft.unreadFirst), 'Lists unread mail at the top, then everything already read, each in date order. A message you open stays where it is until you close it or open another. Not applied to search results. Also on the button above the message list.')}
       ${field('Conversation view', chk('s-convview', draft.conversationView), 'Groups a message and its replies into one row, opened as the whole conversation with the newest message at the end. Needs the local cache; a search or an unread/starred filter always lists messages one by one.', { sub: 'A message and its replies as one row' })}
       ${field('Expand every message in a conversation', chk('s-convexpand', draft.conversationExpandAll), 'Otherwise only the newest is opened and the rest are one-line headers you click. Each expanded message is its own fetch, so a long thread is slower to open.')}
-      ${field('Messages per page', num('s-perpage', draft.messagesPerPage, 10, 200))}
-      ${field('Messages kept per folder', num('s-backfill', draft.syncBackfillLimit, 50, 5000), 'How many of each folder\'s newest messages are cached locally for fast browsing. Lower is faster to sync; the rest is always still on the server and reachable via search.')}
-      ${field('Messages kept ready to open instantly', num('s-contentcache', draft.contentCacheLimit, 0, 1000), 'How many of each folder\'s newest messages have their full content pre-fetched in the background, so opening them is instant instead of a live fetch. 0 turns this off — a message still gets cached the first time you open it, just not before. Cannot exceed "Messages kept per folder" above.')}
+      ${field('Messages per page', num('s-perpage', 'messagesPerPage'))}
+      ${field('Messages kept per folder', num('s-backfill', 'syncBackfillLimit'), 'How many of each folder\'s newest messages are cached locally for fast browsing. Lower is faster to sync; the rest is always still on the server and reachable via search.')}
+      ${field('Messages kept ready to open instantly', num('s-contentcache', 'contentCacheLimit'), 'How many of each folder\'s newest messages have their full content pre-fetched in the background, so opening them is instant instead of a live fetch. 0 turns this off — a message still gets cached the first time you open it, just not before. Cannot exceed "Messages kept per folder" above.')}
       ${field('Search box autocomplete', chk('s-searchauto', draft.searchAutocomplete), 'Finishes words as you type in the search box, suggested from your own mail history (sender names/addresses, subjects) — shown as selected text you can just keep typing over to ignore.')}
-      ${field('Search index size limit', num('s-ftsmax', draft.searchIndexMaxMb, 0, 100000), 'A ceiling, in MB, on the full-text index that lets search look inside messages — turn it on per account under Mail accounts. 0 means no limit. This is a stop rather than a cleanup: at the ceiling nothing new is indexed until older mail ages out of the content cache above and takes its index entries with it, so searching keeps working, it just stops getting deeper. The index only ever covers messages the setting above has already cached, which is what bounds it in the first place.')}
+      ${field('Search index size limit', num('s-ftsmax', 'searchIndexMaxMb'), 'A ceiling, in MB, on the full-text index that lets search look inside messages — turn it on per account under Mail accounts. 0 means no limit. This is a stop rather than a cleanup: at the ceiling nothing new is indexed until older mail ages out of the content cache above and takes its index entries with it, so searching keeps working, it just stops getting deeper. The index only ever covers messages the setting above has already cached, which is what bounds it in the first place.')}
       <hr class="set-divider">
       ${field('Run filters when opening Inbox', chk('s-runfilters', draft.runFiltersOnLoad))}
       ${field('Delete behavior', sel('s-delmode', [['trash', 'Move to Trash folder'], ['flag', 'Only mark as \\Deleted (keep in place)'], ['expunge', 'Delete permanently (expunge)']], draft.deleteBehavior))}
@@ -506,7 +534,7 @@ const Settings = (() => {
     return `<div class="set-grid">
       ${field('Reading pane', sel('s-pane', [['right', 'Right side'], ['bottom', 'Bottom'], ['window', 'New window'], ['off', 'List only']], draft.readingPane))}
       ${field('Auto mark as read', sel('s-amr', [['immediate', 'Immediately on open'], ['delay', 'After a delay'], ['manual', 'Only via icon in list'], ['never', 'Never']], draft.autoMarkRead))}
-      ${field('Mark-as-read delay (seconds)', num('s-amr-delay', draft.autoMarkReadDelay, 0, 120), 'Used when "After a delay" is selected.')}
+      ${field('Mark-as-read delay (seconds)', num('s-amr-delay', 'autoMarkReadDelay'), 'Used when "After a delay" is selected.')}
       ${field('External images', sel('s-ext', [['always', 'Always load'], ['trusted', 'Only from trusted domains'], ['ask', 'Ask per message'], ['never', 'Never load']], draft.externalImages), '', { sub: 'Protects against tracking pixels' })}
       ${field('Trusted domains', `<textarea id="s-trusted" rows="3" style="width:100%">${esc((draft.trustedDomains || []).join('\n'))}</textarea>`, 'One domain per line, e.g. github.com', { wide: true })}
       ${field('Show deleted messages', chk('s-showdel', draft.showDeleted), 'Messages flagged \\Deleted appear struck through.')}
@@ -514,7 +542,7 @@ const Settings = (() => {
       ${field('Show whether the sender is verified', chk('s-authbadge', draft.senderAuthBadge !== false), 'Reads the SPF/DKIM/DMARC result your mail server recorded when the message arrived. A quiet mark beside the sender when the checks pass, and a warning when a message claims to come from a domain it is not allowed to send for, or wears the name of someone in your contacts over a different address. Messages where nothing was checked — which is normal on smaller mail servers — are left unmarked rather than treated as suspect.', { sub: 'Result of SPF, DKIM and DMARC' })}
       ${field('Compact unsubscribe banner', chk('s-unsub-min', draft.unsubscribeBannerCompact), 'Show that banner folded to just the icon and the button. Click the icon on a message to see where the request would go — the confirmation dialog names it either way.')}
       ${field('Message font', fontSel('s-font', draft.messageFont))}
-      ${field('Message font size', num('s-fontsize', draft.messageFontSize, 11, 24))}
+      ${field('Message font size', num('s-fontsize', 'messageFontSize'))}
       ${field('Also use them for formatted mail', chk('s-fontforce', draft.messageFontOverride), 'Without this, the two settings above are only a fallback — and formatted mail almost never falls back to it, because it states its own fonts on the elements themselves. Turning this on makes your font win everywhere, and scales every size in the message by the same amount, so headings stay bigger than body text rather than everything becoming one size. The cost is that a newsletter designed around its own typeface stops looking the way its sender built it.')}
     </div>
     <div class="card" id="s-trusted-senders" style="margin-top:14px"></div>`;
@@ -573,11 +601,11 @@ const Settings = (() => {
     return `<div class="set-grid">
       ${field('Keep mail available offline', chk('s-offline', draft.offlineEnabled !== false),
     'Saves the newest messages on this device so they can be read with no connection at all — including messages you have not opened yet. Anything you do while offline (read, star, delete, archive, or send) is queued in the Outbox and goes out as soon as the server is reachable again. Turning this off stops new mail being saved; press "Delete saved mail" below to remove what is already here.', { sub: 'Newest messages on this device' })}
-      ${field('Messages kept per account', num('s-offline-count', draft.offlineMessages ?? 300, 0, 5000),
+      ${field('Messages kept per account', num('s-offline-count', 'offlineMessages'),
     'How many of the newest messages in each account are downloaded in full, in the background, so they can be opened offline. Older mail still appears in the list and still opens normally when there is a connection.')}
       ${field('Include attachments', chk('s-offline-att', !!draft.offlineAttachments),
     'Off by default, and the images inside a message are saved either way — this is about the files attached to it, which are usually the largest thing in a mailbox by a wide margin.')}
-      ${field('Storage limit (MB)', num('s-offline-max', draft.offlineMaxMb ?? 250, 8, 20000),
+      ${field('Storage limit (MB)', num('s-offline-max', 'offlineMaxMb'),
     'The ceiling for saved mail on this device. When it is reached the oldest messages are dropped first, so what stays is always the newest — their list entries remain either way.')}
       <div class="set-section">On this device</div>
       <div class="offline-usage" id="offline-usage">${esc(I18n.t('Reading…'))}</div>
@@ -713,8 +741,8 @@ const Settings = (() => {
       ${field('Default format', sel('s-format', [['html', 'HTML (rich text)'], ['plain', 'Plain text']], draft.composeFormat))}
       ${field('Default font', composeFontSel('s-compose-font', draft.composeFont), 'Used for what you write in new messages, replies and forwards — not for the quoted original. Rich text only. The toolbar\'s font button still overrides it per message.')}
       ${field('Quoted message on reply', sel('s-quote', [['below', 'Below my reply'], ['above', 'Above my reply'], ['none', 'Do not quote']], draft.replyQuotePosition))}
-      ${field('Autosave drafts every (seconds)', num('s-autosave', draft.autosaveDraftSeconds, 0, 600), '0 disables autosave.')}
-      ${field('Undo send window (seconds)', num('s-undosend', draft.undoSendSeconds, 0, 120), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.', { sub: 'Waiting time before sending' })}
+      ${field('Autosave drafts every (seconds)', num('s-autosave', 'autosaveDraftSeconds'), '0 disables autosave.')}
+      ${field('Undo send window (seconds)', num('s-undosend', 'undoSendSeconds'), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.', { sub: 'Waiting time before sending' })}
       ${field('Request read receipts by default', chk('s-receipt', draft.requestReadReceipt))}
       ${field('Warn about a missing attachment', chk('s-attachwarn', draft.attachmentReminder !== false), 'Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote \'v prilogi\' does not ask.', { sub: 'When you mention an attachment' })}
       ${field('Warn about a missing subject', chk('s-subjectwarn', draft.subjectReminder !== false), 'Before sending, asks when the subject line is empty. Cancel puts the cursor in the subject field; Send anyway sends it as it is.')}
@@ -1194,7 +1222,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.ac-share').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-acct]').dataset.acct;
-      const username = await Dialog.prompt(I18n.t('Share with which Hmelj user?'), { label: I18n.t('Username:'), placeholder: 'username' });
+      const username = await Dialog.prompt(I18n.t('Share with which Hmelj user?'), { label: I18n.t('Username:'), placeholder: I18n.t('Username') });
       if (!username) return;
       try {
         await API.shareAccount(id, username.trim());
@@ -1342,7 +1370,7 @@ const Settings = (() => {
           <div><label>Server</label>
             <div class="host-port">
               <input id="w-ihost" class="host-input" value="${v(e?.imap?.host)}" placeholder="imap.example.com">
-              <input id="w-iport" class="port-input" type="number" value="${v(e?.imap?.port, 993)}" title="${I18n.t('Port')}">
+              <input id="w-iport" class="port-input" type="number" min="1" max="65535" value="${v(e?.imap?.port, 993)}" title="${I18n.t('Port')}">
             </div>
           </div>
           <div class="w-pass-only"><label>Username</label><input id="w-iuser" value="${v(e?.imap?.user)}" placeholder="(defaults to e-mail)"></div>
@@ -1367,7 +1395,7 @@ const Settings = (() => {
           <div class="w-host-field"><label>Server</label>
             <div class="host-port">
               <input id="w-shost" class="host-input" value="${v(e?.smtp?.host)}" placeholder="smtp.example.com">
-              <input id="w-sport" class="port-input" type="number" value="${v(e?.smtp?.port, 465)}" title="${I18n.t('Port')}">
+              <input id="w-sport" class="port-input" type="number" min="1" max="65535" value="${v(e?.smtp?.port, 465)}" title="${I18n.t('Port')}">
             </div>
           </div>
           <div class="w-host-field wiz-check-group"><label class="mini-toggle"><input type="checkbox" id="w-stls" ${e ? (e.smtp?.secure !== false ? 'checked' : '') : 'checked'}> Use TLS (recommended)</label></div>
@@ -3509,11 +3537,11 @@ const Settings = (() => {
       });
     }
 
-    /** Run an API call against the picked account (not necessarily the sidebar's), refresh this tab, and keep the live sidebar in sync if it happens to be the same account. */
+    /** Run an API call against the picked account (not necessarily the sidebar's), refresh this tab, and that account's tree in the sidebar, where it can be on screen in "All inboxes" as well. */
     const withPickedAccount = async (fn) => {
       await fn(foldersAccountId);
       await renderFolders();
-      if (foldersAccountId === state.currentAccount) loadFolders();
+      reloadFoldersOf(foldersAccountId);
     };
 
     if (isOwner) {
@@ -3560,7 +3588,7 @@ const Settings = (() => {
         a.myHiddenFolders = [...hidden];
         await API.patchAccount(a.id, { hiddenFolders: a.myHiddenFolders });
       }
-      if (foldersAccountId === state.currentAccount) loadFolders();
+      reloadFoldersOf(foldersAccountId);
     }));
   }
 
@@ -3754,7 +3782,7 @@ const Settings = (() => {
                gives all three controls one height. -->
           <div class="row hol-new">
             <label>${I18n.t('Month')}${sel('sch-hol-new-month', Array.from({ length: 12 }, (_, i) => [i + 1, i + 1]), 1)}</label>
-            <label>${I18n.t('Day')}${num('sch-hol-new-day', 1, 1, 31)}</label>
+            <label>${I18n.t('Day')}<input id="sch-hol-new-day" type="number" inputmode="numeric" min="1" max="31" step="1" value="1"></label>
             <label>${I18n.t('Name')}${txt('sch-hol-new-name', '', I18n.t('e.g. Independence Day'))}</label>
             <label class="mini-toggle">${chk('sch-hol-new-workfree', true)} ${I18n.t('Work-free')}</label>
             <button class="link-btn" id="sch-hol-add">+ ${I18n.t('Add')}</button>
@@ -4322,11 +4350,20 @@ const Settings = (() => {
    * draft left every freshly imported contact invisible in compose until the
    * next full page load. Cloned rather than shared so later edits to the draft
    * can't mutate app state behind the Save button's back. */
-  async function adoptImportedContacts() {
-    contacts = await API.contacts();
-    state.contacts = structuredClone(contacts);
-    // The draft is the server's list again, so nothing on the page is unsaved.
-    markClean('contacts');
+  async function adoptImportedContacts() { adoptContacts(await API.contacts()); }
+
+  /** Takes the server's contact list over, keeping what is on the page and not
+   *  saved yet: a contact just typed in, a name being corrected, a group being
+   *  put together. Those still count as unsaved afterwards. */
+  function adoptContacts(list) {
+    if (tab === 'contacts') {
+      draftingOnly = true;             // read the rows, drop none of them
+      try { collectContacts(); } finally { draftingOnly = false; }
+    }
+    contacts = ContactDraft.merge({ base: contactsBase, draft: contacts, server: structuredClone(list) });
+    contactsBase = list;
+    state.contacts = structuredClone(list);
+    pristine.contacts = ContactDraft.key(list, state.contactGroups || []);
   }
 
   /** Suggestions from the local message cache, fetched once per Settings open
@@ -4766,14 +4803,14 @@ const Settings = (() => {
         <strong>${esc(I18n.t('Synced address books'))}</strong>
         <span class="spacer"></span>
         ${addable.map(([kind, meta]) =>
-          `<button type="button" class="link-btn ct-src-add" data-kind="${escAttr(kind)}">+ ${esc(meta.label)}</button>`).join('')}
+          `<button type="button" class="link-btn ct-src-add" data-kind="${escAttr(kind)}">+ ${esc(I18n.t(meta.label))}</button>`).join('')}
       </div>
       <div class="set-hint" style="margin-top:0">${esc(I18n.t('Contacts from these servers stay up to date on their own. They are kept separately from the contacts you type here, so removing a source never touches your own address book.'))}</div>
       ${!ctSources.length ? '' : `<div class="card-list" style="margin-top:10px">${ctSources.map((src) => `
         <div class="card" data-src="${escAttr(src.id)}">
           <div class="row" style="gap:8px;align-items:baseline">
             <strong>${esc(src.label)}</strong>
-            <span class="set-hint" style="margin:0">${esc(ctSourceKinds[src.kind]?.label || src.kind)}</span>
+            <span class="set-hint" style="margin:0">${esc(I18n.t(ctSourceKinds[src.kind]?.label || src.kind))}</span>
             ${src.direction === 'two-way' ? `<span class="set-hint" style="margin:0">↔ ${esc(I18n.t('two-way'))}</span>` : ''}
             <span class="spacer"></span>
             <button type="button" class="link-btn ct-src-sync" data-src="${escAttr(src.id)}" ${ctSyncing.has(src.id) ? 'disabled' : ''}>${esc(ctSyncing.has(src.id) ? I18n.t('Syncing…') : I18n.t('Sync now'))}</button>
@@ -4812,14 +4849,14 @@ const Settings = (() => {
       return;
     }
     const body = `
-      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || meta.label || '')}">`)}
+      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || I18n.t(meta.label) || '')}">`)}
       ${k === 'carddav' ? `
         ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(existing?.url || '')}">`,
           I18n.t('The server, or the address book itself if you already have its URL. Hmelj works the rest out.'))}
         ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(existing?.username || '')}">`)}
         ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
           I18n.t('If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.'))}
-      ` : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}
+      ` : meta.credentials !== 'account' ? '' : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}
       ${field(I18n.t('Direction'), sel('cs-direction', [
         ['pull', I18n.t('Read only — never change anything on the server')],
         ['two-way', I18n.t('Two-way — edits here are written back')],
@@ -4975,9 +5012,7 @@ const Settings = (() => {
     if (!email.includes('@')) { toast(I18n.t('A contact needs an e-mail address')); return; }
     try {
       const r = await API.updateSyncedContact(id, { name, email });
-      contacts = r.contacts;
-      state.contacts = structuredClone(contacts);
-      markClean('contacts');
+      adoptContacts(r.contacts);
       renderContacts();
     } catch (e) {
       // A 412 means somebody changed the contact on the other side while this
@@ -5190,6 +5225,8 @@ const Settings = (() => {
   }
 
   function renderContacts() {
+    // A sync or an import can finish after the page was left.
+    if (tab !== 'contacts') return;
     const ewsAccounts = allAccounts().filter((a) => a.type === 'ews' && !a.disabled);
     const graphAccounts = allAccounts().filter((a) => a.type === 'graph' && !a.disabled);
     const matches = filteredContacts();
@@ -5507,9 +5544,7 @@ const Settings = (() => {
         { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
       try {
         const r = await API.deleteContact(b.dataset.id);
-        contacts = r.contacts;
-        state.contacts = structuredClone(contacts);
-        markClean('contacts');
+        adoptContacts(r.contacts);
         renderContacts();
       } catch (e) { toast(e.message, 8000); }
     }));
@@ -5751,10 +5786,10 @@ const Settings = (() => {
     const bodyHtml = `<div class="wiz-grid">
       <div class="full"><label>Name</label><input id="pe-name" value="${v(p?.name)}" placeholder="My provider"></div>
       <div><label>IMAP server</label><input id="pe-ihost" value="${v(p?.imapHost)}" placeholder="imap.example.com"></div>
-      <div><label>Port</label><input id="pe-iport" type="number" value="${v(p?.imapPort, 993)}"></div>
+      <div><label>Port</label><input id="pe-iport" type="number" min="1" max="65535" value="${v(p?.imapPort, 993)}"></div>
       <div class="full"><label class="mini-toggle"><input type="checkbox" id="pe-itls" ${!p || p.imapTls !== false ? 'checked' : ''}> Use TLS (recommended)</label></div>
       <div><label>SMTP server</label><input id="pe-shost" value="${v(p?.smtpHost)}" placeholder="smtp.example.com"></div>
-      <div><label>Port</label><input id="pe-sport" type="number" value="${v(p?.smtpPort, 465)}"></div>
+      <div><label>Port</label><input id="pe-sport" type="number" min="1" max="65535" value="${v(p?.smtpPort, 465)}"></div>
       <div class="full"><label class="mini-toggle"><input type="checkbox" id="pe-stls" ${!p || p.smtpTls !== false ? 'checked' : ''}> Use TLS (recommended)</label></div>
       <div class="full"><label>Help text (shown to users in the wizard)</label><textarea id="pe-help" rows="2" style="width:100%">${esc(p?.helpText || '')}</textarea></div>
       <div class="full"><label>Help link (optional)</label><input id="pe-helpurl" value="${v(p?.helpUrl)}" placeholder="https://…"></div>
@@ -5931,37 +5966,37 @@ const Settings = (() => {
         break;
       case 'appearance':
         if (!g('s-uifont')) break;
-        vals = { uiFont: g('s-uifont').value, uiFontSize: +g('s-uifontsize').value, uiFontWeight: +g('s-uiweight').value, listLayout: g('s-listlayout').value, accountColorStyle: g('s-acctstyle').value };
+        vals = { uiFont: g('s-uifont').value, uiFontSize: numValue('s-uifontsize', 'uiFontSize'), uiFontWeight: +g('s-uiweight').value, listLayout: g('s-listlayout').value, accountColorStyle: g('s-acctstyle').value };
         break;
       case 'general':
         if (!g('s-lang')) break;
         // desktopNotifications is deliberately absent: enable/disableNotifications
         // save it themselves (a permission prompt decides the outcome).
-        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: +g('s-perpage').value, syncBackfillLimit: +g('s-backfill').value, contentCacheLimit: +g('s-contentcache').value, searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: +g('s-ftsmax').value, runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
+        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: numValue('s-perpage', 'messagesPerPage'), syncBackfillLimit: numValue('s-backfill', 'syncBackfillLimit'), contentCacheLimit: numValue('s-contentcache', 'contentCacheLimit'), searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: numValue('s-ftsmax', 'searchIndexMaxMb'), runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
         break;
       case 'offline':
         if (!g('s-offline')) break;
         vals = {
           offlineEnabled: g('s-offline').checked,
-          offlineMessages: +g('s-offline-count').value,
+          offlineMessages: numValue('s-offline-count', 'offlineMessages'),
           offlineAttachments: g('s-offline-att').checked,
-          offlineMaxMb: +g('s-offline-max').value,
+          offlineMaxMb: numValue('s-offline-max', 'offlineMaxMb'),
         };
         break;
       case 'reading':
         if (!g('s-pane')) break;
         vals = {
-          readingPane: g('s-pane').value, autoMarkRead: g('s-amr').value, autoMarkReadDelay: +g('s-amr-delay').value,
+          readingPane: g('s-pane').value, autoMarkRead: g('s-amr').value, autoMarkReadDelay: numValue('s-amr-delay', 'autoMarkReadDelay'),
           externalImages: g('s-ext').value, trustedDomains: g('s-trusted').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
           showDeleted: g('s-showdel').checked, unsubscribeButton: g('s-unsub').checked, senderAuthBadge: g('s-authbadge').checked,
           unsubscribeBannerCompact: g('s-unsub-min').checked,
-          messageFont: g('s-font').value, messageFontSize: +g('s-fontsize').value,
+          messageFont: g('s-font').value, messageFontSize: numValue('s-fontsize', 'messageFontSize'),
           messageFontOverride: g('s-fontforce').checked,
         };
         break;
       case 'compose':
         if (!g('s-format')) break;
-        vals = { undoSendSeconds: +g('s-undosend').value, attachmentReminder: g('s-attachwarn').checked, subjectReminder: g('s-subjectwarn').checked, replyAllNudge: g('s-replyall').checked, composeFormat: g('s-format').value, composeFont: g('s-compose-font').value, replyQuotePosition: g('s-quote').value, autosaveDraftSeconds: +g('s-autosave').value, requestReadReceipt: g('s-receipt').checked, spellcheck: g('s-spellcheck').checked };
+        vals = { undoSendSeconds: numValue('s-undosend', 'undoSendSeconds'), attachmentReminder: g('s-attachwarn').checked, subjectReminder: g('s-subjectwarn').checked, replyAllNudge: g('s-replyall').checked, composeFormat: g('s-format').value, composeFont: g('s-compose-font').value, replyQuotePosition: g('s-quote').value, autosaveDraftSeconds: numValue('s-autosave', 'autosaveDraftSeconds'), requestReadReceipt: g('s-receipt').checked, spellcheck: g('s-spellcheck').checked };
         break;
       // Only when the editor is actually on screen: on the Identities tab's
       // "no accounts" notice there is nothing to read back.
@@ -6099,7 +6134,7 @@ const Settings = (() => {
       settleEditors().then((ok) => {
         if (!ok) return;
         try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
-        location.reload();
+        AppUpdate.reload({ settled: true });
       });
       return;
     }
@@ -6312,13 +6347,13 @@ const Settings = (() => {
     // Named from the server's own descriptors rather than listed here, so this
     // says nothing when every kind is writable (which it now is) and starts
     // saying it again by itself if one ever is not.
-    const readOnlyKinds = Object.values(calKinds).filter((m) => !m.writable).map((m) => m.label);
+    const readOnlyKinds = Object.values(calKinds).filter((m) => !m.writable).map((m) => I18n.t(m.label));
     const tz = draft.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
     body().innerHTML = `
       <p>
         ${addable.map(([kind, meta]) =>
-          `<button type="button" class="link-btn cal-src-add" data-kind="${escAttr(kind)}">+ ${esc(meta.label)}</button>`).join('')}
+          `<button type="button" class="link-btn cal-src-add" data-kind="${escAttr(kind)}">+ ${esc(I18n.t(meta.label))}</button>`).join('')}
       </p>
       ${!readOnlyKinds.length ? '' : `<p class="set-hint" style="grid-column:auto">${esc(readOnlyKinds.join(', '))} ${esc(I18n.t('calendars are read-only — Hmelj shows them, and changes made in the app you normally use appear here on the next sync. Every other kind can be edited from the calendar itself.'))}</p>`}
 
@@ -6338,7 +6373,7 @@ const Settings = (() => {
         return `<div class="card" data-src="${escAttr(src.id)}">
           <div class="row" style="gap:8px;align-items:baseline">
             <strong>${esc(src.label)}</strong>
-            <span class="set-hint" style="margin:0">${esc(calKinds[src.kind]?.label || src.kind)}</span>
+            <span class="set-hint" style="margin:0">${esc(I18n.t(calKinds[src.kind]?.label || src.kind))}</span>
             <span class="spacer"></span>
             ${calKinds[src.kind]?.canCreate ? `<button type="button" class="link-btn cal-src-new" data-src="${escAttr(src.id)}">${esc(I18n.t('New calendar'))}</button>` : ''}
             <button type="button" class="link-btn cal-src-sync" data-src="${escAttr(src.id)}" ${calSyncing.has(src.id) ? 'disabled' : ''}>${esc(calSyncing.has(src.id) ? I18n.t('Syncing…') : I18n.t('Sync now'))}</button>
@@ -6640,7 +6675,7 @@ const Settings = (() => {
         <div class="row" style="gap:8px;align-items:baseline">
           <label class="mini-toggle" style="gap:6px;flex:1">
             <input type="checkbox" class="dp-src" data-i="${i}" ${chosen.has(idOf(c)) ? 'checked' : ''}>
-            <span>${esc(c.label)}</span>
+            <span>${esc(c.id === 'local-contacts' ? I18n.t(c.label) : c.label)}</span>
             <span class="set-hint" style="margin:0">${esc(c.source)}</span>
           </label>
           ${k === 'calendar' ? `<select class="dp-detail" data-i="${i}">
@@ -6695,7 +6730,7 @@ const Settings = (() => {
       return;
     }
     const bodyHtml = `
-      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || meta.label || '')}">`)}
+      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || I18n.t(meta.label) || '')}">`)}
       ${k === 'local' ? `<p class="set-hint" style="grid-column:auto">${esc(I18n.t('A calendar kept in Hmelj itself. Nothing is synced anywhere — its events live with your settings, and are included in your backups.'))}</p>` : ''}
       ${k === 'caldav' ? `
         ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(existing?.url || '')}">`,
@@ -6703,7 +6738,7 @@ const Settings = (() => {
         ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(existing?.username || '')}">`)}
         ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
           I18n.t('If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.'))}
-      ` : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}`;
+      ` : meta.credentials !== 'account' ? '' : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}`;
 
     const vals = await Dialog.form(existing ? I18n.t('Edit calendar source') : I18n.t('Add calendar source'), bodyHtml, {
       okLabel: I18n.t('Continue'),
@@ -6851,7 +6886,7 @@ const Settings = (() => {
     templates: () => JSON.stringify(templates),
     saved: () => JSON.stringify(savedSearches),
     // A row added and left blank is nothing to save, and is not asked about.
-    contacts: () => JSON.stringify([contacts.filter((c) => !c.synced && (c.name || c.email)), contactGroups]),
+    contacts: () => ContactDraft.key(contacts, contactGroups),
   };
   function notePristine() {
     if (!(tab in editorKey) || tab in pristine) return;
@@ -6937,6 +6972,7 @@ const Settings = (() => {
       // mirror it must never hold (see server/contactSources.js's header).
       state.contacts = await API.saveContacts(contacts.filter((c) => !c.synced));
       contacts = structuredClone(state.contacts);
+      contactsBase = structuredClone(state.contacts);
     } catch (e) {
       toast(I18n.t('Could not save that') + ': ' + e.message, 6000);
       if (btn) btn.disabled = false;
@@ -7015,6 +7051,7 @@ const Settings = (() => {
     // time Settings was open would understate a fresh index every time.
     searchIndexInfo = null;
     contacts = structuredClone(state.contacts);
+    contactsBase = structuredClone(state.contacts);
     // Cheap refresh, not just at boot — picks up a custom font an admin
     // uploaded from another session without needing a full reload here too.
     await refreshCustomFonts();
@@ -7283,6 +7320,9 @@ const Settings = (() => {
       if (!AUTOSAVE_TABS.has(tab) || !t.id || AUTOSAVE_SKIP.has(t.id) || !t.closest('.set-row')) return null;
       return t;
     };
+    // Before anything reads the field: in the capture phase, ahead of the
+    // fields that save themselves (auto-archive on the Folders page).
+    body().addEventListener('change', (e) => settleNumber(e.target), true);
     body().addEventListener('change', (e) => { if (autosaveTarget(e)) commitFields(); });
     body().addEventListener('input', (e) => {
       const t = autosaveTarget(e);
