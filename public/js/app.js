@@ -3952,6 +3952,9 @@ async function snoozeRowAt(m, at) {
     // calendar as a reminder that said only "Snoozed message."
     const envelope = { subject: m.subject || '', fromName: m.from?.name || '', fromAddr: m.from?.address || '' };
     const r = await API.snooze(folder, uids, at, addCalendar, accountId, calendarId, envelope);
+    // It has left this folder, so it does not stay open either — as with
+    // archiving and deleting.
+    if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
     const where = calendarId ? calendars.find((c) => c.id === calendarId) : null;
     offerUndoSnooze(r?.snoozed, I18n.t('Snoozed until {when}').replace('{when}', fmtDate(at, { long: true }))
       + (where ? ` · ${I18n.t('reminder in')} ${where.sourceLabel} — ${where.displayName}` : ''));
