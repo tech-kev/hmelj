@@ -6,7 +6,6 @@ const state = {
   settings: null,
   accounts: [],
   currentAccount: null, // account id, or 'all' for the unified view
-  lastAccount: null, // last specific (non-'all') account visited — Compose's default context
   identities: [],
   contacts: [],
   // Named sets of addresses (server/contactGroups.js). Read by compose's
@@ -1930,10 +1929,6 @@ async function switchAccount(id, target = 'INBOX') {
   if (state.currentAccount === 'all' && id !== 'all') navPush();
   state.currentAccount = id;
   API.account = id === 'all' ? null : id;
-  if (id !== 'all') {
-    state.lastAccount = id;
-    localStorage.setItem('hmelj-last-account', id);
-  }
   // The folder list of the account being entered, straight from the sidebar's
   // cache when it has one, so nothing that reads state.folders between here
   // and the fetch below sees the previous account's tree.
@@ -11073,9 +11068,6 @@ async function startMail() {
   // inboxes when that was the choice, or nothing was ever chosen.
   state.currentAccount = AccountSwitcher.home();
   API.account = state.currentAccount === 'all' ? null : state.currentAccount;
-  const savedLast = localStorage.getItem('hmelj-last-account');
-  state.lastAccount = state.currentAccount !== 'all' ? state.currentAccount
-    : (active.some((a) => a.id === savedLast) ? savedLast : active[0]?.id);
   renderAccounts();
 
   const conn = $('#conn-status');

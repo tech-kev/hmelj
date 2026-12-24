@@ -307,6 +307,11 @@ const Compose = (() => {
   /** Called at boot and after Settings saves — possibly with a message open, so
    *  its sender is kept as long as it still exists. */
   function setIdentities(list) {
+    // One whose account was removed keeps its signatures (Settings › Identities)
+    // but has nothing to send through. As the default it made every new message
+    // one that could not be sent.
+    const usable = list.filter((i) => !i.accountId || state.accounts.some((a) => a.id === i.accountId));
+    if (usable.length) list = usable;
     identities = list;
     if (!identities.some((i) => i.id === sender.identityId)) {
       sender = { identityId: (list.find((i) => i.default) || list[0])?.id ?? null, fromAddress: '', fromName: '' };
@@ -327,10 +332,11 @@ const Compose = (() => {
   }
 
   /** Compose's default From: the current account's identity if a specific
-   * account is open, else the last specific account visited (relevant when
-   * composing from "All inboxes"), else the global default identity. */
+   * account is open, else the global default identity. In "All inboxes" no
+   * account is meant, and the one that happened to be open last says nothing
+   * about who the next message is from. */
   function defaultIdentityId() {
-    const acctId = state.currentAccount && state.currentAccount !== 'all' ? state.currentAccount : state.lastAccount;
+    const acctId = state.currentAccount && state.currentAccount !== 'all' ? state.currentAccount : null;
     const forAcct = acctId && identityForAccount(acctId);
     return (forAcct || identities.find((i) => i.default) || identities[0])?.id;
   }
