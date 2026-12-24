@@ -5598,7 +5598,8 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
    fact about the list, not a warning: quieter than the offline line it shares the
    place and shape with. */
 #msg-list .msg-list-note.list-coverage { flex-wrap: wrap; gap: 2px 10px; background: var(--surface-2); color: var(--text-dim); }
-.list-coverage .link-btn { font-size: inherit; }
+.list-coverage .link-btn { font-size: inherit; margin-left: -6px; }
+@media (max-width: 900px) { .list-coverage .link-btn { min-height: 36px; } }
 /* The question before a folder goes: what it takes along (js/folderDialogs.js). */
 .fd-line { margin: 0 0 10px; font-size: calc(14px * var(--ui-scale)); line-height: 1.45; overflow-wrap: anywhere; }
 .fd-check { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; font-size: calc(14px * var(--ui-scale)); }

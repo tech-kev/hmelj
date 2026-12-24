@@ -61,8 +61,11 @@ const state = {
   // messages, matched on subject/from/to only. 'account' is the escalation the
   // search footer offers — every folder of the account, asked live, matching
   // message bodies too. Reset by any new search and by leaving the folder, so
-  // it is never a mode you get stuck in (see searchScopeRow).
+  // it is never a mode you get stuck in (see searchScopeRow). 'folder-live' is
+  // the step in between: this folder only, but all of it (see coverageNote).
   searchScope: 'folder',
+  // {held, total} when a search or a sorted list covers only part of its folder.
+  covered: null,
   // What the SERVER says actually answered the last search — 'cache', 'index',
   // 'folder', 'inboxes', 'account' or 'starred' (see server/index.js's two list
   // routes). 'index' is 'cache' plus the message bodies, on an account whose
