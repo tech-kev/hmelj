@@ -64,8 +64,12 @@ class PushTokenWorker(context: Context, params: WorkerParameters) : Worker(conte
 
     private fun uploadToken(origin: String, cookie: String, token: String?): Result {
         if (token.isNullOrEmpty()) return Result.success()
+        val push = PushStore(applicationContext)
+        // Switched off on this device, or it has its own connection to the server:
+        // registering the token here would quietly turn the other way back on.
+        if (!push.firebaseWanted) return Result.success()
         val body = JSONObject()
-            .put("subscription", JSONObject().put("type", "fcm").put("token", token))
+            .put("subscription", JSONObject().put("type", "fcm").put("token", token).put("installId", push.installId))
             .put("ua", "Android; ${android.os.Build.MODEL}; HmeljApp/${BuildConfig.VERSION_NAME}")
             .toString()
         return when (post("$origin/api/push/subscribe", cookie, body)) {

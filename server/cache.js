@@ -1849,6 +1849,33 @@ export function getMessagesByUids(userKey, accountId, folder, uids) {
 }
 
 /**
+ * Where a message a notification is about is NOW, or null when it is in no
+ * cached folder any more.
+ *
+ * A notification names a folder and a uid, and both can be out of date by the
+ * time it is shown: a filter files the message away in the same poll that
+ * announced it, or it was read on another device while this one was offline
+ * (server/pushJournal.js replays what was missed). The same row first, then the
+ * same Message-ID anywhere else in the account — never the Sent or Drafts copy.
+ */
+export function locateNotified(userKey, accountId, folder, uid, messageId) {
+  const row = db.prepare(
+    'SELECT folder, uid, seen, special_use FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid=? AND deleted=0',
+  ).get(userKey, accountId, folder, uidKey(uid))
+    || (messageId && db.prepare(
+      `SELECT folder, uid, seen, special_use FROM messages
+       WHERE user_key=? AND account_id=? AND message_id=? AND deleted=0
+         AND COALESCE(special_use, '') NOT IN ('\\Sent', '\\Drafts')
+       ORDER BY COALESCE(special_use, '') IN ('\\Trash', '\\Junk') LIMIT 1`,
+    ).get(userKey, accountId, messageId));
+  if (!row) return null;
+  return {
+    folder: row.folder, uid: uidOut(row.uid), seen: !!row.seen,
+    discarded: row.special_use === '\\Trash' || row.special_use === '\\Junk',
+  };
+}
+
+/**
  * One message in a folder, found by its Message-ID.
  *
  * The way back when a uid has stopped being trustworthy: a uid is per-folder and

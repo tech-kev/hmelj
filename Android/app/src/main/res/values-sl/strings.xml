@@ -22,4 +22,12 @@
     <string name="notification_action_delete">Izbriši</string>
     <string name="notification_action_read_failed">Sporočila ni bilo mogoče označiti kot prebrano — ostalo je nespremenjeno</string>
     <string name="notification_action_delete_failed">Sporočila ni bilo mogoče izbrisati — ostalo je nespremenjeno</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Povezava v ozadju</string>
+    <string name="push_channel_description">Ohranja povezavo z vašim strežnikom, da nova pošta prispe takoj. To obvestilo lahko skrijete, pošta bo vseeno prihajala.</string>
+    <string name="push_status_connected">Povezano, nova pošta prispe takoj</string>
+    <string name="push_status_connecting">Povezovanje z vašim strežnikom…</string>
+    <string name="push_status_retrying">Strežnik ni dosegljiv, sledi nov poskus</string>
+    <string name="push_status_offline">Ni omrežja</string>
+    <string name="push_action_hide">Skrij</string>
 </resources>

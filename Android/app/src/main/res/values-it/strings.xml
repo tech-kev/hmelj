@@ -22,4 +22,12 @@
     <string name="notification_action_delete">Elimina</string>
     <string name="notification_action_read_failed">Impossibile segnare il messaggio come letto — è rimasto invariato</string>
     <string name="notification_action_delete_failed">Impossibile eliminare il messaggio — è rimasto invariato</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Connessione in background</string>
+    <string name="push_channel_description">Mantiene la connessione al tuo server perché la nuova posta arrivi subito. Puoi nascondere questa notifica, la posta arriva comunque.</string>
+    <string name="push_status_connected">Connesso, la nuova posta arriva subito</string>
+    <string name="push_status_connecting">Connessione al tuo server…</string>
+    <string name="push_status_retrying">Server non raggiungibile, nuovo tentativo in arrivo</string>
+    <string name="push_status_offline">Nessuna rete</string>
+    <string name="push_action_hide">Nascondi</string>
 </resources>

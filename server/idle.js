@@ -48,6 +48,11 @@ const BACKOFF_BASE_MS = 5e3;
 // Several events routinely arrive back-to-back for one delivery (EXISTS then
 // RECENT then FETCH); one poll should serve all of them.
 const DEBOUNCE_MS = 1000;
+// How long the liveness NOOP may take. A connection that died without a word (a
+// router reboot, a suspended VM) never answers it and never reports an error
+// either, because this connection has no socket timeout: without a limit here it
+// would count as live until the kernel gives up on it a quarter of an hour on.
+const NOOP_TIMEOUT_MS = 30e3;
 
 function isWatching(accountId) { return watchers.has(accountId); }
 
@@ -118,8 +123,22 @@ class BaseWatcher {
    *  growing backoff, beside the JMAP watcher that had replaced it. */
   isCurrent() { return watchers.get(this.account.id) === this; }
 
+  /**
+   * The channel is open. Whatever arrived while it was not — before the first
+   * connection, or between one that broke and this one — was announced to
+   * nobody, and the account's own poll may be minutes away. So opening counts
+   * as a wake: one cheap "anything newer?" on the Inbox.
+   */
+  opened() {
+    this.failures = 0; // connected: clears any earlier backoff
+    this.notify('INBOX', 'mail');
+  }
+
   onFailure(e) {
     if (this.stopped) return;
+    // One drop is reported several ways (an 'error', a 'close', the rejected
+    // command): counting each would double the wait every time.
+    if (this.retryPending) return;
     if (!this.isCurrent()) {
       ilog.debug(`${this.account.label}: stale ${this.describe()} watcher stopped`);
       this.stopped = true;
@@ -131,7 +150,11 @@ class BaseWatcher {
     ilog.warn(`${this.account.label}: live monitoring dropped (${e?.message || e}) — retrying in ${Math.round(delay / 1000)}s (the account's regular poll still covers it meanwhile)`);
     this.cleanup();
     clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => { if (!this.stopped && this.isCurrent()) this.start(); }, delay);
+    this.retryPending = true;
+    this.retryTimer = setTimeout(() => {
+      this.retryPending = false;
+      if (!this.stopped && this.isCurrent()) this.start();
+    }, delay);
     this.retryTimer.unref?.();
   }
 
@@ -226,7 +249,7 @@ class ImapIdleWatcher extends BaseWatcher {
     // Not getMailboxLock(): the lock is meant to be held only for the duration
     // of a command, and this connection holds the mailbox open indefinitely.
     await conn.mailboxOpen('INBOX');
-    this.failures = 0;
+    this.opened();
     ilog.debug(`${acc.label}: IDLE connection open on INBOX`);
 
     // Periodic NOOP: proves the connection is still alive, gives the server a
@@ -234,7 +257,11 @@ class ImapIdleWatcher extends BaseWatcher {
     // window well inside the RFC's 29-minute guidance.
     clearInterval(this.renewTimer);
     this.renewTimer = setInterval(() => {
-      conn.noop().catch((e) => this.onFailure(e));
+      let timer;
+      Promise.race([
+        conn.noop(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer from the server')), NOOP_TIMEOUT_MS); }),
+      ]).catch((e) => { if (this.conn === conn) this.onFailure(e); }).finally(() => clearTimeout(timer));
     }, IDLE_RENEW_MS);
     this.renewTimer.unref?.();
   }
@@ -246,6 +273,7 @@ class ImapIdleWatcher extends BaseWatcher {
     if (!c) return;
     c.removeAllListeners('close'); // don't let our own teardown look like a failure
     c.removeAllListeners('error');
+    c.on('error', () => {}); // an 'error' nobody listens to would take the process down
     try { c.logout().catch(() => c.close()); } catch { try { c.close(); } catch { /* already gone */ } }
   }
 }
@@ -280,7 +308,9 @@ class EwsWatcher extends BaseWatcher {
         sub = await runAsAccount(this.user, this.account.id,
           () => ews.subscribePull(['INBOX']), { purpose: 'sync' });
         if (!sub?.subscriptionId) throw new Error('EWS did not return a subscription id');
-        this.failures = 0;
+        // Also after an expired one: a new subscription starts from now, so
+        // what happened since the old one ended is in neither.
+        this.opened();
         ilog.debug(`${this.account.label}: EWS pull subscription ${String(sub.subscriptionId).slice(0, 12)}… open`);
       }
       await this.sleep(EWS_PULL_INTERVAL_MS);
@@ -348,9 +378,10 @@ class GraphWatcher extends BaseWatcher {
     while (!this.stopped) {
       const counts = await runAsAccount(this.user, this.account.id,
         () => graph.folderCounts(), { purpose: 'sync' });
+      // The first tick only establishes a baseline; what came before it is
+      // covered by the wake that opening always is.
+      if (!last) this.opened();
       this.failures = 0; // a successful round trip clears any earlier backoff
-      // The first tick only establishes a baseline — firing a sync on it would
-      // make every watcher restart look like new mail.
       if (last && (counts.total !== last.total || counts.unseen !== last.unseen)) {
         this.notify('INBOX');
       }
@@ -429,7 +460,7 @@ class JmapWatcher extends BaseWatcher {
         },
       }), { purpose: 'sync' }).then((close) => {
         this.closeStream = close;
-        this.failures = 0; // connected: clears any earlier backoff
+        this.opened();
         ilog.debug(`${this.account.label}: JMAP push channel open`);
         if (this.stopped) close();
       }, reject);

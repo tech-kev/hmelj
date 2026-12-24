@@ -18,7 +18,7 @@
 // anybody straight back in — so offline there is no logging out at all, and it
 // says so instead of pretending.
 /* global Dialog, I18n, state, esc, Compose, Connection, Offline, Outbox,
-   isPushActive, unsubscribeFromPush, toast */
+   Notifications, toast */
 const Logout = (() => {
   /** What the dialog says, as [{text, warn}]. Text is English (i18n keys). */
   function lines({ offlineCopies = false, push = false, unsavedDraft = false, queued = 0 } = {}) {
@@ -59,7 +59,7 @@ const Logout = (() => {
     const answer = await Dialog.choose('', {
       title: I18n.t('Log out?'),
       bodyHtml: bodyHtml({
-        username: state.username, offlineCopies: Offline.enabled(), push: isPushActive(), unsavedDraft, queued: Outbox.count(),
+        username: state.username, offlineCopies: Offline.enabled(), push: Notifications.active, unsavedDraft, queued: Outbox.count(),
       }),
       buttons: [{ label: I18n.t('Log out'), value: 'logout', primary: true, danger: true }],
     });
@@ -68,7 +68,7 @@ const Logout = (() => {
       if (!await Dialog.confirm(I18n.t('The message you are writing could not be saved to Drafts. Logging out would lose it.'),
         { title: I18n.t('Log out anyway?'), okLabel: I18n.t('Log out'), danger: true })) return;
     }
-    await within(unsubscribeFromPush(), 3000);
+    await within(Notifications.logout(), 3000);
     // `redirect`: the identity provider's logout page, when this session came
     // from single sign-on and the server is set to end that one too
     // (OIDC_IDP_LOGOUT, server/oidc.js#logoutUrl).

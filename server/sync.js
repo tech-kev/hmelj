@@ -22,6 +22,8 @@ import * as outOfOffice from './outOfOffice.js';
 import { learnSenderNames } from './contacts.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
+import * as pushJournal from './pushJournal.js';
+import * as notifyPending from './notifyPending.js';
 import * as contentCache from './contentCache.js';
 import * as filterState from './filterState.js';
 import * as events from './events.js';
@@ -71,6 +73,11 @@ const tickCounts = new Map(); // accountId -> how many cycles this account has r
 // — a tray full of 30 notifications is its own kind of broken, but so is
 // silently telling you about 3 of them.
 const NOTIFY_MAX_PER_FOLDER = 5;
+// Mail the server took delivery of longer ago than this is being caught up on
+// (an outage, a restart), not arriving. It is still announced, but fewer
+// messages get a notification of their own.
+const LATE_MS = 30 * 60e3;
+const NOTIFY_MAX_LATE = 2;
 
 /** Used by the /api/sync/status route to show a "syncing…" indicator. */
 export function isSyncing(accountId) {
@@ -157,7 +164,7 @@ async function withOnDemandMark(accountId, fn) {
   try {
     return await fn();
   } finally {
-    if (!held) onDemandAccounts.delete(accountId);
+    if (!held) { onDemandAccounts.delete(accountId); replayMissedWake(accountId); }
   }
 }
 
@@ -227,8 +234,10 @@ function textPreview(msg) {
  * Omitted deliberately from the "N more" summary below: it stands for several
  * messages, so there is no single uid for a button to act on.
  */
+const langOf = (uKey) => store.getSettingsFor(uKey).language || 'en';
+
 function notificationActions(uKey) {
-  const lang = store.getSettingsFor(uKey).language || 'en';
+  const lang = langOf(uKey);
   return [
     { action: 'read', title: pushI18n.t(lang, 'Mark as read') },
     { action: 'delete', title: pushI18n.t(lang, 'Delete') },
@@ -278,11 +287,29 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   const subjectRulesByKey = new Map(active.map((k) => [k, store.getSubjectRulesFor(k)]));
   // NB: not named `unread` — that's the unread-total module imported above,
   // used further down for each recipient's badge count.
-  const unreadMessages = freshMessages.filter((m) => !m.seen);
-  const notifiable = unreadMessages.slice(0, NOTIFY_MAX_PER_FOLDER);
+  const arrivedAt = (m) => new Date(m.internalDate || m.date || 0).getTime() || 0;
+  const unreadMessages = [];
+  for (const m of freshMessages) {
+    if (m.seen) continue;
+    // Where it is by now: a filter may have filed, read or binned it since it
+    // was fetched. The notification has to open the message where it lies, and
+    // about one that went to Trash there is nothing to say. Not found at all
+    // means the cache cannot tell — announced as it came, rather than lost.
+    const at = m.messageId ? cache.locateNotified(uKey, account.id, folder.path, m.uid, m.messageId) : null;
+    if (at && (at.seen || at.discarded)) continue;
+    unreadMessages.push({ ...m, at: at || { folder: folder.path, uid: m.uid } });
+  }
+  // The newest get a notification each, sent oldest first so that the newest
+  // ends up on top of the tray.
+  unreadMessages.sort((a, b) => arrivedAt(b) - arrivedAt(a));
+  let late = 0;
+  const notifiable = unreadMessages
+    .filter((m) => Date.now() - arrivedAt(m) < LATE_MS || ++late <= NOTIFY_MAX_LATE)
+    .slice(0, NOTIFY_MAX_PER_FOLDER)
+    .reverse();
   for (const m of notifiable) {
     const from = m.from?.name || m.from?.address || '';
-    const subject = m.subject || '(no subject)';
+    const subject = m.subject || null;
     // Best-effort: goes through the same cache-first read the message-open
     // route and the proactive caching below use (server/contentCache.js) —
     // if cacheNewMail (called right before this in pollFolder) already
@@ -297,7 +324,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
     // body is composed per recipient and the snippet is not re-read.
     let snippet = '';
     try {
-      const full = await contentCache.getMessage(uKey, account.id, folder.path, m.uid);
+      const full = await contentCache.getMessage(uKey, account.id, m.at.folder, m.at.uid);
       snippet = textPreview(full) || '';
     } catch (e) {
       slog.debug(`${account.label}/${folder.path}: couldn't fetch preview for uid ${m.uid}:`, e.message);
@@ -306,7 +333,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
       title: from ? `${from} — ${account.label}` : account.label,
       icon: '/icons/icon-192.png',
       tag: `hmelj-${account.id}-${m.uid}`,
-      data: { accountId: account.id, folder: folder.path, uid: m.uid },
+      data: { accountId: account.id, folder: m.at.folder, uid: m.at.uid },
     };
     // Per RECIPIENT, not per account: the badge shows that user's total
     // across everything they can see, and a shared account's grantee has a
@@ -315,13 +342,15 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
     // setBadge and the Android service's setNumber).
     for (const key of active) {
       // The shown subject is this recipient's own — see subjectRulesByKey.
-      const shown = subjectRules.applyRules(subject, subjectRulesByKey.get(key), account.id);
+      const shown = subject
+        ? subjectRules.applyRules(subject, subjectRulesByKey.get(key), account.id)
+        : pushI18n.t(langOf(key), '(no subject)');
       await push.sendPushToUser(key, {
         ...payload,
         body: snippet ? `${shown}\n${snippet}` : shown,
         actions: actionsByKey.get(key),
         unreadTotal: unread.unreadTotalForKey(key),
-      });
+      }, { owner: uKey, messageId: m.messageId || null });
     }
   }
 
@@ -332,13 +361,16 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   if (extra > 0) {
     const summary = {
       title: account.label,
-      body: `${extra} more new message${extra === 1 ? '' : 's'} in ${folder.path}`,
       icon: '/icons/icon-192.png',
       tag: `hmelj-${account.id}-more`,
       data: { accountId: account.id, folder: folder.path },
     };
     for (const key of active) {
-      await push.sendPushToUser(key, { ...summary, unreadTotal: unread.unreadTotalForKey(key) });
+      await push.sendPushToUser(key, {
+        ...summary,
+        body: pushJournal.moreText(langOf(key), extra, folder.path),
+        unreadTotal: unread.unreadTotalForKey(key),
+      }, { owner: uKey });
     }
   }
 }
@@ -611,6 +643,10 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
     const filedHere = filedUids.size;
     if (filedHere) slog.debug(`${account.label}/${path}: skipping filters for ${filedHere} message(s) a filter of ours moved here`);
     if (fresh.length) {
+      // From here to the notification below lie downloads and filter runs. If
+      // the process is restarted in between, the mail is in the cache and so
+      // never "new" again — written down here, it is announced after all.
+      notifyPending.add(uKey, account.id, path, fresh);
       // Proactively cache genuinely new mail's content BEFORE filters run
       // (see server/contentCache.js) — so it's already warm if a filter
       // below moves/deletes it (still fine — that's a live message, this
@@ -709,6 +745,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
       } catch (e) {
         slog.warn(`Push notify failed for ${account.label}/${path}:`, e.message);
       }
+      notifyPending.done(uKey, account.id, path, fresh);
       // Fills in the display name of a contact we already have but have no
       // name for — never adds anyone. See server/contacts.js for why receiving
       // is allowed so much less than sending. One small JSON read per poll that
@@ -883,9 +920,14 @@ export async function pollAccount(user, account) {
       cache.upsertFolders(uKey, account.id, folders, { skipCountsFor: new Set(inScope.map((f) => f.path)) });
       pruneVanishedFolders(uKey, account, folders);
       slog.debug(`${account.label}: syncing ${inScope.length}/${folders.length} folders (${inScope.map((f) => f.path).join(', ')})`);
+      // The Inbox before everything else: a folder further down that cannot be
+      // read ends the cycle, and must not be able to keep new mail from being
+      // noticed.
+      inScope.sort((a, b) => Number(b.path.toUpperCase() === 'INBOX') - Number(a.path.toUpperCase() === 'INBOX'));
       for (const f of inScope) {
         await pollFolder(uKey, account, f, { tick, statusAt });
       }
+      await announceInterrupted(uKey, account, folders);
     }, { purpose: 'sync' });
     recordSuccess(account.id);
     slog.debug(`${account.label}: sync cycle done (${Date.now() - t0}ms)`);
@@ -907,6 +949,21 @@ export async function pollAccount(user, account) {
     });
   } finally {
     inFlightAccounts.delete(account.id);
+    replayMissedWake(account.id);
+  }
+}
+
+/**
+ * Notifications the previous process had no time to send (notifyPending.js).
+ * Once per account and process, after its first cycle; notifyNewMail leaves out
+ * what has been read or removed since.
+ */
+async function announceInterrupted(uKey, account, folders) {
+  for (const { folder: path, messages } of notifyPending.takeInterrupted(uKey, account.id)) {
+    const folder = folders.find((f) => f.path === path);
+    if (!folder) continue;
+    slog.info(`${account.label}/${path}: announcing ${messages.length} message(s) a restart had interrupted`);
+    await notifyNewMail(uKey, account, folder, messages).catch((e) => slog.warn(`Push notify failed for ${account.label}/${path}:`, e.message));
   }
 }
 
@@ -1062,9 +1119,30 @@ export function start() {
  * scheduled cycle. The watcher is only a trigger; it never becomes a second
  * implementation of "what to do about new mail".
  */
-async function onWatcherActivity(user, account, folderPath, kind = 'mail') {
+const missedWakes = new Map(); // accountId -> { user, folderPath }
+
+/** Runs a wake that came while the account was busy, now that it is not. */
+function replayMissedWake(accountId) {
+  const w = missedWakes.get(accountId);
+  if (!w || isBusy(accountId)) return;
+  missedWakes.delete(accountId);
+  const current = supervised.get(accountId);
+  if (current) onWatcherActivity(current.user, current.account, w.folderPath, 'mail').catch(() => {});
+}
+
+// After a wake whose sync failed: the message is there, only fetching it did not
+// work. One more try soon, before leaving it to the fallback poll.
+const WAKE_RETRY_MS = 20e3;
+
+async function onWatcherActivity(user, account, folderPath, kind = 'mail', { retry = true } = {}) {
   const uKey = userKey(user.username);
-  if (isBusy(account.id)) return; // a cycle or an on-demand refresh is already running; it'll see this too
+  if (isBusy(account.id)) {
+    // A cycle is already running, and it may be past this folder: it goes
+    // through them one by one. Taking for granted that it will see this too
+    // left the message to the fallback poll, minutes later.
+    if (kind === 'mail') missedWakes.set(account.id, { user, folderPath });
+    return;
+  }
   // Our own mark-read coming back to us. The IMAP `flags` event carries no
   // author, so this is the only way to tell — and running the sync anyway is
   // what corrupted counts during quick clicking (see the localWrites comment
@@ -1102,7 +1180,14 @@ async function onWatcherActivity(user, account, folderPath, kind = 'mail') {
     }, { purpose: 'sync' });
   } catch (e) {
     slog.warn(`${account.label}/${folderPath}: IDLE-triggered sync failed:`, e.message);
+    if (retry && kind === 'mail') {
+      setTimeout(() => {
+        const current = supervised.get(account.id);
+        if (current) onWatcherActivity(current.user, current.account, folderPath, kind, { retry: false }).catch(() => {});
+      }, WAKE_RETRY_MS).unref?.();
+    }
   } finally {
     inFlightAccounts.delete(account.id);
+    replayMissedWake(account.id);
   }
 }

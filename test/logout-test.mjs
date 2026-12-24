@@ -20,7 +20,7 @@ function make({ online = true, answer = 'logout', confirm = true, unsaved = fals
     },
     Connection: { isOnline: () => online }, Offline: { enabled: () => offline, wipe: async () => log.push('wipe') }, Outbox: { count: () => queued },
     Compose: { hasUnsavedText: () => unsaved, saveOpenDraft: async () => { log.push('draft'); return saves; } },
-    isPushActive: () => push, unsubscribeFromPush: async () => { log.push('push-off'); },
+    Notifications: { get active() { return push; }, logout: async () => { log.push('push-off'); } },
     fetch: async (u) => { log.push(u); if (!server) throw new Error('down'); return server; },
     location: { replace: (u) => log.push('go ' + u) },
   });

@@ -55,4 +55,12 @@
     <string name="notification_action_snooze_failed">Couldn\'t snooze that reminder</string>
     <string name="notification_action_read_failed">Couldn\'t mark that message as read — it is unchanged</string>
     <string name="notification_action_delete_failed">Couldn\'t delete that message — it is unchanged</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Background connection</string>
+    <string name="push_channel_description">Keeps the connection to your server so that new mail arrives at once. You can hide this notification, mail still arrives.</string>
+    <string name="push_status_connected">Connected, new mail arrives at once</string>
+    <string name="push_status_connecting">Connecting to your server…</string>
+    <string name="push_status_retrying">Server not reachable, trying again</string>
+    <string name="push_status_offline">No network</string>
+    <string name="push_action_hide">Hide</string>
 </resources>

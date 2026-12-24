@@ -27,7 +27,9 @@ const Settings = (() => {
     ['App', [
       { id: 'appearance', label: 'Appearance', icon: 'theme', sub: 'Colours, fonts and density' },
       { id: 'general', label: 'General', icon: 'globe', sub: 'Language, time and basic behaviour' },
-      { id: 'scheduler', label: 'Scheduler', icon: 'bell', sub: 'When notifications stay quiet',
+      { id: 'notifications', label: 'Notifications', icon: 'bell', sub: 'New mail, on this device and your others',
+        keys: ['Send test notification', 'Your devices', 'Turn on', 'Push', 'Allow background activity'] },
+      { id: 'scheduler', label: 'Scheduler', icon: 'mute', sub: 'When notifications stay quiet',
         keys: ['Quiet hours', 'National holidays (Slovenia)', 'Add a custom holiday', 'Notifications', 'Mute'] },
       { id: 'security', label: 'Login', icon: 'key', sub: 'Password, app passwords and single sign-on',
         keys: ['Change password', 'Change username', 'Two-step verification', 'App passwords', 'Single sign-on', 'Recovery codes'] },
@@ -262,72 +264,6 @@ const Settings = (() => {
   function txt(id, value, ph = '') { return `<input id="${id}" value="${escAttr(value ?? '')}" placeholder="${escAttr(ph)}">`; }
   function num(id, value, min = 0, max = 600) { return `<input id="${id}" type="number" min="${min}" max="${max}" value="${value}">`; }
 
-  /** Populates the "Notification devices" list in the General tab —
-   * separate async fetch from the rest of renderGeneral() (which is
-   * synchronous, built straight from `draft`) since it needs a server
-   * round-trip. Re-run after any change that could affect it (this
-   * device's own checkbox, removing one from the list) so it never shows
-   * stale state. No-op if the General tab (or this build without
-   * Notification support) isn't currently showing the element. */
-  async function refreshDeviceList() {
-    const el = document.getElementById('s-notify-devices');
-    if (!el) return;
-    let list;
-    try { list = await API.pushSubscriptions(); } catch { el.textContent = 'Could not load device list'; return; }
-    if (!list.length) { el.textContent = 'No devices registered yet.'; return; }
-    // Which of these rows is the machine you're looking at right now. Two
-    // laptops running the same browser version produce two rows that read
-    // identically, so without this there's no way to tell whether the one
-    // you're on is even in the list.
-    const mine = await currentPushDeviceId();
-    el.innerHTML = list.map((s) => {
-      const ua = s.ua || '';
-      const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
-        : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Device';
-      // CodexaPush (the native Android app shell — no Service Worker Push
-      // API in a WebView, see app.js's codexaPushSupported()) registers a
-      // `{type:'fcm', token}` entry instead of a webpush `{endpoint, keys}`
-      // one — labeled distinctly, and identified by its token for removal.
-      const browser = s.type === 'fcm' ? 'Hmelj app' : /Firefox/.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Browser';
-      const id = s.type === 'fcm' ? s.token : s.endpoint;
-      const when = s.createdAt ? new Date(s.createdAt).toLocaleString() : '';
-      // In its OWN element, not appended to the date: i18n translates whole
-      // text nodes (see public/js/i18n.js), so "12/08/2026, 09:58 — this
-      // device" is one node that no catalog can ever match, while "this
-      // device" on its own is a plain key like every other string here.
-      const here = mine && id === mine ? ' — <span class="set-hint" style="margin:0">this device</span>' : '';
-      return `<div class="dev-row" data-id="${escAttr(id)}" style="display:flex;align-items:center;gap:10px;padding:4px 0;">
-        <span style="flex:1;min-width:0">${esc(browser)} / ${esc(os)} <span class="set-hint" style="margin:0">${esc(when)}</span>${here}</span>
-        <button type="button" class="btn-sm danger dev-remove">Remove</button>
-      </div>`;
-    }).join('');
-    // The Notifications checkbox above is ONE setting for the whole login, not
-    // a per-device fact — so on a second laptop it reads as on while that
-    // browser has never been registered (or has quietly lost its registration:
-    // push services expire endpoints, browsers rotate them, and the server
-    // prunes whatever comes back dead). That combination is invisible
-    // otherwise, and is the usual explanation for "notifications work on one
-    // of my machines and not the other".
-    if (!mine || !list.some((s) => (s.type === 'fcm' ? s.token : s.endpoint) === mine)) {
-      // One string, one text node — the whole sentence is the catalog key
-      // (public/i18n/*.json), the same way the long field hints above are.
-      el.insertAdjacentHTML('beforeend',
-        `<div class="set-hint" style="margin:6px 0 0">The device you're using right now is not in this list, so it will not receive notifications. The checkbox above is one setting shared by all your devices, which is why it can still read as on here. Switch it off and on again to register this device.</div>`);
-    }
-    el.querySelectorAll('.dev-remove').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.closest('.dev-row').dataset.id;
-        btn.disabled = true;
-        try {
-          await API.pushUnsubscribe(id);
-          await detectPushActive(); // in case that was THIS device's own subscription — keeps the foreground-notifier fallback gate correct
-          await refreshDeviceList();
-          toast('Device removed');
-        } catch (e) { toast('Remove failed: ' + e.message); btn.disabled = false; }
-      });
-    });
-  }
-
   /* ---------- tabs ---------- */
 
   /* ---------- Appearance ----------
@@ -422,8 +358,6 @@ const Settings = (() => {
   }
 
   function generalHtml() {
-    const notifSupported = 'Notification' in window;
-    const notifBlocked = notifSupported && Notification.permission === 'denied';
     // There is deliberately no Theme control here. It used to be a plain
     // dropdown between Language and App font; the theme now lives on the
     // Appearance page as live previews (and in the user menu's Theme picker),
@@ -448,22 +382,6 @@ const Settings = (() => {
       ${field('Delete behavior', sel('s-delmode', [['trash', 'Move to Trash folder'], ['flag', 'Only mark as \\Deleted (keep in place)'], ['expunge', 'Delete permanently (expunge)']], draft.deleteBehavior))}
       ${field('Mark as read when deleting', chk('s-delread', draft.markReadOnDelete))}
       <hr class="set-divider">
-      ${notifSupported
-        ? field('Notifications', chk('s-notify', draft.desktopNotifications),
-            notifBlocked ? 'Blocked by the browser — allow notifications for this site in its site settings, then re-enable here.'
-              : pushSupported()
-                ? 'Pops a system notification with sender + subject when new mail arrives — works even with Hmelj fully closed. On iPhone/iPad, tapping it opens straight to the message; on Android/desktop it also offers Mark as read/Delete right on the notification.'
-                : 'Pops a system notification with sender + subject when new mail arrives, as long as Hmelj is open (a tab or the installed app) — it won\'t fire while fully closed. (Background delivery isn\'t supported in this browser.)')
-        : field('Notifications', '<span class="set-hint" style="margin:0">Not supported in this browser</span>')}
-      ${notifSupported
-        ? field('', '<button type="button" id="s-notify-test" class="btn-sm">Send test notification</button>',
-            'Pushes to every device you\'ve enabled notifications on right now — not just this one, so you can trigger it from any browser tab while watching your phone, without waiting for real mail to arrive. Not gated on this browser\'s own notification permission: it targets your other devices\' subscriptions, which don\'t depend on whether this tab has permission at all.')
-        : ''}
-      ${notifSupported
-        ? field('Notification devices', '<div id="s-notify-devices" class="set-hint" style="margin:0">Loading…</div>',
-            'Every device currently registered to receive push notifications for this account — enabling notifications on one device doesn\'t register any other, so a phone/desktop you\'re no longer using can be removed here without needing to log in from it.', { wide: true })
-        : ''}
-      <hr class="set-divider">
       ${field('Swipe gestures on mobile', chk('s-swipe', draft.swipeGestures), 'Swipe a message left or right to mark it read/unread or delete it — the action fires once you drag it about a third of the way across, and a swipe-delete can be taken back from the message that appears afterwards.')}
       ${field('Swipe direction', sel('s-swipedir', [['normal', 'Swipe left: read/unread · Swipe right: delete'], ['swapped', 'Swipe left: delete · Swipe right: read/unread']], draft.swipeSwapDirection ? 'swapped' : 'normal'))}
       <hr class="set-divider">
@@ -478,28 +396,12 @@ const Settings = (() => {
     body().innerHTML = generalHtml();
     document.getElementById('s-export-settings')?.addEventListener('click', () => download(API.exportSettingsUrl()));
     document.getElementById('s-export-mail')?.addEventListener('click', exportMailDialog);
-    document.getElementById('s-notify-test')?.addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        const r = await API.pushTest();
-        toast(r.deviceCount ? `Sent to ${r.deviceCount} device(s) — check the server log for per-device results` : 'No devices registered yet — enable notifications on this device first');
-      } catch (err) {
-        toast('Test failed: ' + err.message);
-      } finally {
-        e.target.disabled = false;
-      }
-    });
-    document.getElementById('s-notify')?.addEventListener('change', async (e) => {
-      if (!e.target.checked) { await disableNotifications(); draft.desktopNotifications = false; return; }
-      const ok = await enableNotifications();
-      if (!ok) { e.target.checked = false; toast('Notifications permission was not granted'); }
-      // Saved by enable/disableNotifications themselves rather than by the
-      // autosave (which skips this switch, see AUTOSAVE_SKIP) — a permission
-      // prompt can still turn it back off — so the draft follows their result.
-      draft.desktopNotifications = !!state.settings.desktopNotifications;
-      await refreshDeviceList(); // this device's own registration (or lack of it) just changed
-    });
-    refreshDeviceList();
+  }
+
+  /** Everything about notifications on this and the other devices is in
+   *  notifications.js, which also needs it outside of Settings. */
+  function renderNotifications() {
+    Notifications.renderPage(body(), { openTab: switchTab });
   }
 
   function readingHtml() {
@@ -5936,8 +5838,8 @@ const Settings = (() => {
         break;
       case 'general':
         if (!g('s-lang')) break;
-        // desktopNotifications is deliberately absent: enable/disableNotifications
-        // save it themselves (a permission prompt decides the outcome).
+        // desktopNotifications is deliberately absent: notifications.js saves it
+        // itself (a permission prompt decides the outcome).
         vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: +g('s-perpage').value, syncBackfillLimit: +g('s-backfill').value, contentCacheLimit: +g('s-contentcache').value, searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: +g('s-ftsmax').value, runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
         break;
       case 'offline':
@@ -5984,7 +5886,7 @@ const Settings = (() => {
    * page. The side effects the old dialog-wide Save had (language, calendar,
    * fonts, reading pane, the message list…) fire per changed key. */
   const AUTOSAVE_DELAY = 500;
-  const AUTOSAVE_SKIP = new Set(['s-notify', 'theme-custom-bg', 'theme-custom-fg']);
+  const AUTOSAVE_SKIP = new Set(['theme-custom-bg', 'theme-custom-fg']);
   // Settings the message list draws from: a change reloads it.
   const LIST_KEYS = ['timeFormat', 'dateFormat', 'accountColorStyle', 'unreadFirst', 'conversationView',
     'conversationExpandAll', 'messagesPerPage', 'showDeleted', 'listLayout', 'swipeGestures', 'swipeSwapDirection'];
@@ -6833,7 +6735,7 @@ const Settings = (() => {
   }
 
   function renderTab() {
-    ({ appearance: renderAppearance, general: renderGeneral, reading: renderReading, compose: renderCompose, identities: renderIdentities, filters: renderFilters, subject: renderSubject, saved: renderSaved, templates: renderTemplates, folders: renderFolders, scheduler: renderScheduler, offline: renderOffline, contacts: renderContacts, calendars: renderCalendars, accounts: renderAccountsTab, security: renderSecurity, admin: renderAdmin, log: renderLog, storage: renderStorage }[tab] || renderAppearance)();
+    ({ appearance: renderAppearance, general: renderGeneral, notifications: renderNotifications, reading: renderReading, compose: renderCompose, identities: renderIdentities, filters: renderFilters, subject: renderSubject, saved: renderSaved, templates: renderTemplates, folders: renderFolders, scheduler: renderScheduler, offline: renderOffline, contacts: renderContacts, calendars: renderCalendars, accounts: renderAccountsTab, security: renderSecurity, admin: renderAdmin, log: renderLog, storage: renderStorage }[tab] || renderAppearance)();
     notePristine();
   }
 
