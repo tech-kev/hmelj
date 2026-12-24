@@ -2123,7 +2123,11 @@
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
     "Attachments are still loading…": "Attachments are still loading…",
     "That is not a web or email address": "That is not a web or email address",
-    "Too large for the server": "Too large for the server"
+    "Too large for the server": "Too large for the server",
+    "That code was already used — wait for the next one": "That code was already used — wait for the next one",
+    "Device": "Device",
+    "This file is not a font": "This file is not a font",
+    "Your mailbox password": "Your mailbox password"
   },
   "prefixes": [
     [
