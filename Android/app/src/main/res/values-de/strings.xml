@@ -31,4 +31,8 @@
     <string name="push_status_retrying">Server nicht erreichbar, neuer Versuch folgt</string>
     <string name="push_status_offline">Kein Netz</string>
     <string name="push_action_hide">Ausblenden</string>
+    <string name="unread_badge_text">Ungelesen: %d</string>
+    <string name="unread_badge_channel_name">Zähler für Ungelesenes</string>
+    <string name="calendar_channel_name">Kalender-Erinnerungen</string>
+    <string name="followup_channel_name">Erinnerungen: noch keine Antwort</string>
 </resources>

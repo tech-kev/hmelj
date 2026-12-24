@@ -31,4 +31,8 @@
     <string name="push_status_retrying">Servidor no disponible, se intentará de nuevo</string>
     <string name="push_status_offline">Sin red</string>
     <string name="push_action_hide">Ocultar</string>
+    <string name="unread_badge_text">Sin leer: %d</string>
+    <string name="unread_badge_channel_name">Contador de no leídos</string>
+    <string name="calendar_channel_name">Recordatorios del calendario</string>
+    <string name="followup_channel_name">Recordatorios: aún sin respuesta</string>
 </resources>

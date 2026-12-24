@@ -5650,6 +5650,9 @@ Connection.onChange(async (online) => {
   startSyncStatusPolling(); // no-op if it was never actually stopped
   connectEvents();
   scheduleReconnectRefresh();
+  const retry = retryOfflineMessage;
+  retryOfflineMessage = null;
+  retry?.();
   Tasks.load(); // whatever finished meanwhile sent its last event to nobody
 });
 
@@ -8085,6 +8088,9 @@ function offlineMessageCardHtml(m) {
   </div>`;
 }
 
+/** Reopens the message whose offline card is on screen; run on reconnect. */
+let retryOfflineMessage = null;
+
 async function showSingleMessage(view, m, { allowImages = false } = {}) {
   const msgFolder = m.folder || state.currentFolder;
   const msgAccount = accountOf(m);
@@ -8109,6 +8115,11 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
     if (e?.offline) {
       view.classList.remove('mv-placeholder');
       view.innerHTML = offlineMessageCardHtml(m);
+      // The card promises the message opens once the connection is back.
+      const card = view.firstElementChild;
+      retryOfflineMessage = () => {
+        if (card.isConnected && state.openKey === rowKey(m)) showSingleMessage(view, m, { allowImages });
+      };
       return;
     }
     view.innerHTML = `<p class="mv-error">${iconHtml('alert')}<span>${esc('Error: ' + e.message)}</span></p>`;
