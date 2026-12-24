@@ -2122,7 +2122,8 @@
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. ime.priimek@t-2.net) et le mot de passe celui du webmail T-2.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant que la connexion fonctionne. Le nom d'utilisateur est votre adresse GMX complète.",
     "Attachments are still loading…": "Les pièces jointes sont encore en cours de chargement…",
-    "That is not a web or email address": "Ce n'est ni une adresse web ni une adresse e-mail"
+    "That is not a web or email address": "Ce n'est ni une adresse web ni une adresse e-mail",
+    "Too large for the server": "Trop volumineux pour le serveur"
   },
   "prefixes": [
     [

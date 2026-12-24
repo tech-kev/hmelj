@@ -1232,7 +1232,7 @@ const Compose = (() => {
   }
 
   function whileLoadingParts(promise) {
-    const p = promise.catch(() => {}).then(() => { if (partsLoading === p) partsLoading = null; });
+    const p = Promise.allSettled([partsLoading, promise]).then(() => { if (partsLoading === p) partsLoading = null; });
     partsLoading = p;
   }
 
@@ -1474,16 +1474,18 @@ const Compose = (() => {
     }
   }
 
-  function addBlob(blob, filename, contentType) {
+  /** Reads a file for the message that is open now. Send and the draft save wait
+   *  for it: a large one takes a moment, and the message went out without it. */
+  function readFile(blob, done) {
     const mine = draft;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (draft !== mine) return;
-      attachments.push({ filename, contentType: contentType || blob.type, contentBase64: reader.result.split(',')[1] });
+    whileLoadingParts(blobToBase64(blob).then((b64) => { if (draft === mine) done(b64); }));
+  }
+  function addBlob(blob, filename, contentType) {
+    readFile(blob, (contentBase64) => {
+      attachments.push({ filename, contentType: contentType || blob.type, contentBase64 });
       renderAttachments();
       dirty = true;
-    };
-    reader.readAsDataURL(blob);
+    });
   }
 
   /** A name for something the clipboard handed over without one — a screenshot
@@ -1511,12 +1513,11 @@ const Compose = (() => {
    * saw a picture.
    */
   function insertInlineImage(blob, filename) {
-    const reader = new FileReader();
-    reader.onload = () => {
+    readFile(blob, (contentBase64) => {
       const cid = `${uid()}@hmelj`;
-      attachments.push({ filename, contentType: blob.type, contentBase64: String(reader.result).split(',')[1], cid, inline: true });
+      attachments.push({ filename, contentType: blob.type, contentBase64, cid, inline: true });
       const img = document.createElement('img');
-      img.src = reader.result;
+      img.src = `data:${blob.type};base64,${contentBase64}`;
       img.setAttribute('data-hmelj-cid', cid);
       img.alt = filename;
       // Big screenshots otherwise arrive at their full pixel width and force
@@ -1525,8 +1526,7 @@ const Compose = (() => {
       insertNodeAtCaret(img);
       renderAttachments();
       dirty = true;
-    };
-    reader.readAsDataURL(blob);
+    });
   }
 
   /** Puts a node where the caret is, if the caret is in the editor — and at the
