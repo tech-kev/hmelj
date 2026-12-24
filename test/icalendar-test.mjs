@@ -9,7 +9,7 @@
 //
 //   node test/icalendar-test.mjs
 import {
-  parseInvitation, parseLine, parseDate, parseDuration, unfold, unescapeText, ianaZone, isActionable,
+  parseCalendar, parseInvitation, parseLine, parseDate, parseDuration, unfold, unescapeText, ianaZone, isActionable,
 } from '../server/icalendar.js';
 
 let pass = 0, fail = 0;
