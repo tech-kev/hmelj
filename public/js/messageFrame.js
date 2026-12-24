@@ -1498,8 +1498,14 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
   function openLink(href) {
     const url = String(href || '');
     if (/^mailto:/i.test(url) && composeMailto(url)) return;
-    if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     const bridge = window.AndroidApp || window.AndroidCodexa;
+    // A phone number: the dialler. Not a new tab, which would stay behind empty.
+    if (/^tel:/i.test(url)) {
+      if (bridge?.openLink) bridge.openLink(url);
+      else window.location.href = url;
+      return;
+    }
+    if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     try {
       if (bridge?.openLink) { bridge.openLink(url); return; }
       if (bridge?.openExternal && /^https:/i.test(url)) { bridge.openExternal(url); return; }

@@ -53,6 +53,13 @@ await new Promise((r) => setTimeout(r, 5));
 cache.upsertMessages(UK, ACC, 'INBOX', '\\Inbox', [msg(2)], { fetchedAt: Date.now() });
 eq(cached(), ['1', '2', '3', '4'], 'a newer listing is taken as is');
 
+console.log('deleted by another client: missing from a flag snapshot');
+const { goneUids } = await import('../server/sync.js');
+eq(goneUids(['1', '2', '3'], [{ uid: 1 }, { uid: 3 }]), ['2'], 'the one that did not come back is gone');
+eq(goneUids(['1', '2'], [{ uid: 1 }, { uid: 2 }]), [], 'nothing is, when all of them did');
+eq(goneUids(['1', '2'], []), [], 'an empty answer proves nothing');
+eq(goneUids(['AAMk1', 'AAMk2'], [{ uid: 'AAMk1' }]), [], 'nor does a gap in an Exchange answer');
+
 console.log('callers that pass no fetchedAt are unaffected');
 cache.removeMessages(UK, ACC, 'INBOX', [3]);
 cache.upsertMessages(UK, ACC, 'INBOX', '\\Inbox', [msg(3)]);

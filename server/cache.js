@@ -2497,6 +2497,15 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
   if (box !== 'sent' && !q && !flaggedOnly) {
     const snoozeClauses = accounts.filter((a) => a.snoozeFolder).map((a) => { params.push(a.id, a.snoozeFolder); return '(account_id=? AND folder=?)'; });
     if (snoozeClauses.length) where += ` AND NOT (${snoozeClauses.join(' OR ')})`;
+    // The Archive likewise: it counts for no badge either, and without this a
+    // message just archived came straight back into the list it was filed out
+    // of, as soon as the cache had picked up the Archive. By use and by the
+    // account's own mapping, as for Sent above.
+    where += ' AND special_use IS NOT ?';
+    params.push('\\Archive');
+    const archiveClauses = accounts.filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX')
+      .map((a) => { params.push(a.id, a.archiveFolder); return '(account_id=? AND folder=?)'; });
+    if (archiveClauses.length) where += ` AND NOT (${archiveClauses.join(' OR ')})`;
   }
   if (unreadOnly) where += ' AND seen=0';
   // "Starred only" (the toolbar's ★ — see public/js/app.js's #btn-starred-only).
