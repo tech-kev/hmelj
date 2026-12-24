@@ -1080,7 +1080,7 @@ async function openSmartInbox() {
   state.starredOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
-  if (!starred) AccountSwitcher.remember(target);
+  AccountSwitcher.remember(target);
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
   else await openFolder('INBOX');
 }
