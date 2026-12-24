@@ -351,7 +351,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
       // With the folder: uids are counted per folder, and a second message with
       // the same tag would replace the first instead of standing beside it.
       tag: `hmelj-${account.id}-${folder.path}-${m.uid}`,
-      data: { accountId: account.id, folder: m.at.folder, uid: m.at.uid },
+      data: { accountId: account.id, folder: m.at.folder, uid: m.at.uid, ...push.idForButtons(m.messageId) },
     };
     // Per RECIPIENT, not per account: the badge shows that user's total
     // across everything they can see, and a shared account's grantee has a

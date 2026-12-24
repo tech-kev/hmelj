@@ -379,6 +379,11 @@ function pushTopic(payload) {
 // length, and nobody reads the rest of it in a notification.
 const clip = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
+/** What a notification's buttons name the message by besides its uid, which may
+ *  be out of date when they are pressed (index.js#whereIsNow). An absurdly long
+ *  one is left out: it would eat into the 4 KB, and the uid still works. */
+export const idForButtons = (messageId) => (messageId && messageId.length <= 250 ? { messageId } : {});
+
 /** How long a push service may hold this for this device (config.js explains the
  *  two numbers). A calendar reminder is worth less the later it lands. */
 function ttlFor(s, payload) {

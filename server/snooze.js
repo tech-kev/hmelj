@@ -330,7 +330,7 @@ async function attemptWake(uKey, rec, now = Date.now()) {
       icon: '/icons/icon-192.png',
       // Per snooze, so two coming back at once do not replace each other.
       tag: `hmelj-snooze-${rec.id}`,
-      data: { accountId: rec.accountId, folder: rec.fromFolder, uid: moved?.uid ?? null, kind: 'snooze' },
+      data: { accountId: rec.accountId, folder: rec.fromFolder, uid: moved?.uid ?? null, kind: 'snooze', ...push.idForButtons(rec.messageId) },
     }).catch(() => {});
   } catch (e) {
     rec.attempts = (rec.attempts || 0) + 1;
