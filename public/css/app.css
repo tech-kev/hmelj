@@ -1823,7 +1823,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 .editor-toolbar button.active:hover:not(:disabled) { background: var(--accent-soft); }
 .editor-toolbar select { font-size: calc(12px * var(--ui-scale)); padding: 3px 4px; }
 .editor-toolbar .tb-sep { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--border); flex: 0 0 auto; }
-.editor-toolbar .mini-toggle { padding: 0 6px; }
+.editor-toolbar .mini-toggle { padding: 0 6px; white-space: nowrap; }
 /* The chevron on a button that opens a picker: present so the button reads as
    a dropdown rather than a toggle, small enough not to compete with its label. */
 .editor-toolbar button .tb-caret { font-size: calc(11px * var(--ui-scale)); opacity: .6; }
@@ -4354,7 +4354,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* Gone while a message, the composer, Settings or analytics fill the screen
      (they bring their own bottom rows), and while the keyboard is up. */
   #app:has(#content.mobile-show-message) .bottom-nav,
-  #app:has(#compose-window:not([hidden])) .bottom-nav,
+  #app:has(#compose-window:not([hidden]):not(.minimized)) .bottom-nav,
   #app:has(#settings-modal:not([hidden])) .bottom-nav,
   #app:has(#analytics-modal:not([hidden])) .bottom-nav,
   body.kbd-open .bottom-nav { display: none; }
@@ -4385,6 +4385,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* A minimized composer docks at the bottom edge; on a phone that is above
      the bar, not behind it. */
   .compose-window.minimized { bottom: var(--bnav-h); }
+  #app:has(#sidebar-backdrop:not([hidden])) .compose-window.minimized { display: none; }
 
   /* --- list head (mobil-01): title, then search, then chips --- */
   .msg-list-pane { background: var(--bg); }

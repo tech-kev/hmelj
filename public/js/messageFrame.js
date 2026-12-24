@@ -1499,11 +1499,7 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     const url = String(href || '');
     // An address is for writing to, and this IS a mail program. The popout
     // (message.html) has no composer and leaves it to the system.
-    if (/^mailto:/i.test(url) && typeof Compose !== 'undefined') {
-      const { text, ...fields } = parseMailto(url);
-      Compose.open({ ...fields, bodyHtml: text ? esc(text).split('\n').map((l) => `<div>${l || '<br>'}</div>`).join('') : '' });
-      return;
-    }
+    if (/^mailto:/i.test(url) && typeof Compose !== 'undefined') { Compose.openMailto(parseMailto(url)); return; }
     const bridge = window.AndroidApp || window.AndroidCodexa;
     // A phone number: the dialler. Not a new tab, which would stay behind empty.
     if (/^tel:/i.test(url)) {

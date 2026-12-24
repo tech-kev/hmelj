@@ -33,6 +33,7 @@ import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
+import * as events from './events.js';
 
 const sslog = log.scope('schedule-send');
 
@@ -357,6 +358,8 @@ async function attemptSend(uKey, user, rec) {
   try { followUps.register(uKey, sent?.ownerKey, rec.payload, sent?.accountId); }
   catch (e) { sslog.warn('Could not keep the follow-up reminder:', e.message); }
 
+  noteRejected(uKey, sent, rec.payload);
+
   // Same as an immediate send: everyone it went to becomes a contact, in the
   // SENDER's address book (runAsUser, not the mailbox owner's context) and only
   // now that it has actually gone out. See server/contacts.js.
@@ -374,6 +377,24 @@ async function attemptSend(uKey, user, rec) {
     await runAsUser(user, () => hooks.markOriginal(rec.payload.original))
       .catch((e) => sslog.debug('Could not mark the original:', e.message));
   }
+}
+
+/**
+ * The server took the message for some recipients and refused others. That is
+ * not an error to the caller — the mail is out — but the sender has to hear who
+ * did not get it. For every way of sending, see also /api/send.
+ */
+export function noteRejected(uKey, sent, payload) {
+  const rejected = (sent?.rejected || []).map((a) => a?.address || String(a)).filter(Boolean);
+  if (!rejected.length) return;
+  sslog.warn(`"${payload.subject || '(no subject)'}": ${rejected.length} recipient(s) refused by the mail server`);
+  userLog.record(uKey, {
+    level: 'error',
+    category: 'send',
+    message: `"${payload.subject || '(no subject)'}" was not accepted for every recipient`,
+    detail: `Refused by the mail server: ${rejected.join(', ')}\nEverybody else got it.`,
+  });
+  events.sendFailed(uKey, { subject: payload.subject || '', rejected });
 }
 
 function onFailure(uKey, user, rec, e) {
@@ -414,6 +435,7 @@ async function giveUp(uKey, user, rec, e, permanent) {
     detail: `${permanent ? 'Rejected by the mail server' : `Gave up after ${rec.attempts} attempts`}: ${e.message}\n`
       + `To: ${rec.payload.to}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
   });
+  events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message });
   await push.sendPushToUser(uKey, {
     title: 'Scheduled message failed',
     body: `${subject} — ${e.message}`,

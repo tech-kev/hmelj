@@ -87,7 +87,7 @@ console.log('\nan inline image is sent as cid:, never as a data: URL');
     + 'and getBody runs on every autosave');
   ok(src.includes('MessageFrame.linkifyBareUrlsInHtml(out.innerHTML'), 'and what is sent is the clone, not the editor');
   ok(src.includes('cid, inline: true }'), 'the attachment carries the same cid');
-  ok(/cid = `\$\{crypto\.randomUUID\(\)\}@hmelj`/.test(src), 'which is unique per image');
+  ok(/cid = `\$\{uid\(\)\}@hmelj`/.test(src), 'which is unique per image');
   // The server half has always been able to do this.
   ok(smtp.includes('cid: a.cid || undefined,'), 'server/smtpClient.js passes cid through to the MIME part');
 }
@@ -205,7 +205,7 @@ console.log('\nediting a draft gets its files back');
 
   ok(src.includes('cid: a.cid, inline: true'),
     "the ORIGINAL Content-ID is kept — the body's existing references have to keep resolving");
-  ok(src.includes('if (draftUid !== wasDraft) return;'),
+  ok(src.includes('if (draft !== mine) return;'),
     'a slow fetch that lands after the composer moved on does not push files into whatever is being written now');
   ok(src.includes('dirty = false;') && src.includes('pristinePayload = JSON.stringify(payload());'),
     'restoring is not editing — without this the freshly opened draft counts as changed and autosave writes a second copy');
@@ -221,7 +221,7 @@ console.log('\na draft opens in the composer and nowhere else');
   // two copies on screen saying different things, and — after the draft was
   // discarded — the message still sitting in the reading pane with no row left
   // in the list to explain it.
-  ok(app.includes('Compose.editDraft(msg);\n    state.openMessage = null;\n    closeMessage();'),
+  ok(/Compose\.editDraft\(msg, .*\);\n    state\.openMessage = null;\n    closeMessage\(\);/.test(app),
     'opening a draft hands it to the composer and leaves the reading pane empty');
   ok(!/function renderMessage[\s\S]{0,200}Compose\.editDraft/.test(app),
     'renderMessage no longer opens the composer as a side effect of drawing a card');
@@ -257,7 +257,7 @@ console.log('\na reopened draft does not get a second signature');
   // open() appends the current identity's signature. editDraft() hands it a
   // body that already ENDS in one — the one whose author saved it — so every
   // reopen added another, and the next one after that a third.
-  ok(src.includes('if (!force && adoptExistingSignature()) return;'),
+  ok(src.includes('if (adoptExistingSignature() && !force) return;'),
     'applySignatureForIdentity stands down when the body already carries a signature');
   // `force` is the one case that must NOT stand down: an identity can have
   // several signatures now, and picking one from the composer's ⋯ menu is a

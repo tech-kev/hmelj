@@ -48,6 +48,7 @@
     "Send this message at": "Diese Nachricht senden am",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Dein Server muss dann laufen – falls nicht, wird die Nachricht gesendet, sobald er wieder erreichbar ist.",
     "That is not a valid date": "Das ist kein gültiges Datum",
+    "That time has already passed": "Dieser Zeitpunkt ist schon vorbei",
     "Open": "Öffnen",
     "Remove from contacts?": "Aus Kontakten entfernen?",
     "press Del again": "Entf erneut drücken",
@@ -183,7 +184,7 @@
     "Insert link": "Link einfügen",
     "Clear formatting": "Formatierung entfernen",
     "Font": "Schriftart",
-    "Plain": "Einfach",
+    "Plain": "Nur Text",
     "Plain text mode": "Nur-Text-Modus",
     "Attach files": "Dateien anhängen",
     "Normal priority": "Normale Priorität",
@@ -2121,19 +2122,13 @@
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google nimmt hier dein normales Passwort nicht mehr an. Aktiviere die Bestätigung in zwei Schritten, erstelle dann unter myaccount.google.com/apppasswords ein App-Passwort und füge den 16-stelligen Code unten als Passwort ein. Oder du sparst dir das alles: Wähle den Kontotyp „Gmail (mit Google anmelden)“ und melde dich einfach an – gleiche Server, kein App-Passwort (dafür muss einmalig unter Einstellungen → Admin ein OAuth-Client eingerichtet sein).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Der Benutzername ist deine vollständige E-Mail-Adresse (z. B. ime.priimek@t-2.net), das Passwort ist das für den T-2-Webmailer.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Der POP3/IMAP-Zugriff muss einmalig im GMX-Webmailer eingeschaltet werden (Einstellungen → POP3 & IMAP), bevor die Verbindung klappt. Der Benutzername ist deine vollständige GMX-Adresse.",
+    "Attachments are still loading…": "Anhänge werden noch geladen …",
+    "That is not a web or email address": "Das ist keine Web- oder E-Mail-Adresse",
+    "Too large for the server": "Zu groß für den Server",
     "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
     "Device": "Gerät",
     "This file is not a font": "Diese Datei ist keine Schriftart",
     "Your mailbox password": "Dein Postfachpasswort",
-    "That is not a valid folder name": "Das ist kein gültiger Ordnername",
-    "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
-    "This cannot be empty": "Das darf nicht leer sein",
-    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
-    "That time has already passed": "Dieser Zeitpunkt liegt schon in der Vergangenheit",
-    "Follow up on a message": "Nachricht nachfassen",
-    "Snoozed in Hmelj.": "In Hmelj zurückgestellt.",
-    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "In Hmelj zurückgestellt: liegt bis dahin in {folder} und kommt dann nach {target} zurück.",
-    "Nothing snoozed. Press and hold a message to snooze it.": "Nichts zurückgestellt. Halte eine Nachricht gedrückt, um sie zurückzustellen.",
     "The invitation names no organizer to answer": "In der Einladung steht kein Organisator, dem man antworten könnte",
     "The connection to the mail server was lost": "Die Verbindung zum Mailserver ist abgebrochen",
     "Choose a folder": "Ordner wählen",
@@ -2152,6 +2147,18 @@
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
     "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
+    "Every identity needs an email address": "Jede Identität braucht eine E-Mail-Adresse",
+    "Untitled": "Unbenannt",
+    "Not sent: {subject}. The message is in Drafts.": "Nicht gesendet: {subject}. Die Nachricht liegt in den Entwürfen.",
+    "{subject} did not reach {addresses}": "„{subject}“ kam nicht an bei {addresses}",
+    "That is not a valid folder name": "Das ist kein gültiger Ordnername",
+    "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
+    "This cannot be empty": "Das darf nicht leer sein",
+    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
+    "Follow up on a message": "Nachricht nachfassen",
+    "Snoozed in Hmelj.": "In Hmelj zurückgestellt.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "In Hmelj zurückgestellt: liegt bis dahin in {folder} und kommt dann nach {target} zurück.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nichts zurückgestellt. Halte eine Nachricht gedrückt, um sie zurückzustellen.",
     "the file is empty": "die Datei ist leer",
     "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann"
   },
@@ -2389,6 +2396,10 @@
       "An: "
     ],
     [
+      "Not a valid email address: ",
+      "Keine gültige E-Mail-Adresse: "
+    ],
+    [
       "The mail server refused: ",
       "Der Mailserver hat abgelehnt: "
     ]
@@ -2553,6 +2564,10 @@
     [
       "^Scheduled message \"(.*)\" could not be sent$",
       "Die geplante Nachricht „$1“ konnte nicht gesendet werden"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "„$1“ wurde nicht für alle Empfänger angenommen"
     ],
     [
       "^Filters could not run on (.*)$",

@@ -42,7 +42,10 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
   const htmlLower = (parsed.html || '').toLowerCase();
   const attachments = (parsed.attachments || []).map((a, i) => {
     const cid = a.cid || null;
-    const referencedInHtml = !!(cid && htmlLower.includes('cid:' + cid.toLowerCase()));
+    // simpleParser has already put the images it found into parsed.html as data:
+    // URIs, so there is usually no cid: left to look for, only the data itself.
+    const referencedInHtml = !!(cid && (htmlLower.includes('cid:' + cid.toLowerCase())
+      || (a.content?.length && parsed.html?.includes(`base64,${a.content.toString('base64')}`))));
     return {
       index: i,
       filename: a.filename || `attachment-${i}`,
@@ -71,12 +74,14 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
     from: parsed.from?.value || [],
     to: parsed.to?.value || [],
     cc: parsed.cc?.value || [],
+    bcc: parsed.bcc?.value || [], // only ever there on a draft or a sent copy of one's own
     replyTo: parsed.replyTo?.value || [],
     date: parsed.date || null,
     messageId: parsed.messageId || null,
     inReplyTo: parsed.inReplyTo || null,
     references: parsed.references || null,
-    priority: parsed.priority || 'normal',
+    // Only in the header map: simpleParser has no `priority` of its own.
+    priority: parsed.headers?.get('priority') || 'normal',
     html: parsed.html || null,
     // Repaired, not just passed through: a sender that writes quoted-printable
     // into a part it labelled 7bit leaves mailparser nothing to decode, and the
