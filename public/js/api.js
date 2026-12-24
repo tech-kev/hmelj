@@ -126,7 +126,10 @@ const API = {
     // Remember it, so the same question can be answered with no server. Not
     // awaited: a cache write must never add latency to a response somebody is
     // waiting for, and offline.js swallows its own failures.
-    if (method === 'GET') window.Offline?.remember?.(url, data);
+    // Saving the settings answers with all of them, so it replaces the offline copy
+    // as well: without that, a language chosen today was the old one again as soon
+    // as the app was next opened without a connection.
+    if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
     return data;
   },
 
@@ -586,7 +589,7 @@ const API = {
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert })),
   // Queued rather than failed when there is no server: the composed message is
   // kept whole (recipients, body, attachments) and goes out on reconnect. The
-  // response carries `queued: true` — compose.js says so instead of "Sending…",
+  // response carries `offline: true` — compose.js says so instead of "Sending…",
   // which offline would be a promise nothing was keeping.
   send: (payload, accountId) => API._write(
     'send', accountId || '', { payload },

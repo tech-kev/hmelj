@@ -54,7 +54,10 @@
     if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? "'Instrument Sans', system-ui, sans-serif"
       : d.uiFont === 'os-ui' ? "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
       : GEN[d.uiFont] ? d.uiFont : ("'" + d.uiFont + "', system-ui, sans-serif"));
-    if (d.uiFontSize) root.setProperty('--ui-scale', d.uiFontSize / 14);
+    // Same limits as settingLimits.js: a size below them is a broken value and
+    // means the default, one above them is held at the largest.
+    var size = Math.round(Number(d.uiFontSize));
+    if (size >= 11) root.setProperty('--ui-scale', Math.min(size, 24) / 14);
     if (d.uiFontWeight) root.setProperty('--ui-weight', d.uiFontWeight);
   } catch (e) { /* ignore — boot() applies the real values shortly regardless */ }
 })();
@@ -171,6 +174,12 @@
     <span class="offline-bar-icon"><span class="app-icon" style="--icon:url(/images/wifi-off.svg)" aria-hidden="true"></span></span>
     <span class="offline-bar-text">No connection to the Hmelj server — mail can’t be loaded or sent until it’s back.</span>
     <button type="button" class="btn-sm" id="offline-banner-retry">Retry</button>
+  </div>
+  <!-- A new version is waiting for unsaved work to be closed (js/appUpdate.js). -->
+  <div class="update-bar" id="update-bar" role="status" hidden>
+    <span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span>
+    <span class="update-bar-text">A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.</span>
+    <button type="button" class="btn-sm" id="btn-update-now">Reload now</button>
   </div>
 
   <div class="main">
@@ -647,6 +656,8 @@
 <script src="/js/i18n.js"></script>
 <script src="/js/connection.js"></script>
 <script src="/js/searchSyntax.js"></script>
+<!-- What a numeric setting may be. Before offline.js, which reads two of them. -->
+<script src="/js/settingLimits.js"></script>
 <!-- Offline mode, before api.js: it is api.js that reads and writes this
      cache on every request (see public/js/offline.js). -->
 <script src="/js/offlineDb.js"></script>
@@ -664,6 +675,7 @@
 <script src="/js/attachmentViewer.js"></script>
 <script src="/js/oauth.js"></script>
 <script src="/js/csv.js"></script>
+<script src="/js/contactDraft.js"></script>
 <script src="/js/settings.js"></script>
 <script src="/js/analytics.js"></script>
 <script src="/js/proofread.js"></script>
@@ -681,8 +693,10 @@
 <script src="/js/advancedSearch.js"></script>
 <script src="/js/notifications.js"></script>
 <script src="/js/singlePane.js"></script>
+<script src="/js/appUpdate.js"></script>
 <script src="/js/app.js"></script>
 <script>
+AppUpdate.start();
 if ('serviceWorker' in navigator) {
   addEventListener('load', async () => {
     let reg;
@@ -695,22 +709,9 @@ if ('serviceWorker' in navigator) {
     // load instead of waiting for that window.
     reg.update().catch(() => {});
   });
-  // A new service worker taking over this page (after install+activate —
-  // sw.js's skipWaiting()/clients.claim() make that happen promptly, not
-  // only on the next full relaunch) does NOT retroactively update this
-  // page's *already-loaded* JS (app.js, settings.js, ...) — only an actual
-  // reload fetches those fresh. Without this, a PWA that's merely brought
-  // back to the foreground (not truly relaunched — common on Android/iOS,
-  // which suspend rather than kill backgrounded apps) can keep running old
-  // in-memory code indefinitely even once a newer version is fully
-  // installed and active underneath it. One reload, guarded against firing
-  // twice for the same takeover.
-  let reloadedForNewSw = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloadedForNewSw) return;
-    reloadedForNewSw = true;
-    location.reload();
-  });
+  // A new service worker taking over this page does not update the scripts it
+  // is already running; only a reload fetches those. js/appUpdate.js does that
+  // reload, and holds it back while something unsaved is open.
 }
 </script>
 </body>

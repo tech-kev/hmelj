@@ -277,6 +277,16 @@
     if (!code) return;
     btn.disabled = true;
     try {
+      // The ticket of the last try is spent (or it expired while the phone was
+      // being looked for). The password is still in its field, so a new one is
+      // fetched first and THIS code goes with it — asking for the same click
+      // twice looked like the right code being ignored.
+      if (!ticket) {
+        const { r, d } = await sendPassword();
+        if (r.ok && !d.totpRequired) { location.replace('/'); return; }
+        if (!r.ok) { err.textContent = I18n.t(d.error || 'Invalid username or password'); btn.disabled = false; return; }
+        ticket = d.ticket;
+      }
       const r = await fetch('/api/login/totp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -285,11 +295,11 @@
       const d = await r.json().catch(() => ({}));
       if (r.ok) { location.replace('/'); return; }
       err.textContent = I18n.t(d.error || 'That code is not right');
-      // The ticket is spent on the server whether the code was right or not,
-      // so a second try has to start from the password — saying so beats
-      // letting them type three more codes against a handle that is gone.
+      // Spent on the server whether the code was right or not; the next try
+      // gets a new one (above).
       ticket = null;
       $('totp-code').value = '';
+      $('totp-code').focus();
       $('btn-back').hidden = false;
     } catch {
       err.textContent = I18n.t('Cannot reach the Hmelj server');
@@ -297,12 +307,23 @@
     btn.disabled = false;
   }
 
+  /** The password step's request: a session, or a ticket for the code step. */
+  async function sendPassword() {
+    const r = await fetch(signupMode ? '/api/signup' : '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: $('username').value.trim(), password: $('password').value, remember: $('remember').checked,
+      }),
+    });
+    return { r, d: await r.json().catch(() => ({})) };
+  }
+
   async function submit() {
-    if (ticket) return submitCode();
+    if (!$('step-totp').hidden) return submitCode();
     err.textContent = '';
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
-    const remember = document.getElementById('remember').checked;
     if (!username || !password) return;
     // Checked up front, not just left to whatever error the fetch below
     // happens to produce — the service worker's own /api/* offline fallback
@@ -312,12 +333,7 @@
     if (!navigator.onLine) { setOfflineBanner(false); return; }
     btn.disabled = true;
     try {
-      const r = await fetch(signupMode ? '/api/signup' : '/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, remember }),
-      });
-      const d = await r.json().catch(() => ({}));
+      const { r, d } = await sendPassword();
       // Right password, account has a second factor: no session yet, just a
       // ticket to trade for one. The response is 200 — nothing has failed.
       if (r.ok && d.totpRequired) { ticket = d.ticket; btn.disabled = false; showTotpStep(true); return; }

@@ -244,7 +244,7 @@ const Shortcuts = (() => {
    */
   function showHelp() {
     const rowsHtml = BINDINGS.map((b) => `<tr>
-      <td class="kb-keys">${b.keys.map((k) => `<kbd>${esc(prettyKey(k))}</kbd>`).join(' ')}</td>
+      <td class="kb-keys">${[...new Set(b.keys.map(prettyKey))].map((k) => `<kbd>${esc(k)}</kbd>`).join(' ')}</td>
       <td>${esc(I18n.t(b.help))}</td></tr>`).join('');
     // Its own scroll region rather than relying on the dialog's: seventeen
     // bindings plus a hint is taller than a laptop window, and letting the
@@ -257,10 +257,14 @@ const Shortcuts = (() => {
   }
 
   const KEY_LABELS = {
-    arrowdown: '↓', arrowup: '↑', enter: '↵', delete: 'Del', backspace: '⌫',
-    'ctrl+q': 'Ctrl+Q', 'ctrl+u': 'Ctrl+U', 'shift+/': '?',
+    arrowdown: '↓', arrowup: '↑', enter: '↵', delete: 'Del', backspace: '⌫', 'shift+/': '?',
   };
-  const prettyKey = (k) => KEY_LABELS[k] || k.toUpperCase();
+  /** As the key is printed on the keyboard, which differs by language
+   *  ("Entf", "Strg"). Two bindings can be one key ("?" is shift+/ on some
+   *  layouts): showHelp() lists each label once. */
+  const prettyKey = (k) => (k.startsWith('ctrl+')
+    ? `${I18n.t('Ctrl')}+${prettyKey(k.slice(5))}`
+    : I18n.t(KEY_LABELS[k] || k.toUpperCase()));
 
   /* ---------- the listener ---------- */
 
