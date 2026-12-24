@@ -4601,27 +4601,28 @@ function paintOutboxBadge() {
 function describeOutboxOp(op) {
   const p = op.payload || {};
   const n = p.uids?.length || 1;
+  const box = (path) => (path === 'INBOX' ? I18n.t('Inbox') : path);
   const many = (one, more) => (n === 1 ? I18n.t(one) : `${I18n.t(more)} (${n})`);
   switch (op.type) {
     case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: p.payload?.subject || I18n.t('(no subject)') };
     case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: p.payload?.subject || I18n.t('(no subject)') };
-    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: p.folder };
-    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
-    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
+    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: box(p.folder) };
+    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${box(p.folder)} → ${box(p.target)}` };
+    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${box(p.folder)} → ${box(p.target)}` };
     case 'refile': return {
       icon: p.box === 'junk' ? 'spam' : 'archive',
       title: I18n.t(p.box === 'junk'
         ? (p.revert ? 'Not spam' : 'Mark as spam')
         : (p.revert ? 'Move out of Archive' : 'Move to Archive')),
-      detail: p.folder,
+      detail: box(p.folder),
     };
     case 'flags': {
       const has = (list, f) => (list || []).some((x) => String(x).toLowerCase() === f);
-      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: p.folder };
-      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
-      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: p.folder };
-      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: p.folder };
-      return { icon: 'filter', title: I18n.t('Change flags'), detail: p.folder };
+      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: box(p.folder) };
+      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: box(p.folder) };
+      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: box(p.folder) };
+      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: box(p.folder) };
+      return { icon: 'filter', title: I18n.t('Change flags'), detail: box(p.folder) };
     }
     default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }

@@ -4247,7 +4247,7 @@ const Settings = (() => {
     renderSsoCard();
     renderTotpCard();
     if (totpState === null) {
-      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch(() => {});
+      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch((e) => { const card = document.getElementById('totp-card'); if (card) card.innerHTML = `<div class="set-hint">${esc(e.message)}</div>`; });
     }
     renderAppPasswords();
     if (apList === null) loadAppPasswords().then(renderAppPasswords);
@@ -5791,7 +5791,12 @@ const Settings = (() => {
 
   async function renderAdmin() {
     body().innerHTML = `<p class="set-hint" style="grid-column:auto">Loading…</p>`;
-    [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    try {
+      [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    } catch (e) {
+      if (tab === 'admin') body().innerHTML = `<p class="set-hint" style="grid-column:auto;color:var(--danger)">${esc(e.message)}</p>`;
+      return;
+    }
     body().innerHTML = `
       <div class="card-list">${adminUsers.map(userRow).join('')}</div>
       <p class="set-section" style="border:0;margin-top:20px">Sign-up</p>
