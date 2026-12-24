@@ -2390,7 +2390,8 @@ app.post('/api/contact-sources/:id/sync', wrap(async (req, res) => {
  *  server's own zone when the setting is empty, which is what a client that has
  *  not sent one yet gets. */
 function viewerTimezone(req) {
-  const asked = String(req.query.tz || '').trim();
+  // Without a request when a snooze writes or removes its calendar reminder.
+  const asked = String(req?.query?.tz || '').trim();
   // Validated by trying it, not by pattern: the set of valid zone names is
   // whatever this Node's ICU knows, and a query parameter is user input.
   if (asked) {
