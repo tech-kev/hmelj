@@ -8452,6 +8452,7 @@ function invitationHtml(msg) {
   return `<div class="mv-invite${cancelled ? ' mv-invite-cancelled' : ''}">
     <div class="mv-inv-kind">${iconHtml('calendar')} ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
     <dl class="mv-inv-grid">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+    ${actionable && inv.answered ? `<p class="mv-inv-answered">${esc(I18n.t(INVITE_VERB[inv.answered.action]?.done || 'Accepted'))} — ${esc(fmtDate(inv.answered.at, { long: true }))}</p>` : ''}
     ${actionable ? `<div class="mv-inv-actions">
       <button class="btn-sm mv-inv-btn" data-action="accept">${esc(I18n.t('Accept'))}</button>
       <button class="btn-sm mv-inv-btn" data-action="tentative">${esc(I18n.t('Maybe'))}</button>
@@ -8972,9 +8973,9 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
 
   let banner = authBanner(msg);
   if (msg.blockedRemote > 0) {
-    // "Never load" overrides the list of trusted domains, so adding to it from
+    // "Never load" and "Ask per message" override the list of trusted domains, so adding to it from
     // here would do nothing at all.
-    const canTrust = msg.senderDomain && state.settings.externalImages !== 'never';
+    const canTrust = msg.senderDomain && !['never', 'ask'].includes(state.settings.externalImages);
     banner += `<div class="mv-banner">${iconHtml('image', 'mv-banner-icon')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
       <span class="mv-banner-acts"><button class="btn-sm mv-show-images">${esc(I18n.t('Show images'))}</button>
       ${canTrust ? `<button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain))}</button>` : ''}</span></div>`;

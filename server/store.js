@@ -659,6 +659,14 @@ export const store = {
   getUnsubscribes: () => load('unsubscribed', {}),
   saveUnsubscribes(map) { save('unsubscribed', map); return map; },
 
+  // Which invitations were answered from here, and how: { key: { action, at } }.
+  // The mailbox does not say, and the buttons would otherwise look untouched.
+  getInvitationAnswers: () => load('invitation-answers', {}),
+  noteInvitationAnswer(key, action) {
+    const kept = Object.entries(load('invitation-answers', {})).filter(([k]) => k !== key).slice(-499);
+    save('invitation-answers', { ...Object.fromEntries(kept), [key]: { action, at: Date.now() } });
+  },
+
   // One Hmelj login can have several registered devices (phone, desktop,
   // tablet...) — see server/push.js for the add/remove/send logic built on
   // top of these. Explicit-userKey versions (not ALS-implicit like the rest

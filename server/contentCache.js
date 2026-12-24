@@ -156,7 +156,9 @@ const TOTAL_BUDGET_BYTES = 2 * 1024 * 1024 * 1024;
 // the raw headers, which the cache does not keep. So every message re-parses
 // once, on its next open, rather than the trust badge being silently absent on
 // exactly the messages read most often.
-const CONTENT_VERSION = 3;
+// 4 (2026-12-24): an invitation knows which date of a series it is about, and
+// the answer to it has to name that date (itip.js).
+const CONTENT_VERSION = 4;
 
 /**
  * Cache-first parsed-message read. Returns the exact same shape
