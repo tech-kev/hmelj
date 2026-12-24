@@ -1101,6 +1101,16 @@ export function saveMessageContent(userKey, accountId, folder, uid, msg, size, p
   return row?.rowid ?? null;
 }
 
+/** Adds one flag to a cached message in place. Its own statement rather than a
+ *  save: the body is unchanged, so its search index and its age stay as they are. */
+export function addMessageContentFlag(userKey, accountId, folder, uid, flag) {
+  const msg = getMessageContent(userKey, accountId, folder, uid);
+  if (!msg || msg.flags?.includes(flag)) return;
+  msg.flags = [...(msg.flags || []), flag];
+  db.prepare('UPDATE message_content SET content_json=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?')
+    .run(JSON.stringify(msg), userKey, accountId, folder, uidKey(uid));
+}
+
 const setPreviewStmt = db.prepare('UPDATE messages SET preview=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
 
 /** How many rows one backfill tick handles, and how long it then yields. Each
