@@ -97,12 +97,13 @@ over this connection, and installing it as a PWA requires HTTPS.
 
 ### Reading
 - **Conversation view** — a message and its replies as one row, opened as a stack
-- **Reading pane** right, bottom, in a new window, or list-only
+- **Messages open in the same window** — the list uses the full width, Back returns to where it was; a reading pane right or below, or a window of its own, is one setting away
 - **Sandboxed rendering** — HTML sanitised server-side, drawn in an isolated iframe, scripts never run
 - **Readable in the dark theme** — mail that hard-codes black text on white is repaired by measuring each piece of text against what it actually sits on, and repainting only what genuinely fails
 - **External-image policy** — always, trusted domains only, ask per message, or never; CSS `url()` follows the same rule, so a tracker cannot hide in a background
 - **Collapsed quotes** — the reply you were sent, with the thread beneath it behind a ⋯
 - **One-click unsubscribe** — RFC 8058 POST, `mailto:`, or the sender's page, with a footer-link fallback
+- **Text size per message** — A− / A+ in the message menu, or pinch on a phone
 - **Attachment preview** for images, PDF, audio and video, with a real progress bar and streaming video
 - **Word and Excel previews** in the same overlay — `.docx` with its page layout, tables and images intact, `.xlsx/.xls/.csv/.ods` as a scrollable grid with a tab per sheet, `.doc` as text. Rendered in the browser by libraries served from your own instance, so nothing about an attachment reaches a CDN
 - **Find in message** (Ctrl/Cmd+F), live match count, without modifying the message
@@ -138,13 +139,16 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Add to calendar** from any message — the event editor opens with the date and time the message mentions (English and Slovenian), its people as attendees, and a note of where it came from
 - **Select mode** (click the avatar, Ctrl+click a row, Shift+click for a whole run, or select by read/unread/star, a page or the whole list), swipe gestures, right-click menus, undo on destructive actions — including deleting or moving a whole selection
 - **Attachments** — preview overlay for images/PDF/audio/video and Word/Excel documents, or *Download all* as one zip
+- **Search options** — a form behind the slider icon in the search box, with sender, subject, size, date and folder, that writes the query for you
 - **Search** with Gmail-style syntax — `from:`, `-word`, `"phrase"`, `is:starred`, `has:attachment` and `filetype:pdf` — cached-first with a one-click *Search everywhere*
 - **Search inside messages** — an optional local full-text index, per account, that answers `body:` in milliseconds; accented and unaccented spellings match each other
 - **Saved searches** — pin a question to the sidebar with its own unread count; opening one re-runs it, so it is never stale
 - **Snooze** — the message really moves into a `Snoozed` folder and comes back when you asked, marked unread, optionally with a calendar reminder for the same moment. A missed wake-up still fires when the server is back
 - **Keyboard shortcuts** — Gmail's letters (`j`/`k`, `r`, `e`, `s`, `z`, `c`, `/`) and Outlook's <kbd>Del</kbd>, <kbd>Ctrl+Q</kbd> and <kbd>Ctrl+U</kbd>; press `?` for the list
 - **Mailbox analytics** — where the quota went, who sends the most, what is safe to delete (and it counts Gmail labels honestly)
-- **Subscriptions** — every newsletter sender in one list, with how often they write and how much of it you read; unsubscribe, auto-archive or clear out what has piled up, per row
+- **Subscriptions** — every newsletter sender in one list, with how often they write and how much of it you read; unsubscribe, unsubscribe and delete, auto-archive or clear out what has piled up, one sender or many at once
+- **Drag and drop** — drop one message or a whole selection on a folder to move it
+- **Large jobs run in the background** — deleting or moving hundreds of messages shows its progress and does not block anything
 - **Subject rules** — shorten machine-generated subjects in the list and in notifications, without touching what is on the server
 - **Folders** — one stack per account with the full tree to any depth, hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
 - **Archive by date** — *Archive before…* on any folder asks for a date, tells you how many messages that is, and then moves them. Or set **auto-archive** per account and mail older than N days leaves the Inbox once a day on its own, logged each time. Mail that arrived *on* the date you pick stays
@@ -159,8 +163,9 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Hmelj as a CalDAV/CardDAV server** — subscribe a phone or another app, with per-device app passwords and busy-only sharing. A password can be limited to **particular published collections**, so somebody can have the family calendar and nothing else; whatever you publish keeps its colours on the way out
 
 ### Notifications
-- **Web Push (VAPID)** for browsers and PWAs, working with Hmelj fully closed
-- **Android push** via Firebase, with *Mark as read* / *Delete* on the notification and an unread badge
+- **Web Push (VAPID)** for browsers and PWAs, working with Hmelj fully closed, with no keys to set up
+- **Android push** over the app's own connection to your server (Firebase is optional), with *Mark as read* / *Delete* on the notification and an unread badge
+- **A status line and a test per device** — Settings › Notifications says whether this device is notified, and if not, why ([how-to, German](docs/benachrichtigungen.md))
 - **Quiet hours** per account and per folder, with weekday selection and a holiday calendar
 - **Mute a folder** for an hour, until morning, or until a time you pick
 - **Per-device** — see and remove every registered device
@@ -218,8 +223,8 @@ All configuration is environment variables; every one is optional.
 | `LOG` | `info` | `error` \| `warn` \| `info` \| `debug` |
 | `HMELJ_PUBLIC_URL` | derived | Public base URL. Set it if a proxy rewrites the host — OAuth needs it, and it is also the CalDAV/CardDAV address Hmelj tells you to subscribe at |
 | `TRUST_PROXY` | unset (trust no one) | Behind a reverse proxy, set it so each visitor's own address reaches the login lockout and the logs: `1` for one proxy hop, or the proxy's address/subnet (`172.18.0.1`, `loopback`). Never `true` — that lets any client pick its own address |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | — | Web Push. Generate with `npm run vapid-keys`; notifications stay off until set |
-| `PUSH_TTL_SECONDS` | `900` | How long a push service may hold a notification for an unreachable device |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | — | Web Push. Optional: without them the server creates a key pair in `DATA_DIR/vapid.json` on first start (keep that file in your backups) |
+| `PUSH_TTL_SECONDS` | `900`, phones `14400` | How long a push service may hold a notification for an unreachable device |
 | `FCM_SERVICE_ACCOUNT_PATH` | `DATA_DIR/fcm-service-account.json` | Firebase key for Android app push |
 | `MS_OAUTH_CLIENT_ID` / `MS_OAUTH_TENANT` | — | Microsoft OAuth client, if you would rather not use Settings → Admin |
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client, likewise |
@@ -282,8 +287,8 @@ put the issuer URL into `OIDC_ISSUER`. The issuer must be `https://` — Hmelj t
 token because it fetches it itself over TLS (see `server/oidc.js`). A private CA is added with
 `NODE_EXTRA_CA_CERTS`. If the provider reports a redirect URI mismatch, set `HMELJ_PUBLIC_URL`.
 
-The Android app opens other hosts in the system browser, so single sign-on there does not
-reach the app yet; use the browser or the PWA, or keep password sign-in on.
+The Android app signs in the same way: its SSO button opens the provider in the browser and
+comes back into the app when that is done. It needs no redirect URI of its own (app 1.2.0 or newer).
 
 ---
 
@@ -291,9 +296,10 @@ reach the app yet; use the browser or the PWA, or keep password sign-in on.
 
 A native shell around the same web app, for the one thing a PWA on Android cannot do: receive
 push while it is closed. Android's WebView implements no Web Push API at all, on any version,
-so the app relays through Firebase Cloud Messaging instead. It also adds notification action
-buttons, a launcher unread badge, OAuth sign-in in a real browser tab, and attachment hand-off
-to other apps.
+so the app keeps a connection of its own to your server; a build with a Firebase configuration
+can use Firebase Cloud Messaging instead. It also adds notification action buttons, a launcher
+unread badge, OAuth and single sign-on in a real browser tab, and attachment hand-off to other
+apps.
 
 Download the APK from [Releases](https://github.com/tech-kev/hmelj/releases). It is signed with this
 fork's own key, so it does not install over the APK of

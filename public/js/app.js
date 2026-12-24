@@ -212,7 +212,9 @@ const DEVICE_SETTINGS_STORAGE_KEY = 'hmelj-device-settings';
 })();
 
 function loadDeviceSettings() {
-  try { return JSON.parse(localStorage.getItem(DEVICE_SETTINGS_STORAGE_KEY) || '{}'); }
+  // Repaired on every read: a font size saved before the field had limits can
+  // make the app unreadable, Settings included, and reloading would keep it.
+  try { return SettingLimits.repairAll(JSON.parse(localStorage.getItem(DEVICE_SETTINGS_STORAGE_KEY) || '{}')); }
   catch { return {}; }
 }
 function saveDeviceSettings(patch) {
@@ -588,7 +590,7 @@ function applyUiFont() {
   const font = migrateUiFontValue(s.uiFont);
   const root = document.documentElement.style;
   root.setProperty('--ui-font', uiFontCss(font));
-  root.setProperty('--ui-scale', (s.uiFontSize || 14) / 14);
+  root.setProperty('--ui-scale', SettingLimits.repair('uiFontSize', s.uiFontSize) / 14);
   root.setProperty('--ui-weight', migrateUiWeight(s.uiFontWeight));
 }
 
@@ -1030,10 +1032,23 @@ function setCount(el, n, { roll = false } = {}) {
   span.classList.toggle('roll', !!roll);
 }
 
+/** The names servers give the special folders on their own, in English. */
+const DEFAULT_FOLDER_NAMES = {
+  '\\Drafts': ['Drafts', /^drafts?$/i],
+  '\\Sent': ['Sent', /^sent( (items|mail|messages))?$/i],
+  '\\Junk': ['Spam', /^(spam|junk|junk e-?mail|bulk mail)$/i],
+  '\\Trash': ['Trash', /^(trash|bin|deleted( (items|messages))?)$/i],
+  '\\Archive': ['Archive', /^archives?$/i],
+};
 /** Display name of a folder: the server's own, except INBOX, which every
- *  provider calls something different and which reads better in the user's
- *  language. */
-const folderLabel = (f) => (f.path.toUpperCase() === 'INBOX' ? I18n.t('Inbox') : f.name);
+ *  provider calls something different, and a special folder still carrying its
+ *  English default ("Drafts"), which both read better in the user's language.
+ *  A name somebody gave it stays. */
+function folderLabel(f) {
+  if (f.path.toUpperCase() === 'INBOX') return I18n.t('Inbox');
+  const [name, isDefault] = DEFAULT_FOLDER_NAMES[f.specialUse] || [];
+  return I18n.lang() !== 'en' && isDefault?.test(f.name) ? I18n.t(name) : f.name;
+}
 
 /** One row of the fixed views. */
 function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
@@ -3604,7 +3619,7 @@ async function paintToday({ quiet = false } = {}) {
   const due = state.followUps?.due || [];
   const back = (snoozed || []).filter((s) => s.wakeAt < to).sort((a, b) => a.wakeAt - b.wakeAt);
   const fresh = (unread || []).filter((m) => new Date(m.date).getTime() >= from);
-  const timeOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const timeOf = (ms) => clockOf(new Date(ms));
 
   ul.innerHTML = '';
   const head = d0.toLocaleDateString({ sl: 'sl-SI', de: 'de-DE', fr: 'fr-FR' }[I18n.lang()], { weekday: 'long', day: 'numeric', month: 'long' });
@@ -6669,7 +6684,7 @@ function buildRow(m) {
     (a && (state.currentFolder === a.sentFolder || state.currentFolder === a.draftsFolder));
   const toNames = (m.to || []).map((t) => t.name || t.address).filter(Boolean);
   const fromLabel = isOutgoing
-    ? 'To: ' + (recipientsShort(toNames) || '—')
+    ? I18n.t('To:') + ' ' + (recipientsShort(toNames) || '—')
     : (m.from?.name || m.from?.address || '(unknown)');
   // The whole list on hover, since the cell only ever shows the first few.
   const fromTitle = isOutgoing && toNames.length > RECIPIENTS_SHOWN ? toNames.join(', ') : '';
@@ -10539,8 +10554,8 @@ function bindToolbar() {
   // left running in the background never gets a fresh page load on its own
   // (resuming isn't relaunching), so the new-version check that runs on every
   // load never fires until the app is killed. Pressing this is that reload.
-  $('#btn-reload-app').addEventListener('click', () => location.reload());
-  $('#btn-more-reload').addEventListener('click', () => location.reload());
+  $('#btn-reload-app').addEventListener('click', () => AppUpdate.reload());
+  $('#btn-more-reload').addEventListener('click', () => AppUpdate.reload());
   // The rail. Mail and Calendar are places; Contacts and Settings open the
   // same dialogs the user menu does.
   $('#rail-mail').addEventListener('click', () => {

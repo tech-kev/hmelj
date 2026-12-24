@@ -814,8 +814,8 @@
     "Pick the Regular style file next — the family is created once that upload finishes.": "Wähle als Nächstes die Datei für den Stil Regular – die Familie wird angelegt, sobald der Upload fertig ist.",
     "Remove family": "Familie entfernen",
     "Remove this font family? It will no longer be selectable by any user.": "Diese Schriftfamilie entfernen? Sie ist dann für keinen Benutzer mehr auswählbar.",
-    "Regular": "Regular",
-    "Bold Italic": "Bold Italic",
+    "Regular": "Normal",
+    "Bold Italic": "Fett kursiv",
     "Available to every user in the App font / Message font pickers. Select multiple TTF/OTF/WOFF/WOFF2 files at once (e.g. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — family name and style are detected from each filename automatically.": "Für alle Benutzer in der Auswahl für Schriftart der App / Nachrichtenschriftart verfügbar. Wähle mehrere TTF-/OTF-/WOFF-/WOFF2-Dateien gleichzeitig aus (z. B. Bookerly-Regular.ttf, Bookerly-Bold.ttf) – Familienname und Stil werden automatisch aus jedem Dateinamen erkannt.",
     "Font(s) added": "Schriftart(en) hinzugefügt",
     "Enlarge": "Vergrößern",
@@ -2104,7 +2104,29 @@
     "This is the last message": "Das ist die letzte Nachricht",
     "This is the first message": "Das ist die erste Nachricht",
     "the file is empty": "die Datei ist leer",
-    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann"
+    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann",
+    "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Eine neue Version von Hmelj ist bereit. Sie wird von selbst geladen, sobald nichts Ungespeichertes mehr offen ist.",
+    "Reload now": "Jetzt neu laden",
+    "Reload anyway?": "Trotzdem neu laden?",
+    "What you have not saved yet in the open window will be lost.": "Was du im offenen Fenster noch nicht gespeichert hast, geht verloren.",
+    "The message you are writing could not be saved to Drafts. Reloading would lose it.": "Die Nachricht, die du gerade schreibst, konnte nicht in den Entwürfen gespeichert werden. Beim Neuladen geht sie verloren.",
+    "The message you were writing is in Drafts": "Deine angefangene Nachricht liegt in den Entwürfen",
+    "Allowed: {min} to {max}": "Erlaubt sind {min} bis {max}",
+    "Hmelj calendar": "Hmelj-Kalender",
+    "Google Calendar": "Google Kalender",
+    "Google Contacts": "Google Kontakte",
+    "Del": "Entf",
+    "Ctrl": "Strg",
+    "My contacts": "Meine Kontakte",
+    "Generic IMAP server": "Anderer IMAP-Server",
+    "No senders selected": "Keine Absender ausgewählt",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google nimmt hier dein normales Passwort nicht mehr an. Aktiviere die Bestätigung in zwei Schritten, erstelle dann unter myaccount.google.com/apppasswords ein App-Passwort und füge den 16-stelligen Code unten als Passwort ein. Oder du sparst dir das alles: Wähle den Kontotyp „Gmail (mit Google anmelden)“ und melde dich einfach an – gleiche Server, kein App-Passwort (dafür muss einmalig unter Einstellungen → Admin ein OAuth-Client eingerichtet sein).",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Der Benutzername ist deine vollständige E-Mail-Adresse (z. B. ime.priimek@t-2.net), das Passwort ist das für den T-2-Webmailer.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Der POP3/IMAP-Zugriff muss einmalig im GMX-Webmailer eingeschaltet werden (Einstellungen → POP3 & IMAP), bevor die Verbindung klappt. Der Benutzername ist deine vollständige GMX-Adresse.",
+    "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
+    "Device": "Gerät",
+    "This file is not a font": "Diese Datei ist keine Schriftart",
+    "Your mailbox password": "Dein Postfachpasswort"
   },
   "prefixes": [
     [
@@ -2508,6 +2530,30 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Abwesenheitsantwort an $1 fehlgeschlagen"
+    ],
+    [
+      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
+      "„$1“ ist auf dem Server schreibgeschützt – Hmelj kann daran nichts ändern."
+    ],
+    [
+      "^\"(.*)\" is a reserved font name$",
+      "„$1“ ist ein reservierter Schriftname"
+    ],
+    [
+      "^\"(.*)\": not a valid regular expression$",
+      "„$1“: kein gültiger regulärer Ausdruck"
+    ],
+    [
+      "^\"(.*)\": nothing to find$",
+      "„$1“: Es fehlt, wonach gesucht werden soll"
+    ],
+    [
+      "^\"(.*)\": pattern is too slow .*$",
+      "„$1“: Das Muster ist zu langsam und würde den Server bei jeder Nachricht aufhalten"
+    ],
+    [
+      "^\"(.*)\" may or may not have been sent$",
+      "„$1“ wurde möglicherweise gesendet, möglicherweise nicht"
     ]
   ]
 }
