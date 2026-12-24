@@ -12,17 +12,19 @@ import multer from 'multer';
 import { config } from './config.js';
 import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
-import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
+import { sendMail, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
+import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
 import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
-import { answerByMail } from './itip.js';
+import { answerByMail, answerKey } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
+import { followRename, forgetFolder } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
@@ -135,8 +137,10 @@ app.use((req, res, next) => {
  * - Referrer-Policy same-origin: a remote image a user DOES allow in a
  *   message is still not told which Hmelj server, or which page of it, it was
  *   opened from.
- * - object-src / base-uri: plugins and a <base href> that would re-point
- *   every relative URL — neither is used anywhere.
+ * - object-src: plugins, with one exception — the attachment viewer shows a
+ *   PDF in an <embed> of a blob: URL it made itself (attachmentViewer.js), and
+ *   'none' left that preview a blank white page.
+ * - base-uri: a <base href> that would re-point every relative URL.
  *
  * Deliberately NOT a script-src. The pages carry inline scripts and on*=
  * handlers, and the message frame is srcdoc, which INHERITS this policy — a
@@ -145,7 +149,7 @@ app.use((req, res, next) => {
  */
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    'Content-Security-Policy': "frame-ancestors 'self'; object-src blob:; base-uri 'self'",
     'X-Frame-Options': 'SAMEORIGIN',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
@@ -369,8 +373,15 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
       });
     } catch { /* no session context (an unauthenticated route) — nothing to attribute it to */ }
   }
-  res.status(e.status || 500).json({ error: e.message });
+  res.status(failStatus(e)).json({ error: e.message });
 });
+
+/** The status a failed request answers with. Never 401: to the browser that means
+ *  exactly one thing, "you are not signed in to Hmelj", and it goes to the login
+ *  page (public/js/api.js). The errors carrying a 401 here come from SOMEBODY
+ *  ELSE's server — a mistyped CardDAV password, a Microsoft sign-in that ran out —
+ *  and threw the user out of Hmelj without ever showing the message. */
+function failStatus(e, fallback = 500) { return e.status === 401 ? 424 : e.status || fallback; }
 
 /** A rough bucket for the Log tab's grouping, from the route that failed. The
  *  client turns these into translated labels; anything unrecognised falls back
@@ -1001,7 +1012,7 @@ app.post('/api/oauth/start', wrap(async (req, res) => {
       redirectUri: oauth.redirectUriFrom(req),
     }));
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    res.status(failStatus(e, 400)).json({ error: e.message });
   }
 }));
 
@@ -1044,7 +1055,7 @@ app.post('/api/oauth/attach', requireOwnAccountBody, wrap(async (req, res) => {
     sync.reschedule();
     res.json({ ok: true, email: t.email, migrated: migrating });
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    res.status(failStatus(e, 400)).json({ error: e.message });
   }
 }));
 
@@ -1168,6 +1179,8 @@ function refileFolderFor(acc, box, ownerKey) {
   return folders.find((f) => f.specialUse === (box === 'junk' ? '\\Junk' : '\\Archive'))?.path || '';
 }
 
+/** Logins an account of the current user is shared with. */
+const granteesOf = (id) => accounts.accessorKeysFor(currentUser().viewerKey, id).filter((k) => k !== currentUser().viewerKey);
 app.get('/api/accounts', (req, res) => res.json(accounts.listAccounts().map(withRefileBoxes)));
 // ALLOWED_MAIL_HOSTS, for the account wizard to say so up front (null = any).
 app.get('/api/accounts/allowed-hosts', (req, res) => res.json({ hosts: allowedMailHosts() }));
@@ -1194,7 +1207,14 @@ app.put('/api/accounts/:id', requireOwnAccount, wrap(async (req, res) => {
   sync.reschedule();
   res.json(a);
 }));
-app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => { accounts.deleteAccount(req.params.id); sync.reschedule(); res.json({ ok: true }); });
+app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => {
+  const others = granteesOf(req.params.id);
+  accounts.deleteAccount(req.params.id);
+  snooze.forgetAccount(req.params.id);
+  sync.reschedule();
+  others.forEach(events.broadcastAccounts);
+  res.json({ ok: true });
+});
 // Owner writes go straight to the account record, same as always. A
 // non-owner who's actually been granted access instead writes to their own
 // personalization (server/accountOverrides.js):
@@ -1224,6 +1244,7 @@ app.patch('/api/accounts/:id', (req, res) => {
     // timer/watcher now instead of letting the change take effect only after
     // the current interval happens to elapse.
     if ('monitorMode' in patch || 'pollIntervalMs' in patch || 'disabled' in patch) sync.reschedule();
+    if ('disabled' in patch) granteesOf(id).forEach(events.broadcastAccounts);
     // hiddenFolders otherwise only takes effect in the folder list on the
     // next background sync tick (see cache.js#setFoldersHidden) — apply it to
     // the cache immediately so "Show in sidebar" reflects instantly.
@@ -1299,10 +1320,13 @@ app.post('/api/accounts/:id/folder-mute', requireOwnAccount, (req, res) => {
 // ---------- account sharing ----------
 app.post('/api/accounts/:id/share', requireOwnAccount, wrap(async (req, res) => {
   const sharedWith = accounts.shareAccount(currentUser().viewerKey, req.params.id, req.body.username);
+  granteesOf(req.params.id).forEach(events.broadcastAccounts);
   res.json({ sharedWith });
 }));
 app.delete('/api/accounts/:id/share/:userId', requireOwnAccount, (req, res) => {
+  const before = granteesOf(req.params.id);
   const sharedWith = accounts.unshareAccount(currentUser().viewerKey, req.params.id, req.params.userId);
+  before.forEach(events.broadcastAccounts);
   res.json({ sharedWith });
 });
 // Grantee-initiated, not owner-only (deliberately no requireOwnAccount here
@@ -1408,7 +1432,7 @@ function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flagg
   const groupResults = [];
   for (const [groupKey, groupAccounts] of groups) {
     groupResults.push(
-      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst })
+      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted })
     );
   }
   return mergeGroupResults(groupResults, page, pageSize, { unreadFirst });
@@ -1907,6 +1931,7 @@ app.get('/api/sync/status', (req, res) => {
     syncing: sync.isSyncing(a.id),
     monitorMode: a.monitorMode === 'idle' ? 'idle' : 'poll',
     live: liveNow.has(a.id),
+    needsReauth: !!(a.graph || a.oauth)?.needsReauth,
   })));
 });
 
@@ -2015,7 +2040,7 @@ app.post('/api/proofread', wrap(async (req, res) => {
   // express.json's limit is 50mb, which is nowhere near a sane bound for this.
   const list = words.slice(0, PROOFREAD_MAX_WORDS).filter((w) => typeof w === 'string' && w);
   const custom = new Set((store.getSettings().customDictionary || []).map((w) => String(w).toLowerCase()));
-  res.json(await proofread.check(list, language, custom));
+  res.json(await proofread.check(list, language, custom, store.getSettings().language));
 }));
 
 // ---------- the user's own log (see server/userLog.js) ----------
@@ -2100,7 +2125,23 @@ app.get('/api/identities', (req, res) => {
   const { ids, changed } = reconcileIdentities(store.getIdentities(), accounts.listAccounts());
   res.json(changed ? store.saveIdentities(ids) : ids);
 });
-app.put('/api/identities', (req, res) => res.json(store.saveIdentities(req.body || [])));
+app.put('/api/identities', (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : [];
+  // An identity without a usable address cannot send, and every mail written as
+  // it would fail. What is already stored passes, so an old entry does not
+  // block saving the others.
+  const stored = new Map(store.getIdentities().map((i) => [i.id, i]));
+  for (const i of list) {
+    const before = stored.get(i?.id);
+    const email = String(i?.email || '').trim();
+    if (!email && i?.accountId && before?.email !== i.email) return res.status(400).json({ error: 'Every identity needs an email address' });
+    const reply = String(i?.replyTo || '').trim();
+    const wrong = email !== before?.email && email && !/^[^\s@"<>(),;]+@[^\s@"<>(),;]+$/.test(email) ? email
+      : reply !== before?.replyTo && invalidRecipients(reply).length ? reply : '';
+    if (wrong) return res.status(400).json({ error: `Not a valid email address: ${wrong}` });
+  }
+  res.json(store.saveIdentities(list));
+});
 
 // ---------- contacts ----------
 /**
@@ -2236,13 +2277,10 @@ app.post('/api/contacts/import', (req, res) => {
   const { text } = req.body || {};
   if (Array.isArray(req.body?.rows)) return res.json(addContacts(req.body.rows));
   const rows = [];
-  if (text && text.trimStart().startsWith('BEGIN:VCARD')) {
-    for (const card of text.split(/END:VCARD/i)) {
-      rows.push({
-        name: /FN[^:]*:(.+)/i.exec(card)?.[1]?.trim() || '',
-        email: /EMAIL[^:]*:(.+)/i.exec(card)?.[1]?.trim() || '',
-      });
-    }
+  if (/^BEGIN:VCARD/i.test(String(text || '').trimStart())) {
+    // The same reader CardDAV sync uses: quoted-printable, folded lines, a card
+    // with only N, and one row per address when a card has several.
+    for (const card of vcard.parseCards(text).cards) rows.push(...vcard.cardToRows(card));
   } else if (text) {
     const lines = text.split(/\r?\n/).filter(Boolean);
     const header = lines.shift()?.split(',') || [];
@@ -2253,7 +2291,7 @@ app.post('/api/contacts/import', (req, res) => {
       rows.push({ name: cols[nameIdx]?.trim() || '', email: cols[emailIdx]?.trim() || '' });
     }
   }
-  res.json(addContacts(rows));
+  res.json({ ...addContacts(rows), found: rows.length });
 });
 
 // ---------- contact sources (live CardDAV / Google / Microsoft / Exchange sync) ----------
@@ -2389,7 +2427,8 @@ app.post('/api/contact-sources/:id/sync', wrap(async (req, res) => {
  *  server's own zone when the setting is empty, which is what a client that has
  *  not sent one yet gets. */
 function viewerTimezone(req) {
-  const asked = String(req.query.tz || '').trim();
+  // Without a request when a snooze writes or removes its calendar reminder.
+  const asked = String(req?.query?.tz || '').trim();
   // Validated by trying it, not by pattern: the set of valid zone names is
   // whatever this Node's ICU knows, and a query parameter is user input.
   if (asked) {
@@ -2877,8 +2916,7 @@ app.get('/api/export/settings', wrap(async (req, res) => {
  *
  * A message that cannot be fetched is SKIPPED and counted, never fatal: one
  * unreadable message must not cost somebody the other twenty thousand. The
- * count goes in a trailer comment at the end of the file, where an importer
- * ignores it and a person reading the file can see it.
+ * count then goes in a line at the end of the file, where a person can see it.
  */
 app.get('/api/export/mail', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.query.folder || 'INBOX');
@@ -2896,14 +2934,20 @@ app.get('/api/export/mail', wrap(async (req, res) => {
     const list = batch?.messages || [];
     if (!list.length) break;
     for (const m of list) {
+      // Cancelled in the browser: `drain` never comes then, and the rest of the
+      // mailbox would be read for nobody.
+      if (res.destroyed) return;
       if (since && m.date && new Date(m.date).getTime() < since) continue;
       try {
-        const raw = await imap.getMessageSource(folder, m.uid);
+        const { source } = await imap.getMessageSource(folder, m.uid);
         // Backpressure: without awaiting drain, a fast mailbox and a slow
         // connection buffer the whole folder in memory anyway, which is the one
         // thing streaming was for.
-        if (!res.write(exportLib.mboxEntry(raw, { from: m.from?.address, date: m.date }))) {
-          await new Promise((r) => res.once('drain', r));
+        if (!res.write(exportLib.mboxEntry(source, { from: m.from?.address, date: m.date }))) {
+          await new Promise((r) => {
+            const go = () => { res.off('drain', go); res.off('close', go); r(); };
+            res.on('drain', go); res.on('close', go);
+          });
         }
         written++;
       } catch (e) {
@@ -2914,7 +2958,9 @@ app.get('/api/export/mail', wrap(async (req, res) => {
     if (list.length < PAGE) break;
     page++;
   }
-  res.end(`\n# Hmelj export: ${written} message(s) from ${folder}${skipped ? `, ${skipped} skipped (unreadable)` : ''}\n`);
+  // Only when something is missing: mbox knows no comments, a reader counts these
+  // lines to the last message — and a complete export must not alter one.
+  res.end(skipped ? `\n# Hmelj export: ${written} message(s) from ${folder}, ${skipped} skipped (unreadable)\n` : '');
   log.info(`Exported ${written} message(s) from ${acc.label}/${folder}${skipped ? ` (${skipped} skipped)` : ''}`);
 }));
 
@@ -3027,14 +3073,20 @@ app.get('/api/holidays', (req, res) => {
   }));
   res.json(list);
 });
-app.patch('/api/holidays', (req, res) => res.json(store.saveHolidayOverrides(req.body || {})));
+// The map is complete for ONE year, the one Settings has on screen; what was
+// chosen for the others stays.
+app.patch('/api/holidays', (req, res) => {
+  const year = String(+req.query.year || '');
+  const others = year ? Object.entries(store.getHolidayOverrides()).filter(([date]) => !date.startsWith(`${year}-`)) : [];
+  res.json(store.saveHolidayOverrides({ ...Object.fromEntries(others), ...(req.body || {}) }));
+});
 
 // Custom (user-added, non-Slovenian-specific) holidays — {month, day, name, workFree},
 // no year: recurs every year automatically, same as the built-in entries.
 app.post('/api/holidays/custom', (req, res) => {
   const { month, day, name, workFree } = req.body || {};
   const m = +month, d = +day;
-  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31) || !String(name || '').trim()) {
+  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= new Date(2024, m, 0).getDate()) || !String(name || '').trim()) {
     return res.status(400).json({ error: 'A valid month, day and name are required' });
   }
   const list = store.getCustomHolidays();
@@ -3196,7 +3248,23 @@ async function refreshFolderCache() {
   }
 }
 
+/** Refuses a folder path nothing sensible can be made of, or one that is taken,
+ *  before the mail server gets to: its own answer to either is a bare "Command
+ *  failed", or a success with no folder to show for it. */
+async function assertNewFolderPath(path) {
+  const folders = config.cacheEnabled ? cache.getFolders(currentUser().userKey, currentUserAccountId()) : await imap.listFolders();
+  const d = folders.find((f) => f.delimiter)?.delimiter || '/';
+  if (typeof path !== 'string' || path.split(d).some((part) => !part.trim())) {
+    throw Object.assign(new Error('That is not a valid folder name'), { status: 400 });
+  }
+  if (folders.some((f) => f.path === path)) {
+    throw Object.assign(new Error('There already is a folder with that name there'), { status: 409 });
+  }
+  return { folders, delimiter: d };
+}
+
 app.post('/api/folders', wrap(async (req, res) => {
+  await assertNewFolderPath(req.body.path);
   const result = await imap.createFolder(req.body.path);
   await refreshFolderCache(); // or it stays invisible in the sidebar until the next poll
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
@@ -3208,20 +3276,29 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
   // Otherwise the deleted folder lingers in the sidebar/settings as a ghost
   // entry (and its cached messages with it) until the next background sync.
   if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  const account = forgetFolder(currentUserAccountId(), path);
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  const { folders, delimiter } = await assertNewFolderPath(req.body.newPath);
   const result = await imap.renameFolder(path, req.body.newPath);
+  // Mutes, hidden folders, filter targets and snoozes name folders by path.
+  const account = followRename(currentUserAccountId(), path, req.body.newPath, delimiter);
   // The messages cached under the OLD path are keyed by it, so the rename
   // orphans them: refreshFolderCache() prunes the folder row, which would
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
-  if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  // The same goes for every folder below it.
+  if (config.cacheEnabled) {
+    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
+      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
+    }
+  }
   await refreshFolderCache();
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/empty', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
@@ -3695,7 +3772,7 @@ app.get('/api/out-of-office', wrap(async (req, res) => {
   const live = acc.ews ? await ewsClient.getOof().catch(() => null)
     : acc.jmap ? await jmapClient.getOof().catch(() => null) : null;
   const rec = live ? { ...saved, ...live, subject: acc.jmap ? live.subject : saved.subject } : saved;
-  res.json({ ...rec, repliedTo: undefined, replied: (saved.repliedTo || []).length,
+  res.json({ ...rec, repliedTo: undefined, skipped: undefined, replied: (saved.repliedTo || []).length,
     via: oooVia(acc), active: outOfOffice.isActive(rec),
     canEdit: currentUser().viewerKey === uKey });
 }));
@@ -3707,7 +3784,7 @@ app.put('/api/out-of-office', wrap(async (req, res) => {
   if (acc.ews) await ewsClient.setOof(rec);
   if (acc.jmap) await jmapClient.setOof(rec);
   const saved = outOfOffice.save(uKey, acc.id, rec);
-  res.json({ ...saved, repliedTo: undefined, via: oooVia(acc), active: outOfOffice.isActive(saved) });
+  res.json({ ...saved, repliedTo: undefined, skipped: undefined, via: oooVia(acc), active: outOfOffice.isActive(saved) });
 }));
 /** Who sends this account's replies: Exchange, the JMAP mail server, or Hmelj. */
 function oooVia(acc) {
@@ -4104,7 +4181,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       img: ['src', 'alt', 'width', 'height', 'style', 'srcset'],
       font: ['face', 'size', 'color'],
     },
-    allowedSchemes: ['http', 'https', 'mailto', 'cid', 'data'],
+    allowedSchemes: ['http', 'https', 'mailto', 'tel', 'cid', 'data'],
     // A disallowed tag normally has its TEXT kept and only the tag itself
     // dropped — right for <div>/<span>, wrong for <title>. Nearly every HTML
     // mail carries <head><title>Your order is on the way</title></head>, and
@@ -4178,7 +4255,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
           if (attribs.height) preserved.height = attribs.height;
           const sizeStyle = extractSizeStyle(attribs.style);
           if (sizeStyle) preserved.style = sizeStyle;
-          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || '[blocked image]', 'data-blocked-src': src, class: 'blocked-image' } };
+          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || pushI18n.t(store.getSettings().language, '[blocked image]'), 'data-blocked-src': src, class: 'blocked-image' } };
         }
         const out = { ...attribs };
         delete out.srcset; // src has no http(s) scheme to anchor trust on — don't trust an unrelated srcset either
@@ -4242,15 +4319,15 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   }
 
   let allowRemote;
-  const senderDomain = msg.from?.[0]?.address?.split('@')[1] || '';
+  const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
   if (allowImages || settings.externalImages === 'always') allowRemote = true;
-  else if (settings.externalImages === 'never') allowRemote = false;
+  else if (['never', 'ask'].includes(settings.externalImages)) allowRemote = false;
   else {
-    // 'trusted' and 'ask' modes: a trusted entry can be a SENDER domain
+    // 'trusted' mode: a trusted entry can be a SENDER domain
     // ("Always trust garmin.com" → all images in mail from garmin.com load,
     // wherever they're hosted — newsletters use CDNs) or an image-host domain
     // (matched per image below).
-    const trusted = settings.trustedDomains || [];
+    const trusted = trustedDomains(settings.trustedDomains);
     const senderTrusted = senderDomain &&
       trusted.some((d) => senderDomain === d || senderDomain.endsWith('.' + d));
     allowRemote = senderTrusted ? true : trusted;
@@ -4304,6 +4381,8 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // it did: press Unsubscribe, open another message, come back, and the same
   // button was sitting there with no record of anything.
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
+  // The same for an invitation that was answered from here.
+  if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4492,6 +4571,7 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
     ? await imap.respondToMeeting(folder, uid, answer)
     : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
 
+  store.noteInvitationAnswer(answerKey(msg.invitation), action);
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send',
     message: `Meeting ${action}: ${msg.invitation.summary || msg.subject || ''}`.trim(),
@@ -4567,6 +4647,9 @@ app.post('/api/message/:folder/:uid/receipt', wrap(async (req, res) => {
   } catch (e) {
     log.scope('receipt').debug(`Could not set $MDNSent on ${folder}/${uid}: ${e.message}`);
   }
+  // The cached copy was parsed before the receipt went out and nothing ever
+  // refreshes its flags, so the next open would ask for a second one.
+  contentCache.addCachedFlag(currentUser().userKey, acc.id, folder, uid, '$MDNSent');
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send', message: `Read receipt sent to ${to}`,
     detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
@@ -5178,9 +5261,14 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
   // meant — which is most of the value gone. Trimmed, because a mail subject can
   // run to a paragraph and a calendar grid shows one line.
   const subject = String(env.subject || '').trim();
+  // In the reader's language: it is read in their calendar, often on a phone
+  // that has never seen Hmelj.
+  const lang = store.getSettingsFor(viewerKey).language || 'en';
+  const tr = (key) => pushI18n.t(lang, key);
+  const place = (path) => (String(path).toUpperCase() === 'INBOX' ? tr('Inbox') : path);
   const summary = subject
-    ? `Follow up: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
-    : 'Follow up on a message';
+    ? `${tr('Follow up')}: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
+    : tr('Follow up on a message');
   const who = env.from?.name || env.from?.address || '';
   const result = await calendarWrite.createEventFor(viewerKey, cal.id, {
     summary,
@@ -5194,11 +5282,13 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
     // inbox — it is asleep in the snooze folder, which is exactly what the
     // first version of this line got wrong by promising it was already back.
     description: [
-      subject ? `Subject: ${subject}` : null,
-      who ? `From: ${who}` : null,
+      subject ? `${tr('Subject')}: ${subject}` : null,
+      who ? `${tr('From')}: ${who}` : null,
       sleepingIn && returnsTo
-        ? `Snoozed in Hmelj: waiting in "${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''} until then, when it moves back to "${returnsTo}".`
-        : 'Snoozed in Hmelj.',
+        ? tr('Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.')
+          .replace('{folder}', () => `"${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''}`)
+          .replace('{target}', () => `"${place(returnsTo)}"`)
+        : tr('Snoozed in Hmelj.'),
     ].filter(Boolean).join('\n'),
     reminders: [0],
   }, writeDeps());
@@ -5352,7 +5442,36 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
  * the request's own ambient context may no longer reliably line up — see
  * sendMail()'s own identity-resolved account, which isn't necessarily the
  * same account `?account=` on the URL pointed at). */
+/**
+ * The draft copy this message replaces: `{uid, acc, ownerUser}`, or null.
+ *
+ * `previousAccountId` says which account it was saved in, because that need not
+ * be the one the message is written from by now — picking another sender in the
+ * From row moves it to another mailbox. A uid only names a message inside its
+ * own mailbox: looked up in the new one, it is somebody else's draft, and that
+ * is what used to be deleted. An account the caller may not use, or a request
+ * without the field for a draft elsewhere, deletes nothing.
+ */
+function previousDraft(payload, acc, previousUid = payload.previousUid) {
+  if (previousUid == null || previousUid === '') return null;
+  try {
+    const found = accounts.resolveAccountForSending(payload.previousAccountId || acc.id);
+    return { uid: previousUid, ...found };
+  } catch { return null; }
+}
+
+/** Deletes it. `count: false` when a new copy just took its place. */
+async function dropPreviousDraft(previous, { count = true } = {}) {
+  if (!previous) return;
+  const { uid, acc, ownerUser } = previous;
+  await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [uid])).catch(() => {});
+  if (!count) return;
+  noteDraftRemoved(userKey(ownerUser.username), acc);
+  events.broadcastForAccount(userKey(ownerUser.username), acc.id);
+}
+
 async function saveDraft(payload, acc, previousUid) {
+  const previous = previousDraft(payload, acc, previousUid);
   assertComposePayload(payload); // a 400 with a reason, not a TypeError 500 from Buffer.from
   const identities = store.getIdentities();
   const identity = identities.find((i) => i.id === payload.identityId) || identities[0] || { email: acc.email };
@@ -5367,6 +5486,12 @@ async function saveDraft(payload, acc, previousUid) {
     to: payload.to || undefined,
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
+    // Everything the composer needs to go on with it later, from any device:
+    // what it answers, its priority and the receipt it asks for.
+    inReplyTo: payload.inReplyTo || undefined,
+    references: payload.references || undefined,
+    priority: ['high', 'low'].includes(payload.priority) ? payload.priority : undefined,
+    headers: payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : undefined,
     subject: payload.subject || '',
     html: payload.html || undefined,
     text: payload.text || undefined,
@@ -5383,10 +5508,7 @@ async function saveDraft(payload, acc, previousUid) {
       contentType: a.contentType,
       cid: a.cid || undefined,
     })),
-  });
-  if (previousUid) {
-    await imap.hardDelete(acc.draftsFolder, [previousUid]).catch(() => {});
-  }
+  }, { keepBcc: true });
   let uid;
   try {
     ({ uid } = await imap.appendMessage(acc.draftsFolder, raw, ['\\Draft', '\\Seen']));
@@ -5417,7 +5539,10 @@ async function saveDraft(payload, acc, previousUid) {
   // cached `total` the sidebar and "Open drafts" both read has no other way of
   // learning that a draft was added. Only for a genuinely new one: an autosave
   // replaces its predecessor (hardDelete + append above), which is net zero.
-  if (config.cacheEnabled && !previousUid) {
+  // The old copy goes only now that the new one is stored: a refused APPEND
+  // (mailbox full) must not leave neither.
+  await dropPreviousDraft(previous, { count: previous?.acc.id !== acc.id });
+  if (config.cacheEnabled && previous?.acc.id !== acc.id) {
     cache.adjustFolderCounts(currentUser().userKey, acc.id, acc.draftsFolder, { totalDelta: 1 });
   }
   events.broadcastForAccount(currentUser().userKey, acc.id);
@@ -5458,7 +5583,7 @@ app.delete('/api/scheduled/:id', wrap(async (req, res) => {
 // idle.js's activity callback. Both run inside runAsUser(sender).
 scheduledSend.setHooks({
   saveFailedDraft: async (payload) => {
-    const { acc, ownerUser } = resolveIdentityAndAccount(payload);
+    const { acc, ownerUser } = resolveIdentityAndAccount(payload, { anyIdentity: true });
     return runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
   },
   markOriginal: async (original) => {
@@ -5590,7 +5715,7 @@ app.post('/api/drafts', wrap(async (req, res) => {
     draftUid: uid,
     draftFolder: acc.draftsFolder,
     draftAccountId: acc.id,
-    previousUid: req.body.previousUid,
+    previousUid: (req.body.previousAccountId || acc.id) === acc.id ? req.body.previousUid : null,
     subject: req.body.subject,
     inReplyTo: req.body.inReplyTo,
     references: req.body.references,
@@ -5665,6 +5790,8 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
+  const wrong = invalidRecipients(payload.to, payload.cc, payload.bcc);
+  if (wrong.length) return res.status(400).json({ error: `Not a valid email address: ${wrong.join(', ')}` });
   let acc, ownerUser, identity;
   try {
     ({ acc, ownerUser, identity } = resolveIdentityAndAccount(payload));
@@ -5674,6 +5801,14 @@ app.post('/api/send', wrap(async (req, res) => {
     assertFrom(identity, acc, payload.fromAddress);
   } catch (e) {
     return res.status(400).json({ error: e.message });
+  }
+  // From the outbox of a device that was offline: it sends again whatever it got
+  // no answer for, including a message that did arrive. Once is enough. Here and
+  // not further up: a request refused above has sent nothing.
+  if (payload.sendKey) {
+    const key = String(payload.sendKey).slice(0, 100);
+    delete payload.sendKey;
+    if (!cache.claimFilterSend(currentUser().viewerKey, '', key, 'outbox')) return res.json({ queued: true, already: true });
   }
   // The Message-ID, minted now — before the message is held back, queued or
   // sent — so that whichever of the three exits below it takes, the id rides
@@ -5686,6 +5821,8 @@ app.post('/api/send', wrap(async (req, res) => {
     const domain = from.includes('@') ? from.split('@').pop().replace(/[^A-Za-z0-9.-]/g, '') : '';
     payload.messageId = `<${crypto.randomUUID()}@${domain || 'hmelj.local'}>`;
   }
+  // Resolved with the caller's own access, like originalTarget below.
+  const previous = previousDraft(payload, acc);
   // Only the values the composer offers; anything else means no reminder.
   if (!followUps.ALLOWED_DAYS.includes(Number(payload.followUpDays))) delete payload.followUpDays;
   // Resolved here, while the request's own ALS context is still the caller's —
@@ -5699,7 +5836,7 @@ app.post('/api/send', wrap(async (req, res) => {
   // writes a NEW recovery draft further down, which links itself again.
   forgetDraftLink((table) => {
     draftLinks.unlinkOriginal(table, payload.original);
-    if (payload.previousUid != null) draftLinks.unlinkDraft(table, acc.id, payload.previousUid);
+    if (previous) draftLinks.unlinkDraft(table, previous.acc.id, previous.uid);
   });
 
   // Send later. Everything above still runs first on purpose: a message with no
@@ -5714,11 +5851,7 @@ app.post('/api/send', wrap(async (req, res) => {
   const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
   if (undoSeconds > 0) {
     const rec = scheduledSend.schedule(currentUser().viewerKey, { ...payload, undo: true }, Date.now() + undoSeconds * 1000);
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-      events.broadcastForAccount(userKey(ownerUser.username), acc.id);
-    }
+    await dropPreviousDraft(previous);
     // `undo` rather than `scheduled` so the composer knows to show a countdown
     // toast instead of the "queued for later" one — same record either way.
     return res.json({ undo: rec, undoSeconds });
@@ -5728,11 +5861,7 @@ app.post('/api/send', wrap(async (req, res) => {
     const rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt);
     // The draft this was composed from is finished with, exactly as it would be
     // after an immediate send.
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-      events.broadcastForAccount(userKey(ownerUser.username), acc.id);
-    }
+    await dropPreviousDraft(previous);
     return res.json({ scheduled: rec });
   }
 
@@ -5754,6 +5883,7 @@ app.post('/api/send', wrap(async (req, res) => {
     // fail the send itself.
     try { followUps.register(currentUser().viewerKey, sent?.ownerKey, payload, sent?.accountId || acc.id); }
     catch (e) { log.warn('Could not keep the follow-up reminder:', e.message); }
+    scheduledSend.noteRejected(senderKey, sent, payload);
     // Everyone it went to becomes a contact (opt-out: settings.autoAddContacts).
     // After the send, not before — a message that bounced at the handshake is no
     // evidence the address was typed right. See server/contacts.js.
@@ -5765,10 +5895,7 @@ app.post('/api/send', wrap(async (req, res) => {
       await markOriginal(originalTarget).catch((e) =>
         log.debug(`Could not mark ${originalTarget.folder}/${originalTarget.uid} as ${originalTarget.kind}:`, e.message));
     }
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-    }
+    await dropPreviousDraft(previous);
     events.broadcastForAccount(ownerKey, acc.id); // Sent folder (and the now-gone draft, if any) changed — let other open tabs (owner's and every grantee's) know
   } catch (e) {
     log.warn(`Background send failed for ${acc.label}:`, e.message);
@@ -5793,15 +5920,17 @@ app.post('/api/send', wrap(async (req, res) => {
     } catch (e2) {
       log.error('Also failed to save the failed send as a draft:', e2.message);
     }
+    events.sendFailed(senderKey, { subject: payload.subject || '', error: e.message });
     // Reaches you even if the compose window (and the whole tab/device) is
     // long gone by the time this resolves — reuses the Web Push
     // infrastructure rather than a second, foreground-only notification
     // mechanism. If push isn't set up anywhere, the draft is still sitting
     // in Drafts either way — never silent data loss, just less immediate.
     // Always to the person who actually clicked send, not the account owner.
+    const senderLang = store.getSettingsFor(senderKey).language || 'en';
     await push.sendPushToUser(senderKey, {
-      title: 'Message failed to send',
-      body: `${payload.subject || '(no subject)'} — ${e.message}`,
+      title: pushI18n.t(senderLang, 'Message failed to send'),
+      body: `${payload.subject || pushI18n.t(senderLang, '(no subject)')} — ${e.message}`,
       icon: '/icons/icon-192.png',
       tag: `hmelj-send-fail-${Date.now()}`,
       data: draftUid ? { accountId: acc.id, folder: acc.draftsFolder, uid: draftUid } : {},
@@ -5815,6 +5944,7 @@ app.post('/api/send', wrap(async (req, res) => {
 // body preview — which is why this runs at startup rather than waiting for
 // whichever page happens to re-register next.
 push.reconcileSubscriptionOwners();
+push.resumePending().catch((e) => log.warn('Resuming notifications failed:', e.message));
 
 app.listen(config.port, config.host, () => {
   console.log(`\n  🌿  Hmelj webmail running at http://${config.host}:${config.port}`);

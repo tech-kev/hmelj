@@ -31,6 +31,16 @@ const Outbox = (() => {
   let replaying = false;
   const listeners = [];
 
+  // Every open tab has this queue, and every one of them wakes up when the
+  // connection returns. An action is therefore taken in the database before it
+  // is sent (OfflineDb.claim), and the other tabs are told when it changed.
+  const CLAIM_MS = 60000;
+  const uniqueId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  const me = uniqueId();
+  const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hmelj-outbox') : null;
+  const tellTabs = () => tabs?.postMessage('changed');
+  if (tabs) tabs.onmessage = () => { if (ready && !replaying) reload(); };
+
   const keyOf = (account, folder, uid) => [account || '', folder || '', uid].join('\u0000');
   const lower = (f) => String(f).toLowerCase();
 
@@ -40,12 +50,17 @@ const Outbox = (() => {
   /* ---------- loading and bookkeeping ---------- */
 
   async function init() {
-    ops = (await OfflineDb.getAll('outbox')) || [];
-    ops.sort((a, b) => a.id - b.id);
-    rebuildOverlay();
+    await reload();
     ready = true;
     emit();
     return ops.length;
+  }
+
+  async function reload() {
+    ops = (await OfflineDb.getAll('outbox')) || [];
+    ops.sort((a, b) => a.id - b.id);
+    rebuildOverlay();
+    if (ready) emit();
   }
 
   /** The overlay is derived state, never stored: it is rebuilt from the queue
@@ -151,6 +166,9 @@ const Outbox = (() => {
       at: Date.now(), tries: 0, state: 'pending', lastError: '',
       unreadDelta: 0,
     };
+    // What the server recognises this message by when it arrives a second time
+    // because the answer to the first got lost (POST /api/send).
+    if (type === 'send') op.sendKey = uniqueId();
     if (type === 'flags' || type === 'delete' || type === 'move' || type === 'refile') {
       op.unreadDelta = await unreadDeltaFor(type, account, payload.folder, payload.uids, payload.add, payload.remove);
     }
@@ -159,16 +177,19 @@ const Outbox = (() => {
     // second one — otherwise a ten-minute offline compose replays as a dozen
     // near-identical drafts.
     if (type === 'draft') {
-      const same = ops.find((o) => o.type === 'draft'
-        && (o.payload?.payload?.previousUid ?? null) === (payload.payload?.previousUid ?? null));
-      if (same) await drop(same.id);
+      // By the message's own key: two new messages written offline both have no
+      // previousUid, and the second one used to replace the first.
+      await dropDraft(payload.payload?.draftKey);
     }
+    // Sent after all: its waiting draft would otherwise be stored next to it.
+    if (type === 'send') await dropDraft(payload.payload?.draftKey);
     const id = await OfflineDb.put('outbox', op);
     op.id = typeof id === 'number' ? id : Date.now();
     ops.push(op);
     ops.sort((a, b) => a.id - b.id);
     applyToOverlay(op);
     emit();
+    tellTabs();
     return ackFor(type, payload);
   }
 
@@ -190,19 +211,28 @@ const Outbox = (() => {
 
   /* ---------- the queue's own edits ---------- */
 
+  /** Takes back the waiting draft of one compose window (compose.js, `draft.key`). */
+  async function dropDraft(key) {
+    if (!key) return;
+    for (const o of ops.filter((x) => x.type === 'draft' && x.payload?.payload?.draftKey === key)) await drop(o.id);
+  }
+
   async function drop(id) {
     await OfflineDb.del('outbox', id);
     ops = ops.filter((o) => o.id !== id);
     rebuildOverlay();
     emit();
+    tellTabs();
   }
 
   async function update(op) {
+    delete op.claimedBy;
     await OfflineDb.put('outbox', op);
     const i = ops.findIndex((o) => o.id === op.id);
     if (i !== -1) ops[i] = op;
     rebuildOverlay();
     emit();
+    tellTabs();
   }
 
   /** Take a failed op off "failed" so the next pass tries it again — the Retry
@@ -222,6 +252,7 @@ const Outbox = (() => {
     ops = [];
     rebuildOverlay();
     emit();
+    tellTabs();
   }
 
   /* ---------- replay ---------- */
@@ -237,7 +268,7 @@ const Outbox = (() => {
       case 'move': return API.move(p.folder, p.uids, p.target, acct);
       case 'copy': return API.copy(p.folder, p.uids, p.target, acct);
       case 'refile': return API.refile(p.folder, p.uids, p.box, p.revert, acct);
-      case 'send': return API.send(p.payload, acct);
+      case 'send': return API.send(op.sendKey ? { ...p.payload, sendKey: op.sendKey } : p.payload, acct);
       case 'draft': return API.saveDraft(p.payload, acct);
       default: return Promise.reject(new Error('unknown queued action: ' + op.type));
     }
@@ -267,16 +298,24 @@ const Outbox = (() => {
     if (!window.Connection?.isOnline?.()) return { sent: 0, dropped: 0 };
     replaying = true;
     let sent = 0;
+    let busy = false;
+    let refused = 0;
     const dropped = [];
     try {
       for (const op of pending()) {
         if (!window.Connection?.isOnline?.()) break;
+        const mine = await OfflineDb.claim('outbox', op.id, me, CLAIM_MS);
+        if (mine === null) continue;                 // another tab has sent it, or it was discarded there
+        if (mine === false) { busy = true; break; }  // another tab is at it, and the order is the point
         try {
-          await send(op);
+          const r = await send(op);
           await drop(op.id);
+          // The window it was written in may still be open: its next save has to
+          // replace this copy, not stand next to it.
+          if (op.type === 'draft' && r?.uid && typeof Compose !== 'undefined') Compose.draftStored(op.payload?.payload?.draftKey, r.uid, op.account);
           sent++;
         } catch (e) {
-          if (e?.offline) break;
+          if (e?.offline) { await update(op); break; } // gives the claim back
           const gone = e?.status === 404 || e?.status === 410;
           if (gone) {
             dropped.push({ op, reason: e.message });
@@ -285,7 +324,11 @@ const Outbox = (() => {
           }
           op.tries = (op.tries || 0) + 1;
           op.lastError = e?.message || 'failed';
-          if (op.tries >= MAX_TRIES) op.state = 'failed';
+          // "This will never do" (no recipient, not your account) is final at
+          // once; "not right now" gets its tries.
+          const final = e?.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+          if (final || op.tries >= MAX_TRIES) op.state = 'failed';
+          refused++;
           await update(op);
           // A refusal of THIS op says nothing about the next one — keep going,
           // unlike the transport break above.
@@ -294,9 +337,12 @@ const Outbox = (() => {
     } finally {
       replaying = false;
     }
+    await reload();
+    // That tab may be gone by now, with the action still in its hands.
+    if (busy) setTimeout(() => replay({ onDropped }), CLAIM_MS / 4);
     if (dropped.length && onDropped) onDropped(dropped);
     emit();
-    return { sent, dropped: dropped.length, list: dropped };
+    return { sent, refused, dropped: dropped.length, list: dropped };
   }
 
   /* ---------- the overlay, applied to cached reads ---------- */
@@ -412,7 +458,7 @@ const Outbox = (() => {
 
   return {
     init, onChange, count, list, pending, isReady, isReplaying, shouldQueue,
-    enqueue, drop, retry, clear, replay,
+    enqueue, drop, dropDraft, retry, clear, replay,
     decorateList, decorateRow, decorateMessage, decorateUnread, decorateFolders,
   };
 })();

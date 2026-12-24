@@ -77,6 +77,12 @@ const NOTIFY_MAX_PER_FOLDER = 5;
 // (an outage, a restart), not arriving. It is still announced, but fewer
 // messages get a notification of their own.
 const LATE_MS = 30 * 60e3;
+// Mail does not always turn up in the order of its arrival times: a virus scan
+// or a slow delivery holds one message back while later ones go through. Such a
+// straggler lies below the mark the later ones have set (filterState.js) and was
+// neither filtered nor announced. Looking back a little further costs nothing:
+// both are done once per message, whatever the window says.
+const STRAGGLER_MS = 30 * 60e3;
 const NOTIFY_MAX_LATE = 2;
 
 /** Used by the /api/sync/status route to show a "syncing…" indicator. */
@@ -252,7 +258,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   // this). Resolved once per call, not per recipient below.
   const targets = [uKey, ...(account.sharedWith || []).map((s) => userKey(s.username))];
   const active = targets.filter((k) => push.hasSubscriptions(k));
-  if (!active.length) return; // no device registered anywhere — nothing to do, and skips the per-message getMessage() fetch below
+  if (!active.length || !freshMessages.length) return; // no device registered anywhere — nothing to do, and skips the per-message getMessage() fetch below
   // Notification scheduler (server/schedule.js) — after the no-devices early return
   // above, so a schedule is never even evaluated when there's nothing to notify
   // anyway. Explicit-uKey store read: this runs in the background poll loop, not a
@@ -261,8 +267,13 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   // Temporary Mute first (folder right-click → Mute): it's a plain timestamp
   // comparison, needs no holiday calendar, and outranks whatever schedule the
   // folder otherwise follows for as long as it lasts.
+  // Mail that comes during the quiet is dealt with all the same — moving it to
+  // another folder afterwards must not make it ring there.
+  const keyOf = (m) => pushJournal.mailKey(account.id, m);
+  const keptQuiet = () => active.forEach((k) => pushJournal.markTold(k, freshMessages.map(keyOf)));
   const mutedUntil = schedule.folderMutedUntil(account, folder.path);
   if (mutedUntil) {
+    keptQuiet();
     slog.debug(`${account.label}/${folder.path}: muted until ${new Date(mutedUntil).toISOString()} — skipping push for ${freshMessages.length} message(s)`);
     return;
   }
@@ -272,6 +283,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
     const customHolidays = store.getCustomHolidaysFor(uKey);
     const workFreeDateSet = schedule.workFreeDateSetFor(new Date().getFullYear(), holidayOverrides, customHolidays);
     if (schedule.isMutedNow(effective, { now: new Date(), workFreeDateSet })) {
+      keptQuiet();
       slog.debug(`${account.label}/${folder.path}: notification muted by schedule — skipping push for ${freshMessages.length} message(s)`);
       return;
     }
@@ -288,9 +300,12 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   // NB: not named `unread` — that's the unread-total module imported above,
   // used further down for each recipient's badge count.
   const arrivedAt = (m) => new Date(m.internalDate || m.date || 0).getTime() || 0;
+  // Announced before: it has only moved, or a restart interrupted this very run.
+  const toldByKey = new Map(active.map((k) => [k, pushJournal.toldSet(k)]));
+  const isNews = (k, m) => !toldByKey.get(k).has(keyOf(m));
   const unreadMessages = [];
   for (const m of freshMessages) {
-    if (m.seen) continue;
+    if (m.seen || !active.some((k) => isNews(k, m))) continue;
     // Where it is by now: a filter may have filed, read or binned it since it
     // was fetched. The notification has to open the message where it lies, and
     // about one that went to Trash there is nothing to say. Not found at all
@@ -332,7 +347,9 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
     const payload = {
       title: from ? `${from} — ${account.label}` : account.label,
       icon: '/icons/icon-192.png',
-      tag: `hmelj-${account.id}-${m.uid}`,
+      // With the folder: uids are counted per folder, and a second message with
+      // the same tag would replace the first instead of standing beside it.
+      tag: `hmelj-${account.id}-${folder.path}-${m.uid}`,
       data: { accountId: account.id, folder: m.at.folder, uid: m.at.uid },
     };
     // Per RECIPIENT, not per account: the badge shows that user's total
@@ -341,6 +358,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
     // right number — nothing else runs there to work it out (see sw.js's
     // setBadge and the Android service's setNumber).
     for (const key of active) {
+      if (!isNews(key, m)) continue;
       // The shown subject is this recipient's own — see subjectRulesByKey.
       const shown = subject
         ? subjectRules.applyRules(subject, subjectRulesByKey.get(key), account.id)
@@ -350,29 +368,41 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
         body: snippet ? `${shown}\n${snippet}` : shown,
         actions: actionsByKey.get(key),
         unreadTotal: unread.unreadTotalForKey(key),
-      }, { owner: uKey, messageId: m.messageId || null });
+      }, { owner: uKey, messageId: m.messageId || null, told: [keyOf(m)].filter(Boolean) });
     }
   }
 
   // A burst bigger than the cap used to just lose the remainder silently —
   // 12 messages arriving in one tick produced 3 notifications and no sign
   // that anything else had come. One summary covers the rest.
-  const extra = unreadMessages.length - notifiable.length;
-  if (extra > 0) {
+  const rest = unreadMessages.filter((m) => !notifiable.includes(m));
+  if (rest.length) {
     const summary = {
       title: account.label,
       icon: '/icons/icon-192.png',
-      tag: `hmelj-${account.id}-more`,
+      tag: `hmelj-${account.id}-${folder.path}-more`,
       data: { accountId: account.id, folder: folder.path },
     };
     for (const key of active) {
+      const news = rest.filter((m) => isNews(key, m));
+      if (!news.length) continue;
       await push.sendPushToUser(key, {
         ...summary,
-        body: pushJournal.moreText(langOf(key), extra, folder.path),
+        body: pushJournal.moreText(langOf(key), news.length, folder.path),
         unreadTotal: unread.unreadTotalForKey(key),
-      }, { owner: uKey });
+      }, { owner: uKey, told: news.map(keyOf).filter(Boolean) });
     }
   }
+}
+
+/** Which cached messages a flag snapshot shows to be gone from the folder.
+ *  An answer with nothing in it proves nothing, and neither does a gap in an
+ *  Exchange answer (non-numeric ids): there an item is also left out when
+ *  reading it failed. Both wait for the full scan, as before. */
+export function goneUids(cachedUids, flagRows) {
+  if (!flagRows.length) return [];
+  const here = new Set(flagRows.map((r) => cache.uidKey(r.uid)));
+  return cachedUids.filter((u) => /^\d+$/.test(String(u)) && !here.has(cache.uidKey(u)));
 }
 
 export async function pollFolder(uKey, account, folder, { force = false, limit = null, tick = null, statusAt = 0 } = {}) {
@@ -446,6 +476,18 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   const preserveFlags = localWriteSince(uKey, account.id, path, fetchedAt);
   if (preserveFlags) slog.debug(`${account.label}/${path}: fetch predates our own write — keeping cached flags`);
   const newUids = cache.upsertMessages(uKey, account.id, path, folder.specialUse, messages, { preserveFlags, fetchedAt });
+  // Which of the new uids are mail that has just arrived (the reasoning is with
+  // the filters below), and a note of them on disk before anything else is
+  // asked of the mail server: from here to the notification lie flag and count
+  // round trips, downloads and filter runs. If the process is restarted in
+  // between, the mail is in the cache and so never "new" again — written down
+  // here, it is announced after all.
+  const isSentFolder = path === account.sentFolder;
+  const arrivedAt = (m) => new Date(m.internalDate || m.date || 0).getTime();
+  const catchUp = newUids.length && !isSentFolder && !isFirstSyncOfFolder ? filterState.catchUpFrom(uKey, account.id, path) : null;
+  const cutoff = catchUp ? catchUp.from - (catchUp.cold ? 0 : STRAGGLER_MS) : 0;
+  const fresh = catchUp ? messages.filter((m) => newUids.includes(m.uid) && arrivedAt(m) >= cutoff) : [];
+  if (fresh.length) notifyPending.add(uKey, account.id, path, fresh);
   // Only safe when this fetch actually covers the user's full configured
   // backfill depth — pruneMissing deletes anything cached at or above the
   // *lowest* UID in `messages`, on the assumption that set is the complete
@@ -483,6 +525,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // cached count the same way an in-app mutation's is (adjustFolderCounts),
   // rather than waiting for the next cycle's STATUS to correct it.
   let flagsChanged = 0;
+  let removed = 0;
   try {
     const cachedUids = cache.getCachedUids(uKey, account.id, path);
     // ...but not when the scan above ALREADY covered every cached message.
@@ -511,6 +554,15 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
         const r = cache.applyFlagsSnapshot(uKey, account.id, path, flagRows);
         flagsChanged = r.changed;
         if (r.changed) cache.adjustFolderCounts(uKey, account.id, path, { unseenDelta: r.unseenDelta });
+        // Every cached UID was asked about, so one that did not come back is no
+        // longer in the folder: deleted or moved by another client. Without
+        // this it stayed in the list for up to ~20 minutes, refresh button
+        // included, because only a full-depth scan prunes.
+        const gone = goneUids(cachedUids, flagRows);
+        if (gone.length) {
+          cache.adjustFolderCounts(uKey, account.id, path, cache.removeMessages(uKey, account.id, path, gone));
+          removed = gone.length;
+        }
       }
     }
   } catch (e) {
@@ -527,7 +579,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // count too, but that's not drift and it has its own handling (notifications
   // above, and no badge-only push below), so it's excluded here rather than
   // being lumped in and mislabelled.
-  const drifted = !newUids.length && (flagsChanged || unseenAfter !== unseenBefore);
+  const drifted = !newUids.length && (flagsChanged || removed || unseenAfter !== unseenBefore);
   if (newUids.length || drifted) {
     // Re-read the real count from the server before telling anyone. The
     // broadcast carries the new unread total (server/events.js), and the
@@ -579,8 +631,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // arrived. Running delete/move filter actions against either of those
   // would silently destroy real mail (this is exactly how a broad filter
   // wiped out a Sent folder during an account's first sync before this fix).
-  const isSentFolder = path === account.sentFolder;
-  if (newUids.length && !isSentFolder && !isFirstSyncOfFolder) {
+  if (catchUp) {
     // A "new" UID isn't necessarily new mail: Gmail assigns UIDs per label,
     // so an old thread that gets relabeled, moved, or simply gets a fresh
     // reply resurfaces its old messages under brand-new UIDs in this
@@ -611,9 +662,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
     // T" (server/filterState.js). The window is T..now, which is five minutes
     // on a healthy server and nine days after a holiday, while a relabelled
     // years-old message is still far below T and still excluded.
-    const { from: cutoff, cold, skippedMs } = filterState.catchUpFrom(uKey, account.id, path);
-    const arrivedAt = (m) => new Date(m.internalDate || m.date || 0).getTime();
-    const fresh = messages.filter((m) => newUids.includes(m.uid) && arrivedAt(m) >= cutoff);
+    const { cold, skippedMs } = catchUp;
     const staleCount = newUids.length - fresh.length;
     if (staleCount) slog.debug(`${account.label}/${path}: skipping filters for ${staleCount} "new" UID(s) the server received before ${new Date(cutoff).toISOString()} (resurfaced mail, or already filtered)`);
     if (skippedMs > 0) {
@@ -643,10 +692,6 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
     const filedHere = filedUids.size;
     if (filedHere) slog.debug(`${account.label}/${path}: skipping filters for ${filedHere} message(s) a filter of ours moved here`);
     if (fresh.length) {
-      // From here to the notification below lie downloads and filter runs. If
-      // the process is restarted in between, the mail is in the cache and so
-      // never "new" again — written down here, it is announced after all.
-      notifyPending.add(uKey, account.id, path, fresh);
       // Proactively cache genuinely new mail's content BEFORE filters run
       // (see server/contentCache.js) — so it's already warm if a filter
       // below moves/deletes it (still fine — that's a live message, this

@@ -43,11 +43,12 @@ export function removeClient(userKey, res) {
 /** Tells every open tab/device for this user to reconcile now. Never throws —
  * a write to an already-dead socket (the client went away between our last
  * cleanup and now) just drops that one connection instead of taking the
- * whole broadcast down. */
-export function broadcast(key) {
+ * whole broadcast down. `accountId` says which mailbox changed, so a tab
+ * re-reads that account's folder counts and leaves the others alone. */
+export function broadcast(key, accountId = null) {
   const set = clients.get(key);
   if (!set || !set.size) return;
-  const data = JSON.stringify({ total: totalFor(key) });
+  const data = JSON.stringify({ total: totalFor(key), account: accountId });
   for (const res of set) {
     try {
       res.write(`event: mail-changed\ndata: ${data}\n\n`);
@@ -67,12 +68,18 @@ export function broadcast(key) {
  * cheap reconcile into two extra round trips per marked-read message. Same
  * payload-free philosophy as broadcast() — the client re-reads what it needs.
  * Never throws (dead sockets are dropped, same as broadcast). */
-export function broadcastSettings(key) {
+export function broadcastSettings(key) { signal(key, 'settings-changed'); }
+
+/** The accounts this login can see changed through somebody ELSE: one was
+ * shared with it, taken back, or removed by its owner. */
+export function broadcastAccounts(key) { signal(key, 'accounts-changed'); }
+
+function signal(key, event) {
   const set = clients.get(key);
   if (!set || !set.size) return;
   for (const res of set) {
     try {
-      res.write('event: settings-changed\ndata: {}\n\n');
+      res.write(`event: ${event}\ndata: {}\n\n`);
     } catch (e) {
       slog.debug(`Dropping a dead connection for ${key}:`, e.message);
       set.delete(res);
@@ -89,7 +96,7 @@ export function broadcastSettings(key) {
  * swap) — a plain broadcast(userKey) from inside one of those routes would
  * only ever reach the owner's own open tabs, never a grantee's. */
 export function broadcastForAccount(ownerUserKey, accountId) {
-  for (const key of accounts.accessorKeysFor(ownerUserKey, accountId)) broadcast(key);
+  for (const key of accounts.accessorKeysFor(ownerUserKey, accountId)) broadcast(key, accountId);
 }
 
 /**
@@ -136,6 +143,24 @@ export function sendJob(viewerKey, job) {
   for (const res of set) {
     try {
       res.write(`event: job\ndata: ${data}\n\n`);
+    } catch (e) {
+      slog.debug(`Dropping a dead connection for ${viewerKey}:`, e.message);
+      set.delete(res);
+    }
+  }
+  if (!set.size) clients.delete(viewerKey);
+}
+
+/** A message this person sent was not accepted, and is back in Drafts. The
+ *  composer closed on "Sending…" long ago, so without this an open tab said
+ *  nothing at all. `rejected`: it did go out, but not to these. Same recipients and never-throw handling as sendJob(). */
+export function sendFailed(viewerKey, { subject, error, rejected }) {
+  const set = clients.get(viewerKey);
+  if (!set || !set.size) return;
+  const data = JSON.stringify({ subject, error, rejected });
+  for (const res of set) {
+    try {
+      res.write(`event: send-failed\ndata: ${data}\n\n`);
     } catch (e) {
       slog.debug(`Dropping a dead connection for ${viewerKey}:`, e.message);
       set.delete(res);

@@ -95,6 +95,15 @@ const Dialog = (() => {
       let submitting = false;
       const accept = async () => {
         if (submitting) return;
+        // A text prompt without a text stays open and says so, instead of
+        // vanishing as if it had done something.
+        if (input?.required && !input.value.trim()) {
+          input.focus();
+          input.setCustomValidity(I18n.t('This cannot be empty'));
+          input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
+          input.reportValidity();
+          return;
+        }
         const wrong = opts.validate?.(backdrop);
         if (wrong) { complain(wrong); return; }
         const value = opts.getValue ? opts.getValue(backdrop) : true;
@@ -165,7 +174,9 @@ const Dialog = (() => {
         // focus was, so tabbing to "Cancel" and pressing Enter deleted, and Enter
         // on "Copy" closed the recovery codes nobody can be shown twice.
         if (e.key === 'Enter' && !e.target.closest('textarea, button, a[href]')) {
-          e.preventDefault();
+          // Spent as well: with the dialog gone the same key would go on to
+          // the list underneath, where Enter opens a message.
+          e.preventDefault(); e.stopPropagation();
           accept();
         }
       });
@@ -181,13 +192,13 @@ const Dialog = (() => {
     });
   }
 
-  /** Text input. Resolves with the string, or null when cancelled/empty. */
+  /** Text input. Resolves with the string, or null when cancelled. */
   function prompt(title, { label = '', value = '', placeholder = '', hint = '' } = {}) {
     return run({
       title,
       bodyHtml: `
         ${label ? `<label class="dialog-label">${label}</label>` : ''}
-        <input class="dialog-input" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}">
+        <input class="dialog-input" type="text" required value="${esc(value)}" placeholder="${esc(placeholder)}">
         ${hint ? `<div class="set-hint">${hint}</div>` : ''}`,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }],
       getValue: (root) => root.querySelector('.dialog-input').value.trim() || null,

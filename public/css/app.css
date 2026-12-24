@@ -430,6 +430,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(16px * var(--ui-scale)); color: var(--text-dim);
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 .icon-btn.small { width: 26px; height: 26px; font-size: calc(13px * var(--ui-scale)); }
 /* Checked/pressed state for an icon-btn used as a toggle (e.g. the list toolbar's
    Unread-only / Show-muted buttons) — same "selected chip" treatment as .msg-row.picked
@@ -714,10 +716,13 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 /* ---------- message list column header (sort + resize) ---------- */
 .msg-list-header {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 14px; border-bottom: 1px solid var(--border);
+  padding: 6px 14px 6px 16px; border-bottom: 1px solid var(--border); /* 16: a row's own padding and its unread bar */
   background: var(--surface-2); font-size: calc(11px * var(--ui-scale)); color: var(--text-dim);
 }
 .msg-list-header .lh-cb { flex: 0 0 20px; width: 20px; }
+/* The rows only have a checkbox while selecting (above); a column kept free for
+   it here would push the headings a checkbox-width off what they head. */
+#msg-list-pane:not(.select-mode) .msg-list-header .lh-cb { display: none; }
 .msg-list-header .lh-star { flex: 0 0 20px; width: 20px; }
 .msg-list-header .lh-chip { flex: 0 0 20px; width: 20px; }
 .col-head {
@@ -1325,6 +1330,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* A thirty-person invitation must not push the message off the screen. */
 .mv-inv-people { display: block; max-height: 4.5em; overflow-y: auto; }
 .mv-inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mv-inv-answered { margin: 12px 0 0; font-weight: 600; }
 .mv-inv-btn { min-width: 84px; }
 .mv-inv-btn[data-action="accept"] { border-color: var(--accent); color: var(--accent); }
 .mv-inv-btn[data-action="decline"] { border-color: var(--danger); color: var(--danger); }
@@ -1817,7 +1823,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 .editor-toolbar button.active:hover:not(:disabled) { background: var(--accent-soft); }
 .editor-toolbar select { font-size: calc(12px * var(--ui-scale)); padding: 3px 4px; }
 .editor-toolbar .tb-sep { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--border); flex: 0 0 auto; }
-.editor-toolbar .mini-toggle { padding: 0 6px; }
+.editor-toolbar .mini-toggle { padding: 0 6px; white-space: nowrap; }
 /* The chevron on a button that opens a picker: present so the button reads as
    a dropdown rather than a toggle, small enough not to compete with its label. */
 .editor-toolbar button .tb-caret { font-size: calc(11px * var(--ui-scale)); opacity: .6; }
@@ -2951,7 +2957,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      to a bottom bar — see "Redesign: phone shell" at the end of the file. */
   .col-resizer { display: none; }        /* drag-resize is a desktop affordance */
   .col-resize { display: none; }
-  .wiz-grid { grid-template-columns: 1fr; }
 
   /* ---- list vs. full-screen message: only one pane at a time ---- */
   .content { padding: 0; gap: 0; }
@@ -3353,6 +3358,7 @@ body .hm-datetime input:not([type="checkbox"]):not([type="radio"]) { min-width: 
 body .hm-datetime input[type="date"] { flex: 1 1 auto; width: auto; }
 body .hm-datetime input[data-hm-time] { flex: 0 0 8em; width: 8em; }
 /* Repeats the attribute to outrank `.dialog input:not(…):not(…)` and `.card input…`. */
+html body .hm-datetime input[type="date"].invalid,
 html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger); outline-color: var(--danger); }
 
 /* The "which of these collections do you want?" list — a Google account brings
@@ -3434,16 +3440,17 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * uses the same classes and keeps working unchanged either way. */
 .wiz-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; margin-top: 6px; }
 .wiz-grid .full { grid-column: 1 / -1; }
+@media (max-width: 900px) { .wiz-grid { grid-template-columns: 1fr; } }
 /* Grid tracks default to content-based (min-width:auto) sizing, and a plain
    <input>/<select> has its own non-zero intrinsic minimum width regardless
    of width:100% (a longstanding form-control default in every browser) —
    without this, that minimum could force a grid track (and the whole modal)
    wider than the viewport on mobile. .w-imap-fields/.w-ews-fields/
-   .w-oauth-fields/.w-imap-only use display:contents (see below) to let the
+   .w-oauth-fields use display:contents (see below) to let the
    Type selector show/hide a whole field group at once — their OWN children
    become the real grid items once promoted, not the display:contents wrapper
    itself, so this needs to target both levels explicitly. */
-.wiz-grid > *, .w-imap-fields > *, .w-ews-fields > *, .w-oauth-fields > *, .w-imap-only > * { min-width: 0; }
+.wiz-grid > *, .w-imap-fields > *, .w-ews-fields > *, .w-jmap-fields > *, .w-oauth-fields > * { min-width: 0; }
 /* :not(.mini-toggle) so this doesn't clobber the TLS/self-signed checkbox
  * labels, which are <label> too but need their own inline-flex layout. */
 .wiz-grid label:not(.mini-toggle) { font-size: calc(12.5px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); display: block; margin-bottom: 6px; letter-spacing: .1px; }
@@ -3470,8 +3477,8 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
 }
 .wiz-grid input[type="checkbox"], .wiz-grid input[type="radio"] { width: auto; flex: 0 0 auto; margin: 0; }
 .wiz-section { grid-column: 1 / -1; font-weight: 600; font-size: calc(13px * var(--ui-scale)); margin-top: 10px; padding-bottom: 6px; color: var(--text); border-bottom: 1px solid var(--border); }
-/* Account-type field groups (.w-imap-fields / .w-ews-fields / .w-oauth-fields
- * / .w-imap-only)
+/* Account-type field groups (.w-imap-fields / .w-ews-fields / .w-jmap-fields /
+ * .w-oauth-fields)
  * wrap several of .wiz-grid's own direct children (field rows, section
  * headers) so the wizard's Type selector can show/hide one whole group at
  * once — display:contents makes the wrapper itself invisible to the grid,
@@ -3481,13 +3488,13 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * because it has to beat the plain class selector above on specificity —
  * otherwise the two rules tie and source order alone decides, which isn't
  * reliable against the browser's own UA stylesheet [hidden] rule. */
-.w-imap-fields, .w-ews-fields, .w-oauth-fields, .w-imap-only { display: contents; }
-.w-imap-fields[hidden], .w-ews-fields[hidden], .w-oauth-fields[hidden], .w-imap-only[hidden] { display: none; }
+.w-imap-fields, .w-ews-fields, .w-jmap-fields, .w-oauth-fields { display: contents; }
+.w-imap-fields[hidden], .w-ews-fields[hidden], .w-jmap-fields[hidden], .w-oauth-fields[hidden] { display: none; }
 /* The sign-in block's explanatory paragraphs are prose, not fields — half-width
  * grid tracks would set them as two narrow columns side by side. (display:
  * contents on the wrapper doesn't affect selector matching, only layout, so
  * these are matched here and laid out as direct grid items.) */
-.w-oauth-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
+.w-oauth-fields > p.set-hint, .w-ews-fields > p.set-hint, .w-jmap-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
 .wiz-status { grid-column: 1 / -1; font-size: calc(13px * var(--ui-scale)); min-height: 18px; }
 .wiz-status.ok { color: var(--ok); }
 .wiz-status.err { color: var(--danger); }
@@ -4073,7 +4080,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
 .sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
 .sidebar .row-more:focus-visible { opacity: 1; }
-.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: none; }
+.sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+.sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
 /* "Accounts" heading with the fold-everything button. */
 .accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
@@ -4085,7 +4093,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
 .acct-stack { position: relative; }
 .acct-stack.open:not(:last-child) { margin-bottom: 8px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; cursor: pointer; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
   flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
@@ -4141,7 +4149,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 @media (max-width: 900px), (hover: none) {
   .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
-  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: inline-block; }
+  .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+  .sidebar .f-count:has(+ .row-more:focus-visible) { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar .row-more { transition: none; }
@@ -4333,9 +4342,10 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .bottom-nav-btn {
     flex: 1; min-width: 0; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 3px; border-radius: 14px; color: var(--text-dim);
-    /* Capped: the bar keeps its height whatever the app font size is. */
-    font-size: min(calc(12px * var(--ui-scale)), 15px); font-weight: 600; line-height: 1.2;
+    font-size: min(calc(12px * var(--ui-scale)), 16px); font-weight: 600; line-height: 1.2;
   }
+  /* The bar's height is fixed (everything above it reserves it), so at a large
+     app font icon and label stop growing where they still fit. */
   .bottom-nav-btn .app-icon { font-size: min(calc(24px * var(--ui-scale)), 28px); }
   .bottom-nav-btn > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bottom-nav-btn.active { color: var(--accent); }
@@ -4344,7 +4354,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* Gone while a message, the composer, Settings or analytics fill the screen
      (they bring their own bottom rows), and while the keyboard is up. */
   #app:has(#content.mobile-show-message) .bottom-nav,
-  #app:has(#compose-window:not([hidden])) .bottom-nav,
+  #app:has(#compose-window:not([hidden]):not(.minimized)) .bottom-nav,
   #app:has(#settings-modal:not([hidden])) .bottom-nav,
   #app:has(#analytics-modal:not([hidden])) .bottom-nav,
   body.kbd-open .bottom-nav { display: none; }
@@ -4375,6 +4385,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* A minimized composer docks at the bottom edge; on a phone that is above
      the bar, not behind it. */
   .compose-window.minimized { bottom: var(--bnav-h); }
+  #app:has(#sidebar-backdrop:not([hidden])) .compose-window.minimized { display: none; }
 
   /* --- list head (mobil-01): title, then search, then chips --- */
   .msg-list-pane { background: var(--bg); }
@@ -5130,7 +5141,7 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
 .as-sheet .as-row { flex-wrap: wrap; }
 .as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
 .as-sheet .as-checks { gap: 0 20px; }
-.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; }
+.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; flex-wrap: wrap; justify-content: flex-end; }
 .as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
 @media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }
 /* ---------- background tasks (js/tasks.js, SOF-198/SOF-199) ----------
@@ -5505,6 +5516,29 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
 /* What is wrong, above a dialog's buttons (dialog.js#complain). */
 .dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
+/* ==== Rows outside a card (settings pages, dialogs) ====
+   `.row` is only laid out inside a `.card`; the contact list's search, sort and
+   selection bars, the account form's buttons and the rows of a dialog sat in
+   plain text flow. :where() keeps this weaker than every more specific rule. */
+:where(#settings-body, .dialog) :where(.row) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+:where(#settings-body, .dialog) :where(.row) > :where(.grow) { flex: 1 1 0; min-width: 120px; }
+/* A label stays with its own select when the bar wraps. */
+.ct-ctl { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 900px) {
+  /* Name over address: side by side, no address fitted its half of a phone. */
+  #ct-list .card .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  #ct-list .card .row > * { grid-row: 1; }
+  #ct-list .card .row > .ct-name { grid-column: 2; }
+  #ct-list .card .row > .ct-email { grid-column: 2; grid-row: 2; }
+  #ct-groups .cg-name { flex: 1 0 calc(100% - 40px); }
+}
+/* The matches in a group's "add people" dialog read as a list, not a poster. */
+.cg-editor .cg-pick { text-align: left; }
+/* Settings fields used in a dialog: the label belongs to its own input, not to
+   the one above it. */
+.dialog .set-row { margin-bottom: 12px; }
+.dialog .set-row-text { margin-bottom: 6px; }
+.dialog-error { margin: 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
 
 /* ---------- a new version is waiting (js/appUpdate.js) ----------
    In the flow at the top, like the offline bar: it must never cover the text it
@@ -5523,6 +5557,11 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .update-bar:not([hidden]) ~ .main { --sat: 0px; }
 #app.offline .update-bar { --sat: 0px; }
 @media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }
+
+/* ---------- notification schedule inside a dialog (js/settings.js) ----------
+   Two times and a dash belong on one line; `.dialog input` makes every field
+   full width, which stacked them. */
+.dialog .sched-editor input[data-hm-time]:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { width: 90px; flex: 0 0 auto; }
 
 /* A question that lists what it is about, one folder per line (mass delete and
    archive in the mailbox analytics), is shown with its line breaks. */

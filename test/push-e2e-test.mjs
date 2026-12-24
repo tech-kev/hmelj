@@ -113,6 +113,21 @@ try {
   await sync(); await sync(); await sleep(300);
   ok(dev.got.length === 2, 'and only once, whichever folder is looked at', JSON.stringify(dev.titles()));
 
+  console.log('the same mail, the same number, a late one');
+  await deliver('Moved later'); await sync();
+  ok(await until(() => dev.got.length === 3), 'announced in the Inbox', JSON.stringify(dev.titles()));
+  await c.mailboxOpen('INBOX');
+  await c.messageMove(await c.search({ subject: 'Moved later' }, { uid: true }), 'INBOX.Filed', { uid: true });
+  await sync(); await sync(); await sleep(300);
+  ok(dev.got.length === 3, 'filed unread from another device it does not ring again', JSON.stringify(dev.titles()));
+  for (const f of ['INBOX.T1', 'INBOX.T2']) { await c.mailboxCreate(f); await c.append(f, rawMail({ from: 'x@x.test', to: USER, subject: 'old' }), ['\\Seen']); }
+  await sync();
+  for (const f of ['INBOX.T1', 'INBOX.T2']) await c.append(f, rawMail({ from: 'x@x.test', to: USER, subject: `Twin ${f}` }));
+  await sync(); await until(() => dev.got.length === 5);
+  ok(dev.got.length === 5 && dev.got[3].payload.data.uid === dev.got[4].payload.data.uid && dev.got[3].payload.tag !== dev.got[4].payload.tag, 'two with the same uid in two folders stand side by side', JSON.stringify(dev.got.slice(3).map((g) => g.payload.tag)));
+  await c.append('INBOX', rawMail({ from: 'x@x.test', to: USER, subject: 'Held back' }), [], new Date(Date.now() - 5 * 60e3)); await sync();
+  ok(await until(() => dev.got.length === 6), 'mail that was held up on its way is announced, although later mail came first', JSON.stringify(dev.titles()));
+
   console.log('Hmelj restarts');
   app.close(); await until(() => !dev.up);
   await deliver('While down');
@@ -121,7 +136,7 @@ try {
   ok(dev.up, 'the device comes back by itself, with the credential it has');
   await sync().catch(() => {});
   ok(await until(() => dev.titles().some((t) => /While down/.test(t))), 'mail from the time in between is announced', JSON.stringify(dev.titles()));
-  ok(dev.got.length === 3, 'and nothing a second time', JSON.stringify(dev.titles()));
+  ok(dev.got.length === 7, 'and nothing a second time', JSON.stringify(dev.titles()));
 
   console.log('IDLE');
   await call('PATCH', `/api/accounts/${acc.id}`, { monitorMode: 'idle' });

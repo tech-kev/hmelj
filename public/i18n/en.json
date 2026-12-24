@@ -48,6 +48,7 @@
     "Send this message at": "Send this message at",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Your server has to be running then — if it is not, the message goes out as soon as it is back.",
     "That is not a valid date": "That is not a valid date",
+    "That time has already passed": "That time has already passed",
     "Open": "Open",
     "Remove from contacts?": "Remove from contacts?",
     "press Del again": "press Del again",
@@ -2103,11 +2104,6 @@
     "{i} of {n}": "{i} of {n}",
     "This is the last message": "This is the last message",
     "This is the first message": "This is the first message",
-    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.",
-    "No server address given": "No server address given",
-    "No senders selected": "No senders selected",
-    "A calendar needs a name": "A calendar needs a name",
-    "not a valid regular expression": "not a valid regular expression",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.",
     "Reload now": "Reload now",
     "Reload anyway?": "Reload anyway?",
@@ -2122,9 +2118,13 @@
     "Ctrl": "Ctrl",
     "My contacts": "My contacts",
     "Generic IMAP server": "Generic IMAP server",
+    "No senders selected": "No senders selected",
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "The username is your full email address (e.g. ime.priimek@t-2.net), and the password is the one for T-2 webmail.",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
+    "Attachments are still loading…": "Attachments are still loading…",
+    "That is not a web or email address": "That is not a web or email address",
+    "Too large for the server": "Too large for the server",
     "That code was already used — wait for the next one": "That code was already used — wait for the next one",
     "Device": "Device",
     "This file is not a font": "This file is not a font",
@@ -2138,6 +2138,7 @@
     "Enter a valid email address to redirect to.": "Enter a valid email address to redirect to.",
     "Write the text of the automatic reply.": "Write the text of the automatic reply.",
     "Not a valid regular expression": "Not a valid regular expression",
+    "not a valid regular expression": "not a valid regular expression",
     "nothing to find": "nothing to find",
     "Rule {n}": "Rule {n}",
     "What is in Trash already is deleted permanently.": "What is in Trash already is deleted permanently.",
@@ -2145,7 +2146,44 @@
     "Unknown time zone": "Unknown time zone",
     "Delete “{title}”?": "Delete “{title}”?",
     "Stop sharing {name}?": "Stop sharing “{name}”?",
-    "A merged collection is always read-only.": "A merged collection is always read-only."
+    "A merged collection is always read-only.": "A merged collection is always read-only.",
+    "Every identity needs an email address": "Every identity needs an email address",
+    "Untitled": "Untitled",
+    "Not sent: {subject}. The message is in Drafts.": "Not sent: {subject}. The message is in Drafts.",
+    "{subject} did not reach {addresses}": "“{subject}” did not reach {addresses}",
+    "the file is empty": "the file is empty",
+    "the file is damaged or in a format that cannot be shown here": "the file is damaged or in a format that cannot be shown here",
+    "That is not a valid folder name": "That is not a valid folder name",
+    "Delete the folder “{name}” and every message in it?": "Delete the folder “{name}” and every message in it?",
+    "This cannot be empty": "This cannot be empty",
+    "Special folders cannot be renamed or deleted": "Special folders cannot be renamed or deleted",
+    "Follow up on a message": "Follow up on a message",
+    "Snoozed in Hmelj.": "Snoozed in Hmelj.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it.",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.",
+    "No server address given": "No server address given",
+    "A calendar needs a name": "A calendar needs a name",
+    "Message failed to send": "Message failed to send",
+    "Scheduled message failed": "Scheduled message failed",
+    "A snoozed message could not come back": "A snoozed message could not come back",
+    "it is still in {folder}": "it is still in {folder}",
+    "This date does not exist": "This date does not exist",
+    "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
+    "[blocked image]": "[blocked image]",
+    "Saved back to Drafts.": "Saved back to Drafts.",
+    "No contact with an e-mail address in that file": "No contact with an e-mail address in that file",
+    "1 row": "1 row",
+    "Stop syncing {name}?": "Stop syncing {name}?",
+    "Invalid URL": "Invalid URL",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.",
+    "No server filled in": "No server filled in",
+    "That period is already over — no replies are sent": "That period is already over — no replies are sent",
+    "The address this message was to be sent from no longer exists": "The address this message was to be sent from no longer exists",
+    "{n} min ago": "{n} min ago",
+    "{n} h ago": "{n} h ago",
+    "{n} d ago": "{n} d ago"
   },
   "prefixes": [
     [
@@ -2381,8 +2419,16 @@
       "To: "
     ],
     [
+      "Not a valid email address: ",
+      "Not a valid email address: "
+    ],
+    [
       "The mail server refused: ",
       "The mail server refused: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "SMTP connection failed: "
     ]
   ],
   "regexes": [
@@ -2547,6 +2593,10 @@
       "Scheduled message \"$1\" could not be sent"
     ],
     [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "\"$1\" was not accepted for every recipient"
+    ],
+    [
       "^Filters could not run on (.*)$",
       "Filters could not run on $1"
     ],
@@ -2555,36 +2605,144 @@
       "Out-of-office reply to $1 failed"
     ],
     [
-      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
-      "$1 is read-only on the server — Hmelj cannot change it."
-    ],
-    [
-      "^\"(.*)\" is a reserved font name$",
-      "\"$1\" is a reserved font name"
-    ],
-    [
-      "^\"(.*)\": not a valid regular expression$",
-      "\"$1\": not a valid regular expression"
-    ],
-    [
-      "^\"(.*)\": nothing to find$",
-      "\"$1\": nothing to find"
-    ],
-    [
-      "^\"(.*)\": pattern is too slow .*$",
-      "\"$1\": the pattern is too slow — it would stall the server on every message"
-    ],
-    [
-      "^\"(.*)\" may or may not have been sent$",
-      "\"$1\" may or may not have been sent"
-    ],
-    [
       "^pattern is too slow \\(.*$",
       "the pattern is too slow and would stall the server on every message"
     ],
     [
       "^the text to find is longer than (\\d+) characters$",
       "the text to find is longer than $1 characters"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "The server rejected the username or password ($1). With two-factor authentication (iCloud, Fastmail, Nextcloud) only an app-specific password from that provider's own settings works here."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "The server accepted the sign-in but refused access to $1. Usually the collection belongs to another account."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 does not exist on the server. Check the address, or whether the collection was deleted or renamed."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 looks like an ordinary web page, not a CalDAV/CardDAV address."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "This entry was changed elsewhere in the meantime. Your change was not saved, the server's version is shown."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "The server is out of storage ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 does not answer ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 answered with error $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Username or password is missing"
+    ],
+    [
+      "^getaddrinfo (?:ENOTFOUND|EAI_AGAIN) (.*)$",
+      "Server $1 not found. Check the address."
+    ],
+    [
+      "^connect ECONNREFUSED (\\S+)$",
+      "$1 refuses the connection. Check the server and port."
+    ],
+    [
+      "^connect (?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH) (\\S+).*$",
+      "$1 cannot be reached. Check the server and port."
+    ],
+    [
+      "^[0-9A-F]+:error:[\\s\\S]*(?:packet length too long|wrong version number|unknown protocol|record layer failure)[\\s\\S]*$",
+      "The server does not speak TLS on this port. Use the TLS port, or switch off \"Use TLS\"."
+    ],
+    [
+      "^(?:self[- ]signed certificate.*|unable to verify the first certificate|unable to get local issuer certificate)$",
+      "The server's certificate is not trusted. If this is your own server, turn on \"Allow self-signed certificate\"."
+    ],
+    [
+      "^Hostname/IP does not match certificate's altnames: .*$",
+      "The certificate belongs to a different server name. Check the server address."
+    ],
+    [
+      "^(?:Failed to receive greeting from server in required time\\..*|Greeting never received|Connection timeout|Invalid greeting[\\s\\S]*)$",
+      "No mail server answers on this port. Check the port and the TLS setting."
+    ],
+    [
+      "^The mail server rejected these credentials \\(([\\s\\S]*)\\)\\.$",
+      "The mail server rejected these credentials ($1). Check the username and password."
+    ],
+    [
+      "^This address does not offer Exchange sign-in \\(NTLM\\)\\..*$",
+      "This address does not offer Exchange sign-in (NTLM). Check the server URL, it usually ends in /EWS/Exchange.asmx."
+    ],
+    [
+      "^Exchange HTTP (\\d+): [\\s\\S]*$",
+      "Exchange answered with error $1. Check the server URL, it usually ends in /EWS/Exchange.asmx."
+    ],
+    [
+      "^Cannot find (.*) — check the server address\\.$",
+      "Server $1 not found. Check the address."
+    ],
+    [
+      "^(\\S+) refused the connection — check the address and port\\.$",
+      "$1 refuses the connection. Check the server and port."
+    ],
+    [
+      "^(\\S+) presented a certificate that is not trusted \\((.*?)\\)\\..*$",
+      "The certificate of $1 is not trusted. If this is your own server, turn on \"Allow self-signed certificate\"."
+    ],
+    [
+      "^Cannot reach (\\S+): (.*)$",
+      "$1 cannot be reached ($2)"
+    ],
+    [
+      "^Not a valid JMAP URL: (.*)$",
+      "$1 is not a valid address"
+    ],
+    [
+      "^(\\S+) did not return a JMAP session\\..*$",
+      "There is no JMAP server at $1. Check the server address."
+    ],
+    [
+      "^JMAP .* failed: HTTP (\\d+) — [\\s\\S]*$",
+      "The JMAP server answered with error $1"
+    ],
+    [
+      "^Not found on the mail server: .*$",
+      "The mail server does not know this address. Check the server address."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "You signed in as $1, but this account is being set up for $2. Start again and pick the right account."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Token endpoint returned HTTP $1"
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1: sign-in has expired. Open Settings → Accounts and sign in again."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "The sign-in was refused ($1). If Google showed \"Google hasn't verified this app\", choose Advanced → \"Go to … (unsafe)\" to continue."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft refused access to this mailbox (403). Sign in again, or ask your administrator to allow Hmelj."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft Graph $1: $2"
     ]
   ]
 }

@@ -137,6 +137,27 @@ const OfflineDb = (() => {
     });
   }
 
+  /** Take a record for `by`, in one transaction, so that two tabs can never both
+   *  have it: the record when it is ours now, null when it is no longer there,
+   *  false when another tab took it less than `ms` ago. */
+  function claim(store, key, by, ms) {
+    return open().then((db) => new Promise((resolve) => {
+      if (!db) return resolve(null);
+      let out = null;
+      const t = db.transaction([store], 'readwrite');
+      const s = t.objectStore(store);
+      t.oncomplete = () => resolve(out);
+      t.onerror = t.onabort = () => resolve(false);
+      s.get(key).onsuccess = (e) => {
+        const rec = e.target.result;
+        if (!rec) return;
+        if (rec.claimedBy && rec.claimedBy !== by && Date.now() - rec.claimedAt < ms) { out = false; return; }
+        out = { ...rec, claimedBy: by, claimedAt: Date.now() };
+        s.put(out);
+      };
+    })).catch(() => false);
+  }
+
   function getAll(store, query = null, count = undefined) {
     return tx([store], 'readonly', (t) => t.objectStore(store).getAll(query, count))
       .then((r) => r || []);
@@ -291,7 +312,7 @@ const OfflineDb = (() => {
   }
 
   return {
-    k, open, get, put, putMany, del, getAll, getAllByPrefix, deleteByPrefix, clear,
+    k, open, get, put, putMany, del, claim, getAll, getAllByPrefix, deleteByPrefix, clear,
     putBody, deleteBody, bodyBytes, evictTo,
     bindUser, wipe, usage, requestPersistence, sizeOf,
     isUnavailable: () => unavailable,

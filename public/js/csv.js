@@ -18,6 +18,20 @@
 // is "﻿First Name", which no pattern matches), CRLF or LF, doubled quotes
 // inside a quoted field, and separators sniffed rather than assumed.
 const Csv = (() => {
+  /**
+   * A file's bytes → text. UTF-8 when it is valid UTF-8, otherwise the Windows
+   * code page: Excel's plain "CSV" still writes that one, and reading it as
+   * UTF-8 turns every umlaut into a replacement character — stored for good.
+   * Its "Unicode text" is UTF-16 with a BOM.
+   */
+  function decode(buffer) {
+    const bytes = new Uint8Array(buffer);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { return new TextDecoder('windows-1252').decode(bytes); }
+  }
+
   /** Comma, semicolon or tab — whichever appears most often OUTSIDE quotes in
    *  the first line. Counting outside quotes is the whole trick: "Kralj,
    *  Simona";simona@… has more commas than semicolons and is not a
@@ -99,6 +113,6 @@ const Csv = (() => {
     return row.some((f) => f !== '');
   }
 
-  return { parse, sniff, looksLikeHeader };
+  return { parse, sniff, looksLikeHeader, decode };
 })();
 if (typeof window !== 'undefined') window.Csv = Csv;

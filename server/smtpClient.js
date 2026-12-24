@@ -145,11 +145,20 @@ function accountForIdentity(identity) {
  * validate) the account up front, before backgrounding the actual send.
  * `ownerUser` ({id, username}) must be threaded through to
  * every IMAP/EWS-touching call below (runAsAccount, not runWithAccount) —
- * for a shared account it's its owner, not whoever's sending. */
-export function resolveIdentityAndAccount(payload) {
+ * for a shared account it's its owner, not whoever's sending.
+ * An identity that was named but is gone (its account was removed, or a share
+ * taken back, since the message was scheduled) is refused: sending it from some
+ * other address would show the recipient one the writer never chose. `anyIdentity`
+ * is for keeping the message as a draft, where any mailbox will do.
+ */
+export function resolveIdentityAndAccount(payload, { anyIdentity = false } = {}) {
   const identities = store.getIdentities();
+  const chosen = identities.find((i) => i.id === payload.identityId);
+  if (payload.identityId && !chosen && !anyIdentity) {
+    throw Object.assign(new Error('The address this message was to be sent from no longer exists'), { status: 400, permanent: true });
+  }
   const identity =
-    identities.find((i) => i.id === payload.identityId) ||
+    chosen ||
     identities.find((i) => i.default) ||
     identities[0];
   const { acc, ownerUser } = accountForIdentity(identity);
@@ -446,10 +455,45 @@ export function assertComposePayload(payload) {
   }
 }
 
-export async function buildRaw(mail) {
+/**
+ * The entries of the recipient fields that are no address at all.
+ *
+ * nodemailer drops them without a word: "anna@x.de, kaputt" went to Anna alone,
+ * and "kaputt" by itself failed only in the background, after the composer had
+ * closed. Asked by /api/send while there is still a window to show it in.
+ * A domain without a dot is fine — it is what an intranet host looks like.
+ */
+export function invalidRecipients(...fields) {
+  const out = [];
+  for (const field of fields) {
+    if (!String(field || '').trim()) continue;
+    for (const a of addressparser(String(field), { flatten: true })) {
+      if (/^(?:"[^"]+"|[^\s@"<>()]+)@[^\s@"<>()]+$/.test(a.address || '')) continue;
+      out.push([a.name, a.address].filter(Boolean).join(' ').trim() || String(field).trim());
+    }
+  }
+  return out;
+}
+
+// What nodemailer's transport writes for the same two values.
+const PRIORITY_HEADERS = {
+  high: { 'X-Priority': '1 (Highest)', 'X-MSMail-Priority': 'High', Importance: 'High' },
+  low: { 'X-Priority': '5 (Lowest)', 'X-MSMail-Priority': 'Low', Importance: 'Low' },
+};
+
+/** `keepBcc` for a draft: the copy that is still being written has to remember
+ *  its blind recipients. Never for anything that is sent. */
+export async function buildRaw(mail, { keepBcc = false } = {}) {
   const { default: MailComposer } = await import('nodemailer/lib/mail-composer');
   const safe = lockDown(mail);
+  // MailComposer knows nothing of `priority`: only nodemailer's own transport
+  // turns it into headers. So it was missing wherever this builds the message —
+  // the Sent copy, a draft, and everything sent through Exchange, Graph or JMAP.
+  const prio = PRIORITY_HEADERS[safe.priority];
+  if (prio) safe.headers = { ...prio, ...safe.headers };
   return new Promise((resolve, reject) => {
-    new MailComposer(safe).compile().build((err, message) => (err ? reject(err) : resolve(message)));
+    const mime = new MailComposer(safe).compile();
+    if (keepBcc) mime.keepBcc = true;
+    mime.build((err, message) => (err ? reject(err) : resolve(message)));
   });
 }

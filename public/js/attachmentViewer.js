@@ -368,7 +368,7 @@ const AttachmentViewer = (() => {
     return `<div class="attach-viewer-status">
       <div class="attach-viewer-fallback-icon"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></div>
       <p class="attach-viewer-status-name">${esc(filename || '')}</p>
-      <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(message) : ''}</p>
+      <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(t(message)) : ''}</p>
       <div class="attach-viewer-status-actions">
         <button class="btn-sm" data-av="retry">${esc(t('Retry'))}</button>
         <button class="btn-sm" data-av="save">${esc(t('Download'))}</button>
@@ -387,6 +387,13 @@ const AttachmentViewer = (() => {
       img.src = entry.objectUrl;
       img.className = 'attach-viewer-img';
       img.draggable = false;
+      // Damaged, or a format this browser has no decoder for (HEIC, TIFF):
+      // without this the viewer simply stayed black.
+      img.addEventListener('error', () => {
+        if (!isCurrent(body)) return;
+        showError(body, filename, t('the file is damaged or in a format that cannot be shown here'),
+          () => { forget(url); load(body, url, filename, contentType, kind); }, url, contentType);
+      });
       body.appendChild(img);
       makeZoomable(img);
     } else if (kind === 'pdf') {
@@ -436,6 +443,20 @@ const AttachmentViewer = (() => {
      text/csv is deliberately absent: it is in OFFICE_TYPES above, where SheetJS
      turns it into a grid, which is a better answer than its raw commas. */
   const TEXT_EXTS = new Set(['txt', 'log', 'md', 'markdown', 'ini', 'cfg', 'conf']);
+
+  /* The same for what a browser draws by itself. Here the type matters beyond
+     choosing the kind: an <embed> or an SVG <img> only draws bytes that are
+     labelled as what they are, so the blob gets this one (see load). */
+  const MEDIA_EXTS = {
+    pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm',
+  };
+  /** The declared type, or the name's when the declared one says nothing. */
+  function realType(contentType, filename) {
+    const type = String(contentType || '').split(';')[0].trim().toLowerCase();
+    const ext = String(filename || '').split('.').pop().toLowerCase();
+    return (VAGUE.has(type) && MEDIA_EXTS[ext]) || contentType || '';
+  }
 
   function kindOf(contentType, filename) {
     const type = String(contentType || '').split(';')[0].trim().toLowerCase();
@@ -891,11 +912,15 @@ const AttachmentViewer = (() => {
   }
 
   /** .xlsx/.xlsm/.xlsb/.xls/.csv/.ods — one read, one tab per sheet. */
-  async function renderSheet(body, blob) {
+  async function renderSheet(body, blob, contentType, filename) {
     await ensureScript(VENDOR.xlsx);
-    const wb = window.XLSX.read(new Uint8Array(await blob.arrayBuffer()), {
-      type: 'array', cellDates: true, cellStyles: false,
-    });
+    const opts = { cellDates: true, cellStyles: false };
+    // A CSV is text and has to be decoded as such: handed the bytes, SheetJS
+    // takes anything without a byte order mark for Windows-1252, and a UTF-8
+    // "Müller" came out as "MÃ¼ller".
+    const wb = /\.csv$/i.test(filename || '') || /^text\//i.test(contentType || '')
+      ? window.XLSX.read(await decodeText(blob, contentType), { ...opts, type: 'string' })
+      : window.XLSX.read(new Uint8Array(await blob.arrayBuffer()), { ...opts, type: 'array' });
     if (!isCurrent(body)) return;
     const names = (wb.SheetNames || []).filter((n) => wb.Sheets[n]);
     if (!names.length) throw new Error(t('This workbook has no sheets'));
@@ -929,16 +954,17 @@ const AttachmentViewer = (() => {
    * .txt files that actually arrive by mail — a Slovene one written on Windows
    * is very often cp1250, and decoded as UTF-8 every š, č and ž becomes a
    * replacement character. The part's own Content-Type usually says which, so
-   * that is used when it does; anything the browser does not know falls back to
-   * UTF-8, which is the right guess for everything else.
+   * that is used when it does. Otherwise UTF-8 if the bytes really are UTF-8,
+   * and the Windows code page if they are not.
    */
   async function decodeText(blob, contentType) {
     const charset = /charset=["']?([\w-]+)/i.exec(contentType || '')?.[1];
     const buf = await blob.arrayBuffer();
-    for (const enc of [charset, 'utf-8']) {
+    const windows = typeof I18n !== 'undefined' && I18n.lang() === 'sl' ? 'windows-1250' : 'windows-1252';
+    for (const [enc, fatal] of [[charset, false], ['utf-8', true], [windows, false]]) {
       if (!enc) continue;
-      try { return new TextDecoder(enc, { fatal: false }).decode(buf); }
-      catch { /* not a label this browser knows — try the next */ }
+      try { return new TextDecoder(enc, { fatal }).decode(buf); }
+      catch { /* not a label this browser knows, or not that encoding — try the next */ }
     }
     return blob.text();
   }
@@ -999,7 +1025,7 @@ const AttachmentViewer = (() => {
       .catch((e) => {
         if (controller.signal.aborted || inflight !== controller) return;
         inflight = null;
-        showError(mine, filename, e?.message || '', () => loadDocText(mine, url, filename), url);
+        showError(mine, filename, t(e?.message || ''), () => loadDocText(mine, url, filename), url);
       });
   }
 
@@ -1027,16 +1053,21 @@ const AttachmentViewer = (() => {
     const mine = body;
     const done = kind === 'docx' ? renderDocx(mine, blob)
       : kind === 'text' ? renderText(mine, blob, contentType)
-        : renderSheet(mine, blob);
+        : renderSheet(mine, blob, contentType, filename);
     done.catch((e) => {
       if (!isCurrent(mine)) return;
-      showError(mine, filename, e?.message || '', () => renderOffice(mine, blob, kind, filename, url, contentType), url, contentType);
+      // Our own sentences, or none: what the parsing libraries throw is English
+      // for programmers ("Can't find end of central directory").
+      const own = [t('Could not load the preview library'), t('This workbook has no sheets')];
+      const why = own.includes(e?.message) ? e.message : t('the file is damaged or in a format that cannot be shown here');
+      showError(mine, filename, why, () => renderOffice(mine, blob, kind, filename, url, contentType), url, contentType);
     });
   }
 
   /** { url, filename, contentType } — url is the attachment's download route. */
   function open({ url, filename, contentType = '' }) {
     close();
+    contentType = realType(contentType, filename);
     const kind = kindOf(contentType, filename);
     zoom = 1;
     zoomTarget = null;
@@ -1190,7 +1221,12 @@ const AttachmentViewer = (() => {
     fetchWithProgress(url, controller.signal, onProgress).then(({ blob }) => {
       if (inflight !== controller) return;          // closed, or superseded by another open()
       inflight = null;
-      const entry = remember(url, blob);
+      if (!blob.size) {
+        showError(mine, filename, t('the file is empty'), () => load(mine, url, filename, contentType, kind), url, contentType);
+        return;
+      }
+      const wanted = kind === 'image' || kind === 'pdf' ? contentType : '';
+      const entry = remember(url, wanted && VAGUE.has(blob.type) ? blob.slice(0, blob.size, wanted) : blob);
       render(mine, entry, kind, filename, url, contentType);
     }).catch((e) => {
       if (controller.signal.aborted || inflight !== controller) return;

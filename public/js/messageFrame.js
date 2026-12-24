@@ -153,12 +153,21 @@ const MessageFrame = (() => {
      produces. */
   const QUOTE_LINE_RE = new RegExp([
     '^>',                                                   // the universal quote convention
-    '^-{2,}\\s*(Original Message|Forwarded message|Izvirno sporo[čc]ilo|Posredovano sporo[čc]ilo)',
+    '^-{2,}\\s*(Original Message|Forwarded message|Izvirno sporo[čc]ilo|Posredovano sporo[čc]ilo|Urspr(?:ü|ue)ngliche Nachricht|Weitergeleitete Nachricht)',
     '^_{10,}$',                                             // Outlook's rule between reply and quote
     '^(On|Dne|V|Am|Le) .{0,160}(wrote|napisal|napisala|zapisal|zapisala|schrieb)[^:]{0,6}:\\s*$',
+    // German puts the verb BEFORE the name: "Am 12.01.2027 um 09:15 schrieb
+    // Erika <e@x.de>:". The clock time is what tells it from an ordinary
+    // sentence that happens to start with "Am … schrieb".
+    '^Am (?=.*\\d{1,2}[:.]\\d{2}).{0,160}\\bschrieb\\b.{0,160}:\\s*$',
     '^From:\\s.+$',                                          // Outlook's header block, always followed by Sent:/To:
     '^Od:\\s.+$',
   ].join('|'), 'i');
+
+  /** Outlook's German header block. "Von:" alone is an ordinary word at the
+   *  start of a line, so the line after it has to be the block's next one. */
+  const isGermanHeaderBlock = (lines, i) => /^\*?Von:\*?\s.+$/i.test(lines[i])
+    && /^\*?(Gesendet|Datum):/i.test(lines[i + 1] || '');
 
   /** Splits a plain-text body into what was written now and what is quoted.
    *  Returns null when there is no quote worth collapsing — nothing to hide,
@@ -166,7 +175,7 @@ const MessageFrame = (() => {
   function splitQuotedText(text) {
     const lines = String(text ?? '').split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      if (!QUOTE_LINE_RE.test(lines[i])) continue;
+      if (!QUOTE_LINE_RE.test(lines[i]) && !isGermanHeaderBlock(lines, i)) continue;
       const above = lines.slice(0, i).join('\n');
       const below = lines.slice(i).join('\n');
       // Something to read above it, and enough below it to be worth a click.
@@ -457,9 +466,30 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var lighter = Math.max(l1, l2), darker = Math.min(l1, l2);
     return (lighter + 0.05) / (darker + 0.05);
   }
+  // The colour a CSS gradient amounts to, as the mean of its stops; null when
+  // there is no gradient, or a mostly see-through one. A background-color says
+  // nothing about it, and white text on a blue gradient button (or black text
+  // on a white one, in a dark theme) was recoloured until it disappeared.
+  function gradientColor(image) {
+    if (!/gradient\\(/.test(image || '')) return null;
+    var stops = image.match(/(?:rgba?|color)\\([^()]*\\)/g) || [];
+    var sum = { r: 0, g: 0, b: 0, a: 0 }, n = 0;
+    for (var i = 0; i < stops.length; i++) {
+      var c = parseColor(stops[i]);
+      if (!c) continue;
+      sum.r += c.r; sum.g += c.g; sum.b += c.b; sum.a += c.a; n++;
+    }
+    if (!n || sum.a / n <= 0.5) return null;
+    return { r: sum.r / n, g: sum.g / n, b: sum.b / n, a: 1 };
+  }
   function applyThemeBackgrounds() {
     var themeBg = parseColor(${JSON.stringify(bg)});
     if (!themeBg) return;
+    // A message's own "body{background:url(…)}" also resets the colour set
+    // above to transparent, and behind a transparent page a browser paints
+    // white: in a dark theme, light text on white.
+    var pageBg = parseColor(getComputedStyle(document.body).backgroundColor);
+    if (!pageBg || pageBg.a === 0) document.body.style.setProperty('background-color', ${JSON.stringify(bg)}, 'important');
     var els = document.body.querySelectorAll('*');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
@@ -516,7 +546,8 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
       var found = null;
       while (n && n.nodeType === 1) {
         if (bgCache.has(n)) { found = bgCache.get(n); break; }
-        var c = parseColor(getComputedStyle(n).backgroundColor);
+        var ns = getComputedStyle(n);
+        var c = gradientColor(ns.backgroundImage) || parseColor(ns.backgroundColor);
         if (c && c.a > 0.5) { found = c; break; }
         chain.push(n);
         n = n.parentElement;
@@ -526,7 +557,8 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
       return found;
     }
 
-    var els = document.body.querySelectorAll('*');
+    // <body> first: text written straight into it has no element of its own.
+    var els = document.querySelectorAll('body, body *');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!el.firstChild || !hasOwnText(el)) continue;
@@ -557,6 +589,18 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var a = e.target.closest && e.target.closest('a[href]');
     if (!a) return;
     e.preventDefault();
+    // A jump inside this message ("Back to top"). a.href would resolve it
+    // against the app's own address and open a second Hmelj.
+    var raw = (a.getAttribute('href') || '').trim();
+    if (raw.charAt(0) === '#') {
+      var name = raw.slice(1);
+      try { name = decodeURIComponent(name); } catch (err) {}
+      var spot = name && document.getElementsByName(name)[0];
+      if (spot || !name || name === 'top') {
+        try { parent.postMessage({ type: 'hmelj-anchor', y: spot ? spot.getBoundingClientRect().top : 0 }, '*'); } catch (err) {}
+      }
+      return;
+    }
     try { parent.postMessage({ type: 'hmelj-link', href: a.href }, '*'); } catch (err) {}
   });
   applyThemeBackgrounds();
@@ -1380,6 +1424,14 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
           // above, which is a SMALLER scrollTop.
           const el = verticalScrollerFor(f);
           if (el) el.scrollTop -= +e.data.dy || 0;
+        } else if (e.data.type === 'hmelj-anchor') {
+          // A jump inside the message; only this side can scroll to it.
+          const el = verticalScrollerFor(f);
+          if (el) {
+            const bar = document.querySelector('#message-view > .mv-toolbar');
+            const covered = bar && el.contains(bar) ? bar.offsetHeight : 0;
+            el.scrollTop += f.getBoundingClientRect().top + (+e.data.y || 0) - el.getBoundingClientRect().top - covered;
+          }
         } else if (e.data.type === 'hmelj-textzoom') {
           // Pinched to a new text size in there; messageZoom.js remembers it
           // and tells the other bodies on screen.
@@ -1405,6 +1457,24 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     });
   }
 
+  /** A mailto: link's recipients, subject and text (RFC 6068). Not
+   *  URLSearchParams: there a "+" would turn into a space. */
+  function parseMailto(url) {
+    const dec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+    const [to, query = ''] = String(url).replace(/^mailto:/i, '').split(/\?(.*)/s);
+    const out = { to: dec(to), cc: '', bcc: '', subject: '', text: '' };
+    for (const part of query.split('&')) {
+      const at = part.indexOf('=');
+      if (at < 0) continue;
+      const key = dec(part.slice(0, at)).toLowerCase();
+      const value = dec(part.slice(at + 1));
+      if (key === 'body') out.text = value.replace(/\r\n?/g, '\n');
+      else if (key === 'subject') out.subject = value.replace(/[\r\n]+/g, ' ');
+      else if (key === 'to' || key === 'cc' || key === 'bcc') out[key] = [out[key], value].filter(Boolean).join(', ');
+    }
+    return out;
+  }
+
   /**
    * Opens a link from a message OUTSIDE this app.
    *
@@ -1427,8 +1497,17 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
    */
   function openLink(href) {
     const url = String(href || '');
-    if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
+    // An address is for writing to, and this IS a mail program. The popout
+    // (message.html) has no composer and leaves it to the system.
+    if (/^mailto:/i.test(url) && typeof Compose !== 'undefined') { Compose.openMailto(parseMailto(url)); return; }
     const bridge = window.AndroidApp || window.AndroidCodexa;
+    // A phone number: the dialler. Not a new tab, which would stay behind empty.
+    if (/^tel:/i.test(url)) {
+      if (bridge?.openLink) bridge.openLink(url);
+      else window.location.href = url;
+      return;
+    }
+    if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     try {
       if (bridge?.openLink) { bridge.openLink(url); return; }
       if (bridge?.openExternal && /^https:/i.test(url)) { bridge.openExternal(url); return; }
@@ -1480,6 +1559,6 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     return iframe;
   }
 
-  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, scrollerFor: verticalScrollerFor };
+  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, scrollerFor: verticalScrollerFor };
 })();
 if (typeof window !== 'undefined') window.MessageFrame = MessageFrame;

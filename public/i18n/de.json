@@ -48,6 +48,7 @@
     "Send this message at": "Diese Nachricht senden am",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Dein Server muss dann laufen – falls nicht, wird die Nachricht gesendet, sobald er wieder erreichbar ist.",
     "That is not a valid date": "Das ist kein gültiges Datum",
+    "That time has already passed": "Dieser Zeitpunkt ist schon vorbei",
     "Open": "Öffnen",
     "Remove from contacts?": "Aus Kontakten entfernen?",
     "press Del again": "Entf erneut drücken",
@@ -96,7 +97,7 @@
     "Moved out of Archive": "Aus dem Archiv verschoben",
     "No Junk folder is set for this account": "Für dieses Konto ist kein Spam-Ordner festgelegt",
     "No Archive folder is set for this account": "Für dieses Konto ist kein Archivordner festgelegt",
-    "These last two are what \"Mark as spam\" and \"Move to Archive\" mean for this account. Set either to (None) and that entry stops appearing in the message menus.": "Diese letzten beiden bestimmen, was „Als Spam melden“ und „Ins Archiv verschieben“ für dieses Konto bedeuten. Setze einen davon auf (Keiner), und der Eintrag verschwindet aus den Nachrichtenmenüs.",
+    "These last two are what \"Mark as spam\" and \"Move to Archive\" mean for this account. Set either to (None) and that entry stops appearing in the message menus.": "Diese letzten beiden bestimmen, was „Als Spam melden“ und „Ins Archiv verschieben“ für dieses Konto bedeuten. Setze einen davon auf „(Keine)“, und der Eintrag verschwindet aus den Nachrichtenmenüs.",
     "Keep the screen on": "Bildschirm eingeschaltet lassen",
     "Copy address": "Adresse kopieren",
     "Right-click (or long-press) for options": "Rechtsklick (oder lange drücken) für Optionen",
@@ -183,7 +184,7 @@
     "Insert link": "Link einfügen",
     "Clear formatting": "Formatierung entfernen",
     "Font": "Schriftart",
-    "Plain": "Einfach",
+    "Plain": "Nur Text",
     "Plain text mode": "Nur-Text-Modus",
     "Attach files": "Dateien anhängen",
     "Normal priority": "Normale Priorität",
@@ -480,7 +481,7 @@
     "Same server as IMAP": "Gleicher Server wie IMAP",
     "Same credentials as IMAP": "Gleiche Zugangsdaten wie IMAP",
     "Provider": "Anbieter",
-    "Choose to prefill server settings…": "Auswählen, um Servereinstellungen vorauszufüllen…",
+    "Choose to prefill server settings…": "Anbieter wählen…",
     "Testing connection…": "Verbindung wird getestet…",
     "Testing connection… this can take a while for a large mailbox.": "Verbindung wird getestet… das kann bei einem großen Postfach etwas dauern.",
     "Mail account saved": "E-Mail-Konto gespeichert",
@@ -604,7 +605,7 @@
     "The end must be after the start": "Das Ende muss nach dem Beginn liegen",
     "Only the owner of this mailbox can change its out-of-office reply": "Nur der Besitzer dieses Postfachs kann die Abwesenheitsnotiz ändern",
     "Select…": "Auswählen…",
-    "None (select)": "Keine (auswählen)",
+    "None (select)": "Keine",
     "With star": "Mit Stern",
     "Without star": "Ohne Stern",
     "All {n} on this page are selected.": "Alle {n} auf dieser Seite sind ausgewählt.",
@@ -695,7 +696,7 @@
     "Account-wide notifications": "Kontoweite Benachrichtigungen",
     "Applies to every folder in this account, unless a specific folder below has its own override.": "Gilt für jeden Ordner dieses Kontos, sofern ein Ordner unten keine eigene Einstellung hat.",
     "Per-folder overrides": "Einstellungen pro Ordner",
-    "Inherit": "Übernehmen",
+    "Inherit": "Wie Konto",
     "Always": "Immer",
     "Scheduled": "Nach Zeitplan",
     "Reschedule…": "Neu planen…",
@@ -1095,8 +1096,8 @@
     "unchanged": "unverändert",
     "If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.": "Wenn dein Anbieter Zwei-Faktor-Authentifizierung verwendet, muss das ein App-Passwort sein, das du in den Einstellungen des Anbieters erzeugst – das Kontopasswort wird immer abgelehnt.",
     "Direction": "Richtung",
-    "Read only — never change anything on the server": "Nur lesen – auf dem Server wird nie etwas geändert",
-    "Two-way — edits here are written back": "Beidseitig – Änderungen hier werden zurückgeschrieben",
+    "Read only — never change anything on the server": "Nur lesen – Server bleibt unverändert",
+    "Two-way — edits here are written back": "Beidseitig – Änderungen auch am Server",
     "Continue": "Weiter",
     "Address books": "Adressbücher",
     "Looking for address books…": "Suche nach Adressbüchern…",
@@ -1478,7 +1479,7 @@
     "rows": "Zeilen",
     "separator": "Trennzeichen",
     "tab": "Tabulator",
-    "Will import": "Wird importiert",
+    "Will import": "Importiert werden",
     "rows with no e-mail address are skipped": "Zeilen ohne E-Mail-Adresse werden übersprungen",
     "(no name)": "(kein Name)",
     "Nothing to import yet — pick the column that holds the e-mail address.": "Noch nichts zu importieren – wähle die Spalte mit der E-Mail-Adresse.",
@@ -2103,11 +2104,6 @@
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
     "This is the first message": "Das ist die erste Nachricht",
-    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange-Kontakte sind in Hmelj schreibgeschützt – ändere sie in Outlook, der nächste Abgleich übernimmt es.",
-    "No server address given": "Keine Serveradresse angegeben",
-    "No senders selected": "Keine Absender ausgewählt",
-    "A calendar needs a name": "Ein Kalender braucht einen Namen",
-    "not a valid regular expression": "kein gültiger regulärer Ausdruck",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Eine neue Version von Hmelj ist bereit. Sie wird von selbst geladen, sobald nichts Ungespeichertes mehr offen ist.",
     "Reload now": "Jetzt neu laden",
     "Reload anyway?": "Trotzdem neu laden?",
@@ -2122,9 +2118,13 @@
     "Ctrl": "Strg",
     "My contacts": "Meine Kontakte",
     "Generic IMAP server": "Anderer IMAP-Server",
-    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google nimmt hier dein normales Passwort nicht mehr an. Aktiviere die Bestätigung in zwei Schritten, erstelle dann unter myaccount.google.com/apppasswords ein App-Passwort und füge den 16-stelligen Code unten als Passwort ein. Oder du sparst dir das alles: Wähle den Kontotyp „Gmail (mit Google anmelden)“ und melde dich einfach an – gleiche Server, kein App-Passwort (dafür muss einmalig unter Einstellungen → Admin ein OAuth-Client eingerichtet sein).",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Der Benutzername ist deine vollständige E-Mail-Adresse (z. B. ime.priimek@t-2.net), das Passwort ist das für den T-2-Webmailer.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Der POP3/IMAP-Zugriff muss einmalig im GMX-Webmailer eingeschaltet werden (Einstellungen → POP3 & IMAP), bevor die Verbindung klappt. Der Benutzername ist deine vollständige GMX-Adresse.",
+    "No senders selected": "Keine Absender ausgewählt",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google nimmt hier dein normales Passwort nicht mehr an. Schalte die Bestätigung in zwei Schritten ein, erstelle unter myaccount.google.com/apppasswords ein App-Passwort und füge den 16-stelligen Code unten als Passwort ein. Oder einfacher: Wähle oben den Kontotyp „Gmail (mit Google anmelden)“ und melde dich an. Dafür muss einmal ein OAuth-Client unter Einstellungen → Admin eingerichtet sein.",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Der Benutzername ist deine vollständige E-Mail-Adresse (z. B. vorname.nachname@t-2.net), das Passwort ist das vom T-2-Webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Der Zugriff per POP3/IMAP muss einmal im GMX-Webmail eingeschaltet werden (Einstellungen → POP3 & IMAP), vorher klappt die Verbindung nicht. Der Benutzername ist deine vollständige GMX-Adresse.",
+    "Attachments are still loading…": "Anhänge werden noch geladen …",
+    "That is not a web or email address": "Das ist keine Web- oder E-Mail-Adresse",
+    "Too large for the server": "Zu groß für den Server",
     "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
     "Device": "Gerät",
     "This file is not a font": "Diese Datei ist keine Schriftart",
@@ -2138,6 +2138,7 @@
     "Enter a valid email address to redirect to.": "Gib eine gültige E-Mail-Adresse zum Umleiten ein.",
     "Write the text of the automatic reply.": "Schreibe den Text der automatischen Antwort.",
     "Not a valid regular expression": "Kein gültiger regulärer Ausdruck",
+    "not a valid regular expression": "kein gültiger regulärer Ausdruck",
     "nothing to find": "es fehlt der zu suchende Text",
     "Rule {n}": "Regel {n}",
     "What is in Trash already is deleted permanently.": "Was schon im Papierkorb liegt, wird endgültig gelöscht.",
@@ -2145,7 +2146,44 @@
     "Unknown time zone": "Unbekannte Zeitzone",
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
-    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt."
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
+    "Every identity needs an email address": "Jede Identität braucht eine E-Mail-Adresse",
+    "Untitled": "Unbenannt",
+    "Not sent: {subject}. The message is in Drafts.": "Nicht gesendet: {subject}. Die Nachricht liegt in den Entwürfen.",
+    "{subject} did not reach {addresses}": "„{subject}“ kam nicht an bei {addresses}",
+    "That is not a valid folder name": "Das ist kein gültiger Ordnername",
+    "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
+    "This cannot be empty": "Das darf nicht leer sein",
+    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
+    "Follow up on a message": "Nachricht nachfassen",
+    "Snoozed in Hmelj.": "In Hmelj zurückgestellt.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "In Hmelj zurückgestellt: liegt bis dahin in {folder} und kommt dann nach {target} zurück.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nichts zurückgestellt. Halte eine Nachricht gedrückt, um sie zurückzustellen.",
+    "the file is empty": "die Datei ist leer",
+    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange-Kontakte sind in Hmelj schreibgeschützt – ändere sie in Outlook, der nächste Abgleich übernimmt es.",
+    "No server address given": "Keine Serveradresse angegeben",
+    "A calendar needs a name": "Ein Kalender braucht einen Namen",
+    "Message failed to send": "Nachricht konnte nicht gesendet werden",
+    "Scheduled message failed": "Geplante Nachricht konnte nicht gesendet werden",
+    "A snoozed message could not come back": "Eine zurückgestellte Nachricht konnte nicht zurückgeholt werden",
+    "it is still in {folder}": "sie liegt noch in {folder}",
+    "This date does not exist": "Dieses Datum gibt es nicht",
+    "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
+    "[blocked image]": "[blockiertes Bild]",
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert.",
+    "No contact with an e-mail address in that file": "Kein Kontakt mit E-Mail-Adresse in dieser Datei",
+    "1 row": "1 Zeile",
+    "Stop syncing {name}?": "„{name}“ nicht mehr synchronisieren?",
+    "Invalid URL": "Das ist keine gültige Adresse",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Der Benutzername ist deine vollständige E-Mail-Adresse (z. B. vorname.nachname@t-2.net), das Passwort ist das vom T-2-Webmail.",
+    "No server filled in": "ohne Servervorgabe",
+    "That period is already over — no replies are sent": "Dieser Zeitraum ist schon vorbei – es werden keine Antworten verschickt",
+    "The address this message was to be sent from no longer exists": "Die Adresse, von der diese Nachricht verschickt werden sollte, gibt es nicht mehr",
+    "{n} min ago": "vor {n} Min.",
+    "{n} h ago": "vor {n} Std.",
+    "{n} d ago": "vor {n} T."
   },
   "prefixes": [
     [
@@ -2381,8 +2419,16 @@
       "An: "
     ],
     [
+      "Not a valid email address: ",
+      "Keine gültige E-Mail-Adresse: "
+    ],
+    [
       "The mail server refused: ",
       "Der Mailserver hat abgelehnt: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "SMTP-Verbindung fehlgeschlagen: "
     ]
   ],
   "regexes": [
@@ -2547,6 +2593,10 @@
       "Die geplante Nachricht „$1“ konnte nicht gesendet werden"
     ],
     [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "„$1“ wurde nicht für alle Empfänger angenommen"
+    ],
+    [
       "^Filters could not run on (.*)$",
       "Filter konnten nicht ausgeführt werden: $1"
     ],
@@ -2555,36 +2605,148 @@
       "Abwesenheitsantwort an $1 fehlgeschlagen"
     ],
     [
-      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
-      "„$1“ ist auf dem Server schreibgeschützt – Hmelj kann daran nichts ändern."
-    ],
-    [
-      "^\"(.*)\" is a reserved font name$",
-      "„$1“ ist ein reservierter Schriftname"
-    ],
-    [
-      "^\"(.*)\": not a valid regular expression$",
-      "„$1“: kein gültiger regulärer Ausdruck"
-    ],
-    [
-      "^\"(.*)\": nothing to find$",
-      "„$1“: Es fehlt, wonach gesucht werden soll"
-    ],
-    [
-      "^\"(.*)\": pattern is too slow .*$",
-      "„$1“: Das Muster ist zu langsam und würde den Server bei jeder Nachricht aufhalten"
-    ],
-    [
-      "^\"(.*)\" may or may not have been sent$",
-      "„$1“ wurde möglicherweise gesendet, möglicherweise nicht"
-    ],
-    [
       "^pattern is too slow \\(.*$",
       "der Ausdruck ist zu langsam und würde den Server bei jeder Mail aufhalten"
     ],
     [
       "^the text to find is longer than (\\d+) characters$",
       "der zu suchende Text ist länger als $1 Zeichen"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter „$1“: Aktion fehlgeschlagen ($2)"
+    ],
+    [
+      "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
+      "Der Server hat Benutzername oder Passwort abgelehnt ($1). Bei Zwei-Faktor-Anmeldung (iCloud, Fastmail, Nextcloud) geht hier nur ein App-Passwort aus den Einstellungen des Anbieters."
+    ],
+    [
+      "^The server accepted the sign-in but refused access to (\\S+)\\. .*$",
+      "Der Server hat die Anmeldung angenommen, aber den Zugriff auf $1 verweigert. Meist gehört die Sammlung zu einem anderen Konto."
+    ],
+    [
+      "^(\\S+) does not exist on the server\\. If this was .*$",
+      "$1 gibt es auf dem Server nicht. Prüfe die Adresse, oder ob die Sammlung gelöscht oder umbenannt wurde."
+    ],
+    [
+      "^The server does not allow (\\S+) on (\\S+)\\. .*$",
+      "$2 ist wohl eine gewöhnliche Webseite, keine CalDAV-/CardDAV-Adresse."
+    ],
+    [
+      "^(\\S+) was changed by somebody else since Hmelj last read it.*$",
+      "Dieser Eintrag wurde inzwischen woanders geändert. Deine Änderung wurde nicht gespeichert, gezeigt wird der Stand vom Server."
+    ],
+    [
+      "^The server is out of storage for (\\S+)\\..*$",
+      "Der Server hat keinen Speicherplatz mehr ($1)."
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed — (.*)$",
+      "$1 antwortet nicht ($2)"
+    ],
+    [
+      "^(?:PROPFIND|REPORT|GET|PUT|DELETE|OPTIONS) (\\S+) failed with HTTP (\\d+)\\..*$",
+      "$1 antwortete mit Fehler $2"
+    ],
+    [
+      "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
+      "Benutzername oder Passwort fehlt"
+    ],
+    [
+      "^getaddrinfo (?:ENOTFOUND|EAI_AGAIN) (.*)$",
+      "Server „$1“ nicht gefunden. Prüfe die Adresse."
+    ],
+    [
+      "^connect ECONNREFUSED (\\S+)$",
+      "$1 nimmt keine Verbindung an. Prüfe Server und Port."
+    ],
+    [
+      "^connect (?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH) (\\S+).*$",
+      "$1 ist nicht erreichbar. Prüfe Server und Port."
+    ],
+    [
+      "^[0-9A-F]+:error:[\\s\\S]*(?:packet length too long|wrong version number|unknown protocol|record layer failure)[\\s\\S]*$",
+      "Auf diesem Port spricht der Server kein TLS. Nimm den TLS-Port oder schalte „TLS verwenden“ aus."
+    ],
+    [
+      "^(?:self[- ]signed certificate.*|unable to verify the first certificate|unable to get local issuer certificate)$",
+      "Das Zertifikat des Servers ist nicht vertrauenswürdig. Ist es dein eigener Server, schalte „Selbstsigniertes Zertifikat erlauben“ ein."
+    ],
+    [
+      "^Hostname/IP does not match certificate's altnames: .*$",
+      "Das Zertifikat gehört zu einem anderen Servernamen. Prüfe die Serveradresse."
+    ],
+    [
+      "^(?:Failed to receive greeting from server in required time\\..*|Greeting never received|Connection timeout|Invalid greeting[\\s\\S]*)$",
+      "Auf diesem Port meldet sich kein Mailserver. Prüfe Port und TLS."
+    ],
+    [
+      "^The mail server rejected these credentials \\(([\\s\\S]*)\\)\\.$",
+      "Der Mailserver hat diese Anmeldedaten abgelehnt ($1). Prüfe Benutzername und Passwort."
+    ],
+    [
+      "^This address does not offer Exchange sign-in \\(NTLM\\)\\..*$",
+      "Unter dieser Adresse gibt es keine Exchange-Anmeldung (NTLM). Prüfe die Server-URL, sie endet meist auf /EWS/Exchange.asmx."
+    ],
+    [
+      "^Exchange HTTP (\\d+): [\\s\\S]*$",
+      "Exchange antwortete mit Fehler $1. Prüfe die Server-URL, sie endet meist auf /EWS/Exchange.asmx."
+    ],
+    [
+      "^Cannot find (.*) — check the server address\\.$",
+      "Server „$1“ nicht gefunden. Prüfe die Adresse."
+    ],
+    [
+      "^(\\S+) refused the connection — check the address and port\\.$",
+      "$1 nimmt keine Verbindung an. Prüfe Server und Port."
+    ],
+    [
+      "^(\\S+) presented a certificate that is not trusted \\((.*?)\\)\\..*$",
+      "Das Zertifikat von $1 ist nicht vertrauenswürdig. Ist es dein eigener Server, schalte „Selbstsigniertes Zertifikat erlauben“ ein."
+    ],
+    [
+      "^Cannot reach (\\S+): (.*)$",
+      "$1 ist nicht erreichbar ($2)"
+    ],
+    [
+      "^Not a valid JMAP URL: (.*)$",
+      "„$1“ ist keine gültige Adresse"
+    ],
+    [
+      "^(\\S+) did not return a JMAP session\\..*$",
+      "Unter $1 läuft kein JMAP-Server. Prüfe die Serveradresse."
+    ],
+    [
+      "^JMAP .* failed: HTTP (\\d+) — [\\s\\S]*$",
+      "Der JMAP-Server antwortete mit Fehler $1"
+    ],
+    [
+      "^Not found on the mail server: .*$",
+      "Der Mailserver kennt diese Adresse nicht. Prüfe die Serveradresse."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "Du hast dich als $1 angemeldet, dieses Konto wird aber für $2 eingerichtet. Melde dich noch einmal an und wähle das richtige Konto."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Der Anbieter hat die Anmeldung abgelehnt (HTTP $1). Versuche es noch einmal."
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1: Die Anmeldung ist abgelaufen. Öffne Einstellungen → Mailkonten und melde dich erneut an."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "Die Anmeldung wurde abgelehnt ($1). Zeigt Google „Diese App wurde nicht überprüft“, geht es über „Erweitert“ → „… öffnen (unsicher)“ weiter."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft verweigert den Zugriff auf dieses Postfach (403). Melde dich erneut an oder bitte deine Administration, Hmelj zuzulassen."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft hat die Anfrage abgelehnt ($1): $2"
     ]
   ]
 }

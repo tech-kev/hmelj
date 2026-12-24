@@ -75,7 +75,11 @@ console.log('\none way in');
   // Every innerHTML/insertAdjacentHTML/insertHTML in the composer that is not
   // plainly the app's own markup.
   const OWN = [/iconHtml\(/, /richToolbarHtml\(\)/, /attachments\.map/, /options\.map/, /esc\(plainEl\.value\)/, /panelEl\.innerHTML = html/, /innerHTML = ''/, /= armed/,
-    /insertAdjacentHTML\('beforeend', sig\)/, /insertAdjacentHTML\('(?:beforebegin|beforeend)', html\)/, /'insertHTML', false, (?:html|clean)\)/, /MailHtml\.clean\(/];
+    /insertAdjacentHTML\('beforeend', sig\)/, /insertAdjacentHTML\('(?:beforebegin|beforeend)', html\)/, /'insertHTML', false, (?:html|clean)\)/, /MailHtml\.clean\(/,
+    // A typed link: linkTarget() lets only http(s), mailto and tel through, both parts are escaped.
+    /'insertHTML', false, `<a href="\$\{escAttr\(url\)\}">\$\{esc\(typed\.trim\(\)\)\}<\/a>`\)/,
+    // The editor's own content, put back after a look at plain text.
+    /rich\.innerHTML = richBefore\.html;/];
   const sinks = compose.split('\n').map((l) => l.trim()).filter((l) => !/^(?:\*|\/\/)/.test(l) && /\.innerHTML = |insertAdjacentHTML\(|'insertHTML'/.test(l));
   ok(sinks.length >= 8, `${sinks.length} places in compose.js write HTML`);
   const unknown = sinks.filter((l) => !OWN.some((re) => re.test(l)));

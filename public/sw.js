@@ -398,6 +398,7 @@ async function handlePush(data) {
   const seq = Number(data.seq) || 0;
   const seen = seq ? await lastSeq() : 0;
   let silent = focused;
+  let gapOpen = false;
   if (seq && seen && !data.test) {
     if (seq <= seen) {
       // Told already, or on screen in the meantime. It still has to show
@@ -408,10 +409,12 @@ async function handlePush(data) {
       for (const m of missed?.events || []) await showPush(m.payload, { silent: true });
       // Read on another device while this was under way.
       if (missed && !missed.news) silent = true;
+      // Could not ask: the number stays where it is, so the next push asks again.
+      gapOpen = !missed && Number(data.prev) > seen;
     }
   }
   await showPush(data, { silent });
-  if (seq) await storeSeq(seq);
+  if (seq && !gapOpen) await storeSeq(seq);
   if (data.testId) await ackTest(data.testId);
 }
 
@@ -480,14 +483,21 @@ async function refreshBadgeFromServer() {
   } catch { /* offline — the next push or page load fixes it */ }
 }
 
+/** The open window a notification can be handed to, if any. Only the app itself
+ *  listens for it: a message in a window of its own and the login page are Hmelj
+ *  windows too, and a tap that ended in one of them did nothing at all. */
+async function appWindow() {
+  const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  return list.find((c) => /^\/(index\.html)?$/.test(new URL(c.url).pathname));
+}
+
 /** Focus an already-open Hmelj window and hand it the message to open, or
  * open a fresh one that'll do the same once it boots (see the
  * msgAccount/msgFolder/msgUid handling at the bottom of app.js). This is
  * the default tap behavior, and — on platforms without action-button
  * support (notably iOS Safari) — the ONLY behavior. */
 async function openOrFocusMessage(accountId, folder, uid) {
-  const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const target = clientsList[0];
+  const target = await appWindow();
   if (target) {
     target.postMessage({ type: 'hmelj-open-message', accountId, folder, uid });
     return target.focus();
@@ -514,8 +524,7 @@ async function handleCalendarClick(action, data) {
       // than a tap that silently does nothing.
     }
   }
-  const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const target = clientsList[0];
+  const target = await appWindow();
   if (target) {
     target.postMessage({ type: 'hmelj-open-calendar', ...data });
     return target.focus();
@@ -527,8 +536,7 @@ async function handleCalendarClick(action, data) {
  *  up list. An open window is told rather than replaced, the same way the
  *  calendar reminder above does it, so whatever the user was doing survives. */
 async function handleFollowUpClick() {
-  const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const target = clientsList[0];
+  const target = await appWindow();
   if (target) {
     target.postMessage({ type: 'hmelj-open-followup' });
     return target.focus();
