@@ -557,6 +557,18 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var a = e.target.closest && e.target.closest('a[href]');
     if (!a) return;
     e.preventDefault();
+    // A jump inside this message ("Back to top"). a.href would resolve it
+    // against the app's own address and open a second Hmelj.
+    var raw = (a.getAttribute('href') || '').trim();
+    if (raw.charAt(0) === '#') {
+      var name = raw.slice(1);
+      try { name = decodeURIComponent(name); } catch (err) {}
+      var spot = name && document.getElementsByName(name)[0];
+      if (spot || !name || name === 'top') {
+        try { parent.postMessage({ type: 'hmelj-anchor', y: spot ? spot.getBoundingClientRect().top : 0 }, '*'); } catch (err) {}
+      }
+      return;
+    }
     try { parent.postMessage({ type: 'hmelj-link', href: a.href }, '*'); } catch (err) {}
   });
   applyThemeBackgrounds();
@@ -1380,6 +1392,14 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
           // above, which is a SMALLER scrollTop.
           const el = verticalScrollerFor(f);
           if (el) el.scrollTop -= +e.data.dy || 0;
+        } else if (e.data.type === 'hmelj-anchor') {
+          // A jump inside the message; only this side can scroll to it.
+          const el = verticalScrollerFor(f);
+          if (el) {
+            const bar = document.querySelector('#message-view > .mv-toolbar');
+            const covered = bar && el.contains(bar) ? bar.offsetHeight : 0;
+            el.scrollTop += f.getBoundingClientRect().top + (+e.data.y || 0) - el.getBoundingClientRect().top - covered;
+          }
         } else if (e.data.type === 'hmelj-textzoom') {
           // Pinched to a new text size in there; messageZoom.js remembers it
           // and tells the other bodies on screen.
