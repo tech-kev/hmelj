@@ -230,12 +230,12 @@ const Dialog = (() => {
    * rather than a sentence. Only one of the two is ever used, and `message`
    * stays the default so the escaping is what a caller gets without asking.
    */
-  function choose(message, { title = '', buttons = [], bodyHtml = null, expandable = false } = {}) {
+  function choose(message, { title = '', buttons = [], bodyHtml = null, expandable = false, cancelLabel = 'Cancel' } = {}) {
     const primary = buttons.find((b) => b.primary);
     return run({
       title,
       bodyHtml: bodyHtml ?? `<div class="dialog-message">${esc(message)}</div>`,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, ...buttons],
+      buttons: [{ label: cancelLabel, value: 'cancel' }, ...buttons],
       expandable,
       getValue: () => primary?.value ?? null,
     });

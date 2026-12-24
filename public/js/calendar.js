@@ -604,6 +604,7 @@ const Calendar = (() => {
       // conference ID, a legal footer — and reading that through a 440px
       // column is most of a screen of scrolling. The choice is remembered.
       expandable: true,
+      cancelLabel: 'Close',
       buttons: editable
         ? [{ label: I18n.t('Delete'), value: 'delete', danger: true }, { label: I18n.t('Edit'), value: 'edit', primary: true }]
         : [],
@@ -1025,8 +1026,10 @@ const Calendar = (() => {
       }
       toast(existing ? I18n.t('Event saved') : I18n.t('Event created'));
     } catch (e) {
-      // The copy did land: saving the same form again would make another one.
-      if (!e.copied) throw e;
+      // Closed all the same in two cases. The copy did land: saving the form
+      // again would make another one. Or somebody else changed the event: what
+      // is shown next is theirs, and this form would overwrite it unseen.
+      if (!e.copied && e.status !== 412) throw e;
       toast(e.message, 8000);
     }
     load({ quiet: true });
