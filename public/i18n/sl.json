@@ -2104,7 +2104,8 @@
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
     "The end is before the start": "Konec je pred začetkom",
-    "Unknown time zone": "Neznan časovni pas"
+    "Unknown time zone": "Neznan časovni pas",
+    "Delete “{title}”?": "Izbrišem »{title}«?"
   },
   "prefixes": [
     [

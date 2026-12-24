@@ -2104,7 +2104,8 @@
     "This is the last message": "C’est le dernier message",
     "This is the first message": "C’est le premier message",
     "The end is before the start": "La fin est avant le début",
-    "Unknown time zone": "Fuseau horaire inconnu"
+    "Unknown time zone": "Fuseau horaire inconnu",
+    "Delete “{title}”?": "Supprimer « {title} » ?"
   },
   "prefixes": [
     [

@@ -8348,7 +8348,8 @@ function invitationHtml(msg) {
   if (inv.attendees.length) {
     // Everyone, but the count first: a 30-person invitation should say 30
     // rather than filling the pane before the message starts.
-    const list = inv.attendees.map((a) => addrChip(a)).join(', ');
+    // Each with their answer, which on a reply is the whole message.
+    const list = inv.attendees.map((a) => addrChip(a) + (INVITE_ANSWER[a.status] ? ` · ${esc(I18n.t(INVITE_ANSWER[a.status]))}` : '')).join(', ');
     rows.push([`${I18n.t('Attendees')} (${inv.attendees.length})`, `<span class="mv-inv-people">${list}</span>`]);
   }
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
@@ -8363,6 +8364,9 @@ function invitationHtml(msg) {
     </div>` : ''}
   </div>`;
 }
+
+/** An attendee's PARTSTAT in words; NEEDS-ACTION is no answer and says nothing. */
+const INVITE_ANSWER = { ACCEPTED: 'Accepted', DECLINED: 'Declined', TENTATIVE: 'Maybe' };
 
 const INVITE_VERB = {
   accept: { title: 'Accept', done: 'Accepted' },

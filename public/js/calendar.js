@@ -569,8 +569,7 @@ const Calendar = (() => {
     const row = (label, value) => (value
       ? `<div class="cal-detail-row"><span>${esc(label)}</span><div>${value}</div></div>` : '');
     const who = (p) => esc(p.name ? `${p.name} <${p.address}>` : p.address);
-    const ANSWERS = { ACCEPTED: 'Accepted', DECLINED: 'Declined', TENTATIVE: 'Maybe' };
-    const guest = (p) => who(p) + (ANSWERS[p.status] ? ` <span class="set-hint" style="margin:0">· ${esc(I18n.t(ANSWERS[p.status]))}</span>` : '');
+    const guest = (p) => who(p) + (INVITE_ANSWER[p.status] ? ` <span class="set-hint" style="margin:0">· ${esc(I18n.t(INVITE_ANSWER[p.status]))}</span>` : '');
 
     const bodyHtml = `
       <div class="cal-detail">
@@ -1080,7 +1079,7 @@ const Calendar = (() => {
       scope = await askScope(I18n.t('This event repeats. Which occurrences should be deleted?'));
       if (!scope) return;
     } else if (!await Dialog.confirm(
-      `${I18n.t('Delete')} “${ev.summary || I18n.t('(no title)')}”?`,
+      I18n.t('Delete “{title}”?').replace('{title}', () => ev.summary || I18n.t('(no title)')),
       { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
 
     try {
