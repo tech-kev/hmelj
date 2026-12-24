@@ -604,7 +604,7 @@
     "The end must be after the start": "Das Ende muss nach dem Beginn liegen",
     "Only the owner of this mailbox can change its out-of-office reply": "Nur der Besitzer dieses Postfachs kann die Abwesenheitsnotiz ändern",
     "Select…": "Auswählen…",
-    "None (select)": "Keine (auswählen)",
+    "None (select)": "Keine",
     "With star": "Mit Stern",
     "Without star": "Ohne Stern",
     "All {n} on this page are selected.": "Alle {n} auf dieser Seite sind ausgewählt.",
@@ -2103,8 +2103,6 @@
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
     "This is the first message": "Das ist die erste Nachricht",
-    "the file is empty": "die Datei ist leer",
-    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Eine neue Version von Hmelj ist bereit. Sie wird von selbst geladen, sobald nichts Ungespeichertes mehr offen ist.",
     "Reload now": "Jetzt neu laden",
     "Reload anyway?": "Trotzdem neu laden?",
@@ -2153,7 +2151,9 @@
     "Unknown time zone": "Unbekannte Zeitzone",
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
-    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt."
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
+    "the file is empty": "die Datei ist leer",
+    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann"
   },
   "prefixes": [
     [
