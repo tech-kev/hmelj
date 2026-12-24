@@ -5110,6 +5110,17 @@ function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
 // display briefly "corrects itself" backwards to older results a moment later.
 let loadMessagesSeq = 0;
 
+/** The page on screen is gone — its last message was deleted, here or on
+ *  another device — while the list still has earlier ones: turns state.page to
+ *  the last page there is, and says that it has to be fetched. Otherwise the
+ *  list read "All done" over a pager saying "61–60 of 60". */
+function stepBackToLastPage(data) {
+  const last = Math.max(1, Math.ceil((data.total || 0) / (data.pageSize || 50)));
+  if (data.messages.length || state.page <= last) return false;
+  state.page = last;
+  return true;
+}
+
 async function loadMessages() {
   // The calendar owns the whole content area and fetches its own data. Checked
   // before the no-mailbox guard below, deliberately: a calendar does not need a
@@ -5187,6 +5198,7 @@ async function loadMessages() {
   }
   clearTimeout(loadingTimer);
   if (seq !== loadMessagesSeq) return; // superseded while this fetch was in flight — discard, don't paint stale data over newer
+  if (stepBackToLastPage(data)) return loadMessages();
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   state.total = data.total;
@@ -5384,6 +5396,7 @@ async function reconcileMessages() {
   }
   if (seq !== reconcileMessagesSeq || load !== loadMessagesSeq) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 1; return; } // a write started while we were fetching — this answer predates it
+  if (stepBackToLastPage(data)) return loadMessages();
   data.messages = keepOpenRow(data.messages, listView()); // the message being read must not vanish — see keepOpenRow
   const wasPending = state.listPending;
   state.listPending = data.pending || 0;
