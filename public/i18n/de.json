@@ -2102,7 +2102,8 @@
     "In a new window": "In einem neuen Fenster",
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
-    "This is the first message": "Das ist die erste Nachricht"
+    "This is the first message": "Das ist die erste Nachricht",
+    "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten"
   },
   "prefixes": [
     [

@@ -3967,14 +3967,21 @@ const Settings = (() => {
       await ensureQrLib();
       started = await API.totpStart();
     } catch (e) { toast(e.message, 6000); return; }
+    await confirmTotpSetup(started);
+  }
 
+  /** The QR code and the field for the first code. A code that is not right asks
+   *  again with the SAME key: starting over would make a new one, and the phone
+   *  has already scanned this. */
+  async function confirmTotpSetup(started, error = '') {
     const code = await Dialog.form(
       I18n.t('Set up two-step verification'),
       `<p class="set-hint" style="margin-top:0">${esc(I18n.t('Scan this with your authenticator app, then enter the 6-digit code it shows.'))}</p>
        <div class="totp-qr" id="totp-qr"></div>
        <p class="set-hint">${esc(I18n.t('Cannot scan? Enter this key by hand:'))}<br><code class="totp-secret">${esc(started.secret)}</code></p>
        <label class="dialog-label">${esc(I18n.t('Code from the app'))}</label>
-       <input class="dialog-input" id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">`,
+       <input class="dialog-input" id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">
+       ${error ? `<p class="set-hint" role="alert" style="color:var(--danger)">${esc(error)}</p>` : ''}`,
       {
         okLabel: I18n.t('Turn on'),
         getValue: (root) => root.querySelector('#totp-code').value.trim(),
@@ -3986,13 +3993,12 @@ const Settings = (() => {
         },
       },
     );
-    if (!code) return; // cancelled — the pending secret is left unconfirmed and simply never used
-    try {
-      const r = await API.totpEnable(code);
-      totpState = await API.totpStatus();
-      renderTotpCard();
-      await showRecoveryCodes(r.recoveryCodes || []);
-    } catch (e) { toast(e.message, 6000); }
+    if (code === null) return; // cancelled — the pending secret is left unconfirmed and simply never used
+    let r;
+    try { r = await API.totpEnable(code); } catch (e) { await confirmTotpSetup(started, I18n.t(e.message)); return; }
+    // First of all the codes: they exist only in this answer.
+    await showRecoveryCodes(r.recoveryCodes || []);
+    try { totpState = await API.totpStatus(); renderTotpCard(); } catch (e) { toast(e.message, 6000); }
   }
 
   /** Both destructive-ish actions ask for the account password. See the route

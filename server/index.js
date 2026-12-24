@@ -494,8 +494,7 @@ app.post('/api/login', wrap(async (req, res) => {
  *
  * Rate-limited on the same per-IP budget as the password, which is the point —
  * six digits is a million guesses, and without a limit that is an afternoon.
- * A used recovery code is consumed inside verifySecondFactor, so replaying one
- * fails even within the same ticket's lifetime.
+ * verifySecondFactor sees to it that neither kind of code works twice.
  */
 app.post('/api/login/totp', wrap(async (req, res) => {
   if (oidc.passwordLoginDisabled()) return res.status(403).json({ error: PASSWORD_LOGIN_OFF });
@@ -515,7 +514,11 @@ app.post('/api/login/totp', wrap(async (req, res) => {
     return res.status(429).json({ error: 'Too many attempts — try again later' });
   }
   const user = listUsers().find((u) => u.id === pending.userId);
-  if (!user || user.disabled || !verifySecondFactor(pending.userId, code)) {
+  const second = user && !user.disabled ? verifySecondFactor(pending.userId, code) : false;
+  if (second === 'used') {
+    return res.status(401).json({ error: 'That code was already used — wait for the next one' });
+  }
+  if (!second) {
     loginFailed(ip);
     secondFactorFailed(pending.userId);
     log.warn(`Second factor failed for "${user?.username || pending.userId}" from ${ip}`);
