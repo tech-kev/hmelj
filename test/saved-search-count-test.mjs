@@ -113,6 +113,15 @@ ok(cache.queryFolder(UK, ACC.id, 'Nowhere', { countOnly: true }).total === 0, 'a
 ok(cache.queryFolder(UK, ACC.id, 'INBOX', { countOnly: true }).messages.length === 0,
   'and a count never carries messages back');
 
+console.log('\nmessages flagged \\Deleted follow the setting, in all inboxes too');
+{
+  cache.upsertMessages(UK, ACC.id, 'INBOX', '\\Inbox', [msg(900, { deleted: true })]);
+  const has = (r) => r.messages.some((m) => m.uid === 900);
+  ok(!has(unified(false, {})), 'hidden by default');
+  ok(has(unified(false, { showDeleted: true })), 'listed with the setting on');
+  ok(has(cache.queryFolder(UK, ACC.id, 'INBOX', { pageSize: 50, showDeleted: true })), 'just like in the folder itself');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 fs.rmSync(TMP, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);
