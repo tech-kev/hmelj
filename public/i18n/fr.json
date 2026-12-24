@@ -2163,7 +2163,16 @@
     "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici",
     "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Les contacts Exchange sont en lecture seule dans Hmelj — modifiez-les dans Outlook, la prochaine synchronisation les reprendra.",
     "No server address given": "Aucune adresse de serveur indiquée",
-    "A calendar needs a name": "Un calendrier doit avoir un nom"
+    "A calendar needs a name": "Un calendrier doit avoir un nom",
+    "Message failed to send": "Échec de l’envoi du message",
+    "Scheduled message failed": "Échec du message programmé",
+    "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
+    "it is still in {folder}": "il se trouve toujours dans {folder}",
+    "This date does not exist": "Cette date n’existe pas",
+    "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
+    "[blocked image]": "[image bloquée]",
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
   },
   "prefixes": [
     [
@@ -2611,6 +2620,10 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "le texte à rechercher dépasse $1 caractères"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filtre « $1 » : échec de l’action ($2)"
     ]
   ]
 }

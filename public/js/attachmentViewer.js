@@ -368,7 +368,7 @@ const AttachmentViewer = (() => {
     return `<div class="attach-viewer-status">
       <div class="attach-viewer-fallback-icon"><span class="app-icon" style="--icon:url(/images/attachment.svg)" aria-hidden="true"></span></div>
       <p class="attach-viewer-status-name">${esc(filename || '')}</p>
-      <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(message) : ''}</p>
+      <p class="attach-viewer-status-line">${esc(t('Could not load the attachment'))}${message ? ' — ' + esc(t(message)) : ''}</p>
       <div class="attach-viewer-status-actions">
         <button class="btn-sm" data-av="retry">${esc(t('Retry'))}</button>
         <button class="btn-sm" data-av="save">${esc(t('Download'))}</button>

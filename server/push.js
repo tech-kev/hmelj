@@ -254,6 +254,22 @@ function noteResult(userKey, id, error, extra = {}) {
   store.savePushSubscriptionsFor(userKey, list);
 }
 
+/** Which notifications a browser has still to be sent, by journal number, kept
+ *  with the device: a retry waiting in memory alone is gone with the next
+ *  restart (resumePending below). */
+function notePending(userKey, ids, seq, on) {
+  const list = store.getPushSubscriptionsFor(userKey);
+  let changed = false;
+  for (const s of list) {
+    if (!ids.includes(subId(s)) || (s.pending || []).includes(seq) === on) continue;
+    changed = true;
+    s.pending = on ? [...(s.pending || []), seq].slice(-MAX_PENDING) : s.pending.filter((x) => x !== seq);
+    if (!s.pending.length) delete s.pending;
+  }
+  if (changed) store.savePushSubscriptionsFor(userKey, list);
+}
+const MAX_PENDING = 50;
+
 // Short "Chrome/Android (…8f3a2c1d)" label for log lines — the raw endpoint/
 // token is long and mostly noise, but its last few characters are enough to
 // tell two devices with an identical UA string apart across log lines.
@@ -433,26 +449,53 @@ function queueRetry(userKey, id, seq, body, payload, error, attempt = 0, started
   const windowMs = Math.max(ttlFor(s0, payload) * 1000, RETRY_WINDOW_MIN_MS);
   if (Date.now() + delay - startedAt > windowMs || retriesWaiting >= MAX_RETRIES_WAITING) {
     slog.warn(`  -> ${deviceLabel(s0)}: giving up on this notification — ${describeError(error)}`);
+    notePending(userKey, [id], seq, false);
     return false;
   }
   retriesWaiting++;
-  setTimeout(async () => {
+  setTimeout(() => {
     retriesWaiting--;
-    try {
-      // Everything is looked up again: the device may be gone, the mail read.
-      const s = store.getPushSubscriptionsFor(userKey).find((x) => subId(x) === id);
-      const entry = journal.entryOf(userKey, seq);
-      if (!s || (entry && !journal.refresh(userKey, entry))) return;
-      try {
-        await sendWebPush(s, body, payload);
-        noteResult(userKey, id, null);
-        slog.info(`  -> ${deviceLabel(s)}: accepted by push service (retry ${attempt + 1})`);
-      } catch (e) {
-        await handleWebPushFailure(userKey, s, seq, body, payload, e, attempt + 1, startedAt);
-      }
-    } catch (e) { slog.warn(`Push retry failed: ${e.message}`); }
+    sendAgain(userKey, id, seq, body, payload, attempt + 1, startedAt).catch((e) => slog.warn(`Push retry failed: ${e.message}`));
   }, delay).unref?.();
   return true;
+}
+
+async function sendAgain(userKey, id, seq, body, payload, attempt, startedAt) {
+  // Everything is looked up again: the device may be gone, the mail read.
+  const s = store.getPushSubscriptionsFor(userKey).find((x) => subId(x) === id);
+  const entry = journal.entryOf(userKey, seq);
+  if (!s) return;
+  if (entry && !journal.refresh(userKey, entry)) { notePending(userKey, [id], seq, false); return; }
+  try {
+    await sendWebPush(s, body, payload);
+    noteResult(userKey, id, null);
+    notePending(userKey, [id], seq, false);
+    unanswered.delete(id);
+    slog.info(`  -> ${deviceLabel(s)}: accepted by push service (retry ${attempt})`);
+  } catch (e) {
+    await handleWebPushFailure(userKey, s, seq, body, payload, e, attempt, startedAt);
+  }
+}
+
+/**
+ * Once at the start: what the previous process still had to send. One that had
+ * gone out in its last moment comes a second time under the same number, which
+ * the browser notices (public/sw.js).
+ */
+export async function resumePending() {
+  if (!vapidConfigured) return;
+  for (const userKey of store.listUserKeys()) {
+    if (isDisabled(userKey)) continue;
+    for (const s of store.getPushSubscriptionsFor(userKey)) {
+      for (const seq of isWebPush(s) && !needsRenewal(s) ? s.pending || [] : []) {
+        const entry = journal.entryOf(userKey, seq);
+        if (!entry) { notePending(userKey, [subId(s)], seq, false); continue; }
+        const body = bodyFor(userKey, s, entry.payload, entry, entry.at);
+        await sendAgain(userKey, subId(s), seq, body, entry.payload, 0, entry.at)
+          .catch((e) => slog.warn(`Push retry failed: ${e.message}`));
+      }
+    }
+  }
 }
 
 const describeError = (e) => [e?.statusCode, String(e?.body || e?.code || e?.message || e).trim().slice(0, 160)].filter(Boolean).join(' ');
@@ -467,6 +510,7 @@ async function handleWebPushFailure(userKey, s, seq, body, payload, e, attempt, 
     return 'gone';
   }
   noteResult(userKey, subId(s), describeError(e), kind === 'renew' ? { renew: true } : {});
+  if (kind !== 'retry') notePending(userKey, [subId(s)], seq, false);
   if (kind === 'retry' && !payload.test && queueRetry(userKey, subId(s), seq, body, payload, e, attempt, startedAt)) {
     slog.info(`  -> ${label}: ${describeError(e)} — trying again later`);
     return 'queued';
@@ -480,6 +524,52 @@ async function handleWebPushFailure(userKey, s, seq, body, payload, e, attempt, 
  *  shared with it is. */
 function isDisabled(userKey) {
   return listUsers().some((u) => u.disabled && keyOf(u.username) === userKey);
+}
+
+/* `sentAt` lets the receiving end tell a live notification from one that
+ * was queued by the push service while the device was off and handed over
+ * late (sw.js collapses those into a single "while you were away" entry
+ * instead of replaying a stale tray). `staleBody` is the text for it,
+ * resolved here because that's the last place that knows which language
+ * this particular recipient reads Hmelj in — same reasoning as the action
+ * titles in sync.js#notificationActions. `seq`/`prev` are the journal's
+ * numbers: a device that has not seen `prev` missed something and asks. */
+function bodyFor(userKey, s, payload, entry, sentAt = Date.now()) {
+  if (payload.badgeOnly) return JSON.stringify({ ...payload, sentAt });
+  return JSON.stringify({
+    ...payload,
+    sentAt,
+    seq: entry.seq,
+    prev: entry.prev,
+    // The receiving end can't know this server's TTL, and hard-coding a
+    // matching number there would silently stop matching the moment
+    // PUSH_TTL_SECONDS is changed. The slack covers the clock difference
+    // between this machine and the device, which is the only reason both
+    // ends need to agree at all.
+    staleAfterMs: (ttlFor(s, payload) + 300) * 1000,
+    // Mail only. A calendar reminder is never collapsed into a "while you were
+    // away" line (see public/sw.js): there is never a burst of them, and one
+    // folded into a sentence about mail would be actively wrong. Sending the
+    // string anyway would be harmless but misleading to read in a payload dump.
+    ...(payload.kind === 'calendar' ? {} : { staleBody: pushI18n.t(store.getSettingsFor(userKey).language || 'en', 'New mail arrived while you were away') }),
+  });
+}
+
+/* One push service that does not answer must not make the other devices wait:
+ * the caller sends one message after the other and comes back for the next only
+ * when this one is through. So it waits this long at most, and not at all for a
+ * device that has just kept it waiting; the attempt itself goes on, and what
+ * becomes of it is dealt with where it ends. */
+const CALLER_WAIT_MS = 2000;
+const unanswered = new Set(); // ids of such devices, until one of their sends goes through
+
+function withoutHolding(id, attempt) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => { unanswered.add(id); resolve({ id, status: 'queued' }); }, unanswered.has(id) ? 0 : CALLER_WAIT_MS);
+  });
+  attempt.catch((e) => slog.warn(`Push to one device failed: ${e.message}`));
+  return Promise.race([attempt, late]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -510,33 +600,8 @@ export async function sendPushToUser(userKey, payload, opts = {}) {
   payload = payload.badgeOnly ? payload : { ...payload, title: clip(payload.title, 200), body: clip(payload.body, 600) };
   slog.info(`${userKey}: sending "${payload.title || (payload.badgeOnly ? `badge ${payload.unreadTotal}` : 'push')}" to ${subs.length} device(s)`);
   const entry = payload.badgeOnly ? null : journal.append(userKey, payload, opts);
-  const lang = store.getSettingsFor(userKey).language || 'en';
-  // `sentAt` lets the receiving end tell a live notification from one that
-  // was queued by the push service while the device was off and handed over
-  // late (sw.js collapses those into a single "while you were away" entry
-  // instead of replaying a stale tray). `staleBody` is the text for it,
-  // resolved here because that's the last place that knows which language
-  // this particular recipient reads Hmelj in — same reasoning as the action
-  // titles in sync.js#notificationActions. `seq`/`prev` are the journal's
-  // numbers: a device that has not seen `prev` missed something and asks.
-  const bodyFor = (s) => JSON.stringify(payload.badgeOnly ? { ...payload, sentAt: Date.now() } : {
-    ...payload,
-    sentAt: Date.now(),
-    seq: entry.seq,
-    prev: entry.prev,
-    // The receiving end can't know this server's TTL, and hard-coding a
-    // matching number there would silently stop matching the moment
-    // PUSH_TTL_SECONDS is changed. The slack covers the clock difference
-    // between this machine and the device, which is the only reason both
-    // ends need to agree at all.
-    staleAfterMs: (ttlFor(s, payload) + 300) * 1000,
-    // Mail only. A calendar reminder is never collapsed into a "while you were
-    // away" line (see public/sw.js): there is never a burst of them, and one
-    // folded into a sentence about mail would be actively wrong. Sending the
-    // string anyway would be harmless but misleading to read in a payload dump.
-    ...(payload.kind === 'calendar' ? {} : { staleBody: pushI18n.t(lang, 'New mail arrived while you were away') }),
-  });
-  return Promise.all(subs.map(async (s) => {
+  if (entry && !payload.test) notePending(userKey, subs.filter((s) => isWebPush(s) && !needsRenewal(s)).map(subId), entry.seq, true);
+  const attempts = subs.map(async (s) => {
     const label = deviceLabel(s);
     const id = subId(s);
     if (s.type === 'app') {
@@ -549,7 +614,7 @@ export async function sendPushToUser(userKey, payload, opts = {}) {
     }
     if (s.type === 'fcm') {
       if (!fcmMessaging) return { id, status: 'failed', error: 'fcm-not-configured' };
-      return sendFcm(userKey, s, bodyFor(s), payload, label);
+      return sendFcm(userKey, s, bodyFor(userKey, s, payload, entry), payload, label);
     }
     if (!vapidConfigured) return { id, status: 'failed', error: 'vapid-not-configured' };
     if (needsRenewal(s)) {
@@ -557,17 +622,21 @@ export async function sendPushToUser(userKey, payload, opts = {}) {
       slog.info(`  -> ${label}: subscribed under another server key — waiting for that browser to subscribe again`);
       return { id, status: 'failed', error: 'renew' };
     }
-    const body = bodyFor(s);
+    const body = bodyFor(userKey, s, payload, entry);
     try {
       await sendWebPush(s, body, payload);
       noteResult(userKey, id, null);
+      notePending(userKey, [id], entry.seq, false);
+      unanswered.delete(id);
       slog.info(`  -> ${label}: accepted by push service`);
       return { id, status: 'accepted' };
     } catch (e) {
       const status = await handleWebPushFailure(userKey, s, entry.seq, body, payload, e, 0, Date.now());
       return { id, status, error: describeError(e) };
     }
-  }));
+  });
+  // The test button is there to find out, so it waits for the real answer.
+  return Promise.all(payload.test ? attempts : attempts.map((a, i) => withoutHolding(subId(subs[i]), a)));
 }
 
 async function sendFcm(userKey, s, body, payload, label) {
@@ -614,6 +683,7 @@ async function sendFcm(userKey, s, body, payload, label) {
           || e.code === 'messaging/invalid-registration-token'
           || e.code === 'messaging/invalid-argument');
     if (!payload.badgeOnly) noteResult(userKey, id, null);
+    unanswered.delete(id);
     slog.info(`  -> ${label}: accepted by FCM`);
     return { id, status: 'accepted' };
   } catch (e) {

@@ -34,6 +34,8 @@ import * as followUps from './followUps.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
 import * as events from './events.js';
+import * as pushI18n from './pushI18n.js';
+import { store } from './store.js';
 
 const sslog = log.scope('schedule-send');
 
@@ -436,9 +438,10 @@ async function giveUp(uKey, user, rec, e, permanent) {
       + `To: ${rec.payload.to}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
   });
   events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message });
+  const lang = store.getSettingsFor(uKey).language || 'en';
   await push.sendPushToUser(uKey, {
-    title: 'Scheduled message failed',
-    body: `${subject} — ${e.message}`,
+    title: pushI18n.t(lang, 'Scheduled message failed'),
+    body: `${rec.payload.subject || pushI18n.t(lang, '(no subject)')} — ${e.message}`,
     icon: '/icons/icon-192.png',
     tag: `hmelj-sched-fail-${rec.id}`,
     data: {},

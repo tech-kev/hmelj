@@ -240,7 +240,7 @@
   } catch (e) {
     if (e.offline) { offlineView(); return; }
     document.title = 'Hmelj';
-    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(e.message) + '</p>';
+    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(I18n.t(uid ? e.message : 'This message is no longer on the server — it was moved, deleted, or already answered.')) + '</p>';
   }
 })();
 </script>

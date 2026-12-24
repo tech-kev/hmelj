@@ -136,7 +136,9 @@ const Connection = (() => {
   function showBootOffline() {
     const panel = $el('boot-offline');
     if (!panel) return;
-    panel.hidden = false;
+    // No session, no settings: the language the login page last used.
+    I18n.init(localStorage.getItem('hmelj-lang') || (navigator.language || '').toLowerCase().slice(0, 2))
+      .catch(() => {}).then(() => { panel.hidden = false; });
     $el('boot-offline-retry')?.addEventListener('click', () => {
       $el('boot-offline-retry').disabled = true;
       stopProbe();

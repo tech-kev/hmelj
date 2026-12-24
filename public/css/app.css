@@ -5535,6 +5535,11 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 #app.offline .update-bar { --sat: 0px; }
 @media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }
 
+/* ---------- notification schedule inside a dialog (js/settings.js) ----------
+   Two times and a dash belong on one line; `.dialog input` makes every field
+   full width, which stacked them. */
+.dialog .sched-editor input[data-hm-time]:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { width: 90px; flex: 0 0 auto; }
+
 /* A question that lists what it is about, one folder per line (mass delete and
    archive in the mailbox analytics), is shown with its line breaks. */
 .dialog-message:not(.an-plan-body) { white-space: pre-line; }

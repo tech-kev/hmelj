@@ -696,7 +696,7 @@
     "Account-wide notifications": "Kontoweite Benachrichtigungen",
     "Applies to every folder in this account, unless a specific folder below has its own override.": "Gilt für jeden Ordner dieses Kontos, sofern ein Ordner unten keine eigene Einstellung hat.",
     "Per-folder overrides": "Einstellungen pro Ordner",
-    "Inherit": "Übernehmen",
+    "Inherit": "Wie Konto",
     "Always": "Immer",
     "Scheduled": "Nach Zeitplan",
     "Reschedule…": "Neu planen…",
@@ -2163,7 +2163,16 @@
     "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann",
     "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange-Kontakte sind in Hmelj schreibgeschützt – ändere sie in Outlook, der nächste Abgleich übernimmt es.",
     "No server address given": "Keine Serveradresse angegeben",
-    "A calendar needs a name": "Ein Kalender braucht einen Namen"
+    "A calendar needs a name": "Ein Kalender braucht einen Namen",
+    "Message failed to send": "Nachricht konnte nicht gesendet werden",
+    "Scheduled message failed": "Geplante Nachricht konnte nicht gesendet werden",
+    "A snoozed message could not come back": "Eine zurückgestellte Nachricht konnte nicht zurückgeholt werden",
+    "it is still in {folder}": "sie liegt noch in {folder}",
+    "This date does not exist": "Dieses Datum gibt es nicht",
+    "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
+    "[blocked image]": "[blockiertes Bild]",
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert."
   },
   "prefixes": [
     [
@@ -2611,6 +2620,10 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "der zu suchende Text ist länger als $1 Zeichen"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter „$1“: Aktion fehlgeschlagen ($2)"
     ]
   ]
 }

@@ -4664,27 +4664,28 @@ function paintOutboxBadge() {
 function describeOutboxOp(op) {
   const p = op.payload || {};
   const n = p.uids?.length || 1;
+  const box = (path) => (path === 'INBOX' ? I18n.t('Inbox') : path);
   const many = (one, more) => (n === 1 ? I18n.t(one) : `${I18n.t(more)} (${n})`);
   switch (op.type) {
     case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: shownSubject(p.payload?.subject) };
     case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: shownSubject(p.payload?.subject) };
-    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: p.folder };
-    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
-    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
+    case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: box(p.folder) };
+    case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${box(p.folder)} → ${box(p.target)}` };
+    case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${box(p.folder)} → ${box(p.target)}` };
     case 'refile': return {
       icon: p.box === 'junk' ? 'spam' : 'archive',
       title: I18n.t(p.box === 'junk'
         ? (p.revert ? 'Not spam' : 'Mark as spam')
         : (p.revert ? 'Move out of Archive' : 'Move to Archive')),
-      detail: p.folder,
+      detail: box(p.folder),
     };
     case 'flags': {
       const has = (list, f) => (list || []).some((x) => String(x).toLowerCase() === f);
-      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: p.folder };
-      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: p.folder };
-      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: p.folder };
-      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: p.folder };
-      return { icon: 'filter', title: I18n.t('Change flags'), detail: p.folder };
+      if (has(p.add, '\\seen')) return { icon: 'mail-open', title: many('Mark as read', 'Mark as read'), detail: box(p.folder) };
+      if (has(p.remove, '\\seen')) return { icon: 'mail', title: many('Mark as unread', 'Mark as unread'), detail: box(p.folder) };
+      if (has(p.add, '\\flagged')) return { icon: 'star-filled', title: many('Star', 'Star'), detail: box(p.folder) };
+      if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: box(p.folder) };
+      return { icon: 'filter', title: I18n.t('Change flags'), detail: box(p.folder) };
     }
     default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }
@@ -4752,7 +4753,7 @@ function renderOutbox() {
       title: esc(d.title), translateTitle: true,
       time: esc(fmtListTime(op.at)), timeTitle: fmtDate(op.at, { long: true }),
       sub: esc(d.detail || ''),
-      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : '',
+      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(I18n.t(op.lastError))}</span>` : '',
     });
     const menu = (x, y) => openCtxMenu(outboxMenuItems(op), x, y, { title: d.title, subtitle: d.detail || '' });
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
@@ -5239,6 +5240,9 @@ async function loadMessages() {
   const loadingTimer = setTimeout(() => {
     if (seq === loadMessagesSeq) ul.innerHTML = listLoadingHtml();
   }, 150);
+  // The views below paint themselves and return, so they get here what the mail
+  // list gets further down: a new view starts at its top.
+  if ([SCHEDULED_FOLDER, TODAY_FOLDER, ATTACH_FOLDER, OUTBOX_FOLDER].includes(state.currentFolder)) scrollListToTopOnNavigation();
   if (state.currentFolder === SCHEDULED_FOLDER) {
     clearTimeout(loadingTimer);
     return renderScheduled();
@@ -5872,7 +5876,8 @@ async function flushOutbox() {
       `${I18n.t('Some queued actions could not be applied — those messages are no longer where they were')} (${dropped.length})`,
       6000),
   });
-  if (r.sent) toast(r.sent === 1
+  if (r.refused) toast(I18n.t('Something in the Outbox could not be done. Open the Outbox to see why.'), 8000);
+  else if (r.sent) toast(r.sent === 1
     ? I18n.t('Queued action sent')
     : `${I18n.t('Queued actions sent')} (${r.sent})`);
   scheduleReconcile();
@@ -6211,7 +6216,8 @@ if ('serviceWorker' in navigator) {
  * msgUid= boot-time deep link (a fresh window opened because no existing
  * Hmelj tab was found to postMessage into instead — see sw.js). */
 async function openMessageDeepLink(accountId, folder, uid) {
-  if (!accountId || !folder || uid === undefined) return;
+  if (!accountId || !folder || uid === undefined || uid === null) return;
+  await booted;
   if (state.currentAccount !== accountId) await switchAccount(accountId);
   window.focus();
   openMessage({ uid, folder, account: { id: accountId }, seen: false });
@@ -10837,6 +10843,26 @@ function applyUsername() {
 }
 
 /* ---------- boot ---------- */
+/* Where a start was asked to lead (a notification, a shortcut, a home screen
+ * widget) has to wait until boot has opened the Inbox: its last step closes
+ * whatever is on screen by then. On a phone it is slower than any fixed delay,
+ * and a tapped notification ended up in the list instead of in the message. */
+let bootDone;
+const booted = new Promise((resolve) => { bootDone = resolve; });
+/** The query of this start. Kept for the length of it, because the login page and
+ *  an app update both load the page anew; taken out of the address, because
+ *  reloading an hour later must not open the same message again. */
+const START_QUERY_KEY = 'hmelj-start-query';
+const startQuery = (() => {
+  if (location.search) return location.search;
+  try { return sessionStorage.getItem(START_QUERY_KEY) || ''; } catch { return ''; }
+})();
+function keepStartQuery() {
+  if (!/[?&](compose|msgUid|view)=/.test(location.search)) return;
+  try { sessionStorage.setItem(START_QUERY_KEY, location.search); } catch { return; }
+  history.replaceState(history.state, '', location.pathname);
+}
+
 async function boot() {
   Connection.start();
   // A failed session read used to be indistinguishable from "not logged in", so
@@ -10853,6 +10879,7 @@ async function boot() {
     if (!session) { Connection.showBootOffline(); return; }
     state.offlineBoot = true;
   }
+  keepStartQuery();
   if (!session.loggedIn) { location.replace('/login.html'); return; }
   // Before anything reads or writes the offline store: it binds to this login,
   // and wipes itself if the last person to use this device was someone else.
@@ -10972,6 +10999,7 @@ async function boot() {
       // in its no-mailbox state: the list explains what is missing and offers the
       // wizard again, and every mail action does the same. Stop here rather than
       // loading mail there is none of.
+      bootDone(); // the calendar and a blank message do without a mailbox
       return;
     }
     state.accounts = await API.accounts();
@@ -11010,6 +11038,7 @@ async function boot() {
   // launch sitting at rest has no history entry of ours to catch that
   // press at all yet (see the block above closeMessage()).
   navPush();
+  bootDone();
 
   // periodic refresh of folder counts — skipped entirely while the server is
   // unreachable, so an outage doesn't turn into a "Cannot load folders" toast
@@ -11075,9 +11104,10 @@ async function boot() {
 /** Tapping a native notification hands its routing data here (the same payload
  * sw.js gets) — the browser equivalent of the ?msgAccount= deep link handled at
  * the bottom of this file. */
-window.onCodexaPushTapped = (data) => {
+window.onCodexaPushTapped = async (data) => {
   const d = typeof data === 'string' ? (() => { try { return JSON.parse(data); } catch { return null; } })() : data;
   if (!d) return;
+  await booted; // the shell calls this as soon as the page has loaded
   // A calendar reminder carries no folder at all, so the mail check below would
   // silently swallow it — the tap would do nothing and nothing would say why.
   if (d.kind === 'calendar') { openFolder(CALENDAR_FOLDER); return; }
@@ -11160,31 +11190,19 @@ function initListHeader() {
   }
 }
 
-// PWA shortcut: /?compose=1 opens a blank composer
-if (new URLSearchParams(location.search).get('compose')) {
-  addEventListener('load', () => setTimeout(() => Compose.open(), 300));
-}
-
-// Notification deep link: sw.js opens /?msgAccount=&msgFolder=&msgUid= when
-// a notification is tapped and no existing Hmelj tab was found to hand the
-// message to directly instead (see openMessageDeepLink + the SW's
-// 'notificationclick' handler). Same 300ms settle delay as ?compose=1 above
-// — boot() needs to have picked an account/loaded folders first.
+// Where this start leads, once boot is through (see `booted`): a home screen
+// shortcut (/?compose=1), or a notification that sw.js opened a window for
+// because there was none to hand it to — /?msgAccount=&msgFolder=&msgUid= for a
+// message, /?view=calendar and /?view=followup for the two kinds of reminder.
 {
-  const qs = new URLSearchParams(location.search);
+  const qs = new URLSearchParams(startQuery);
+  const go = (fn) => booted.then(() => { try { sessionStorage.removeItem(START_QUERY_KEY); } catch { /* none kept */ } return fn(); });
   const msgAccount = qs.get('msgAccount'), msgFolder = qs.get('msgFolder'), msgUid = qs.get('msgUid');
-  if (msgAccount && msgFolder && msgUid !== null) {
-    addEventListener('load', () => setTimeout(() => openMessageDeepLink(msgAccount, msgFolder, msgUid), 300));
-  }
-  // The same thing for a tapped calendar reminder, which sw.js opens as
-  // /?view=calendar when it found no tab to hand the event to instead.
-  if (qs.get('view') === 'calendar') {
-    addEventListener('load', () => setTimeout(() => openFolder(CALENDAR_FOLDER), 300));
-  }
-  // …and for a tapped follow-up reminder, opened as /?view=followup.
-  if (qs.get('view') === 'followup') {
-    addEventListener('load', () => setTimeout(() => openFolder(FOLLOWUP_FOLDER), 300));
-  }  // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
+  if (qs.get('compose')) go(() => Compose.open());
+  else if (msgAccount && msgFolder && msgUid !== null) go(() => openMessageDeepLink(msgAccount, msgFolder, msgUid));
+  else if (qs.get('view') === 'calendar') go(() => openFolder(CALENDAR_FOLDER));
+  else if (qs.get('view') === 'followup') go(() => openFolder(FOLLOWUP_FOLDER));
+  // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
   // sends a code, never text, so only these sentences can appear.
   const linkResult = qs.get('oidc_link');
   if (qs.get('settings') === 'security' && linkResult) {

@@ -48,8 +48,9 @@ export function done(uKey, accountId, folder, messages) {
   save(uKey, list.filter((e) => !is(e)));
 }
 
-/** What an earlier process left behind for this account, by folder — removed
- *  as it is handed out. */
+/** What an earlier process left behind for this account, by folder. It is this
+ *  process's from here on, and stays written down until done() — the next
+ *  restart may come just as quickly. */
 export function takeInterrupted(uKey, accountId) {
   const key = `${uKey}\u0000${accountId}`;
   if (taken.has(key)) return [];
@@ -57,10 +58,11 @@ export function takeInterrupted(uKey, accountId) {
   const list = load(uKey);
   const mine = list.filter((e) => e.accountId === accountId && e.run !== RUN);
   if (!mine.length) return [];
-  save(uKey, list.filter((e) => !mine.includes(e)));
+  const alive = mine.filter((e) => Date.now() - e.at <= MAX_AGE_MS);
+  for (const e of alive) e.run = RUN;
+  save(uKey, list.filter((e) => !mine.includes(e) || alive.includes(e)));
   const byFolder = new Map();
-  for (const e of mine) {
-    if (Date.now() - e.at > MAX_AGE_MS) continue;
+  for (const e of alive) {
     if (!byFolder.has(e.folder)) byFolder.set(e.folder, []);
     byFolder.get(e.folder).push(e.m);
   }

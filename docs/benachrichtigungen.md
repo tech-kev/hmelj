@@ -70,7 +70,7 @@ Sende eine Testbenachrichtigung. Neben jedem Gerät steht dann, was daraus gewor
 
 - **Browser blockiert:** Auf das Symbol links neben der Adresse klicken, Benachrichtigungen erlauben, Seite neu laden.
 - **App hinter einem Proxy:** Der Proxy darf `/api/device/stream` nicht puffern und eine stille Verbindung nicht vor 60 Sekunden trennen. Der Server schickt alle 45 Sekunden ein Lebenszeichen.
-- **Gerät verloren:** In der Geräteliste entfernen. Es bekommt sofort nichts mehr. Ändere zusätzlich dein Passwort, denn wer dort noch angemeldet ist, kann es wieder einschalten.
+- **Gerät verloren:** In der Geräteliste entfernen. Es bekommt sofort nichts mehr. Ist dort noch jemand angemeldet, trägt es sich beim nächsten Öffnen von Hmelj aber wieder ein. Ändere deshalb zusätzlich dein Passwort, das meldet alle Geräte ab.
 
 ## Firebase statt eigener Verbindung (optional)
 

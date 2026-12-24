@@ -3048,14 +3048,20 @@ app.get('/api/holidays', (req, res) => {
   }));
   res.json(list);
 });
-app.patch('/api/holidays', (req, res) => res.json(store.saveHolidayOverrides(req.body || {})));
+// The map is complete for ONE year, the one Settings has on screen; what was
+// chosen for the others stays.
+app.patch('/api/holidays', (req, res) => {
+  const year = String(+req.query.year || '');
+  const others = year ? Object.entries(store.getHolidayOverrides()).filter(([date]) => !date.startsWith(`${year}-`)) : [];
+  res.json(store.saveHolidayOverrides({ ...Object.fromEntries(others), ...(req.body || {}) }));
+});
 
 // Custom (user-added, non-Slovenian-specific) holidays — {month, day, name, workFree},
 // no year: recurs every year automatically, same as the built-in entries.
 app.post('/api/holidays/custom', (req, res) => {
   const { month, day, name, workFree } = req.body || {};
   const m = +month, d = +day;
-  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31) || !String(name || '').trim()) {
+  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= new Date(2024, m, 0).getDate()) || !String(name || '').trim()) {
     return res.status(400).json({ error: 'A valid month, day and name are required' });
   }
   const list = store.getCustomHolidays();
@@ -4224,7 +4230,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
           if (attribs.height) preserved.height = attribs.height;
           const sizeStyle = extractSizeStyle(attribs.style);
           if (sizeStyle) preserved.style = sizeStyle;
-          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || '[blocked image]', 'data-blocked-src': src, class: 'blocked-image' } };
+          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || pushI18n.t(store.getSettings().language, '[blocked image]'), 'data-blocked-src': src, class: 'blocked-image' } };
         }
         const out = { ...attribs };
         delete out.srcset; // src has no http(s) scheme to anchor trust on — don't trust an unrelated srcset either
@@ -5771,6 +5777,14 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
+  // From the outbox of a device that was offline: it sends again whatever it got
+  // no answer for, including a message that did arrive. Once is enough. Here and
+  // not further up: a request refused above has sent nothing.
+  if (payload.sendKey) {
+    const key = String(payload.sendKey).slice(0, 100);
+    delete payload.sendKey;
+    if (!cache.claimFilterSend(currentUser().viewerKey, '', key, 'outbox')) return res.json({ queued: true, already: true });
+  }
   // The Message-ID, minted now — before the message is held back, queued or
   // sent — so that whichever of the three exits below it takes, the id rides
   // along in the payload and is the one that goes out. Always minted here,
@@ -5888,9 +5902,10 @@ app.post('/api/send', wrap(async (req, res) => {
     // mechanism. If push isn't set up anywhere, the draft is still sitting
     // in Drafts either way — never silent data loss, just less immediate.
     // Always to the person who actually clicked send, not the account owner.
+    const senderLang = store.getSettingsFor(senderKey).language || 'en';
     await push.sendPushToUser(senderKey, {
-      title: 'Message failed to send',
-      body: `${payload.subject || '(no subject)'} — ${e.message}`,
+      title: pushI18n.t(senderLang, 'Message failed to send'),
+      body: `${payload.subject || pushI18n.t(senderLang, '(no subject)')} — ${e.message}`,
       icon: '/icons/icon-192.png',
       tag: `hmelj-send-fail-${Date.now()}`,
       data: draftUid ? { accountId: acc.id, folder: acc.draftsFolder, uid: draftUid } : {},
@@ -5904,6 +5919,7 @@ app.post('/api/send', wrap(async (req, res) => {
 // body preview — which is why this runs at startup rather than waiting for
 // whichever page happens to re-register next.
 push.reconcileSubscriptionOwners();
+push.resumePending().catch((e) => log.warn('Resuming notifications failed:', e.message));
 
 app.listen(config.port, config.host, () => {
   console.log(`\n  🌿  Hmelj webmail running at http://${config.host}:${config.port}`);

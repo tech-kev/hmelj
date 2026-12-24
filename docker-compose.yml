@@ -28,6 +28,9 @@ services:
       - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
       - VAPID_SUBJECT=${VAPID_SUBJECT:-}
       - LOG=${LOG:-info}
+      # Quiet hours (Settings → Scheduler) are read against this clock. Without it
+      # the container runs on UTC and they are off by one or two hours.
+      - TZ=${TZ:-Europe/Berlin}
       # Sign in with OpenID Connect (Authentik), see README. Empty = unset.
       - OIDC_ENABLED=${OIDC_ENABLED:-}
       - OIDC_ISSUER=${OIDC_ISSUER:-}

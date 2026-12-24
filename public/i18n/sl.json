@@ -2163,7 +2163,16 @@
     "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite.",
     "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Stiki Exchange so v Hmelju samo za branje – spremenite jih v Outlooku, naslednja sinhronizacija jih bo prevzela.",
     "No server address given": "Naslov strežnika ni naveden",
-    "A calendar needs a name": "Koledar potrebuje ime"
+    "A calendar needs a name": "Koledar potrebuje ime",
+    "Message failed to send": "Sporočila ni bilo mogoče poslati",
+    "Scheduled message failed": "Načrtovanega sporočila ni bilo mogoče poslati",
+    "A snoozed message could not come back": "Odloženega sporočila ni bilo mogoče vrniti",
+    "it is still in {folder}": "še vedno je v mapi {folder}",
+    "This date does not exist": "Ta datum ne obstaja",
+    "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Nečesa v odhodni pošti ni bilo mogoče izvesti. Odpri odhodno pošto, tam je razlog.",
+    "[blocked image]": "[blokirana slika]",
+    "Saved back to Drafts.": "Znova shranjeno med osnutke."
   },
   "prefixes": [
     [
@@ -2611,6 +2620,10 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "iskano besedilo je daljše od $1 znakov"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter »$1«: dejanje ni uspelo ($2)"
     ]
   ]
 }

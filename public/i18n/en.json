@@ -2163,7 +2163,16 @@
     "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it.",
     "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.",
     "No server address given": "No server address given",
-    "A calendar needs a name": "A calendar needs a name"
+    "A calendar needs a name": "A calendar needs a name",
+    "Message failed to send": "Message failed to send",
+    "Scheduled message failed": "Scheduled message failed",
+    "A snoozed message could not come back": "A snoozed message could not come back",
+    "it is still in {folder}": "it is still in {folder}",
+    "This date does not exist": "This date does not exist",
+    "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
+    "[blocked image]": "[blocked image]",
+    "Saved back to Drafts.": "Saved back to Drafts."
   },
   "prefixes": [
     [

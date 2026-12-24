@@ -530,6 +530,7 @@ const Settings = (() => {
     refreshOfflineUsage();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
+      if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
       e.target.disabled = true;
       // Commit first: pressing Download now with a larger number typed but
       // not yet committed (no change event yet) should download that number.
@@ -547,10 +548,7 @@ const Settings = (() => {
       if (!await Dialog.confirm(
         I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.'),
         { title: I18n.t('Delete saved mail'), okLabel: I18n.t('Delete'), danger: true })) return;
-      await Offline.wipe();
-      // wipe() also clears the outbox, and a sidebar row counting a queue that
-      // no longer exists would outlive it.
-      await Outbox.init();
+      await Offline.clearMail();
       toast(I18n.t('Saved mail deleted'));
       refreshOfflineUsage();
     });
@@ -3661,7 +3659,16 @@ const Settings = (() => {
         cb.checked = preset === 'all' ? true : preset === 'none' ? false : preset === 'weekdays' ? weekdays.has(day) : weekend.has(day);
         cb.dispatchEvent(new Event('change'));
       });
+      // Once for all seven days, and this one bubbles: the inline editor saves
+      // on the change it hears about.
+      gridWrap.dispatchEvent(new Event('change', { bubbles: true }));
     }));
+    // A schedule has no "no time": an emptied field gets back what it said,
+    // instead of being saved as the 08:00/18:00 fallback while it looks empty.
+    container.addEventListener('focusin', (e) => { if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target)) e.target.dataset.last = e.target.value; });
+    container.addEventListener('change', (e) => {
+      if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target) === '') { e.target.value = e.target.dataset.last || e.target.defaultValue; e.stopPropagation(); }
+    });
   }
 
   /** Reads a schedule editor instance's current DOM state back into the
@@ -3793,7 +3800,7 @@ const Settings = (() => {
         const h = schedulerHolidayList.find((x) => x.date === c.dataset.date);
         if (h && c.checked !== h.workFreeDefault) overrides[c.dataset.date] = c.checked;
       });
-      try { await API.saveHolidayOverrides(overrides); toast('Saved'); }
+      try { await API.saveHolidayOverrides(overrides, schedulerHolidayYear); toast('Saved'); }
       catch (e) { toast('Save failed: ' + e.message); }
     }));
 
@@ -3812,6 +3819,10 @@ const Settings = (() => {
     document.getElementById('sch-hol-add').addEventListener('click', async () => {
       const name = document.getElementById('sch-hol-new-name').value.trim();
       if (!name) { toast(I18n.t('Enter a name for the holiday')); return; }
+      // 29 February counts: it is a holiday in the years that have one.
+      const lastDay = new Date(2024, +document.getElementById('sch-hol-new-month').value, 0).getDate();
+      const day = +document.getElementById('sch-hol-new-day').value;
+      if (!(Number.isInteger(day) && day >= 1 && day <= lastDay)) { toast(I18n.t('This date does not exist')); return; }
       const data = {
         month: +document.getElementById('sch-hol-new-month').value,
         day: +document.getElementById('sch-hol-new-day').value,
@@ -4253,7 +4264,7 @@ const Settings = (() => {
     renderSsoCard();
     renderTotpCard();
     if (totpState === null) {
-      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch(() => {});
+      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch((e) => { const card = document.getElementById('totp-card'); if (card) card.innerHTML = `<div class="set-hint">${esc(e.message)}</div>`; });
     }
     renderAppPasswords();
     if (apList === null) loadAppPasswords().then(renderAppPasswords);
@@ -5797,7 +5808,12 @@ const Settings = (() => {
 
   async function renderAdmin() {
     body().innerHTML = `<p class="set-hint" style="grid-column:auto">Loading…</p>`;
-    [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    try {
+      [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    } catch (e) {
+      if (tab === 'admin') body().innerHTML = `<p class="set-hint" style="grid-column:auto;color:var(--danger)">${esc(e.message)}</p>`;
+      return;
+    }
     body().innerHTML = `
       <div class="card-list">${adminUsers.map(userRow).join('')}</div>
       <p class="set-section" style="border:0;margin-top:20px">Sign-up</p>
@@ -6171,6 +6187,12 @@ const Settings = (() => {
   // the raw category next to the method+path in the entry's own detail, so a
   // new category added server-side degrades to something readable rather than
   // to blank.
+  /** The server's own lines in a detail; what a mail server said stays as it is. */
+  const logDetail = (text) => String(text).split('\n').map((line) => {
+    const m = /^(Message|Folder|To): (.*)$/.exec(line);
+    return m ? `${I18n.t(m[1])}: ${m[2]}` : I18n.t(line);
+  }).join('\n');
+
   const LOG_CATEGORY = {
     filter: 'Filters', sync: 'Account sync', send: 'Sending', flags: 'Marking read/unread',
     move: 'Moving messages', delete: 'Deleting messages', folder: 'Folders',
@@ -6206,7 +6228,7 @@ const Settings = (() => {
         <span class="log-when">${esc(logAgo(e.at))}${e.count > 1 ? ` <span class="log-count">×${e.count}</span>` : ''}</span>
       </button>
       ${open ? `<div class="log-detail">
-        ${e.detail ? `<pre>${esc(e.detail)}</pre>` : ''}
+        ${e.detail ? `<pre>${esc(logDetail(e.detail))}</pre>` : ''}
         <div class="log-meta">
           <span>${I18n.t('Last')}: ${esc(fmtDate(when, { long: true }))}</span>
           ${e.count > 1 ? `<span>${I18n.t('First')}: ${esc(fmtDate(new Date(e.firstAt), { long: true }))}</span>` : ''}
