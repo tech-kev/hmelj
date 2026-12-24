@@ -1,6 +1,8 @@
 import { store } from './store.js';
 import { listMessages, getMessage, getAttachment, moveMessages, copyMessages, setFlags, deleteMessages } from './mailClient.js';
 import { sendMail } from './smtpClient.js';
+import { mayAnswer, isRobotAddress } from './outOfOffice.js';
+import { myAddressesFor } from './contacts.js';
 import { currentUser } from './session.js';
 // cache.js is safe to import here; sync.js is not (it imports this module), which
 // is why folder-cache reconciliation is reported back to the caller instead.
@@ -105,6 +107,26 @@ function samePath(a, b) {
   return x.toUpperCase() === 'INBOX' && y.toUpperCase() === 'INBOX';
 }
 
+/** A text rule nobody has filled in yet. Every text contains "", so taken
+ *  literally it matched — and moved, or deleted — every message there is. */
+const isBlank = (r) => r.op === 'contains' && !['size', 'date'].includes(r.field) && !String(r.value ?? '').trim();
+
+/** Does this filter want this message? `fullText` is null when the text could
+ *  not be read. Without a single rule that says something, only "all messages"
+ *  matches. */
+export function matches(msg, filter, fullText = '') {
+  if (filter.match === 'always') return true;
+  const rules = (filter.rules || []).filter((r) => !isBlank(r));
+  if (!rules.length) return false;
+  return filter.match === 'any' ? rules.some((r) => testRule(msg, r, fullText)) : rules.every((r) => testRule(msg, r, fullText));
+}
+
+/** "Is exactly" for people: the address, the name, or both as written. */
+function isPerson(p, needle) {
+  const name = String(p?.name || '').toLowerCase(), address = String(p?.address || '').toLowerCase();
+  return !!needle && [name, address, `${name} ${address}`, `${name} <${address}>`].includes(needle);
+}
+
 function testRule(msg, rule, fullText) {
   const { field, op } = rule;
   let value = rule.value;
@@ -114,7 +136,7 @@ function testRule(msg, rule, fullText) {
     const target = parseInt(value, 10) * 1024; // value in KB
     if (op === 'greater') return size > target;
     if (op === 'less') return size < target;
-    return size === target;
+    return Math.round(size / 1024) === parseInt(value, 10); // to the byte, nothing ever would be
   }
   if (field === 'date') {
     const d = fieldValue(msg, 'date');
@@ -125,9 +147,13 @@ function testRule(msg, rule, fullText) {
     return d.toDateString() === target.toDateString();
   }
 
-  const subject = field === 'content' ? (fullText || '') : String(fieldValue(msg, field));
+  // An unreadable text does not "not contain" anything either.
+  if (field === 'content' && fullText === null) return false;
+  const subject = field === 'content' ? fullText : String(fieldValue(msg, field));
   const hay = subject.toLowerCase();
   const needle = String(value || '').toLowerCase();
+  if (op === 'is' && field === 'from') return isPerson(msg.from, needle.trim());
+  if (op === 'is' && field === 'to') return (msg.to || []).some((p) => isPerson(p, needle.trim()));
   if (op === 'contains') return hay.includes(needle);
   if (op === 'notContains') return !hay.includes(needle);
   if (op === 'is') return hay === needle;
@@ -244,7 +270,10 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   // undefined in practice, but treat a missing accountId as "matches
   // nothing account-specific" rather than throwing.
   const activeAccountId = currentUser().accountId || null;
-  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId));
+  // "All accounts" before the account's own, as Settings lists them and says:
+  // the stored order is the one they were created in.
+  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId))
+    .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
   if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [] };
 
   const messages = providedMessages || (await listMessages(folder, { page: 1, pageSize: 200, unreadOnly: onlyUnseen })).messages;
@@ -269,15 +298,10 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
         try {
           const full = await getMessage(folder, msg.uid);
           fullText = full.text || full.html || '';
-        } catch { /* skip content test */ }
+        } catch { fullText = null; }
       }
 
-      let match;
-      if (filter.match === 'always') match = true;
-      else if (filter.match === 'any') match = (filter.rules || []).some((r) => testRule(msg, r, fullText));
-      else match = (filter.rules || []).every((r) => testRule(msg, r, fullText));
-
-      if (!match) continue;
+      if (!matches(msg, filter, fullText)) continue;
       // `once`: has this filter already been applied to this message? True
       // exactly once, forever after false (cache.js#claimFilterApplied). It is
       // what lets the automatic run reach back over a catch-up window that
@@ -392,6 +416,13 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
               const full = await getMessage(folder, msg.uid);
               const replyTo = full.replyTo?.[0]?.address || full.from?.[0]?.address;
               if (!replyTo) break;
+              // Newsletters, lists, robots and one's own mail get no answer —
+              // the same rules as the out-of-office reply, for the same reason:
+              // two machines answering each other never stop.
+              if (!mayAnswer(full.headers || {}) || isRobotAddress(replyTo) || myAddressesFor(currentUser().userKey).has(replyTo.toLowerCase())) {
+                flog.debug(`${filter.name}: message ${msg.uid} is automatic or our own — not answering`);
+                break;
+              }
               if (!claimSend(full, folder, msg.uid, filter)) {
                 flog.debug(`${filter.name}: already auto-replied to message ${msg.uid} once — not sending again`);
                 break;
@@ -400,9 +431,10 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
                 await sendMail({
                   identityId: identityIdForCurrentAccount(),
                   to: replyTo,
-                  subject: 'Re: ' + full.subject,
+                  subject: `${/^re:/i.test(full.subject || '') ? '' : 'Re: '}${full.subject || ''}`,
                   text: action.value || '',
                   inReplyTo: full.messageId,
+                  autoReply: true,
                 });
               } catch (e) {
                 releaseSend(full, folder, msg.uid, filter);

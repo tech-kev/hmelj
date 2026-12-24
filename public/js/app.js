@@ -652,20 +652,28 @@ function themeColorsForFrame() {
 
 /* ---------- date formatting ---------- */
 const MONTHS = { get list() { return I18n.months(); } };
-function fmtDate(d, { long = false } = {}) {
+/** The time of day, by Settings › Time format. */
+function fmtTime(d) {
+  d = new Date(d);
+  const min = String(d.getMinutes()).padStart(2, '0');
+  if (state.settings.timeFormat === '12') return `${d.getHours() % 12 || 12}:${min} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+  return `${String(d.getHours()).padStart(2, '0')}:${min}`;
+}
+
+/** The date of an all-day event, which is kept as UTC midnight. */
+function fmtDay(ms) {
+  const u = new Date(ms);
+  return fmtDate(new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), 12), { dateOnly: true });
+}
+
+function fmtDate(d, { long = false, dateOnly = false } = {}) {
   if (!d) return '';
   d = new Date(d);
   const s = state.settings;
   const pad = (n) => String(n).padStart(2, '0');
-  let time;
-  if (s.timeFormat === '12') {
-    const h = d.getHours() % 12 || 12;
-    time = `${h}:${pad(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-  } else {
-    time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
+  const time = fmtTime(d);
   const today = new Date();
-  if (!long && d.toDateString() === today.toDateString()) return time;
+  if (!long && !dateOnly && d.toDateString() === today.toDateString()) return time;
   let date;
   switch (s.dateFormat) {
     case 'MM/DD/YYYY': date = `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`; break;
@@ -675,7 +683,7 @@ function fmtDate(d, { long = false } = {}) {
   }
   // Non-today rows in the compact list column also get the time now (used to
   // be date-only); the date cell has no nowrap so this wraps to two lines.
-  return `${date} ${time}`;
+  return dateOnly ? date : `${date} ${time}`;
 }
 
 /* ---------- folders ---------- */
@@ -3635,11 +3643,15 @@ async function paintToday({ quiet = false } = {}) {
   const scroller = ul; // .msg-list is its own scroll container
   const keepScroll = quiet ? scroller?.scrollTop || 0 : 0;
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  const from = d0.getTime(), to = from + 864e5;
+  const from = d0.getTime(), to = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1).getTime();
+  const allDayNow = Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate());
   // Each source on its own: a calendar that cannot be read must not take the
   // unread mail down with it.
   const [events, snoozed, unread] = await Promise.all([
-    API.calendarEvents(from, to).then((r) => r.events || []).catch(() => null),
+    // An all-day event is stored midnight to midnight UTC, so by the clock
+    // yesterday's runs an hour or two into today: it goes by its dates instead.
+    API.calendarEvents(from, to).then((r) => (r.events || []).filter((ev) => !ev.allDay
+      || (ev.start <= allDayNow && ev.end > allDayNow))).catch(() => null),
     API.snoozed().catch(() => null),
     API.unified('inbox', { unread: true, hideMuted: true }).then((r) => r.messages || []).catch(() => null),
     refreshFollowUps().catch(() => {}),
@@ -6211,8 +6223,7 @@ function rowKey(m) {
 /** Every key a row's actions may touch — one per message of a conversation,
  *  all in the row's own folder (see rowUids on why the thread's uids are the
  *  ones listed in THIS folder). */
-function rowKeys(m) {
-  const fb = rowFallback();
+function rowKeys(m, fb = rowFallback()) {
   const account = m?.account?.id || fb.account;
   const folder = (m?.threadUids?.length && m.threadFolder) || m?.folder || fb.folder;
   return rowUids(m).map((u) => makeRowKey(account, folder, u));
@@ -6463,8 +6474,10 @@ async function collectListKeys(request, total, { onPage = null, stopped = () => 
     if (data._local) throw new Error(I18n.t('Not available offline'));
     for (const m of data.messages || []) {
       // The rows of a single folder name neither account nor folder; the ones
-      // on screen by now may belong to another.
-      for (const u of rowUids(m)) keys.add(makeRowKey(m.account?.id || fallback.account, m.folder || fallback.folder, u));
+      // on screen by now may belong to another. The keys are rowKeys', as for
+      // a ticked row: a conversation answered last is drawn from Sent while
+      // its uids are the Inbox's, and pairing the two would hit other mail.
+      for (const k of rowKeys(m, fallback)) keys.add(k);
     }
     if (!(data.messages || []).length) break;
   }
@@ -8349,8 +8362,10 @@ function inviteWhen(inv) {
   const s = inv.start, e = inv.end;
   if (!s) return '';
   if (inv.allDay) {
-    const from = fmtDate(s.iso, { long: false });
-    return e && e.iso !== s.iso ? `${from} – ${fmtDate(e.iso, { long: false })}` : from;
+    // Dates, not moments: no time of day, no zone, and an end that names the
+    // day AFTER the last one.
+    const from = Date.parse(s.iso), to = e ? Date.parse(e.iso) - 864e5 : from;
+    return to > from ? `${fmtDay(from)} – ${fmtDay(to)}` : fmtDay(from);
   }
   if (s.floating) {
     const t = (x) => String(x.iso).replace('T', ' ').slice(0, 16);
@@ -8360,7 +8375,7 @@ function inviteWhen(inv) {
   if (!e) return from;
   // Same day: the end needs only its time, which is how anyone reads a meeting.
   const sameDay = new Date(s.iso).toDateString() === new Date(e.iso).toDateString();
-  return `${from} – ${sameDay ? fmtDate(e.iso, { long: false }).split(' ').pop() : fmtDate(e.iso, { long: true })}`;
+  return `${from} – ${sameDay ? fmtTime(e.iso) : fmtDate(e.iso, { long: true })}`;
 }
 
 /** What kind of calendar message this is, in a word. */
@@ -8389,7 +8404,8 @@ function invitationHtml(msg) {
   if (inv.attendees.length) {
     // Everyone, but the count first: a 30-person invitation should say 30
     // rather than filling the pane before the message starts.
-    const list = inv.attendees.map((a) => addrChip(a)).join(', ');
+    // Each with their answer, which on a reply is the whole message.
+    const list = inv.attendees.map((a) => addrChip(a) + (INVITE_ANSWER[a.status] ? ` · ${esc(I18n.t(INVITE_ANSWER[a.status]))}` : '')).join(', ');
     rows.push([`${I18n.t('Attendees')} (${inv.attendees.length})`, `<span class="mv-inv-people">${list}</span>`]);
   }
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
@@ -8404,6 +8420,9 @@ function invitationHtml(msg) {
     </div>` : ''}
   </div>`;
 }
+
+/** An attendee's PARTSTAT in words; NEEDS-ACTION is no answer and says nothing. */
+const INVITE_ANSWER = { ACCEPTED: 'Accepted', DECLINED: 'Declined', TENTATIVE: 'Maybe' };
 
 const INVITE_VERB = {
   accept: { title: 'Accept', done: 'Accepted' },
@@ -10500,7 +10519,7 @@ function bindToolbar() {
         try { matched += (await API.runFilters('INBOX', a.id)).matched; } catch { /* skip unreachable */ }
       }
     } else {
-      matched = (await API.runFilters(state.currentFolder)).matched;
+      try { matched = (await API.runFilters(state.currentFolder)).matched; } catch (e) { return toast(e.message); }
     }
     toast(`Filters matched ${matched} message(s)`);
     loadMessages(); loadFolders();

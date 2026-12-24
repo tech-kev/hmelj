@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Aujourd'hui",
     "Remind me": "Me le rappeler",
-    "Stay quiet when mail notifications are": "Rester silencieux quand les notifications de messages sont",
+    "Stay quiet when mail notifications are": "Rester silencieux quand les notifications de messages le sont aussi",
     "Whatever the event asks for": "Selon ce que demande l'événement",
     "At the time of the event": "À l'heure de l'événement",
     "minutes before": "minutes avant",
@@ -2133,7 +2133,25 @@
     "Device": "Appareil",
     "This file is not a font": "Ce fichier n'est pas une police",
     "Your mailbox password": "Votre mot de passe de messagerie",
-    "Nothing snoozed. Press and hold a message to snooze it.": "Rien de reporté. Appuyez longuement sur un message pour le reporter."
+    "Nothing snoozed. Press and hold a message to snooze it.": "Rien de reporté. Appuyez longuement sur un message pour le reporter.",
+    "The invitation names no organizer to answer": "L’invitation ne nomme aucun organisateur à qui répondre",
+    "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue",
+    "Choose a folder": "Choisir un dossier",
+    "Fill in at least one rule, or choose “All messages”.": "Remplissez au moins une règle ou choisissez « Tous les messages ».",
+    "Add at least one action.": "Ajoutez au moins une action.",
+    "Choose a folder for the action.": "Choisissez un dossier pour l’action.",
+    "Enter a valid email address to redirect to.": "Saisissez une adresse e-mail valide pour la redirection.",
+    "Write the text of the automatic reply.": "Rédigez le texte de la réponse automatique.",
+    "Not a valid regular expression": "Expression régulière non valide",
+    "not a valid regular expression": "expression régulière non valide",
+    "nothing to find": "le texte à rechercher manque",
+    "Rule {n}": "Règle {n}",
+    "What is in Trash already is deleted permanently.": "Ce qui se trouve déjà dans la corbeille est supprimé définitivement.",
+    "The end is before the start": "La fin est avant le début",
+    "Unknown time zone": "Fuseau horaire inconnu",
+    "Delete “{title}”?": "Supprimer « {title} » ?",
+    "Stop sharing {name}?": "Ne plus partager « {name} » ?",
+    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule."
   },
   "prefixes": [
     [
@@ -2367,6 +2385,10 @@
     [
       "To: ",
       "À : "
+    ],
+    [
+      "The mail server refused: ",
+      "Le serveur de messagerie a refusé : "
     ]
   ],
   "regexes": [
@@ -2561,6 +2583,14 @@
     [
       "^\"(.*)\" may or may not have been sent$",
       "« $1 » a peut-être été envoyé, peut-être pas"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "l'expression est trop lente et bloquerait le serveur à chaque message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "le texte à rechercher dépasse $1 caractères"
     ]
   ]
 }

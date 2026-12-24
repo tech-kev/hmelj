@@ -43,7 +43,7 @@ import * as calendarBackends from './calendar/index.js';
 import * as cache from './cache.js';
 import { store } from './store.js';
 import { xmlEscape } from './dav/client.js';
-import { parseCalendar, patchEvent } from './icalendar.js';
+import { parseCalendar, patchEvent, unfold, foldLine } from './icalendar.js';
 import { newCard, serializeCard } from './vcard.js';
 import { userKey, runAsUser, listUsers, loginAllowed, loginFailed, loginSucceeded } from './session.js';
 import { log } from './log.js';
@@ -61,23 +61,33 @@ const etagOf = (text) => `"${crypto.createHash('sha1').update(text).digest('hex'
  * Masks an event down to the fact that the time is taken.
  *
  * The "partly joined" half of the feature: a household calendar can show that
- * Thursday afternoon is busy without showing who you are seeing. Done by
- * PATCHING the stored document rather than rebuilding it, so nothing depends on
- * this file understanding every property an event might carry — anything not
- * named here is removed outright, which is the safe direction for a mask.
+ * Thursday afternoon is busy without showing who you are seeing.
+ *
+ * What is served is what is NAMED here, and nothing else. It was the other way
+ * round, a list of what to take out, and an event with a reminder still gave
+ * its title away: a VALARM carries it as its DESCRIPTION. So a property nobody
+ * thought of is left out, and so is every component inside the event.
  */
+const BUSY_KEEPS = new Set(['UID', 'DTSTAMP', 'DTSTART', 'DTEND', 'DURATION', 'RRULE', 'RDATE', 'EXDATE',
+  'RECURRENCE-ID', 'SEQUENCE', 'STATUS', 'TRANSP', 'CREATED', 'LAST-MODIFIED']);
 function maskBusy(ical) {
-  return patchEvent(ical, {
-    SUMMARY: 'SUMMARY:Busy',
-    LOCATION: null,
-    DESCRIPTION: null,
-    ATTENDEE: null,
-    ORGANIZER: null,
-    URL: null,
-    ATTACH: null,
-    CATEGORIES: null,
-    'X-ALT-DESC': null,
-  });
+  const out = [];
+  const inside = []; // the components we are in, outermost first
+  for (const line of unfold(ical).split('\n').filter(Boolean)) {
+    const [, verb, name] = /^(BEGIN|END):(.*)$/i.exec(line.trim()) || [];
+    if (/^BEGIN$/i.test(verb || '')) inside.push(name.trim().toUpperCase());
+    const at = inside.join('/');
+    const event = at === 'VCALENDAR/VEVENT';
+    if (at.startsWith('VCALENDAR/VTIMEZONE') || (event && verb)) {
+      out.push(line);
+      if (event && /^BEGIN$/i.test(verb)) out.push('SUMMARY:Busy');
+    } else if (event || at === 'VCALENDAR') {
+      const prop = line.split(/[:;]/, 1)[0].trim().toUpperCase();
+      if (verb || (event ? BUSY_KEEPS.has(prop) : ['VERSION', 'PRODID', 'CALSCALE'].includes(prop))) out.push(line);
+    }
+    if (/^END$/i.test(verb || '')) inside.pop();
+  }
+  return `${out.map(foldLine).join('\r\n')}\r\n`;
 }
 
 /** Members of a published CALENDAR, as `{name, ical, etag, calendarId, uid}`. */

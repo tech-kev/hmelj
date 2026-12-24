@@ -2185,7 +2185,9 @@ const Settings = (() => {
     // deleted, or one typed in another client) is carried as its own option
     // rather than left unmatched — an unmatched <select> silently reports the
     // FIRST option instead, quietly retargeting the filter on the next save.
-    const missing = value && !known ? `<option value="${escAttr(value)}" selected>${esc(value)}</option>` : '';
+    // Likewise nothing chosen yet: say so, instead of showing the first folder.
+    const missing = !value ? `<option value="" selected>${esc(I18n.t('Choose a folder'))}</option>`
+      : known ? '' : `<option value="${escAttr(value)}" selected>${esc(value)}</option>`;
     return `<select class="fa-value-folder">` + missing + folders.map((f) =>
       `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(f.path)}</option>`).join('') + '</select>';
   }
@@ -2562,6 +2564,8 @@ const Settings = (() => {
    * Settings with filters unsaved asks first (see close()). */
   async function saveFiltersNow(btn) {
     collectFilters();
+    const problem = filtersView === 'edit' && filterProblem(filters.find((f) => f.id === editingFilterId));
+    if (problem) { toast(I18n.t(problem), 5000); return false; }
     if (btn) btn.disabled = true;
     try {
       const saved = await API.saveFilters(filters);
@@ -2580,6 +2584,20 @@ const Settings = (() => {
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  /** Why the filter in the editor cannot do anything useful yet, or ''. */
+  function filterProblem(f) {
+    if (!f) return '';
+    if (f.match !== 'always' && !f.rules.some((r) => String(r.value ?? '').trim())) return 'Fill in at least one rule, or choose “All messages”.';
+    if (!f.actions.length) return 'Add at least one action.';
+    for (const a of f.actions) {
+      const v = String(a.value || '').trim();
+      if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
+      if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
+      if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
+    }
+    return '';
   }
 
   function filterEditor(f) {
@@ -2607,11 +2625,26 @@ const Settings = (() => {
     </div>`;
   }
 
+  /** Only comparisons that can come true for the field: "size contains" and
+   *  "subject is greater than" never matched anything. One already saved stays. */
+  function ruleOps({ field, op }) {
+    const numeric = field === 'size' || field === 'date';
+    const fits = ([k]) => k === 'is' || k === op || numeric === (k === 'greater' || k === 'less');
+    return sel('', RULE_OPS.filter(fits), op).replace('<select', '<select class="fr-op"');
+  }
+  /** A date is picked, not typed: "20.12.2026" is no date to the server, and
+   *  "10.12.2026" is one in October. */
+  function ruleValue({ field, value = '' }) {
+    const type = field === 'date' && (!value || /^\d{4}-\d\d-\d\d$/.test(value)) ? 'type="date"'
+      : field === 'size' && (!value || /^\d+$/.test(value)) ? 'type="number" min="0" step="1" inputmode="numeric"' : '';
+    return `<input class="fr-value grow" ${type} value="${escAttr(value)}" placeholder="value">`;
+  }
+
   function ruleRow(r = { field: 'subject', op: 'contains', value: '' }) {
     return `<div class="rule-row">
       ${sel('', RULE_FIELDS, r.field).replace('<select', '<select class="fr-field"')}
-      ${sel('', RULE_OPS, r.op).replace('<select', '<select class="fr-op"')}
-      <input class="fr-value grow" value="${escAttr(r.value)}" placeholder="value">
+      ${ruleOps(r)}
+      ${ruleValue(r)}
       <button class="link-btn fr-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
@@ -2691,6 +2724,17 @@ const Settings = (() => {
   }
   function bindRowDeletes() {
     body().querySelectorAll('.fr-del, .fa-del').forEach((b) => (b.onclick = () => b.parentElement.remove()));
+    body().querySelectorAll('.fr-field').forEach((s) => (s.onchange = () => {
+      const row = s.parentElement;
+      const kind = (f) => (f === 'size' || f === 'date' ? f : 'text');
+      const op = row.querySelector('.fr-op').value, value = row.querySelector('.fr-value').value;
+      const same = kind(s.value) === kind(s.dataset.was || 'subject');
+      s.dataset.was = s.value;
+      if (same) return;
+      row.querySelector('.fr-op').outerHTML = ruleOps({ field: s.value, op: op === 'is' ? op : kind(s.value) === 'text' ? 'contains' : 'greater' });
+      row.querySelector('.fr-value').outerHTML = ruleValue({ field: s.value, value: kind(s.value) === 'text' ? value : '' });
+    }));
+    body().querySelectorAll('.fr-field').forEach((s) => { s.dataset.was ||= s.value; });
   }
   function bindActionTypeSwaps() {
     body().querySelectorAll('.fa-type').forEach((s) => (s.onchange = () => {
@@ -2789,7 +2833,17 @@ const Settings = (() => {
   function subjectRuleError(r) {
     if (!r.find) return '';
     if (r.mode !== 'regex') return '';
-    try { new RegExp(r.find); return ''; } catch (e) { return e.message; }
+    // The engine's own reason ("Unterminated group") is English in every
+    // browser, so it goes in brackets behind a sentence that isn't.
+    try { new RegExp(r.find); return ''; } catch (e) { return `${I18n.t('Not a valid regular expression')} (${e.message.split(': ').pop()})`; }
+  }
+
+  /** The server's refusal, `"rule name": reason`, in the user's language. */
+  function subjectSaveError(message) {
+    const [, name, reason] = /^"(.*)": (.*)$/s.exec(message) || [];
+    if (!reason) return I18n.t(message);
+    const shown = name.replace(/^rule (\d+)$/, (_, n) => I18n.t('Rule {n}').replace('{n}', n));
+    return `${shown}: ${I18n.t(reason)}`;
   }
 
   /**
@@ -3203,6 +3257,11 @@ const Settings = (() => {
           if (err && errBox) { errBox.textContent = err; }
           else if (err) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-err" data-no-i18n>${esc(err)}</div>`);
           else if (errBox) errBox.remove();
+          // Same for the "this looks like a regex" hint: it depends on both the
+          // mode and the pattern, so it comes and goes with them.
+          card.querySelector('.sr-warn')?.remove();
+          const hint = r && !err ? subjectRuleModeHint(r) : '';
+          if (hint) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-warn">${esc(hint)}</div>`);
           // The collapsed line is what this rule will be FOUND by once it is
           // closed again, so keep it in step with the fields being typed rather
           // than letting it go stale until the next re-render.
@@ -3294,7 +3353,7 @@ const Settings = (() => {
       toast(I18n.t('Subject rules saved'));
       return true;
     } catch (e) {
-      toast(I18n.t('Could not save the subject rules') + ': ' + e.message, 5000);
+      toast(I18n.t('Could not save the subject rules') + ': ' + subjectSaveError(e.message), 5000);
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -3408,7 +3467,7 @@ const Settings = (() => {
       // `input` — a number field fires input on every keystroke, and "9" on
       // the way to "90" is a setting that would archive most of the mailbox.
       document.getElementById('fo-autoarchive')?.addEventListener('change', async (e) => {
-        const days = Math.max(0, Math.min(3650, Number(e.target.value) || 0));
+        const days = Math.max(0, Math.min(3650, Math.trunc(Number(e.target.value)) || 0));
         e.target.value = String(days);
         const a = state.accounts.find((x) => x.id === foldersAccountId);
         if (days > 0 && !a?.archiveFolder) {
@@ -6338,6 +6397,11 @@ const Settings = (() => {
       const was = draft.timezone || '';
       const next = e.target.value.trim();
       if (next === was) return;
+      try { if (next) new Intl.DateTimeFormat('en', { timeZone: next }); } catch {
+        e.target.value = was;
+        toast(`${I18n.t('Unknown time zone')}: ${next}`, 6000);
+        return;
+      }
       draft.timezone = next;
       paintStatus('saving');
       try {
@@ -6392,7 +6456,7 @@ const Settings = (() => {
     if (!src) return;
     const name = await Dialog.prompt(I18n.t('New calendar'), {
       label: I18n.t('Name for the new calendar'),
-      hint: I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
+      hint: src.kind === 'local' ? '' : I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
     });
     if (!name) return; // Dialog.prompt already trims and answers null for empty
     try {
@@ -6606,12 +6670,14 @@ const Settings = (() => {
             <option value="busy" ${chosen.get(idOf(c)) === 'busy' ? 'selected' : ''}>${esc(I18n.t('Busy only'))}</option>
           </select>` : ''}
         </div>`).join('')}
-      <p class="set-hint" style="grid-column:auto">${esc(I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.'))}</p>`,
+      <p class="set-hint" style="grid-column:auto">${esc(k === 'calendar' ? I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.')
+        : I18n.t('A merged collection is always read-only.'))}</p>`,
       {
         okLabel: I18n.t('Save'),
         wide: true,
+        validate: () => (document.querySelector('.dp-src:checked') ? '' : I18n.t('Choose at least one to share')),
         getValue: () => ({
-          label: document.getElementById('dp-label').value.trim(),
+          label: document.getElementById('dp-label').value.trim() || document.getElementById('dp-label').placeholder,
           kind: k,
           sources: [...document.querySelectorAll('.dp-src')].map((b, n) => {
             if (!b.checked) return null;
@@ -6624,7 +6690,6 @@ const Settings = (() => {
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.sources.length) { toast(I18n.t('Choose at least one to share')); return; }
     try {
       await API.saveDavPublished(vals, existing?.id);
       apList = null; // the app password dialog offers these
@@ -6636,7 +6701,7 @@ const Settings = (() => {
   async function removeDavPublished(id) {
     const p = (davInfo.published || []).find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop sharing')} “${p?.label || ''}”? ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
+      `${I18n.t('Stop sharing {name}?').replace('{name}', () => p?.label || '')} ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
       { title: I18n.t('Stop sharing'), okLabel: I18n.t('Stop sharing'), danger: true })) return;
     try {
       await API.deleteDavPublished(id);
@@ -6646,7 +6711,10 @@ const Settings = (() => {
     } catch (e) { toast(e.message, 6000); }
   }
 
-  async function editCalendarSource(existing, kind = null) {
+  /** `typed` is what was entered when the attempt before this one failed, with
+   *  the reason as `error`: one mistyped password is not a reason to enter the
+   *  address and the name again. */
+  async function editCalendarSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'caldav';
     const meta = calKinds[k] || {};
     const accounts = calAccountsFor(k);
@@ -6667,6 +6735,15 @@ const Settings = (() => {
 
     const vals = await Dialog.form(existing ? I18n.t('Edit calendar source') : I18n.t('Add calendar source'), bodyHtml, {
       okLabel: I18n.t('Continue'),
+      onOpen: (root) => {
+        if (!typed) return;
+        for (const [id, v] of [['cs-label', typed.label], ['cs-url', typed.url], ['cs-user', typed.username], ['cs-pass', typed.password], ['cs-account', typed.accountId]]) {
+          const input = root.querySelector(`#${id}`);
+          if (input && v) input.value = v;
+        }
+        // Under the fields, not as a toast: that would lie dimmed behind them.
+        root.querySelector('.dialog-body').insertAdjacentHTML('beforeend', `<p class="dialog-error" role="alert">${esc(typed.error)}</p>`);
+      },
       getValue: () => ({
         label: document.getElementById('cs-label').value.trim(),
         url: document.getElementById('cs-url')?.value.trim() || '',
@@ -6704,12 +6781,10 @@ const Settings = (() => {
       toast(I18n.t('Looking for calendars…'), 2500);
       found = await API.discoverCalendarSource(draftSrc);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no calendars this account can see.'), 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no calendars this account can see.') });
     }
 
     // Chosen against what the server actually reported, and never all of them
