@@ -3319,7 +3319,7 @@ function showMessageMenu(m, x, y) {
     // message out again when you are already looking at that folder.
     ...(junk ? [{ icon: 'spam', label: junk.here ? REFILE_TEXT.junk.back : REFILE_TEXT.junk.to, danger: !junk.here, onClick: () => quickRefile(m, 'junk') }] : []),
   ];
-  openCtxMenu(items, x, y, { title: fromName, subtitle: m.subject || I18n.t('(no subject)'), quick });
+  openCtxMenu(items, x, y, { title: fromName, subtitle: shownSubject(m.subject), quick });
 }
 
 /**
@@ -3510,11 +3510,11 @@ function followUpRow(item, { waiting = false } = {}) {
     title: `${esc(I18n.t('To:'))} ${esc(item.to || '—')}`,
     time: esc(waiting ? I18n.t('Reminds you {when}').replace('{when}', fmtListTime(item.dueAt)) : waitedFor(item.sentAt)),
     timeTitle: waiting ? fmtDate(item.dueAt, { long: true }) : fmtDate(item.sentAt, { long: true }),
-    sub: esc(item.subject || I18n.t('(no subject)')),
+    sub: esc(shownSubject(item.subject)),
     tag: activeAccounts().length > 1 ? acctTagHtml(a) : '',
   });
   const menu = (x, y) => openCtxMenu(followUpMenuItems(item, { waiting }), x, y,
-    { title: item.subject || I18n.t('(no subject)'), subtitle: `${I18n.t('To:')} ${item.to || '—'}` });
+    { title: shownSubject(item.subject), subtitle: `${I18n.t('To:')} ${item.to || '—'}` });
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
   li.addEventListener('click', () => openFollowUpMessage(item));
@@ -3634,18 +3634,18 @@ async function paintToday({ quiet = false } = {}) {
   section('bell', 'Follow up', due, 'No follow-ups due', (it) => line({
     lead: avatarLead(it.to || '', it.to || ''),
     title: `${esc(I18n.t('To:'))} ${esc(it.to || '—')}`, time: esc(waitedFor(it.sentAt)),
-    sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
+    sub: esc(shownSubject(it.subject)), tag: tagOf(it.accountId),
   }, () => openFollowUpMessage(it), openKeyOf(it)));
   section('snooze', 'Coming back from snooze', back, 'Nothing snoozed until today', (it) => line({
     lead: avatarLead(it.fromName, it.fromAddr),
     title: esc(it.fromName || it.fromAddr || '—'),
     time: esc(it.wakeAt < Date.now() ? I18n.t('Coming back…') : timeOf(it.wakeAt)),
-    sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
+    sub: esc(shownSubject(it.subject)), tag: tagOf(it.accountId),
   }, () => openFolder(SNOOZED_FOLDER)));
   section('mail', 'Unread since midnight', fresh, 'No new unread mail today', (m) => line({
     lead: avatarLead(m.from?.name, m.from?.address),
     title: esc(m.from?.name || m.from?.address || '—'), time: esc(timeOf(new Date(m.date).getTime())),
-    sub: esc(m.subject || I18n.t('(no subject)')),
+    sub: esc(shownSubject(m.subject)),
     snip: m.preview ? `<span data-no-i18n>${esc(m.preview)}</span>` : '', tag: tagOf(m.account?.id),
   }, () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account }), rowKey({ ...m, folder: m.folder || 'INBOX' })));
   if (quiet && scroller) scroller.scrollTop = keepScroll;
@@ -3757,7 +3757,7 @@ function attachmentRow(it) {
     title: esc(it.filename),
     time: esc(it.date ? fmtListTime(new Date(it.date)) : ''),
     timeTitle: it.date ? fmtDate(it.date, { long: true }) : '',
-    sub: `<span data-no-i18n>${esc(it.from.name || it.from.address || '—')}</span> <span class="today-dim" data-no-i18n>· ${esc(it.subject || I18n.t('(no subject)'))}</span>`,
+    sub: `<span data-no-i18n>${esc(it.from.name || it.from.address || '—')}</span> <span class="today-dim" data-no-i18n>· ${esc(shownSubject(it.subject))}</span>`,
     snip: `<span>${esc(fmtBytes(it.size))}</span>`,
     tag: a && state.currentAccount === 'all' ? acctTagHtml(a) : '',
   });
@@ -3767,7 +3767,7 @@ function attachmentRow(it) {
   const menu = (x, y) => openCtxMenu([
     { icon: 'attachment', label: 'Open', onClick: view },
     { icon: 'mail', label: 'Open message', onClick: msg },
-  ], x, y, { title: it.filename, subtitle: it.subject || I18n.t('(no subject)') });
+  ], x, y, { title: it.filename, subtitle: shownSubject(it.subject) });
   li.addEventListener('click', view);
   li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
   bindLongPress(li, menu);
@@ -4004,7 +4004,7 @@ function snoozedRow(item) {
     lead: avatarLead(item.fromName, item.fromAddr),
     title: esc(item.fromName || item.fromAddr || '—'),
     time: esc(late ? when : fmtListTime(item.wakeAt)), timeTitle: when, timeClass: 'm-when' + (late ? ' late' : ''),
-    sub: esc(item.subject || I18n.t('(no subject)')),
+    sub: esc(shownSubject(item.subject)),
     marks: item.calendarUid ? `<span class="mr-clip" title="${escAttr(I18n.t('Has a calendar reminder'))}">${iconHtml('calendar')}</span>` : '',
     tag: activeAccounts().length > 1 ? acctTagHtml(a) : '',
   });
@@ -4061,7 +4061,7 @@ function showSnoozedMenu(item, x, y) {
     // and date dialog Compose.pickSendTime always offered here.
     { icon: 'snooze', label: 'Snooze until…', submenu: () => Compose.sendTimePage({ mode: 'snooze', current: item.wakeAt }, resnooze) },
   ], x, y, {
-    title: item.subject || I18n.t('(no subject)'),
+    title: shownSubject(item.subject),
     subtitle: `${I18n.t('Comes back')}: ${fmtDate(item.wakeAt, { long: true })}`,
   });
 }
@@ -4576,8 +4576,8 @@ function describeOutboxOp(op) {
   const n = p.uids?.length || 1;
   const many = (one, more) => (n === 1 ? I18n.t(one) : `${I18n.t(more)} (${n})`);
   switch (op.type) {
-    case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: p.payload?.subject || I18n.t('(no subject)') };
-    case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: p.payload?.subject || I18n.t('(no subject)') };
+    case 'send': return { icon: 'send', title: I18n.t('Send message'), detail: shownSubject(p.payload?.subject) };
+    case 'draft': return { icon: 'compose', title: I18n.t('Save draft'), detail: shownSubject(p.payload?.subject) };
     case 'delete': return { icon: 'trash', title: many('Delete message', 'Delete messages'), detail: p.folder };
     case 'move': return { icon: 'move', title: many('Move message', 'Move messages'), detail: `${p.folder} → ${p.target}` };
     case 'copy': return { icon: 'file', title: many('Copy message', 'Copy messages'), detail: `${p.folder} → ${p.target}` };
@@ -4845,7 +4845,7 @@ function scheduledRow(item) {
     lead: avatarLead(item.to || '', item.to || ''),
     title: esc(I18n.t('To') + ': ' + (item.to || '—')),
     time: esc(when), timeTitle: when, timeClass: 'm-when' + (late || unresolved ? ' late' : ''),
-    sub: esc(item.subject || I18n.t('(no subject)')),
+    sub: esc(shownSubject(item.subject)),
     marks: item.attachmentCount ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : '',
     tag: a ? acctTagHtml(a).replace('title="', `title="${escAttr(I18n.t('Sends from'))}: `) : '',
   });
@@ -4939,7 +4939,7 @@ function renderScheduledPreview(view, data, item) {
       ${nav.back}<span class="mv-tb-gap"></span>${nav.steps}
       <button type="button" class="mv-tb-btn" id="mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
     </div>
-    <h1 class="mv-title mv-chrome" data-no-i18n>${esc(data.subject || I18n.t('(no subject)'))}</h1>
+    <h1 class="mv-title mv-chrome" data-no-i18n>${esc(shownSubject(data.subject))}</h1>
     <article class="mv-card">
     <div class="mv-header-card">
       <div class="mv-sender">
@@ -4999,7 +4999,7 @@ async function openScheduled(item, x, y) {
     items.push({ icon: 'warning', label: 'May have been sent', disabled: true });
   }
   openCtxMenu(items, x, y, {
-    title: item.subject || I18n.t('(no subject)'),
+    title: shownSubject(item.subject),
     subtitle: `${I18n.t('Will send')} ${fmtDate(item.sendAt, { long: true })}`,
   });
 }
@@ -5090,6 +5090,13 @@ function scrollListToTopOnNavigation() {
   SinglePane.resetScroll();
   const ul = $('#msg-list');
   if (ul) ul.scrollTop = 0;
+}
+
+/** A subject for the screen. The server's mail clients put the English
+ *  "(no subject)" where a message has none (imapClient.js#toEnvelope and its
+ *  siblings), so that text stands for "none" here as much as an empty one. */
+function shownSubject(subject) {
+  return !subject || subject === '(no subject)' ? I18n.t('(no subject)') : subject;
 }
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
@@ -5535,7 +5542,7 @@ async function checkNewMailNotifications(accountIds) {
 async function showMailNotification(account, m) {
   const from = m.from?.name || m.from?.address || '';
   const title = from ? `${from} — ${account.label}` : account.label;
-  const body = m.subject || '(no subject)';
+  const body = shownSubject(m.subject);
   const tag = `hmelj-${account.id}-${m.uid}`;
   // Prefer the service worker's own notification: ONLY a persistent
   // notification may carry action buttons, so this is the only way this
@@ -6632,7 +6639,7 @@ function buildRow(m) {
   const toNames = (m.to || []).map((t) => t.name || t.address).filter(Boolean);
   const fromLabel = isOutgoing
     ? 'To: ' + (recipientsShort(toNames) || '—')
-    : (m.from?.name || m.from?.address || '(unknown)');
+    : (m.from?.name || m.from?.address || I18n.t('(unknown)'));
   // The whole list on hover, since the cell only ever shows the first few.
   const fromTitle = isOutgoing && toNames.length > RECIPIENTS_SHOWN ? toNames.join(', ') : '';
   li.dataset.sig = rowSig(m);
@@ -6671,7 +6678,7 @@ function buildRow(m) {
          subject was rewritten by a Settings > Subject rule
          (server/subjectRules.js), so hovering a shortened row still shows what
          the sender actually wrote. -->
-    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || m.subject || '')}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(m.subject)}</span>
+    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
     ${m.hasAttachment ? `<span class="m-attach" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
     <span class="m-date" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtDate(m.date))}</span>`;
   // One tap on the account badge toggles read/unread — the fastest way to do
@@ -6775,7 +6782,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
         <span class="mr-acts">${acts}</span>
       </div>
       <div class="mr-l2">
-        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || m.subject || '')}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(m.subject || I18n.t('(no subject)'))}</span>
+        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
         ${isThreadRow(m) ? `<span class="m-thread mr-stack" title="${escAttr(I18n.t('Messages in this conversation'))}">${m.threadCount}</span>` : ''}
         ${m.hasAttachment ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
         ${starBtnHtml(m)}
@@ -8063,7 +8070,7 @@ function offlineMessageCardHtml(m) {
   const from = m.from?.name || m.from?.address || I18n.t('(unknown)');
   return `<div class="mv-offline">
     <div class="mv-offline-icon">${iconHtml('offline')}</div>
-    <h2 data-no-i18n>${esc(m.subject || I18n.t('(no subject)'))}</h2>
+    <h2 data-no-i18n>${esc(shownSubject(m.subject))}</h2>
     <p class="mv-offline-meta" data-no-i18n>${esc(from)} · ${esc(fmtDate(m.date, { long: true }))}</p>
     <p>${esc(I18n.t('This message isn’t saved on this device, so it can’t be opened while offline. It will open normally once the connection is back.'))}</p>
     <p class="mv-offline-hint">${esc(I18n.t('Settings › Offline sets how much mail is kept for offline reading.'))}</p>
@@ -8596,7 +8603,7 @@ function eventFromMessage(msg) {
   // anyone looking at the event later finds out what it was about.
   const sender = fromList[0] ? (fromList[0].name || fromList[0].address) : '';
   const when = msg.date ? new Date(msg.date).toLocaleString() : '';
-  const origin = `${I18n.t('Message')}: ${msg.subject || I18n.t('(no subject)')}${sender ? ' — ' + sender : ''}${when ? ', ' + when : ''}`;
+  const origin = `${I18n.t('Message')}: ${shownSubject(msg.subject)}${sender ? ' — ' + sender : ''}${when ? ', ' + when : ''}`;
   // 2000 characters is a long note and a short email. Past that it is being
   // stored rather than read.
   const body = text.length > 2000 ? text.slice(0, 2000) + '…' : text;
@@ -9221,7 +9228,7 @@ function mountReadingChrome(view, row, subject) {
   const title = document.createElement('h1');
   title.className = 'mv-title mv-chrome';
   title.setAttribute('data-no-i18n', '');
-  title.textContent = subject || I18n.t('(no subject)');
+  title.textContent = shownSubject(subject);
   const reply = document.createElement('div');
   reply.className = 'mv-replybar mv-chrome';
   reply.innerHTML = `<button type="button" class="mv-reply-btn" data-act="reply">${iconHtml('reply')}<span class="mv-reply-long"></span><span class="mv-reply-short">${esc(I18n.t('Reply'))}</span></button>
@@ -9984,7 +9991,7 @@ function printMessage(msg) {
   // Linkified like the reading pane (MessageFrame.linkifyText) — a plain-text
   // mail printed to PDF keeps working links instead of flat text.
   const body = msg.html || `<pre style="white-space:pre-wrap;font-family:inherit">${MessageFrame.linkifyText(msg.text)}</pre>`;
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(msg.subject || '(no subject)')}</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shownSubject(msg.subject))}</title>
 <style>
   body { font-family: system-ui, sans-serif; color: #1f1f1f; margin: 24px; }
   .p-subject { font-size: 20px; font-weight: 600; margin: 0 0 10px; }
@@ -9993,7 +10000,7 @@ function printMessage(msg) {
   img { max-width: 100%; }
   @media print { body { margin: 0; } }
 </style></head><body>
-  <div class="p-subject">${esc(msg.subject || '(no subject)')}</div>
+  <div class="p-subject">${esc(shownSubject(msg.subject))}</div>
   <div class="p-meta">
     <div><b>${esc(I18n.t('From'))}:</b> ${esc(from.name ? from.name + ' <' + from.address + '>' : (from.address || ''))}</div>
     <div><b>${esc(I18n.t('To'))}:</b> ${esc(toLine)}</div>
