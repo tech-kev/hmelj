@@ -10736,10 +10736,6 @@ async function boot() {
   if (session.version) {
     $('#brand-version').textContent = 'v' + session.version;
     $('#user-menu-version').textContent = 'Hmelj v' + session.version;
-    // The version used to sit next to the name in the sidebar; the rail has
-    // only the logo, so it rides on the logo's tooltip.
-    const logo = $('#btn-reload-app');
-    logo.title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
   }
 
   state.settings = await API.settings();
@@ -10752,6 +10748,9 @@ async function boot() {
   localStorage.removeItem('hmelj-lang');
   await migrateUiRevision();
   await I18n.init(state.settings.language);
+  // The version used to sit next to the name in the sidebar; the rail has only
+  // the logo, so it rides on the logo's tooltip. After the catalogue is loaded.
+  if (session.version) $('#btn-reload-app').title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
   // Before applyUiFont() — migrateFontValue() (used there) needs to already
   // know the custom-font list to correctly keep a custom family selected
   // instead of momentarily falling back to system-ui.
