@@ -31,6 +31,7 @@ export default {
       await app.enterServer(t.URLS.dead);
       await web.waitVisible(WEB.offlineRetry, null, { timeout: 25000 });
       t.equal(await web.text(WEB.offlineServer), t.URLS.dead, 'Adresse auf der Offline-Seite');
+      await t.sleep(2000); // bis sie auch gezeichnet ist
       return web.text(WEB.offlineTitle);
     });
     await t.must('„Server ändern“ führt zurück, Adresse vorausgefüllt', async () => {
@@ -42,7 +43,7 @@ export default {
     await t.step('https auf einem http-Port: Offline-Seite', async () => {
       await app.enterServer(t.URLS.http.replace('http:', 'https:'));
       await web.waitVisible(WEB.offlineRetry, null, { timeout: 25000 });
-      await web.tap(WEB.offlineChange); await D.uiWait(UI.serverUrl);
+      await t.sleep(2000); await web.tap(WEB.offlineChange); await D.uiWait(UI.serverUrl);
     });
     // Selbst signiertes Zertifikat: Die App muss etwas zeigen, womit man weiterkommt.
     await t.step('https mit unbekanntem Zertifikat: verständliche Seite statt leerer', async () => {

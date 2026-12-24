@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 45
     env:
       TZ: Europe/Berlin
+      # Auch für den Neustart nach einem Absturz des Emulators (lib/device.mjs#revive).
+      EMULATOR_OPTIONS: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -53,7 +55,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Debug-APK
         working-directory: Android
-        run: sh gradlew assembleDebug --console=plain
+        # --stop: Der Daemon hielte sonst mehrere GB, die der Emulator braucht.
+        run: sh gradlew assembleDebug --console=plain && sh gradlew --stop
 
       - name: KVM für den Emulator freigeben
         run: '[ -w /dev/kvm ] || docker run --rm -v /dev:/hostdev alpine chmod 666 /hostdev/kvm; ls -l /dev/kvm'
@@ -101,7 +104,7 @@ jobs:
           disk-size: 6G
           force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
           script: node test/android/run.mjs --out e2e-out
 
       - name: Zusammenfassung

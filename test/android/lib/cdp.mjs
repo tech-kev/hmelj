@@ -129,8 +129,11 @@ export class WebPage {
       if (!e) return null;
       const vis = () => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; };
       if (!vis()) { e.scrollIntoView({ block: 'center', inline: 'nearest' }); await new Promise((r) => setTimeout(r, 250)); }
-      const r = e.getBoundingClientRect();
-      const on = c ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : e;
+      let r = e.getBoundingClientRect();
+      const at = () => (c ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : e);
+      let on = at();
+      // Unter einer festen Leiste: hervorrollen, wie es ein Mensch auch täte.
+      if (!on || !(e.contains(on) || on.contains(e))) { e.scrollIntoView({ block: 'center', inline: 'nearest' }); await new Promise((q) => setTimeout(q, 250)); r = e.getBoundingClientRect(); on = at(); }
       return { x: r.left, y: r.top, w: r.width, h: r.height, dpr: devicePixelRatio, scale: visualViewport.scale, ox: visualViewport.offsetLeft, oy: visualViewport.offsetTop,
         blocked: on && (e.contains(on) || on.contains(e)) ? null : (on ? `${on.tagName.toLowerCase()}#${on.id}.${on.className}` : 'nichts (außerhalb)') };
     }, [sel, text, index, cover && !frame], { frame });

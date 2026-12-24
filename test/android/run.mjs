@@ -38,23 +38,57 @@ class Skip extends Error {}
 const results = [];
 const t0 = Date.now();
 
-const info = await device.prepare();
 const apkDir = 'Android/app/build/outputs/apk/debug';
 const apk = arg('apk', null) || path.join(apkDir, fs.readdirSync(apkDir).find((f) => f.endsWith('.apk')));
-device.install(apk);
-info.chrome = cdp.prepareChrome();
-info.webview = device.shq('dumpsys webviewupdate').match(/Current WebView package[^:]*: (.*)/)?.[1];
+const info = {};
+let logcat;
+async function setupDevice() {
+  Object.assign(info, await device.prepare());
+  device.install(apk);
+  info.chrome = cdp.prepareChrome();
+  info.webview = device.shq('dumpsys webviewupdate').match(/Current WebView package[^:]*: (.*)/)?.[1];
+  logcat?.kill();
+  logcat = spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', fs.openSync(path.join(OUT, 'logcat.txt'), 'a'), 'ignore'] });
+}
+await setupDevice();
 console.log('Gerät', JSON.stringify(info), 'APK', path.basename(apk));
-const logcat = spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', fs.openSync(path.join(OUT, 'logcat.txt'), 'w'), 'ignore'] });
 const env = await startEnv({ logFile: path.join(OUT, 'mock.log') });
 const app = new App(S.PKG_DEBUG);
 
 for (const [n, sec] of sections.entries()) {
+  let r = await runSection(n, sec, 1);
+  // Stirbt der Emulator selbst, sagt das nichts über die App: neu starten, Abschnitt einmal wiederholen.
+  if (!device.alive()) {
+    console.log('  Emulator antwortet nicht mehr, Neustart …');
+    app.web.drop(); app.fresh = true;
+    const last = r.steps.filter((s) => s.shot).at(-1)?.name;
+    if (await device.revive(path.join(OUT, 'emulator.log'))) {
+      await setupDevice();
+      r = await runSection(n, sec, 2);
+    }
+    const back = device.alive();
+    r.steps.unshift({ name: 'Emulator abgestürzt', status: back ? 'INFO' : 'FAIL', detail: `im ersten Versuch, zuletzt fotografiert: ${last || '–'}`, shot: null, t: 0 });
+    if (!back) r.status = 'FAIL';
+  }
+  results.push(r);
+  await contactSheet(sec.id, n, r.steps).catch((e) => console.log('Übersicht:', e.message));
+  write();
+  if (!device.alive()) { console.log('Emulator endgültig weg, Abbruch'); break; }
+}
+
+await env.stop();
+logcat.kill();
+write();
+const failed = results.filter((r) => r.status === 'FAIL');
+console.log(`\n${results.filter((r) => r.status === 'PASS').length} PASS, ${failed.length} FAIL, ${results.filter((r) => r.status === 'SKIP').length} SKIP von ${sections.length} in ${Math.round((Date.now() - t0) / 1000)} s`);
+process.exit(failed.length ? 1 : 0);
+
+async function runSection(n, sec, attempt) {
   const steps = [];
   const started = Date.now();
   let shotNo = 0;
   const shot = async (name) => {
-    const f = `shots/${String(n + 1).padStart(2, '0')}-${sec.id}-${String(++shotNo).padStart(2, '0')}-${name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-').slice(0, 48)}.jpg`;
+    const f = `shots/${String(n + 1).padStart(2, '0')}-${sec.id}-${attempt > 1 ? 'v2-' : ''}${String(++shotNo).padStart(2, '0')}-${name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-').slice(0, 48)}.jpg`;
     try { await device.screenshot(path.join(OUT, f)); return f; } catch { return null; }
   };
   const record = async (status, name, detail, noShot) => {
@@ -105,17 +139,8 @@ for (const [n, sec] of sections.entries()) {
   if (crash) { app.fresh = true; fs.writeFileSync(path.join(OUT, `crash-${sec.id}.txt`), crash); await record('FAIL', 'App-Absturz', crash.split('\n').slice(0, 6).join(' ').slice(0, 500), true); }
   const logs = [...new Set(app.web.takeLogs())];
   const status = steps.some((s) => s.status === 'FAIL') ? 'FAIL' : steps.some((s) => s.status === 'PASS') ? 'PASS' : 'SKIP';
-  results.push({ id: sec.id, title: sec.title, status, seconds: Math.round((Date.now() - started) / 1000), steps, pageLogs: logs });
-  await contactSheet(sec.id, n, steps).catch((e) => console.log('Übersicht:', e.message));
-  write();
+  return { id: sec.id, title: sec.title, status, seconds: Math.round((Date.now() - started) / 1000), steps, pageLogs: logs };
 }
-
-await env.stop();
-logcat.kill();
-write();
-const failed = results.filter((r) => r.status === 'FAIL');
-console.log(`\n${results.filter((r) => r.status === 'PASS').length} PASS, ${failed.length} FAIL, ${results.filter((r) => r.status === 'SKIP').length} SKIP in ${Math.round((Date.now() - t0) / 1000)} s`);
-process.exit(failed.length ? 1 : 0);
 
 function write() {
   fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ commit: process.env.GITHUB_SHA || null, device: info, seconds: Math.round((Date.now() - t0) / 1000), sections: results }, null, 1));

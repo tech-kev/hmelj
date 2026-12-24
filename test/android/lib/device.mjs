@@ -1,6 +1,6 @@
 // Gerät: alles über adb. Keine Abhängigkeit außer adb selbst (und sharp für
 // verkleinerte Screenshots).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +53,28 @@ export async function prepare() {
   ]) shq(c);
   if (rooted) shq('setprop persist.sys.timezone Europe/Berlin');
   return { root: rooted, sdk: shq('getprop ro.build.version.sdk'), size: screenSize() };
+}
+
+/** Antwortet das Gerät noch? */
+export const alive = () => adbRaw(['shell', 'echo ok'], { quiet: true, timeout: 15000 }).toString().trim() === 'ok';
+
+/**
+ * Abgestürzten Emulator neu starten (nur auf dem CI-Runner). Startet aus dem
+ * Schnappschuss, also ohne App und mit Werkseinstellungen.
+ */
+export async function revive(logFile) {
+  if (!process.env.CI) return false;
+  adbRaw(['emu', 'kill'], { quiet: true, timeout: 10000 });
+  await sleep(3000);
+  let pids = '';
+  try { pids = execFileSync('pgrep', ['-f', 'qemu-system']).toString(); } catch { /* schon weg */ }
+  for (const p of pids.split('\n').filter(Boolean)) try { process.kill(+p, 'SIGKILL'); } catch { /* schon weg */ }
+  await sleep(1000);
+  const out = fs.openSync(logFile, 'a');
+  spawn(path.join(process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT, 'emulator/emulator'),
+    ['-port', '5554', '-avd', process.env.E2E_AVD || 'test', ...(process.env.EMULATOR_OPTIONS || '-no-window').split(' ')],
+    { detached: true, stdio: ['ignore', out, out] }).unref();
+  try { await until('Emulator wieder da', alive, { timeout: 180000, every: 3000 }); return true; } catch { return false; }
 }
 
 export function screenSize() {
