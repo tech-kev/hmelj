@@ -6594,7 +6594,10 @@ const Settings = (() => {
     } catch (e) { toast(e.message, 6000); }
   }
 
-  async function editCalendarSource(existing, kind = null) {
+  /** `typed` is what was entered when the attempt before this one failed, with
+   *  the reason as `error`: one mistyped password is not a reason to enter the
+   *  address and the name again. */
+  async function editCalendarSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'caldav';
     const meta = calKinds[k] || {};
     const accounts = calAccountsFor(k);
@@ -6615,6 +6618,15 @@ const Settings = (() => {
 
     const vals = await Dialog.form(existing ? I18n.t('Edit calendar source') : I18n.t('Add calendar source'), bodyHtml, {
       okLabel: I18n.t('Continue'),
+      onOpen: (root) => {
+        if (!typed) return;
+        for (const [id, v] of [['cs-label', typed.label], ['cs-url', typed.url], ['cs-user', typed.username], ['cs-pass', typed.password], ['cs-account', typed.accountId]]) {
+          const input = root.querySelector(`#${id}`);
+          if (input && v) input.value = v;
+        }
+        // Under the fields, not as a toast: that would lie dimmed behind them.
+        root.querySelector('.dialog-body').insertAdjacentHTML('beforeend', `<p class="dialog-error" role="alert">${esc(typed.error)}</p>`);
+      },
       getValue: () => ({
         label: document.getElementById('cs-label').value.trim(),
         url: document.getElementById('cs-url')?.value.trim() || '',
@@ -6652,12 +6664,10 @@ const Settings = (() => {
       toast(I18n.t('Looking for calendars…'), 2500);
       found = await API.discoverCalendarSource(draftSrc);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no calendars this account can see.'), 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no calendars this account can see.') });
     }
 
     // Chosen against what the server actually reported, and never all of them
