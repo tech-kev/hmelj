@@ -23,7 +23,7 @@
 //      its own document, so the keydown never reaches this listener at all.
 //      messageFrame.js forwards those out as a postMessage; see onFrameKey.
 /* global $, $$, state, quickToggleRead, quickDelete, quickRefile, refileFor,
-   openMessage, closeMessage, stepMessage, SinglePane, navCollapseOneLevel, renderedRows, snoozeRow,
+   openMessage, closeMessage, stepMessage, openRow, SinglePane, navCollapseOneLevel, renderedRows, snoozeRow,
    Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame,
    I18n, toast, esc, openFolder, rowUids, listedFolderFor, showMessageMenu */
 
@@ -93,10 +93,13 @@ const Shortcuts = (() => {
    *  arrow onto it first, and to the first row when neither is set. */
   function current() {
     const all = rows();
-    if (!all.length) return null;
     // A message that covers the list is what every key means then: the cursor
     // is on a row nobody can see.
-    if (reading()) return all.find((m) => rowKey(m) === String(state.openKey)) || null;
+    if (reading()) {
+      // Not in the list any more (read, with "unread only" on): still the open one.
+      return all.find((m) => rowKey(m) === String(state.openKey)) || (typeof openRow === 'function' ? openRow() : null);
+    }
+    if (!all.length) return null;
     const want = String(state.cursorKey ?? state.openKey ?? '');
     return all.find((m) => rowKey(m) === want) || all[0];
   }

@@ -4459,7 +4459,8 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #folder-list.smart-list:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
   #folder-list > li { padding: 0 4px 0 0; border-radius: 14px; background: var(--surface); }
   #folder-list > li.active { background: var(--accent-soft); }
-  #folder-list > li .tree-main { padding-left: 14px; font-size: calc(15px * var(--ui-scale)); }
+  #folder-list > li .tree-main { padding-left: 12px; gap: 8px; font-size: calc(15px * var(--ui-scale)); }
+  #folder-list > li > .f-count { padding: 0 6px; margin-left: 0; }
   .views-section { margin-top: 10px; }
 
   /* Rows 48px, the account head 56px with a 36px avatar (prototype .fr). */
@@ -4837,7 +4838,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
    Desktop only: up to 900px the phone rules above do the same job. */
 #search-input::-webkit-search-cancel-button { display: none; } /* the field has its own */
 .list-check, .mv-tb-nav { display: none; }
-.list-pager-slot { display: contents; }
+.list-pager-slot { display: flex; }
 .list-pager-slot[hidden] { display: none; }
 .reading-pane:focus { outline: none; } /* focused by singlePane.js, for the arrow keys */
 
@@ -4863,7 +4864,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .content:is(.pane-off, .pane-window) .list-head .search {
     flex: 0 1 760px; height: 100%; border-radius: 14px; background: var(--surface); padding: 0 6px;
   }
-  .content:is(.pane-off, .pane-window) #msg-list { border-radius: 0 0 18px 18px; }
+  .content:is(.pane-off, .pane-window) #msg-list { border-radius: 0 0 18px 18px; border-top: 1px solid var(--border); }
 
   /* Title, unread count, filters, pager and View in one line. */
   .content:is(.pane-off, .pane-window) .msg-list-pane:not(.select-mode) .list-title-row { display: contents; }
@@ -4876,7 +4877,10 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .content:is(.pane-off, .pane-window) .list-title-row #btn-refresh { display: grid; width: 32px; height: 32px; border-radius: 10px; font-size: calc(16px * var(--ui-scale)); }
   .content:is(.pane-off, .pane-window) .list-head .select-toolbar { flex: 1 1 100%; min-height: 56px; padding: 0; }
   .content:is(.pane-off, .pane-window) .list-check:empty { display: block; }
-  #msg-list-pane:not([data-layout^="preview"]) .list-check:empty { display: none; }
+  /* Classic rows have no box to tick outside select mode, and the fixed views
+     (whose filters are hidden too) nothing to select at all. */
+  #msg-list-pane:not([data-layout^="preview"]) .list-check:empty,
+  #msg-list-pane .list-head:has(> .list-chips[hidden]) .list-check:empty { display: none; }
   .list-check { position: relative; flex: 0 0 18px; height: 18px; margin: 0 4px 0 12px; border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--text-dim) 70%, transparent); }
   .list-check::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
   .list-check:hover { border-color: var(--text); }
@@ -4967,7 +4971,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #msg-list .msg-row.mr .mr-sub { order: 5; flex: 0 1 auto; font-size: calc(14px * var(--ui-scale)); }
   /* The text runs on after the subject, separated by a dash. */
   #msg-list .msg-row.mr .mr-snip { order: 6; flex: 1 1 0; font-size: calc(14px * var(--ui-scale)); margin-left: -4px; }
-  #msg-list .msg-row.mr .mr-snip::before { content: '– '; }
+  #msg-list .msg-row.mr .mr-snip:not(:empty)::before { content: '– '; }
   #msg-list .msg-row.mr .mr-clip { order: 7; margin-left: auto; font-size: calc(16px * var(--ui-scale)); }
   #msg-list .msg-row.mr .mr-tag-inline { order: 8; margin-left: auto; }
   #msg-list .msg-row.mr .mr-clip ~ .mr-tag-inline { margin-left: 0; }
@@ -4984,6 +4988,11 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
     background: linear-gradient(var(--hover), var(--hover)) var(--surface);
   }
   #msg-list .msg-row.mr:is(.picked, .selected) .mr-acts { background: linear-gradient(var(--hover), var(--hover)) var(--accent-soft); }
+
+  /* Account colour as a bar: straight, not bent round the row's corners. */
+  #msg-list-pane:is([data-acct-style="bar"], [data-acct-style="bartint"]) #msg-list .msg-row.mr { border-radius: 0 10px 10px 0; }
+  #msg-list-pane:is([data-acct-style="bar"], [data-acct-style="bartint"]) #msg-list .msg-row.mr .mr-dot { left: 8px; }
+  #msg-list-pane[data-acct-style="label"] #msg-list .msg-row.mr .m-acct-label { line-height: 1.4; vertical-align: middle; position: relative; top: -1px; }
 
   /* Where the keyboard is, and what was read last. */
   #msg-list .msg-row.mr.cursor { outline: none; background-color: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
