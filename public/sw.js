@@ -23,6 +23,7 @@ const SHELL = [
   // reason connection.js is: without them the app loads and then cannot read a
   // single cached message, which is precisely the situation they exist for.
   '/js/searchSyntax.js',
+  '/js/listSort.js',
   '/js/settingLimits.js',
   '/js/offlineDb.js',
   '/js/offline.js',
@@ -64,11 +65,13 @@ const SHELL = [
   '/js/calendar.js',
   '/js/shortcuts.js',
   '/js/accountSwitcher.js',
+  '/js/runFilters.js',
   '/js/logout.js',
   '/js/dragMove.js',
   '/js/singlePane.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
+  '/js/folderDialogs.js',
   '/js/advancedSearch.js',
   '/js/notifications.js',
   '/js/appUpdate.js',

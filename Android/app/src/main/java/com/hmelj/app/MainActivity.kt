@@ -585,7 +585,7 @@ class MainActivity : AppCompatActivity() {
         // shown or hidden) — without this, on API 28+ the reported displayCutout()
         // inset can come back as 0 / the cutout area is simply avoided instead of
         // exposed to us, which is exactly wrong when IMMERSIVE_MODE hides the status
-        // bar full-time, as it does here: once the status bar is gone
+        // bar (and in landscape, where it does not cover the cutout): then
         // there's no other signal telling the system this window wants the cutout
         // area at all. SHORT_EDGES (not ALWAYS) is Google's recommended mode for apps
         // that handle their own insets via WindowInsetsCompat, as setupNativeSafeAreaPadding()
@@ -819,10 +819,10 @@ class MainActivity : AppCompatActivity() {
     /**
      * Whether the system nav/status bars should be hidden (swipe-from-edge to reveal)
      * for the given URL. Controlled by BuildConfig.IMMERSIVE_MODE:
-     *   "always"      - hide on every page (what Hmelj uses)
+     *   "always"      - hide on every page
      *   "reader_only" - only hide on a dedicated /reader.html route (inherited from
      *                   the app this WebView shell was originally written for)
-     *   "never"       - never hide (normal system bars throughout)
+     *   "never"       - never hide (normal system bars throughout, what Hmelj uses)
      */
     private fun shouldBeImmersive(url: String?): Boolean = when (BuildConfig.IMMERSIVE_MODE) {
         "always" -> true

@@ -69,6 +69,14 @@ export function isSyncScope(folder, account) {
   return isInboxTree(folder);
 }
 
+/** The account's own Archive or a folder inside it. An account that archives into
+ *  its INBOX has no archive in this sense. */
+export function isInArchive(folder, account) {
+  const archive = account?.archiveFolder;
+  if (!archive || archive.toUpperCase() === 'INBOX') return false;
+  return folder.path === archive || folder.path.startsWith(archive + (folder.delimiter || '/'));
+}
+
 /**
  * Does this folder's unread count contribute to the account's badge (and
  * therefore to the "All inboxes" total, the tab title, the PWA app badge and
@@ -89,14 +97,15 @@ export function isSyncScope(folder, account) {
  *     account that the reader has no way to reach and clear. A snoozed
  *     message comes back marked unread, in the Inbox, where it counts.
  *   - the Archive an account names itself, for a server that does not report
- *     \Archive. "All inboxes" leaves it out too (cache.js#queryUnified).
+ *     \Archive, and everything filed below it (Archive/2026). "All inboxes"
+ *     leaves both out too (cache.js#queryUnified).
  */
 export function isUnreadScope(folder, account) {
   if (folder.hidden) return false;
   if (folder.path === account?.sentFolder) return false;
   if (folder.path === account?.draftsFolder) return false;
   if (account?.snoozeFolder && folder.path === account.snoozeFolder) return false;
-  if (account?.archiveFolder && folder.path === account.archiveFolder && folder.path.toUpperCase() !== 'INBOX') return false;
+  if (isInArchive(folder, account)) return false;
   if (EXCLUDED_SPECIAL_USE.has(folder.specialUse)) return false;
   if (!isLabelOverlapProne(account)) return true;
   return isInboxTree(folder);

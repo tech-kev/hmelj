@@ -82,9 +82,10 @@ android {
         // page sees zero insets (the shell shrinks its own WebView), so the padding has
         // to happen here — see MainActivity.setupNativeSafeAreaPadding.
         buildConfigField "boolean", "NATIVE_SAFE_AREA_INSETS", "true"
-        // Hide the status bar on every page (swipe from the edge to reveal it),
-        // not just on one specific route.
-        buildConfigField "String",  "IMMERSIVE_MODE", "\"always\""
+        // The status bar (clock, battery) stays visible. Its background is the page's
+        // own and its icons follow the theme: see JsBridge.setBackgroundColor() and
+        // setStatusBarAppearance(). "always" would hide it on every page.
+        buildConfigField "String",  "IMMERSIVE_MODE", "\"never\""
         // Bottom nav bar always visible — hiding it made everyday use awkward in
         // practice. IMMERSIVE_MODE above therefore only affects the status bar.
         buildConfigField "boolean", "HIDE_NAV_BAR", "false"
