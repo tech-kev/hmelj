@@ -15,6 +15,7 @@ const ok = (c, m, e = '') => { if (c) { pass++; console.log('  ✓ ' + m); } els
 const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m, `expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
 
 const USER = 'me@test.local', PASS = 'geheim';
+const N = 130; // two steps of a task
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-crash-'));
 async function server(plugins) {
   const port = await freePort();
@@ -59,7 +60,7 @@ try {
     trashFolder: 'Trash',
   })).id}`;
   // Every third one unread, and fifty of them without a Message-ID.
-  for (let i = 0; i < 250; i++) {
+  for (let i = 0; i < N; i++) {
     const raw = rawMail({ from: 'a@b.example', to: USER, subject: `Mail ${i}` });
     full.s.appendMessage('INBOX', i % 3 ? ['\\Seen'] : [], new Date(), i % 5 ? raw : raw.replace(/Message-ID: .*\r\n/, ''));
   }
@@ -81,13 +82,13 @@ try {
     while (onMove) await sleep(20);
     if (/killed/.test(what)) { await sleep(600); app = await startHmelj({ dataDir, port }); }
     const job = await finish(id);
-    eq([job.status, inbox().length, full.box(dest).length], ['done', 0, 250], 'the task carries on and gets all of it done');
-    eq(job.undoable, 250, 'and offers to undo all of it, the interrupted hundred included');
+    eq([job.status, inbox().length, full.box(dest).length], ['done', 0, N], 'the task carries on and gets all of it done');
+    eq(job.undoable, N, 'and offers to undo all of it, the interrupted hundred included');
     const back = await finish((await call('POST', `/api/jobs/${id}/undo`)).id);
-    eq([back.done, inbox().length, full.box(dest).length], [250, 250, 0], 'which it can');
+    eq([back.done, inbox().length, full.box(dest).length], [N, N, 0], 'which it can');
     eq(unread(inbox()), wasUnread, 'and what was unread is unread again');
     await sync();
-    eq((await call('GET', `/api/messages/INBOX?${q}`)).total, 250, 'the list agrees');
+    eq((await call('GET', `/api/messages/INBOX?${q}`)).total, N, 'the list agrees');
   }
 
   console.log('\nthe undo itself is killed');
@@ -99,7 +100,7 @@ try {
     while (onMove) await sleep(20);
     await sleep(600); app = await startHmelj({ dataDir, port });
     await finish(undo.id);
-    eq([inbox().length, trash().length, unread(inbox())], [250, 0, wasUnread], 'it carries on, unread marks included');
+    eq([inbox().length, trash().length, unread(inbox())], [N, 0, wasUnread], 'it carries on, unread marks included');
   }
 
   console.log('\na server without UIDPLUS and MOVE');
