@@ -2146,7 +2146,8 @@
     "Delete “{title}”?": "Supprimer « {title} » ?",
     "Stop sharing {name}?": "Ne plus partager « {name} » ?",
     "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule.",
-    "Every identity needs an email address": "Chaque identité a besoin d’une adresse e-mail"
+    "Every identity needs an email address": "Chaque identité a besoin d’une adresse e-mail",
+    "Untitled": "Sans nom"
   },
   "prefixes": [
     [

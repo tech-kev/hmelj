@@ -2146,7 +2146,8 @@
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
     "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
-    "Every identity needs an email address": "Jede Identität braucht eine E-Mail-Adresse"
+    "Every identity needs an email address": "Jede Identität braucht eine E-Mail-Adresse",
+    "Untitled": "Unbenannt"
   },
   "prefixes": [
     [

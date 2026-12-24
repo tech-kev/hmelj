@@ -6923,7 +6923,7 @@ const Settings = (() => {
     try {
       // Compose is told directly, so its template entry appears or disappears
       // without a reload the moment the first template exists.
-      Compose.setTemplates(templates = await API.saveTemplates(templates));
+      Compose.setTemplates(templates = await API.saveTemplates(templates.map((t) => (t.name.trim() ? t : { ...t, name: I18n.t('Untitled') }))));
       markClean('templates');
       // New rows come back with the server's ids; redraw so the rows carry them.
       if (tab === 'templates') rerenderKeepScroll();

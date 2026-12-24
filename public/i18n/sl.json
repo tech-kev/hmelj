@@ -2146,7 +2146,8 @@
     "Delete “{title}”?": "Izbrišem »{title}«?",
     "Stop sharing {name}?": "Preneham deliti »{name}«?",
     "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje.",
-    "Every identity needs an email address": "Vsaka identiteta potrebuje e-poštni naslov"
+    "Every identity needs an email address": "Vsaka identiteta potrebuje e-poštni naslov",
+    "Untitled": "Brez imena"
   },
   "prefixes": [
     [
