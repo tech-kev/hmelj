@@ -1905,6 +1905,52 @@ export function findByMessageId(userKey, accountId, folder, messageId) {
   return row ? rowToMessage(row) : null;
 }
 
+/* ---------- messages back from a snooze (server/returned.js) ---------- */
+
+/** The stored row itself, every column — what a message about to be moved has
+ *  to be remembered by when its new folder may never list it (placeRow). */
+export function rawRow(userKey, accountId, folder, uid) {
+  if (uid == null) return null;
+  return db.prepare('SELECT * FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid=?')
+    .get(userKey, accountId, folder, uidKey(uid)) || null;
+}
+
+/** Puts a row from rawRow() into another folder under its new uid, unless the
+ *  cache already has one there. A folder's listing covers its newest messages
+ *  by date, so an old message moved into it would otherwise never turn up. */
+export function placeRow(row, { folder, uid, specialUse = null, seen = null }) {
+  const next = { ...row, folder, uid: uidKey(uid), special_use: specialUse, ...(seen == null ? {} : { seen: seen ? 1 : 0 }) };
+  const cols = Object.keys(next);
+  return db.prepare(`INSERT OR IGNORE INTO messages (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+    .run(...cols.map((c) => next[c])).changes > 0;
+}
+
+/** Where a message that came back is within its folder now: by its uid, or by
+ *  its Message-ID when it has been moved out and in again since. */
+export function locateReturned(userKey, accountId, folder, uid, messageId) {
+  const cols = `uid, flagged, message_id, ${TID_EXPR} AS tid`;
+  const row = (uid != null && db.prepare(`SELECT ${cols} FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid=? AND deleted=0`)
+    .get(userKey, accountId, folder, uidKey(uid)))
+    || (messageId && db.prepare(`SELECT ${cols} FROM messages WHERE user_key=? AND account_id=? AND folder=? AND message_id=? AND deleted=0 ORDER BY date DESC LIMIT 1`)
+      .get(userKey, accountId, folder, messageId));
+  return row ? { uid: uidOut(row.uid), flagged: !!row.flagged, messageId: row.message_id || null, tid: row.tid } : null;
+}
+
+/**
+ * Narrows a listing by the messages pinned to its top (server/returned.js):
+ * `only` keeps nothing but them, otherwise they are left out — so the same
+ * message is in one of the two answers and never in both. With conversations
+ * on, it is the whole conversation that is pinned.
+ */
+function pinClause(pins, { threaded, only }) {
+  if (!pins?.length) return { sql: only ? ' AND 0' : '', params: [] };
+  const values = (n) => `(VALUES ${pins.map(() => `(${Array(n).fill('?').join(',')})`).join(',')})`;
+  const not = only ? '' : 'NOT ';
+  return threaded
+    ? { sql: ` AND (account_id, ${TID_EXPR}) ${not}IN ${values(2)}`, params: pins.flatMap((p) => [p.accountId, p.tid]) }
+    : { sql: ` AND (account_id, folder, uid) ${not}IN ${values(3)}`, params: pins.flatMap((p) => [p.accountId, p.folder, uidKey(p.uid)]) };
+}
+
 /** Drop cached rows for messages that moved away or were expunged through
  * Hmelj (move/delete routes). Returns the same {unseenDelta, totalDelta}
  * shape applyFlags does, for the same reason — how much of this folder's
@@ -2440,7 +2486,7 @@ const EXCLUDED_INBOX_USE = ['\\Trash', '\\Junk', '\\Drafts', '\\Sent'];
  * `accounts` is [{id, label, color, sentFolder}] for the requesting user's
  * mail accounts (cache.js has no notion of accounts on its own).
  */
-export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false }) {
+export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false, pins = null, pinsOnly = false }) {
   if (!accounts.length) return { total: 0, messages: [] };
   const ids = accounts.map((a) => a.id);
   const placeholders = ids.map(() => '?').join(',');
@@ -2526,6 +2572,8 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     params.push(...built.params);
   }
 
+  if (pins) { const pin = pinClause(pins, { threaded, only: pinsOnly }); where += pin.sql; params.push(...pin.params); }
+
   if (countOnly) return { total: countMessages({ where, params }), messages: [] };
 
   // Grouped per ACCOUNT as well as per conversation: a Message-ID is globally
@@ -2580,7 +2628,7 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
  * every open — the poller already pays that cost once in the background,
  * on its own schedule, instead of blocking whoever's waiting on a click.
  */
-export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false } = {}) {
+export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, pins = null, pinsOnly = false } = {}) {
   // `subtreeDelimiter` widens the read to this folder AND everything nested under
   // it — what the starred view (flaggedOnly, from /api/messages/:folder's
   // `flagged=1`) means by "starred in Work": the whole Work tree, not just its top
@@ -2611,6 +2659,8 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
     where += ` AND (${built.sql})`;
     params.push(...built.params);
   }
+
+  if (pins) { const pin = pinClause(pins, { threaded, only: pinsOnly }); where += pin.sql; params.push(...pin.params); }
 
   if (countOnly) return { total: countMessages({ where, params }), realTotal: null, page, pageSize, messages: [] };
 
@@ -2648,7 +2698,8 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
   let realTotal = null;
   if (!q && !unreadOnly && !flaggedOnly && !subtreeDelimiter && !threaded) {
     const row = db.prepare('SELECT total FROM folders WHERE user_key=? AND account_id=? AND path=?').get(userKey, accountId, folder);
-    if (row && row.total != null) realTotal = row.total;
+    // Without the ones pinned to the top, which `total` does not count either.
+    if (row && row.total != null) realTotal = row.total - (pins?.length || 0);
   }
   return { total, realTotal, page, pageSize, messages };
 }

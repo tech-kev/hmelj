@@ -38,6 +38,7 @@ import { listUsers, runAsAccount, userKey } from './session.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
 import * as pushI18n from './pushI18n.js';
+import * as returned from './returned.js';
 import { store } from './store.js';
 
 const snlog = log.scope('snooze');
@@ -167,7 +168,7 @@ function summarize(rec) {
  */
 export function remember(uKey, {
   accountId, ownerUsername, fromFolder, snoozeFolder, uid, messageId,
-  subject, fromAddr, fromName, wakeAt, calendarId, calendarUid,
+  subject, fromAddr, fromName, wakeAt, calendarId, calendarUid, returnedSince = null,
 }) {
   const when = validTime(wakeAt);
   const rec = {
@@ -199,6 +200,9 @@ export function remember(uKey, {
     // reminder for something already dealt with.
     calendarId: calendarId || null,
     calendarUid: calendarUid || null,
+    // It was standing at the top of the list from an earlier snooze: since when,
+    // so that undoing this one puts it back there (server/returned.js).
+    returnedSince,
     attempts: 0,
     lastError: null,
   };
@@ -322,6 +326,12 @@ async function attemptWake(uKey, rec, now = Date.now()) {
       snlog.info(`Snoozed message ${rec.id} was no longer in ${rec.snoozeFolder} — nothing to bring back`);
       return;
     }
+    // Held at the top of its list until it is dealt with. Only here, where the
+    // clock brought it back — never for one that was fetched back by hand.
+    returned.remember(uKey, {
+      accountId: rec.accountId, ownerUsername: rec.ownerUsername, folder: rec.fromFolder,
+      uid: moved?.uid ?? null, messageId: moved?.messageId || rec.messageId, starred: moved?.starred ?? null,
+    });
     snlog.info(`Woke "${rec.subject || '(no subject)'}" back into ${rec.fromFolder}`);
     await push.sendPushToUser(uKey, {
       title: rec.subject || pushI18n.t(langOf(uKey), '(no subject)'),
