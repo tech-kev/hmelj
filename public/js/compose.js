@@ -440,7 +440,8 @@ const Compose = (() => {
   function senderFor(msg) {
     return FromAddress.pickForMessage({
       identities, accounts: state.accounts, accountId: accountOf(msg),
-      addresses: [...(msg.to || []), ...(msg.cc || [])],
+      // A message of one's own (Sent) is followed up from the address it had.
+      addresses: [...(msg.from || []).filter((a) => FromAddress.isOwn(a, identities, state.accounts)), ...(msg.to || []), ...(msg.cc || [])],
     });
   }
 
@@ -1105,7 +1106,11 @@ const Compose = (() => {
   }
 
   async function reply(msg, all) {
-    const from = msg.replyTo?.length ? msg.replyTo : msg.from;
+    const isMine = (a) => FromAddress.isOwn(a, identities, state.accounts);
+    let from = msg.replyTo?.length ? msg.replyTo : msg.from;
+    // Following up on a message of one's own goes to whoever that was sent to,
+    // not back to oneself.
+    if (from?.length && from.every(isMine) && (msg.to || []).some((a) => !isMine(a))) from = msg.to.filter((a) => !isMine(a));
     const to = (from || []).map((a) => a.address).join(', ');
     // Computed whether or not `all` is set: it costs nothing (the reply-all
     // branch below builds the same expression), and knowing WHO would be added
@@ -1134,14 +1139,11 @@ const Compose = (() => {
       if (!answer) return;        // cancelled — write nothing
       if (answer === 'all') all = true;
     }
-    let cc = '';
-    if (all) {
-      const mine = new Set(identities.map((i) => i.email.toLowerCase()));
-      cc = [...msg.to, ...msg.cc].map((a) => a.address).filter((a) => a && !mine.has(a.toLowerCase()) && !atMyCatchAll(a) && a !== to).join(', ');
-    }
+    // The same people the question above counted: nobody twice, none of them you.
+    const cc = all ? others.join(', ') : '';
     open({
       to, cc,
-      subject: /^re:/i.test(msg.subject) ? msg.subject : 'Re: ' + msg.subject,
+      subject: /^(re|aw)\s*:/i.test(msg.subject) ? msg.subject : 'Re: ' + msg.subject,
       bodyHtml: withQuote(msg),
       context: 'reply',
       // The identity the message was sent to, when there is one — otherwise
@@ -1177,7 +1179,7 @@ const Compose = (() => {
 
   function forward(msg, folder) {
     open({
-      subject: /^fwd?:/i.test(msg.subject) ? msg.subject : 'Fwd: ' + msg.subject,
+      subject: /^(fwd?|wg)\s*:/i.test(msg.subject) ? msg.subject : 'Fwd: ' + msg.subject,
       // The divider belongs to the quoted part, not to what the user is writing:
       // inside .quoted-block it stays put when the signature goes in above it.
       bodyHtml: withQuote(msg, `<div>---------- ${esc(I18n.t('Forwarded message'))} ----------</div>`, 'below'),
