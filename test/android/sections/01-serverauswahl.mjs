@@ -46,11 +46,18 @@ export default {
     });
     // Selbst signiertes Zertifikat: Die App muss etwas zeigen, womit man weiterkommt.
     await t.step('https mit unbekanntem Zertifikat: verständliche Seite statt leerer', async () => {
+      app.reset(); app.start();
       await app.enterServer(t.URLS.https);
       await t.sleep(6000);
-      const s = await web.eval(() => ({ href: location.href, text: document.body?.innerText.trim().slice(0, 80) || '' }));
-      t.assert(s.text, `leere Seite (${s.href}), kein Weg zurück zur Serverauswahl`);
+      const s = await web.eval(() => ({ href: location.href, text: document.body?.innerText.trim().replace(/\s+/g, ' ').slice(0, 80) || '' }));
+      t.assert(s.text, `leere Seite (${s.href}), kein Hinweis und kein Weg zurück zur Serverauswahl`);
       return s.text;
+    });
+    await t.step('… und nach einem Neustart der App', async () => {
+      app.stop(); app.start(); await t.sleep(6000);
+      if (app.onServerSelect()) return 'Serverauswahl';
+      const s = await web.eval(() => ({ href: location.href, text: document.body?.innerText.trim() || '' }));
+      t.assert(s.text, `wieder leere Seite (${s.href}); nur „App-Daten löschen“ hilft`);
     });
     if (!app.onServerSelect()) { app.reset(); app.start(); }
     await t.must('Erfolg über http: Anmeldeseite', async () => {

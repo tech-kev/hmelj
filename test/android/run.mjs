@@ -83,7 +83,7 @@ for (const [n, sec] of sections.entries()) {
   device.shq('logcat -b crash -c');
   try {
     // Vorbereitete Abschnitte laufen erst, wenn ihr Eintrag in selectors.mjs#NEXT steht.
-    if (sec.next && !S.NEXT[sec.next] && !process.env.E2E_NEXT) throw new Skip(`noch nicht im Stand (NEXT.${sec.next} in selectors.mjs)`);
+    if (sec.next && !S.NEXT[sec.next] && !process.env.E2E_NEXT) throw new Skip(`Funktion fehlt in diesem Stand (NEXT.${sec.next})`);
     // Gemeinsamer Ausgangszustand: Hochformat, hell, Netz und Server da.
     device.closeShade();
     device.rotate(0); device.night(false);

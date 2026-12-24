@@ -77,6 +77,11 @@ export class App {
     this.fresh = false;
   }
 
+  /** Aus einer Einstellungsseite zurück zur Mehr-Seite, per Zurück-Taste. */
+  async leaveSettings() {
+    for (let i = 0; i < 4 && (await this.web.visible(WEB.settingsBack) || await this.web.visible(WEB.settingsItem)); i++) { D.back(); await sleep(450); }
+  }
+
   /** Nachricht aus der Liste per Antippen öffnen. */
   async openMessage(subject) {
     await this.web.waitVisible(WEB.row, subject, { timeout: 20000 });

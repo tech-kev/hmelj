@@ -17,7 +17,7 @@ export default {
       t.assert(await web.eval('AndroidApp.isEinkMode()'), 'nicht gespeichert');
       await web.eval('AndroidApp.setEinkMode(false)');
     });
-    await t.step('Anderer Server: dessen Anmeldeseite, keine alten Mails', async () => {
+    await t.step('Neue Adresse wird geladen', async () => {
       await web.eval('AndroidApp.changeServer()'); await D.uiWait(UI.serverUrl); await app.enterServer(t.URLS.http.replace(String(env.http.port), '4260'));
       const s = await t.until('Seite', async () => ((await web.visible(WEB.loginUser)) ? 'Anmeldung' : (await web.visible(WEB.row)) ? 'Liste' : ''), { timeout: 30000 });
       return `${await web.url()}: ${s} (Cookies gelten je Rechnername, nicht je Port)`;

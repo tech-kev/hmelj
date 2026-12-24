@@ -8,7 +8,7 @@ export default {
     await t.must('Öffnen über die untere Leiste', async () => { await web.tap(WEB.navFolders); await web.waitVisible(WEB.sheetHead); await web.waitVisible(WEB.folderButton, 'Reisen'); });
     await t.step('Ordner „Reisen“ antippen: Liste wechselt', async () => {
       await web.tap(WEB.folderButton, { text: 'Reisen' }); await closed();
-      await web.waitVisible(WEB.row, 'Fahrkarte'); return web.text(WEB.listTitle);
+      await web.waitVisible(WEB.row, 'Ideen für den Sommerurlaub'); return web.text(WEB.listTitle);
     });
     await t.step('Nach unten ziehen schließt es', async () => {
       await web.tap(WEB.navFolders); await web.waitVisible(WEB.sheetHead); await t.sleep(300);

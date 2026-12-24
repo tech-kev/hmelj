@@ -9,7 +9,7 @@ export default {
     const { app, device: D, web, env } = t;
     const { WEB, UI } = t.S;
     await t.must('Nachricht mit PDF öffnen', async () => { await app.openMessage('Rechnung für Dezember'); await web.waitVisible(WEB.attachmentChip, 'Rechnung_2026-12.pdf'); });
-    await t.step('Antippen lädt die Datei und bietet „Öffnen mit“ an', async () => {
+    await t.step('Antippen lädt die Datei und öffnet sie in einer anderen App', async () => {
       D.runAs(app.pkg, 'rm -rf cache/attachments');
       await web.tap(WEB.attachmentChip, { text: 'Rechnung_2026-12.pdf' });
       const size = await t.until('Datei im App-Cache', () => /(\d+) \S+ \S+ Rechnung_2026-12\.pdf/.exec(D.runAs(app.pkg, 'ls -l cache/attachments'))?.[1], { timeout: 15000 });

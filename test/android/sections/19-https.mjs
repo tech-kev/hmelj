@@ -12,7 +12,14 @@ export default {
       await t.step('Sicherer Kontext', async () => t.equal(await web.eval('isSecureContext'), true));
       await t.must('Anmelden', () => app.quickLogin());
       await t.step('Service Worker läuft', () => web.waitFor('Service Worker aktiv', async () => !!(await navigator.serviceWorker?.getRegistration())?.active, [], { timeout: 15000 }));
-      await t.step('Sitzung übersteht einen Kaltstart', async () => { t.device.home(); await t.sleep(800); app.stop(); app.start(); await app.waitList(); });
+      const cookies = async () => (await (await web.cdp()).send('Network.getCookies', { urls: [t.URLS.https] })).cookies.map((c) => `${c.name}${c.session ? ' (nur Sitzung)' : ''}`).join(', ') || 'keine';
+      for (const wait of [800, 5000]) {
+        await t.step(`Sitzung übersteht einen Kaltstart (${wait / 1000} s im Hintergrund)`, async () => {
+          if (!await web.visible(WEB.row)) await app.quickLogin();
+          const before = await cookies(); t.device.home(); await t.sleep(wait); app.stop(); app.start();
+          try { await app.waitList(20000); } catch { throw new Error(`Seite ${await web.url()}, Cookies vorher: ${before}, nachher: ${await cookies()}, /api/session: ${await web.eval(async () => (await (await fetch('/api/session')).text()).slice(0, 120))}`); }
+        });
+      }
     } finally { env.untrustCa(); }
   },
 };

@@ -12,8 +12,8 @@ export default {
         await web.tap('a', { text, frame: true });
         await t.until('andere App vorn', () => !app.isFront(), { timeout: 8000 });
         await t.sleep(1500);
-        const where = `${D.topActivity()} ${D.topIntent().match(/dat=\S+/)?.[0] || ''}`;
-        t.assert(t.cdp.inBrowser() || where.includes(host), where);
+        const v = D.lastView(); const where = `${v.data} → ${D.topActivity()}`;
+        t.assert(t.cdp.inBrowser() && v.data.includes(host), where);
         return where;
       });
       await t.step('Zurück: Nachricht ist noch offen', async () => {
@@ -22,10 +22,25 @@ export default {
         t.assert(await web.visible(WEB.message), 'Nachricht nicht mehr offen');
       });
     }
+    const mail = async () => web.tap('a', { text: 'Mail schreiben', frame: true });
     await t.step('mailto öffnet das eigene Schreibfenster', async () => {
-      await web.tap('a', { text: 'Mail schreiben', frame: true }); await web.waitVisible(WEB.compose, null, { timeout: 6000 });
+      await mail(); await t.sleep(2500);
+      t.assert(app.isFront(), `geöffnet wurde ${D.topActivity()} statt des eigenen Schreibfensters`);
+      await web.waitVisible(WEB.compose, null, { timeout: 4000 });
       const s = await web.eval((W) => [document.querySelector(W.composeTo).value, document.querySelector(W.composeSubject).value], [WEB]);
       t.assert(s[0].includes('post@example.org') && s[1] === 'Frage', s.join(' | '));
     });
+    const gmail = 'com.google.android.gm';
+    if (D.shq(`pm list packages -e ${gmail}`).includes(gmail)) {
+      await t.step('mailto ohne andere Mail-App auf dem Gerät: kein Absturz', async () => {
+        D.shq(`pm disable-user --user 0 ${gmail}`);
+        try {
+          if (!app.isFront()) app.start();
+          await app.toList(); await app.openMessage(subject); const pid = D.pidOf(app.pkg);
+          await mail(); await t.sleep(2500);
+          t.equal(D.pidOf(app.pkg), pid, 'App abgestürzt, Prozess'); t.assert(app.isFront(), `vorn ist ${D.topActivity()}`);
+        } finally { D.shq(`pm enable ${gmail}`); }
+      });
+    }
   },
 };

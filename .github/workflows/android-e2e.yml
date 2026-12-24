@@ -58,7 +58,7 @@ jobs:
       - name: KVM für den Emulator freigeben
         run: '[ -w /dev/kvm ] || docker run --rm -v /dev:/hostdev alpine chmod 666 /hostdev/kvm; ls -l /dev/kvm'
       - name: AVD-Schnappschuss
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         id: avd
         with:
           path: |
@@ -80,6 +80,14 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: sleep 20
+      # Gleich sichern: Der normale Cache-Schritt speichert nur nach grünem Lauf.
+      - if: steps.avd.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-35-google_apis-x86_64-pixel_6-v1
 
       - name: Test auf dem Emulator
         uses: reactivecircus/android-emulator-runner@v2

@@ -8,7 +8,7 @@ export default {
     const { app, device: D, web, env } = t;
     const { WEB, NEXT } = t.S;
     await env.api('PUT', '/api/settings', { desktopNotifications: true }).catch(() => {});
-    const service = () => D.shq(`dumpsys activity services ${app.pkg}`).includes(NEXT.backgroundService || 'ServiceRecord');
+    const service = () => D.shq(`dumpsys activity services ${app.pkg}`).includes((NEXT.backgroundService || 'ServiceRecord').split('.').pop());
     await t.step('Dienst läuft', () => t.until('Dienst', service, { timeout: 15000 }));
     const arrives = async (label) => {
       const subject = `${label} ${Date.now() % 100000}`; const t0 = Date.now(); await env.deliver({ subject });

@@ -2,6 +2,8 @@
 // wird nur hier angepasst. WEB = CSS in der WebView, UI = native Ansichten
 // (resource-id ohne Paket, oder {text}/{desc}/{pkg} für uiautomator).
 
+import { readFileSync } from 'node:fs';
+
 export const PKG_DEBUG = 'com.hmelj.app.debug';
 export const PKG_RELEASE = 'com.hmelj.app';
 export const MAIN_ACTIVITY = 'com.hmelj.app.MainActivity';
@@ -54,6 +56,8 @@ export const WEB = {
   moreSearch: '#more-search',
   logout: '#btn-logout',
   settingsBack: '#btn-settings-back',
+  settingsItem: '.set-nav-item',      // Übersicht der Einstellungen (zwischen Seite und „Mehr“)
+  selectToolbar: '#select-toolbar',
   // Nachricht
   message: '#message-view',
   messageTitle: '#message-view .mv-title',
@@ -83,17 +87,35 @@ export const WEB = {
   offlineChange: '#change',
 };
 
-// Noch nicht im heutigen Stand. Beim Ergänzen der neuen Abschnitte HIER eintragen;
-// solange ein Wert null ist, melden die vorbereiteten Abschnitte SKIP.
+// Funktionen, die beim Schreiben der Suite noch in eigenen Branches steckten. Ob
+// eine da ist, entscheidet der Code im Checkout: Nach dem Zusammenführen laufen
+// die Abschnitte dazu von selbst mit, vorher melden sie SKIP. E2E_NEXT=1 erzwingt sie.
+const code = (f) => { try { return readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8'); } catch { return ''; } };
+const kotlin = 'Android/app/src/main/java/com/hmelj/app';
 export const NEXT = {
-  sso: null,                  // true, sobald die Anmeldung über den Custom Tab geht
-  accountSwitcher: null,      // Öffner des Konto-Umschalters
-  accountSwitcherItem: null,  // ein Eintrag darin
-  logoutConfirm: null,        // Bestätigen-Knopf der Logout-Rückfrage
-  logoutCancel: null,         // Abbrechen-Knopf der Logout-Rückfrage
-  zoomIn: null,
-  zoomOut: null,
-  zoomReset: null,
-  singleColumn: null,         // Merkmal der einspaltigen Ansicht
-  backgroundService: null,    // Klassenname des Dienstes, z. B. '.MailSyncService'
+  /** SOF-206 */
+  sso: !!code(`${kotlin}/SsoLogin.kt`),
+  /** SOF-209: erster Dienst im Manifest, der nicht von Firebase ist, z. B. ".MailWatchService" */
+  backgroundService: [...code('Android/app/src/main/AndroidManifest.xml').matchAll(/<service[^>]*android:name="([^"]+)"/g)].map((m) => m[1]).find((n) => !/Firebase|androidx/.test(n)) || null,
+  /** SOF-205 */
+  accountSwitcher: !!code('public/js/accountSwitcher.js'),
+  /** SOF-207 */
+  logoutConfirm: !!code('public/js/logout.js'),
+  /** SOF-208 */
+  textZoom: !!code('public/js/messageZoom.js'),
+  /** SOF-195 */
+  singlePane: !!code('public/js/singlePane.js'),
+};
+/** Ihre Selektoren (Stand der Branches vom 24.12.2026). */
+export const NEW = {
+  switcher: '#btn-acct-switch',
+  switcherQuick: '#acct-switch .as-other',
+  switcherRow: '.ctx-menu .as-row',
+  logoutConfirm: '.dialog-backdrop .danger',
+  messageMenu: '#btn-mv-more',
+  menuItem: '.ctx-menu button',
+  zoomBar: '.mail-zoom',
+  zoomOut: '.mail-zoom [data-zoom="-1"]',
+  zoomReset: '.mail-zoom [data-zoom="0"]',
+  zoomIn: '.mail-zoom [data-zoom="1"]',
 };

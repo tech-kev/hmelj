@@ -181,11 +181,10 @@ export function topActivity() {
   const m = /(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:]\s*(?:ActivityRecord\{\S+ \S+ )?([\w.]+\/[\w.$]+)/.exec(shq('dumpsys activity activities'));
   return m ? m[1] : '';
 }
-/** Letzte Intent-Daten der obersten Activity (dat=…), soweit das System sie zeigt. */
-export function topIntent() {
-  const d = shq('dumpsys activity activities');
-  const i = d.indexOf('* Hist');
-  return /Intent \{[^}]*\}/.exec(d.slice(i))?.[0] || '';
+/** Die zuletzt mit ACTION_VIEW verschickte Adresse samt Empfänger (aus dem logcat). */
+export function lastView() {
+  const m = [...shq('logcat -d -s ActivityTaskManager:I').matchAll(/START u0 \{act=android\.intent\.action\.VIEW dat=(\S+).*?(?:cmp=(\S+?))?[ }]/g)].at(-1);
+  return m ? { data: m[1], to: /cmp=(\S+?)[ }]/.exec(m[0])?.[1] || '' } : { data: '', to: '' };
 }
 export function imeState() {
   const d = shq('dumpsys window InputMethod; dumpsys input_method');

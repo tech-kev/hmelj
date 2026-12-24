@@ -16,18 +16,22 @@ export default {
     });
     await app.waitList();
     await web.eval(() => localStorage.setItem('hmelj-battery-prompted', '1'));
-    const subject = `Melden ${Date.now() % 100000}`;
-    await t.step('Neue Mail bei offener App: Benachrichtigung', async () => {
-      // Der erste Durchlauf merkt sich nur den Zählerstand; erst danach meldet die Seite Zuwachs.
-      await t.sleep(5000); const t0 = Date.now(); await env.deliver({ subject });
-      const n = await t.until('Benachrichtigung', () => D.notifications(app.pkg).find((x) => x.text.includes(subject)), { timeout: 150000, every: 2000 });
-      return `nach ${Math.round((Date.now() - t0) / 1000)} s: ${n.title} / ${n.text} (Kanal ${n.channel})`;
-    });
-    await t.step('Antippen in der Leiste öffnet die App', async () => {
+    const arrives = async (label, timeout) => {
+      const subject = `${label} ${Date.now() % 100000}`; const t0 = Date.now(); await env.deliver({ subject });
+      const n = await t.until('Benachrichtigung', () => D.notifications(app.pkg).find((x) => x.text.includes(subject)), { timeout, every: 2000 }).catch(async (e) => { throw new Error(`${e.message}; in der Liste ${await web.visible(WEB.row, subject) ? 'ist die Mail' : 'ist sie auch nicht'}`); });
+      return { subject, info: `nach ${Math.round((Date.now() - t0) / 1000)} s: ${n.title} / ${n.text} (Kanal ${n.channel})` };
+    };
+    // Heutiger Stand: checkNewMailNotifications (app.js) merkt sich beim ersten Abgleich nur den
+    // Zählerstand. Die erste neue Mail nach dem Öffnen der App wird deshalb nie gemeldet.
+    await t.step('Erste neue Mail nach dem Öffnen wird gemeldet', async () => (await arrives('Erste', 75000)).info);
+    let last = null;
+    await t.step('Weitere neue Mail bei offener App wird gemeldet', async () => { last = await arrives('Zweite', 100000); return last.info; });
+    await t.step('Antippen in der Leiste öffnet die gemeldete Mail', async () => {
+      if (!last) t.skip('ohne Benachrichtigung nicht prüfbar');
       D.home(); await t.sleep(800); await D.openShade(); await t.shot('leiste');
-      await D.uiTap({ text: new RegExp(subject) }, { timeout: 8000 });
-      await t.until('App vorn', () => app.isFront(), { timeout: 8000 }); await t.sleep(1500);
-      return (await web.visible(WEB.message)) ? `Nachricht offen: ${await web.text(WEB.messageTitle)}` : 'App offen, aber nur die Liste, nicht die gemeldete Mail';
+      try { await D.uiTap({ text: new RegExp(last.subject) }, { timeout: 8000 }); } finally { D.closeShade(); }
+      await t.until('App vorn', () => app.isFront(), { timeout: 8000 }); await t.sleep(2500);
+      t.assert(await web.visible(WEB.messageTitle, last.subject), 'App ist offen, zeigt aber nicht die gemeldete Mail');
     });
     await t.step('Ablehnen: App läuft normal weiter', async () => {
       app.reset({ notifications: false }); app.presetServer(); app.start(); await web.waitVisible(WEB.loginUser, null, { timeout: 30000 }); await login();
