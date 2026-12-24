@@ -454,15 +454,18 @@ const API = {
   // what is on screen, including edits that have not been saved yet.
   testSubjectRules: (subject, accountId, rules) => API.post('/api/subject-rules/test', { subject, accountId, rules }),
 
-  // Notification scheduler's holiday calendar — built-in Slovenian entries
+  // Notification scheduler's holiday calendar — the built-in entries of a region
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
   saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
+  holidayRegion: () => API.get('/api/holidays/region'),
+  saveHolidayRegion: (region) => API._req('PUT', '/api/holidays/region', region),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
-  runFilters: (folder, accountId) => API.post(API._acct('/api/filters/run', accountId), { folder }),
+  // `filterIds`: only these of the enabled filters; without it, all of them.
+  runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds }),
 
   // Not account-scoped (see cache.js#suggestWord — one word index per Hmelj
   // login user, across every account) — no ?account= needed.

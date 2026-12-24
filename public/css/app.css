@@ -5618,3 +5618,24 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .as-other.on .acct-avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
   .as-dot[hidden] { display: none; }
 }
+
+/* Holidays of the scheduler: country and state side by side, one above the
+   other where that is too narrow. */
+.card .row.hol-region { flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; }
+.hol-region label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; max-width: 320px; min-width: 0; }
+.hol-region select { width: 100%; }
+.sched-same { grid-column: auto; margin: 6px 0 0; color: var(--danger); }
+
+/* "Run filters": the list of filters to tick. */
+.rf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.rf-list { max-height: min(38vh, 320px); overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+.rf-list > .set-hint { margin: 0; padding: 10px 12px; }
+.rf-filter { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; cursor: pointer; }
+.rf-filter + .rf-filter { border-top: 1px solid var(--border); }
+.rf-filter input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.rf-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rf-acct, .rf-note { flex: none; max-width: 40%; font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim); }
+@media (max-width: 900px) { .rf-filter { min-height: 48px; } }
+
+/* One ring, on the pill, as in the settings' own search. */
+.more-search input:focus, .more-search input:focus-visible { outline: none; }

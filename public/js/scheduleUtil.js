@@ -88,5 +88,8 @@
     return promise;
   }
 
-  window.ScheduleUtil = { isMutedNow, resolveEffectiveSchedule, folderMutedUntil, ensureHolidaysLoaded };
+  /** After the calendar was changed in Settings. */
+  function forgetHolidays() { cachedYear = null; cachedSet = null; pending = null; }
+
+  window.ScheduleUtil = { isMutedNow, resolveEffectiveSchedule, folderMutedUntil, ensureHolidaysLoaded, forgetHolidays };
 })();

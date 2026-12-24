@@ -2714,7 +2714,8 @@ async function askArchiveBefore(path, accountId = state.currentAccount) {
     `<label class="dialog-label">${esc(I18n.t('Move messages that arrived before this date'))}</label>
      <input class="dialog-input" type="date" id="arch-date" value="${escAttr(iso(suggested))}">
      <div class="set-hint">${esc(I18n.t('They move to this account\'s Archive folder. Mail that arrived ON the date you pick stays.'))}</div>`,
-    { okLabel: I18n.t('Continue'), getValue: (r) => r.querySelector('#arch-date').value },
+    { okLabel: I18n.t('Continue'), getValue: (r) => r.querySelector('#arch-date').value,
+      validate: (r) => (r.querySelector('#arch-date').value ? '' : I18n.t('Enter a complete date.')) },
   );
   if (!before) return;
 
@@ -10722,20 +10723,7 @@ function bindToolbar() {
   $('#btn-theme').addEventListener('click', showThemePicker);
   $('#btn-tasks').addEventListener('click', () => Tasks.open());
   $('#btn-analytics').addEventListener('click', () => { if (requireAccount()) Analytics.open(); });
-  $('#btn-run-filters').addEventListener('click', async () => {
-    if (!requireAccount()) return;
-    let matched = 0;
-    if (state.currentAccount === 'all') {
-      // run everyone's inbox through the filters
-      for (const a of state.accounts) {
-        try { matched += (await API.runFilters('INBOX', a.id)).matched; } catch { /* skip unreachable */ }
-      }
-    } else {
-      try { matched = (await API.runFilters(state.currentFolder)).matched; } catch (e) { return toast(e.message); }
-    }
-    toast(`Filters matched ${matched} message(s)`);
-    loadMessages(); loadFolders();
-  });
+  $('#btn-run-filters').addEventListener('click', () => { if (requireAccount()) RunFilters.open(); });
   $('#btn-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
   // Folds the whole sidebar open or shut in one go (see toggleWholeTree).
   $('#btn-tree-toggle')?.addEventListener('click', () => toggleWholeTree());
