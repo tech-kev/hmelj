@@ -3434,7 +3434,7 @@ const Settings = (() => {
       // `input` — a number field fires input on every keystroke, and "9" on
       // the way to "90" is a setting that would archive most of the mailbox.
       document.getElementById('fo-autoarchive')?.addEventListener('change', async (e) => {
-        const days = Math.max(0, Math.min(3650, Number(e.target.value) || 0));
+        const days = Math.max(0, Math.min(3650, Math.trunc(Number(e.target.value)) || 0));
         e.target.value = String(days);
         const a = state.accounts.find((x) => x.id === foldersAccountId);
         if (days > 0 && !a?.archiveFolder) {
