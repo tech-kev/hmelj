@@ -63,7 +63,9 @@
   --rail-text: var(--text-dim);
   --rail-on: var(--accent-soft);
   --rail-on-text: var(--accent-ink);
-  --star: #e9ab1c;
+  /* Dark enough for 3:1 on a light surface; the dark themes set a brighter one. */
+  --star: #b57700;
+  --on-danger: #fff;
   /* "It worked": a test that passed, a connection that is up. A state, not a
      brand colour, so it stays green in every theme. */
   --ok: #1b7a48;
@@ -107,6 +109,8 @@
   --read-bg: #171b22;
   --hover: rgba(205, 218, 255, .07);
   --danger: #ff9a90;
+  --on-danger: #3b0905;
+  --star: #efb52f;
   --ok: #6fd3a0;
   --shadow: 0 1px 4px rgba(0, 0, 0, .6);
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, .6);
@@ -173,6 +177,8 @@
   --read-bg: #0a0c10;
   --hover: rgba(215, 226, 255, .09);
   --danger: #ff9a90;
+  --on-danger: #3b0905;
+  --star: #efb52f;
   --ok: #6fd3a0;
   --shadow: 0 1px 4px rgba(0,0,0,.8);
   --shadow-pop: 0 16px 48px #000;
@@ -1026,7 +1032,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 
 /* Swipe (bindSwipe): the row slides as a card over a rounded coloured bed. */
 .swipe-action-bg { border-radius: 14px; }
-.swipe-action-bg.act-delete { color: var(--on-accent); }
+.swipe-action-bg.act-delete { color: var(--on-danger); }
 #msg-list .msg-row.swiping { background-color: var(--surface); box-shadow: var(--shadow); border-radius: 14px; }
 
 /* Special views in the new look. */
@@ -1934,7 +1940,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 }
 .send-btn:hover { filter: brightness(1.1); }
 .send-btn:disabled { opacity: .5; cursor: default; }
-.send-btn.danger { background: var(--danger); color: #fff; }
+.send-btn.danger { background: var(--danger); color: var(--on-danger); }
 /* Send | ˄ — two buttons joined into one block, a 2px gap between them so the
    arrow reads as its own control ("Send later") rather than decoration. */
 .send-split { display: inline-flex; align-items: stretch; gap: 2px; flex: 0 0 auto; margin-right: 8px; }
@@ -2237,7 +2243,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .log-row.open .log-msg { white-space: normal; }
 .log-sub { font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); }
 .log-when { flex: 0 0 auto; font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); white-space: nowrap; }
-.log-count { background: var(--danger); color: #fff; border-radius: 10px; padding: 0 6px; font-size: calc(11px * var(--ui-scale)); }
+.log-count { background: var(--danger); color: var(--on-danger); border-radius: 10px; padding: 0 6px; font-size: calc(11px * var(--ui-scale)); }
 .log-detail { padding: 0 12px 12px 40px; }
 .log-detail pre {
   margin: 0 0 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border);
@@ -2702,7 +2708,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    It replaces the contact's own label rather than sitting next to it: the row
    is asking a question now, and a half-label/half-prompt row reads as neither. */
 .contact-suggest button.arm-delete,
-.contact-suggest button.arm-delete.active { background: var(--danger); color: #fff; }
+.contact-suggest button.arm-delete.active { background: var(--danger); color: var(--on-danger); }
 .contact-suggest button .cs-hint { opacity: .8; font-size: calc(11.5px * var(--ui-scale)); }
 /* Name and address. Inline on a wide field, where "Simona Kralj <s@example.com>"
    fits on one line exactly as it always did — the address simply follows the
@@ -2835,7 +2841,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   box-sizing: border-box; padding: 0 22px; /* keeps the icon off the very edge once it's edge-aligned (see bindSwipe) */
 }
 .swipe-action-bg.act-read { background: var(--accent); color: var(--on-accent); }
-.swipe-action-bg.act-delete { background: var(--danger); color: #fff; }
+.swipe-action-bg.act-delete { background: var(--danger); color: var(--on-danger); }
 /* Past the commit line (30% of the row) the action will fire on release; before it, the row
    just springs back. Saying so in the colour and the icon size is what makes
    a half-committed swipe readable without having to guess where the line is. */

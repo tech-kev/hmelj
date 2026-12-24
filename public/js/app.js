@@ -329,6 +329,8 @@ function deriveCustomTheme(bg, fg) {
     '--read-bg': `color-mix(in srgb, ${fg} 4%, ${bg} 96%)`,
     '--hover': `color-mix(in srgb, ${fg} 8%, transparent)`,
     '--danger': light ? '#b42318' : '#ff9a90',
+    '--on-danger': light ? '#fff' : '#3b0905',
+    '--star': light ? '#b57700' : '#efb52f',
     '--ok': light ? '#1b7a48' : '#6fd3a0',
     '--shadow': light ? '0 1px 3px rgba(0,0,0,.18)' : '0 1px 4px rgba(0,0,0,.6)',
   };
