@@ -28,7 +28,7 @@ const Tasks = (() => {
   let pill = null, panel = null;
 
   const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML.replace(/"/g, '&quot;'); };
-  const num = (n) => (Number(n) || 0).toLocaleString();
+  const num = (n) => (Number(n) || 0).toLocaleString(I18n.lang());
   /** I18n.t with {placeholders}. */
   const tr = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => v), I18n.t(key));
 

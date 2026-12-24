@@ -76,6 +76,20 @@ console.log('the four text sizes');
   eq(SIZES.find((s) => s.label === 'Normal').size, 3, 'Normal is 3 — the browser default, so it un-does the others');
 }
 
+console.log('\nwhat a typed link becomes');
+{
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(extract('function linkTarget(', 'linkTarget'), sandbox);
+  const { linkTarget } = sandbox;
+  eq(linkTarget('https://a.example/x?y=1'), 'https://a.example/x?y=1', 'a full address is left alone');
+  eq(linkTarget(' example.com/seite '), 'https://example.com/seite', 'one without a scheme gets https://, not a path on this server');
+  eq(linkTarget('nas:8080/x'), 'https://nas:8080/x', 'a port is not a scheme');
+  eq(linkTarget('erika@extern.example'), 'mailto:erika@extern.example', 'a mail address becomes a mailto');
+  eq(linkTarget('tel:+4912345'), 'tel:+4912345', 'tel stays');
+  for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:x', 'data:text/html,x', 'file:///etc/passwd', 'zwei worte', '']) eq(linkTarget(bad), '', `refused: ${bad || '(empty)'}`);
+}
+
 console.log('\nthe emoji-recent list');
 {
   const store = new Map();
@@ -280,6 +294,15 @@ console.log('\nfull page on a phone means the footer is AT the bottom');
   // nothing can shrink when the on-screen keyboard opens.
   ok(/\.compose-window\.large:not\(\.minimized\) \.compose-editor,[\s\S]{0,140}min-height: 120px/.test(css),
     'both can still shrink when the keyboard takes half the screen');
+}
+
+console.log('\na minimized window can be brought back, and does not take the bottom bar away');
+{
+  const compose = fs.readFileSync(new URL('../public/js/compose.js', import.meta.url), 'utf8');
+  // On a phone a tap on the bar did nothing, and the navigation stayed hidden.
+  ok(/bar\.addEventListener\('click'[\s\S]{0,160}contains\('minimized'\)[\s\S]{0,80}classList\.remove\('minimized'\)/.test(compose),
+    'one tap on the bar restores it');
+  ok(/#app:has\(#compose-window:not\(\[hidden\]\):not\(\.minimized\)\) \.bottom-nav,/.test(css), 'only an open window hides the bottom navigation');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

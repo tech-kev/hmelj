@@ -279,11 +279,17 @@ body {
    scroll container. Firefox/current Chrome+Edge read scrollbar-color
    directly; the ::-webkit-scrollbar rules are for engines that don't (or
    want finer width control than scrollbar-width:thin gives). */
-:root { scrollbar-color: var(--text-dim) var(--surface-2); scrollbar-width: thin; }
-::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-track { background: var(--surface-2); }
-::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* With a mouse only: a phone's own bar is thin and fades away, and any styling
+   (a WebView especially) turns it into a wide one that never does. */
+@media (hover: hover) and (pointer: fine) {
+  :root { scrollbar-color: var(--text-dim) var(--surface-2); scrollbar-width: thin; }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-track { background: var(--surface-2); }
+  ::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+}
+/* The flash under a finger in the app's own colour; Android's default is teal. */
+:root { -webkit-tap-highlight-color: color-mix(in srgb, var(--accent) 16%, transparent); }
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 /* Native dropdown lists are drawn by the browser, not by our rules above. A
@@ -430,6 +436,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(16px * var(--ui-scale)); color: var(--text-dim);
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 .icon-btn.small { width: 26px; height: 26px; font-size: calc(13px * var(--ui-scale)); }
 /* Checked/pressed state for an icon-btn used as a toggle (e.g. the list toolbar's
    Unread-only / Show-muted buttons) — same "selected chip" treatment as .msg-row.picked
@@ -714,10 +722,13 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 /* ---------- message list column header (sort + resize) ---------- */
 .msg-list-header {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 14px; border-bottom: 1px solid var(--border);
+  padding: 6px 14px 6px 16px; border-bottom: 1px solid var(--border); /* 16: a row's own padding and its unread bar */
   background: var(--surface-2); font-size: calc(11px * var(--ui-scale)); color: var(--text-dim);
 }
 .msg-list-header .lh-cb { flex: 0 0 20px; width: 20px; }
+/* The rows only have a checkbox while selecting (above); a column kept free for
+   it here would push the headings a checkbox-width off what they head. */
+#msg-list-pane:not(.select-mode) .msg-list-header .lh-cb { display: none; }
 .msg-list-header .lh-star { flex: 0 0 20px; width: 20px; }
 .msg-list-header .lh-chip { flex: 0 0 20px; width: 20px; }
 .col-head {
@@ -1325,6 +1336,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* A thirty-person invitation must not push the message off the screen. */
 .mv-inv-people { display: block; max-height: 4.5em; overflow-y: auto; }
 .mv-inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mv-inv-answered { margin: 12px 0 0; font-weight: 600; }
 .mv-inv-btn { min-width: 84px; }
 .mv-inv-btn[data-action="accept"] { border-color: var(--accent); color: var(--accent); }
 .mv-inv-btn[data-action="decline"] { border-color: var(--danger); color: var(--danger); }
@@ -1817,7 +1829,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 .editor-toolbar button.active:hover:not(:disabled) { background: var(--accent-soft); }
 .editor-toolbar select { font-size: calc(12px * var(--ui-scale)); padding: 3px 4px; }
 .editor-toolbar .tb-sep { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--border); flex: 0 0 auto; }
-.editor-toolbar .mini-toggle { padding: 0 6px; }
+.editor-toolbar .mini-toggle { padding: 0 6px; white-space: nowrap; }
 /* The chevron on a button that opens a picker: present so the button reads as
    a dropdown rather than a toggle, small enough not to compete with its label. */
 .editor-toolbar button .tb-caret { font-size: calc(11px * var(--ui-scale)); opacity: .6; }
@@ -3352,6 +3364,7 @@ body .hm-datetime input:not([type="checkbox"]):not([type="radio"]) { min-width: 
 body .hm-datetime input[type="date"] { flex: 1 1 auto; width: auto; }
 body .hm-datetime input[data-hm-time] { flex: 0 0 8em; width: 8em; }
 /* Repeats the attribute to outrank `.dialog input:not(…):not(…)` and `.card input…`. */
+html body .hm-datetime input[type="date"].invalid,
 html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger); outline-color: var(--danger); }
 
 /* The "which of these collections do you want?" list — a Google account brings
@@ -3654,15 +3667,16 @@ body.calendar-mode .calendar-pane { display: flex; }
 
 /* An event, filled with its calendar's colour. --on-c is the ink that reads on
    it (calendar.js#inkOn). */
+/* The time comes first and small, and the chip is wider than the cell's own
+   padding would have it: a column is about 120px, and the title needs them. */
 .cal-chip {
-  display: flex; align-items: baseline; width: 100%; min-width: 0; margin-top: 4px; padding: 3px 8px;
+  display: flex; align-items: baseline; gap: 4px; width: calc(100% + 8px); min-width: 0; margin: 4px -4px 0; padding: 3px 4px 3px 6px;
   border-radius: 7px; background: var(--c, var(--accent)); color: var(--on-c, var(--on-accent));
   font-size: calc(13px * var(--ui-scale)); font-weight: 500; line-height: 1.4; text-align: left;
 }
 .cal-chip:hover { filter: brightness(1.08); }
 .cal-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; }
-.cal-chip-time::before { content: ', '; }
+.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; font-size: .85em; }
 .cal-more { margin-top: 4px; padding: 3px 8px; border-radius: 7px; color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); font-weight: 500; line-height: 1.4; }
 .cal-more:hover { background: var(--hover); }
 
@@ -4072,7 +4086,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
 .sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
 .sidebar .row-more:focus-visible { opacity: 1; }
-.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: none; }
+.sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+.sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
 /* "Accounts" heading with the fold-everything button. */
 .accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
@@ -4084,7 +4099,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
 .acct-stack { position: relative; }
 .acct-stack.open:not(:last-child) { margin-bottom: 8px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; cursor: pointer; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
   flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
@@ -4140,7 +4155,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 @media (max-width: 900px), (hover: none) {
   .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
-  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: inline-block; }
+  .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+  .sidebar .f-count:has(+ .row-more:focus-visible) { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar .row-more { transition: none; }
@@ -4332,9 +4348,11 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .bottom-nav-btn {
     flex: 1; min-width: 0; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 3px; border-radius: 14px; color: var(--text-dim);
-    font-size: calc(12px * var(--ui-scale)); font-weight: 600; line-height: 1.2;
+    font-size: min(calc(12px * var(--ui-scale)), 16px); font-weight: 600; line-height: 1.2;
   }
-  .bottom-nav-btn .app-icon { font-size: calc(24px * var(--ui-scale)); }
+  /* The bar's height is fixed (everything above it reserves it), so at a large
+     app font icon and label stop growing where they still fit. */
+  .bottom-nav-btn .app-icon { font-size: min(calc(24px * var(--ui-scale)), 28px); }
   .bottom-nav-btn > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bottom-nav-btn.active { color: var(--accent); }
   .bottom-nav-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -4342,7 +4360,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* Gone while a message, the composer, Settings or analytics fill the screen
      (they bring their own bottom rows), and while the keyboard is up. */
   #app:has(#content.mobile-show-message) .bottom-nav,
-  #app:has(#compose-window:not([hidden])) .bottom-nav,
+  #app:has(#compose-window:not([hidden]):not(.minimized)) .bottom-nav,
   #app:has(#settings-modal:not([hidden])) .bottom-nav,
   #app:has(#analytics-modal:not([hidden])) .bottom-nav,
   body.kbd-open .bottom-nav { display: none; }
@@ -4373,6 +4391,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   /* A minimized composer docks at the bottom edge; on a phone that is above
      the bar, not behind it. */
   .compose-window.minimized { bottom: var(--bnav-h); }
+  #app:has(#sidebar-backdrop:not([hidden])) .compose-window.minimized { display: none; }
 
   /* --- list head (mobil-01): title, then search, then chips --- */
   .msg-list-pane { background: var(--bg); }
@@ -4574,7 +4593,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 }
 
 /* -- navigation -- */
-#settings-modal .set-nav { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
+#settings-modal .set-nav { width: clamp(280px, calc(280px * var(--ui-scale)), 370px); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
 #settings-modal .set-nav-head { display: flex; align-items: center; padding: 20px 20px 12px; }
 #settings-modal .set-nav-head h2 { flex: 1; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
 #settings-modal .set-nav-close { display: none; }
@@ -4608,7 +4627,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-nav-item.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 #settings-modal .set-nav-item[hidden] { display: none; }
 #settings-modal .set-nav-ic { display: grid; place-items: center; flex: none; font-size: 17px; }
-#settings-modal .set-nav-label { flex: 1; min-width: 0; }
+#settings-modal .set-nav-label { flex: 1; min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 #settings-modal .set-nav-chev { display: none; }
 #settings-modal .set-hit { padding-block: 6px; }
 #settings-modal .set-hit-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -4619,7 +4638,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 #settings-modal .set-page-head { display: flex; align-items: flex-start; gap: 8px; padding: 20px 20px 8px 32px; }
 #settings-modal .set-page-titles { flex: 1; min-width: 0; }
-#settings-modal .set-page-titles h2 { margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
+#settings-modal .set-page-titles h2 { overflow-wrap: anywhere; hyphens: auto; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
 #settings-modal .set-page-titles p { margin: 4px 0 0; color: var(--text-dim); }
 #settings-modal .set-page-head .icon-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--text-dim); font-size: 20px; flex: none; }
 #settings-modal .set-back { display: none; }
@@ -4718,7 +4737,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-theme-pv .pv-acc { height: 5px; width: 70%; border-radius: 3px; background: var(--accent); }
 #settings-modal .set-theme-pv .pv-ln { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text) 16%, var(--surface)); }
 #settings-modal .set-theme-pv .pv-short { width: 85%; }
-#settings-modal .set-theme-name { display: block; padding: 8px 0 4px; font-weight: 600; font-size: calc(14px * var(--ui-scale)); }
+#settings-modal .set-theme-name { overflow-wrap: anywhere; hyphens: auto; display: block; padding: 8px 0 4px; font-weight: 600; font-size: calc(14px * var(--ui-scale)); }
 #settings-modal .set-theme-custom { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 8px; }
 #settings-modal .set-theme-custom[hidden] { display: none; }
 #settings-modal .set-theme-custom label { display: flex; align-items: center; gap: 8px; font-size: calc(14px * var(--ui-scale)); }
@@ -4772,11 +4791,16 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-foot { display: none; }
 
   #settings-modal .set-grid { background: var(--surface); border-radius: 18px; padding: 2px 16px; }
-  #settings-modal .set-row { gap: 14px; min-height: 68px; }
+  /* With a large app font a name can need the whole width: the control then
+     goes under it. */
+  #settings-modal .set-row { gap: 6px 10px; min-height: 68px; flex-wrap: wrap; justify-content: flex-end; }
   #settings-modal .set-grid > .set-row:last-child { border-bottom: 0; }
   #settings-modal .set-row-text > label { font-size: calc(16px * var(--ui-scale)); }
+  /* A one-word name keeps its ? beside it instead of under the control. */
+  #settings-modal .set-row-text { min-width: min-content; }
   #settings-modal .set-sub { font-size: calc(14px * var(--ui-scale)); line-height: 1.3; overflow-wrap: anywhere; }
   #settings-modal .set-row-ctl { max-width: 58%; }
+  #settings-modal .set-row:has(.set-help) > .set-row-ctl:has(> select) { max-width: 48%; }
   #settings-modal .set-row-ctl select,
   #settings-modal .set-row-ctl input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { height: 44px; font-size: 16px; }
   #settings-modal .set-row-ctl select { max-width: 100%; }
@@ -4837,7 +4861,6 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .as-quick { flex: none; display: flex; margin-left: auto; margin-right: -6px; }
   .as-other { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; }
   .as-other:active { background: var(--hover); }
-  .as-other .acct-avatar { opacity: .8; }
   .as-dot { position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
   .as-current:focus-visible, .as-other:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .as-from-right { animation: as-in-right .2s ease-out; }
@@ -5091,16 +5114,19 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
   box-sizing: border-box; min-width: 0; min-height: 38px; border-radius: 10px; background: var(--surface-2);
 }
 .as-fields input[aria-invalid="true"] { border-color: var(--danger); }
-.as-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.as-row > select { flex: 0 1 auto; }
+/* Under .as-panel: the account switcher (js/accountSwitcher.js) has .as-row and
+   .as-check too, and its full-width row squeezed the period to "Any tim". */
+.as-panel .as-row { display: flex; align-items: center; gap: 8px; width: auto; min-width: 0; }
+.as-panel .as-row > select { flex: 0 1 auto; }
 #as-size { flex: 1 1 60px; }
-#as-around, #as-range { flex: 1 1 auto; }
+#as-around, #as-range { flex: 1 1 0; }
+.as-sheet #as-around, .as-sheet #as-range { flex-basis: auto; }
 #as-around input, #as-range input { flex: 1 1 0; }
 .as-between { color: var(--text-dim); white-space: nowrap; }
 .as-note { grid-column: 2; margin: -4px 0 0; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
 .as-error { color: var(--danger); }
 .as-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 4px; }
-.as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.as-panel .as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: inherit; cursor: pointer; }
 .as-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
 .as-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--border); }
 .as-foot .link-btn, .as-foot .send-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; font-weight: 600; }
@@ -5124,7 +5150,7 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
 .as-sheet .as-row { flex-wrap: wrap; }
 .as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
 .as-sheet .as-checks { gap: 0 20px; }
-.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; }
+.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; flex-wrap: wrap; justify-content: flex-end; }
 .as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
 @media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }
 /* ---------- background tasks (js/tasks.js, SOF-198/SOF-199) ----------
@@ -5268,7 +5294,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .nt-ic { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 14px; font-size: 22px; background: var(--surface); color: var(--text-dim); }
 .nt-state.is-on .nt-ic, .nt-state.is-warn .nt-ic { background: var(--accent-soft); color: var(--accent-ink); }
 .nt-words { min-width: 0; flex: 1; }
-.nt-words h3 { margin: 0 0 2px; font-size: calc(17px * var(--ui-scale)); font-weight: 650; line-height: 1.3; }
+.nt-words h3 { overflow-wrap: anywhere; hyphens: auto; margin: 0 0 2px; font-size: calc(17px * var(--ui-scale)); font-weight: 650; line-height: 1.3; }
 .nt-text { margin: 0; color: var(--text-dim); font-size: calc(14px * var(--ui-scale)); line-height: 1.45; overflow-wrap: anywhere; }
 .nt-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 14px 0 0; font-size: calc(14px * var(--ui-scale)); line-height: 1.4; }
 .nt-warn > .app-icon { flex: none; font-size: 18px; color: var(--danger); }
@@ -5493,6 +5519,12 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .views-section + .saved-section { margin-top: 6px; }
 }
 
+/* ===== Kalender: kurze Termine im Zeitraster (SOF-192) ===== */
+.cal-block.short { flex-direction: row; gap: 5px; padding-block: 2px; }
+.cal-block.short .cal-block-title { white-space: nowrap; min-width: 0; }
+.cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
+/* What is wrong, above a dialog's buttons (dialog.js#complain). */
+.dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
 /* ==== Rows outside a card (settings pages, dialogs) ====
    `.row` is only laid out inside a `.card`; the contact list's search, sort and
    selection bars, the account form's buttons and the rows of a dialog sat in
@@ -5538,3 +5570,25 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 /* ---------- links inside settings hints (sign-in page, provider help) ----------
    The browser's own link blue is unreadable on the dark theme. */
 .set-hint a, .wiz-status a { color: var(--accent); }
+
+/* ---------- notification schedule inside a dialog (js/settings.js) ----------
+   Two times and a dash belong on one line; `.dialog input` makes every field
+   full width, which stacked them. */
+.dialog .sched-editor input[data-hm-time]:not([type="checkbox"]):not([type="radio"]):not([type="color"]) { width: 90px; flex: 0 0 auto; }
+
+/* A question that lists what it is about, one folder per line (mass delete and
+   archive in the mailbox analytics), is shown with its line breaks. */
+.dialog-message:not(.an-plan-body) { white-space: pre-line; }
+
+/* Mailbox analytics: the hint keeps its distance from the search box. */
+.an-search + .set-hint { margin-top: 8px; }
+/* The head of the task list wraps before its close button is pushed out. */
+.tasks-head { flex-wrap: wrap; position: relative; padding-right: 52px; }
+.tasks-head [data-act="close"] { position: absolute; right: 8px; top: 8px; }
+@media (max-width: 900px) {
+  /* A folder's name has the line to itself: beside its numbers it was squeezed
+     down to a letter or two. */
+  #analytics-modal .an-table .an-c-name { flex: 1 0 100%; }
+  /* A filter's name before its buttons, which then share the next line. */
+  .f-row .row > b.grow { flex: 1 1 60%; }
+}

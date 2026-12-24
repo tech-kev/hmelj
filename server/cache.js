@@ -1101,6 +1101,16 @@ export function saveMessageContent(userKey, accountId, folder, uid, msg, size, p
   return row?.rowid ?? null;
 }
 
+/** Adds one flag to a cached message in place. Its own statement rather than a
+ *  save: the body is unchanged, so its search index and its age stay as they are. */
+export function addMessageContentFlag(userKey, accountId, folder, uid, flag) {
+  const msg = getMessageContent(userKey, accountId, folder, uid);
+  if (!msg || msg.flags?.includes(flag)) return;
+  msg.flags = [...(msg.flags || []), flag];
+  db.prepare('UPDATE message_content SET content_json=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?')
+    .run(JSON.stringify(msg), userKey, accountId, folder, uidKey(uid));
+}
+
 const setPreviewStmt = db.prepare('UPDATE messages SET preview=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
 
 /** How many rows one backfill tick handles, and how long it then yields. Each
@@ -2430,12 +2440,13 @@ const EXCLUDED_INBOX_USE = ['\\Trash', '\\Junk', '\\Drafts', '\\Sent'];
  * `accounts` is [{id, label, color, sentFolder}] for the requesting user's
  * mail accounts (cache.js has no notion of accounts on its own).
  */
-export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false }) {
+export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false }) {
   if (!accounts.length) return { total: 0, messages: [] };
   const ids = accounts.map((a) => a.id);
   const placeholders = ids.map(() => '?').join(',');
   const params = [userKey, ...ids];
-  let where = `user_key=? AND account_id IN (${placeholders}) AND deleted=0`;
+  let where = `user_key=? AND account_id IN (${placeholders})`;
+  if (!showDeleted) where += ' AND deleted=0';
 
   if (box === 'sent') {
     const clauses = accounts.map((a) => { params.push(a.id, a.sentFolder || 'Sent'); return '(account_id=? AND folder=?)'; });
@@ -2486,6 +2497,15 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
   if (box !== 'sent' && !q && !flaggedOnly) {
     const snoozeClauses = accounts.filter((a) => a.snoozeFolder).map((a) => { params.push(a.id, a.snoozeFolder); return '(account_id=? AND folder=?)'; });
     if (snoozeClauses.length) where += ` AND NOT (${snoozeClauses.join(' OR ')})`;
+    // The Archive likewise: it counts for no badge either, and without this a
+    // message just archived came straight back into the list it was filed out
+    // of, as soon as the cache had picked up the Archive. By use and by the
+    // account's own mapping, as for Sent above.
+    where += ' AND special_use IS NOT ?';
+    params.push('\\Archive');
+    const archiveClauses = accounts.filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX')
+      .map((a) => { params.push(a.id, a.archiveFolder); return '(account_id=? AND folder=?)'; });
+    if (archiveClauses.length) where += ` AND NOT (${archiveClauses.join(' OR ')})`;
   }
   if (unreadOnly) where += ' AND seen=0';
   // "Starred only" (the toolbar's ★ — see public/js/app.js's #btn-starred-only).

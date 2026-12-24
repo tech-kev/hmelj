@@ -14,6 +14,7 @@ const Analytics = (() => {
   let accountId = null;
   let tab = 'overview';
   let summaryData = null;
+  let summaryFor = null;                 // the account summaryData is about
   let scanTimer = null;
   // Cleanup tab state
   let queryText = '';
@@ -81,6 +82,17 @@ const Analytics = (() => {
   const isGoing = (filter) => goingFilters.has(JSON.stringify(filter));
   const stillThere = (rows) => rows.filter((r) => !goingRows.has(key(r.folder, r.uid)));
 
+  // Every table here is loaded for one account and one tab, and its rows are
+  // deleted by folder and uid IN THE ACCOUNT THAT IS CHOSEN. An answer that
+  // arrives after the account, the tab or the query has changed must therefore
+  // never be drawn: its uids would mean other messages. `claim()` is taken
+  // before asking; the check it returns says whether the answer still counts.
+  let claims = 0;
+  function claim() {
+    const mine = ++claims;
+    return () => mine === claims;
+  }
+
   const $a = (sel) => document.querySelector(sel);
   const body = () => document.getElementById('an-body');
   const modal = () => document.getElementById('analytics-modal');
@@ -91,10 +103,10 @@ const Analytics = (() => {
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let i = 0, v = n;
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+    return `${v >= 100 || i === 0 ? Math.round(v) : I18n.num(v, 1)} ${units[i]}`;
   }
-  function fmtNum(n) { return (n || 0).toLocaleString(); }
-  function fmtWhen(ms) { return ms ? new Date(ms).toLocaleDateString() : ''; }
+  function fmtNum(n) { return (n || 0).toLocaleString(I18n.lang()); }
+  function fmtWhen(ms) { return ms ? dayOf(ms) : ''; }
   function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
   /** For values going into a quoted HTML attribute — esc() alone leaves double
    * quotes intact, which would end the attribute early (folder names and row
@@ -265,9 +277,20 @@ const Analytics = (() => {
     subsData = null;
     subsPicked.clear();
     rangeAnchor = null;
+    const forAccount = accountId;
+    // Nothing of the account before stays clickable while this one loads.
+    if (summaryFor !== forAccount) {
+      claim();
+      summaryData = summaryFor = null;
+      body().innerHTML = `<div class="an-empty">${esc(I18n.t('Loading…'))}</div>`;
+    }
     try {
-      summaryData = await API.anSummary(accountId);
+      const data = await API.anSummary(forAccount);
+      if (accountId !== forAccount) return;
+      summaryData = data;
+      summaryFor = forAccount;
     } catch (e) {
+      if (accountId !== forAccount) return;
       body().innerHTML = `<div class="an-empty">${esc(I18n.t('Could not load analytics') + ': ' + e.message)}</div>`;
       return;
     }
@@ -281,7 +304,9 @@ const Analytics = (() => {
     clearTimeout(scanTimer);
     if (!isOpen() || !accountId) return;
     let s;
-    try { s = await API.anScanStatus(accountId); } catch { return; }
+    const forAccount = accountId;
+    try { s = await API.anScanStatus(forAccount); } catch { return; }
+    if (accountId !== forAccount) return; // the switch started its own polling
     const bar = document.getElementById('an-scanbar');
     if (s.running) {
       bar.hidden = false;
@@ -303,6 +328,7 @@ const Analytics = (() => {
   function render() {
     document.querySelectorAll('#an-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     if (!summaryData) return;
+    claim();
     if (tab === 'overview') return renderOverview();
     if (tab === 'senders') return renderSenders();
     if (tab === 'largest') return renderLargest();
@@ -394,7 +420,7 @@ const Analytics = (() => {
         </label>
         <div class="an-sub-meta">
           <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
-          <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString() : '0'}</b></span>
+          <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString(I18n.lang()) : '0'}</b></span>
           <span>${esc(I18n.t('Read'))} <b>${r.readShare}%</b></span>
           <span>${esc(I18n.t('Latest'))} <b>${fmtWhen(r.lastDate)}</b></span>
           ${subStateHtml(r)}
@@ -580,10 +606,16 @@ const Analytics = (() => {
     // is deleted. `from:` matches the address exactly, so the search lists
     // the same messages this row counts.
     queryText = `from:${r.address}`;
+    cleanUpSender();
+  }
+
+  /** Search & clean up, from its first page, for the query just set. */
+  function cleanUpSender() {
     tab = 'cleanup';
+    lastQuery = null;
+    pages.cleanup = 1;
     resetSelection();
     render();
-    runQuery();
   }
 
   /** One newsletter, right away: the message's own unsubscribe route. */
@@ -612,14 +644,19 @@ const Analytics = (() => {
     }
   }
 
-  /** What deleting means with this account's setting. */
-  function fateText() {
+  /** What deleting means with this account's setting. `folders` (the plan's, when
+   *  it names them) says whether any of it lies in Trash already, where there is
+   *  no second Trash to move it to. */
+  function fateText(folders = null) {
     const mode = state.settings.deleteBehavior;
+    const trash = (state.accounts || []).find((a) => a.id === accountId)?.trashFolder;
+    const inTrash = !folders || folders.some((f) => f.folder === trash);
     return mode === 'expunge'
       ? I18n.t('They will be deleted permanently and cannot be recovered.')
       : mode === 'flag'
         ? I18n.t('They will be marked deleted but stay in place — they keep using space until you expunge them.')
-        : I18n.t('They will be moved to Trash, so a mistake is recoverable. Space is only reclaimed once Trash is emptied.');
+        : I18n.t('They will be moved to Trash, so a mistake is recoverable. Space is only reclaimed once Trash is emptied.')
+          + (inTrash ? ' ' + I18n.t('What is in Trash already is deleted permanently.') : '');
   }
 
   /**
@@ -649,12 +686,12 @@ const Analytics = (() => {
             ${p.messages.other ? esc(tr('{n} messages of the others stay.', { n: fmtNum(p.messages.other) })) : ''}</p>
           <label class="an-plan-always"><input type="checkbox" id="an-always">
             <span>${esc(tr('Delete the mail even where unsubscribing does not work ({n} messages in all)', { n: fmtNum(p.messages.left + p.messages.other) }))}</span></label>
-          <p class="set-hint">${esc(fateText())}</p>`);
+          <p class="set-hint">${esc(fateText([]))}</p>`);
       }
       return out.join('');
     };
     const mode = await Dialog.form(
-      esc(tr(addresses.length === 1 ? 'Unsubscribe from one sender?' : 'Unsubscribe from {n} senders?', { n })),
+      tr(addresses.length === 1 ? 'Unsubscribe from one sender?' : 'Unsubscribe from {n} senders?', { n }),
       `<div class="dialog-message an-plan-body"><span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t('Checking how they can be left…'))}</span></div>`,
       {
         okLabel: I18n.t(withDelete ? 'Unsubscribe and delete' : 'Unsubscribe'), danger: withDelete,
@@ -682,15 +719,17 @@ const Analytics = (() => {
   }
 
   async function askArchive(addresses) {
+    const forAccount = accountId;
     const req = { filter: { fromAny: addresses } };
     let plan;
-    try { plan = await API.anArchive(accountId, { ...req, dryRun: true }); } catch (e) { toast(I18n.t('Archiving failed') + ': ' + I18n.t(e.message), 6000); return; }
+    try { plan = await API.anArchive(forAccount, { ...req, dryRun: true }); } catch (e) { toast(I18n.t('Archiving failed') + ': ' + I18n.t(e.message), 6000); return; }
+    if (accountId !== forAccount) return;
     if (!plan.messages) { toast(I18n.t('Nothing to archive: their mail is already out of the way.')); return; }
     const perFolder = plan.folders.map((f) => `${f.folder}: ${fmtNum(f.messages)}`).join('\n');
     if (!await Dialog.confirm(`${tr('Move {n} messages to “{folder}”?', { n: fmtNum(plan.messages), folder: plan.target })}\n\n${perFolder}`,
       { title: I18n.t('Archive all their mail'), okLabel: I18n.t('Move') })) return;
     try {
-      Tasks.add(await API.anArchive(accountId, req));
+      Tasks.add(await API.anArchive(forAccount, req));
       subsPicked.clear();
       patchSubs();
       loadMessages();
@@ -771,9 +810,11 @@ const Analytics = (() => {
     // to message count rather than sorting by a column of zeros.
     if (!summaryData.sizesAvailable && sorts.senders.key === 'bytes') sorts.senders.key = 'messages';
     let rows, total;
+    const current = claim();
     try {
       ({ rows, total } = await API.anSenders(accountId, sorts.senders.key, sorts.senders.dir, PAGE_SIZE, (pages.senders - 1) * PAGE_SIZE));
-    } catch (e) { body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`; return; }
+      if (!current()) return;
+    } catch (e) { if (current()) body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`; return; }
     const sizes = summaryData.sizesAvailable;
     body().innerHTML = `
       <p class="set-hint">${I18n.t('Ranked by how much space each sender costs you. “Bulk” counts messages carrying a List-Unsubscribe header — the reliable marker of newsletters, notifications and adverts. Click a sender to load it in Search & clean up.')}</p>
@@ -795,10 +836,7 @@ const Analytics = (() => {
     wirePager(renderSenders);
     body().querySelectorAll('.an-pick-sender').forEach((b) => b.addEventListener('click', () => {
       queryText = `from:${b.dataset.addr}`;
-      tab = 'cleanup';
-      resetSelection();
-      render();
-      runQuery();
+      cleanUpSender();
     }));
   }
 
@@ -816,9 +854,11 @@ const Analytics = (() => {
       return;
     }
     let rows, total;
+    const current = claim();
     try {
       ({ rows, total } = await API.anLargest(accountId, sorts.largest.key, sorts.largest.dir, PAGE_SIZE, (pages.largest - 1) * PAGE_SIZE));
-    } catch (e) { body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`; return; }
+      if (!current()) return;
+    } catch (e) { if (current()) body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`; return; }
     if (isGoing(largestSel().filter)) { rows = []; total = 0; }
     rows = stillThere(rows);
     body().innerHTML = `
@@ -877,22 +917,29 @@ const Analytics = (() => {
     const target = document.getElementById('an-results');
     if (!target) return;
     target.innerHTML = `<div class="an-empty">${I18n.t('Searching…')}</div>`;
+    // The rows, their count and what "select all" stands for belong to ONE
+    // query — the one asked here, not whatever queryText says by then.
+    const q = queryText;
+    lastQuery = null;
+    const current = claim();
     try {
-      lastQuery = await API.anQuery(accountId, {
-        filter: { q: queryText }, sort: sorts.cleanup.key, dir: sorts.cleanup.dir,
+      const found = await API.anQuery(accountId, {
+        filter: { q }, sort: sorts.cleanup.key, dir: sorts.cleanup.dir,
         limit: PAGE_SIZE, offset: (pages.cleanup - 1) * PAGE_SIZE,
       });
+      if (!current()) return;
+      lastQuery = { ...found, q };
     } catch (e) {
-      target.innerHTML = `<div class="an-empty">${esc(e.message)}</div>`;
+      if (current()) target.innerHTML = `<div class="an-empty">${esc(e.message)}</div>`;
       return;
     }
-    if (isGoing({ q: queryText })) lastQuery = { rows: [], messages: 0, bytes: 0 };
+    if (isGoing({ q })) lastQuery = { rows: [], messages: 0, bytes: 0, q };
     renderResults();
   }
 
   /** The Cleanup tab's "select all": everything the current search matches. */
   function cleanupSel(pageCount, total) {
-    return { pageCount, total, filter: { q: queryText }, rerender: renderResults };
+    return { pageCount, total, filter: { q: lastQuery.q }, rerender: renderResults };
   }
 
   function renderResults() {
@@ -1011,28 +1058,32 @@ const Analytics = (() => {
    */
   async function confirmDelete(req) {
     let plan;
+    // The question and the deletion are about the same mailbox, whatever has
+    // been chosen in the header in between.
+    const forAccount = accountId;
     try {
-      plan = await API.anDelete(accountId, { ...req, dryRun: true });
+      plan = await API.anDelete(forAccount, { ...req, dryRun: true });
     } catch (e) { toast('Could not check the selection: ' + e.message); return; }
+    if (accountId !== forAccount) return;
     if (!plan.messages) { toast(I18n.t('Nothing selected')); return; }
 
     const perFolder = plan.folders.map((f) => `${f.folder}: ${fmtNum(f.messages)}`).join('\n');
     const ok = await Dialog.confirm(
-      `${I18n.t('Delete')} ${fmtNum(plan.messages)} ${I18n.t('messages')}`
-      + (summaryData.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText()}`,
+      tr('Delete {n} messages', { n: fmtNum(plan.messages) })
+      + (summaryData?.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText(plan.folders)}`,
       { title: I18n.t('Confirm mass delete'), okLabel: I18n.t('Delete'), danger: true });
     if (!ok) return;
 
     // Handed over to the server (js/tasks.js); this page carries on at once,
     // without the rows that are on their way out.
     let job;
-    try { job = await API.anDeleteJob(accountId, req); } catch (e) { toast('Delete failed: ' + e.message, 6000); return; }
+    try { job = await API.anDeleteJob(forAccount, req); } catch (e) { toast('Delete failed: ' + e.message, 6000); return; }
     for (const { folder, uid } of req.selection || []) goingRows.set(key(folder, uid), job.id);
     if (req.filter && !req.filter.fromAny) goingFilters.set(JSON.stringify(req.filter), job.id);
     Tasks.add(job);
     if (req.filter?.fromAny) { subsPicked.clear(); markPending(req.filter.fromAny, 'delete'); }
     resetSelection();
-    if (lastQuery && isGoing({ q: queryText })) lastQuery = { rows: [], messages: 0, bytes: 0 };
+    if (lastQuery && isGoing({ q: lastQuery.q })) lastQuery = { rows: [], messages: 0, bytes: 0, q: lastQuery.q };
     if (tab !== 'subs') render();
     loadMessages(); // the list behind this page has changed as well
   }
@@ -1104,6 +1155,9 @@ const Analytics = (() => {
       pollScan();
     });
     document.querySelectorAll('#an-tabs button').forEach((b) => b.addEventListener('click', () => {
+      // What is ticked belongs to the table it was ticked in: carried over, it
+      // would be deleted from a tab that does not even list it.
+      if (tab !== b.dataset.tab) resetSelection();
       tab = b.dataset.tab;
       render();
     }));

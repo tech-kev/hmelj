@@ -2136,7 +2136,55 @@
     "{n} min ago": "{n} min ago",
     "{n} h ago": "{n} h ago",
     "{n} d ago": "{n} d ago",
-    "This account is already yours": "This account is already yours"
+    "This account is already yours": "This account is already yours",
+    "That time has already passed": "That time has already passed",
+    "Attachments are still loading…": "Attachments are still loading…",
+    "That is not a web or email address": "That is not a web or email address",
+    "Too large for the server": "Too large for the server",
+    "The invitation names no organizer to answer": "The invitation names no organizer to answer",
+    "The connection to the mail server was lost": "The connection to the mail server was lost",
+    "Choose a folder": "Choose a folder",
+    "Fill in at least one rule, or choose “All messages”.": "Fill in at least one rule, or choose “All messages”.",
+    "Add at least one action.": "Add at least one action.",
+    "Choose a folder for the action.": "Choose a folder for the action.",
+    "Enter a valid email address to redirect to.": "Enter a valid email address to redirect to.",
+    "Write the text of the automatic reply.": "Write the text of the automatic reply.",
+    "Not a valid regular expression": "Not a valid regular expression",
+    "not a valid regular expression": "not a valid regular expression",
+    "nothing to find": "nothing to find",
+    "Rule {n}": "Rule {n}",
+    "What is in Trash already is deleted permanently.": "What is in Trash already is deleted permanently.",
+    "The end is before the start": "The end is before the start",
+    "Unknown time zone": "Unknown time zone",
+    "Delete “{title}”?": "Delete “{title}”?",
+    "Stop sharing {name}?": "Stop sharing “{name}”?",
+    "A merged collection is always read-only.": "A merged collection is always read-only.",
+    "Every identity needs an email address": "Every identity needs an email address",
+    "Untitled": "Untitled",
+    "Not sent: {subject}. The message is in Drafts.": "Not sent: {subject}. The message is in Drafts.",
+    "{subject} did not reach {addresses}": "“{subject}” did not reach {addresses}",
+    "the file is empty": "the file is empty",
+    "the file is damaged or in a format that cannot be shown here": "the file is damaged or in a format that cannot be shown here",
+    "That is not a valid folder name": "That is not a valid folder name",
+    "Delete the folder “{name}” and every message in it?": "Delete the folder “{name}” and every message in it?",
+    "This cannot be empty": "This cannot be empty",
+    "Special folders cannot be renamed or deleted": "Special folders cannot be renamed or deleted",
+    "Follow up on a message": "Follow up on a message",
+    "Snoozed in Hmelj.": "Snoozed in Hmelj.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it.",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.",
+    "No server address given": "No server address given",
+    "A calendar needs a name": "A calendar needs a name",
+    "Message failed to send": "Message failed to send",
+    "Scheduled message failed": "Scheduled message failed",
+    "A snoozed message could not come back": "A snoozed message could not come back",
+    "it is still in {folder}": "it is still in {folder}",
+    "This date does not exist": "This date does not exist",
+    "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
+    "[blocked image]": "[blocked image]",
+    "Saved back to Drafts.": "Saved back to Drafts."
   },
   "prefixes": [
     [
@@ -2374,6 +2422,14 @@
     [
       "To: ",
       "To: "
+    ],
+    [
+      "Not a valid email address: ",
+      "Not a valid email address: "
+    ],
+    [
+      "The mail server refused: ",
+      "The mail server refused: "
     ]
   ],
   "regexes": [
@@ -2676,6 +2732,18 @@
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
       "Microsoft Graph $1: $2"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "\"$1\" was not accepted for every recipient"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "the pattern is too slow and would stall the server on every message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "the text to find is longer than $1 characters"
     ]
   ]
 }

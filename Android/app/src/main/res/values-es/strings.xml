@@ -15,6 +15,7 @@
     <string name="attachment_saved">Guardado en Descargas</string>
     <string name="attachment_no_app">Ninguna aplicación puede abrir este archivo</string>
     <string name="no_browser_for_signin">No hay ningún navegador disponible para iniciar sesión</string>
+    <string name="no_app_for_link">Ninguna aplicación de este dispositivo puede abrir este enlace</string>
     <string name="sso_not_started_here">Este inicio de sesión ha caducado o no se inició en esta aplicación. Inténtalo de nuevo.</string>
     <string name="sso_server_unreachable">No se puede acceder al servidor de Hmelj y no se pudo completar el inicio de sesión. Inténtalo de nuevo.</string>
     <string name="sso_failed">El inicio de sesión único ha fallado. Inténtalo de nuevo.</string>
@@ -30,4 +31,8 @@
     <string name="push_status_retrying">Servidor no disponible, se intentará de nuevo</string>
     <string name="push_status_offline">Sin red</string>
     <string name="push_action_hide">Ocultar</string>
+    <string name="unread_badge_text">Sin leer: %d</string>
+    <string name="unread_badge_channel_name">Contador de no leídos</string>
+    <string name="calendar_channel_name">Recordatorios del calendario</string>
+    <string name="followup_channel_name">Recordatorios: aún sin respuesta</string>
 </resources>

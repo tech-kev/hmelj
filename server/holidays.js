@@ -117,7 +117,9 @@ export function getHolidaysForYear(year) {
  * work-free status changes. Marked `custom: true` so callers (the Scheduler UI, and the
  * /api/holidays route's own override-merge step) can tell the two kinds apart. */
 export function resolveHolidaysForYear(year, customHolidays = []) {
-  const custom = customHolidays.map((h) => ({
+  // 29 February only in the years that have one, not as 1 March in the others.
+  const exists = (h) => new Date(Date.UTC(year, h.month - 1, h.day)).getUTCMonth() === h.month - 1;
+  const custom = customHolidays.filter(exists).map((h) => ({
     id: h.id,
     date: ymd(new Date(Date.UTC(year, h.month - 1, h.day))),
     name: h.name,

@@ -19,7 +19,11 @@ const I18n = (() => {
   async function loadLanguage(l) {
     if (cache[l]) return cache[l];
     try {
-      const res = await fetch(`/i18n/${l}.json`);
+      const url = `/i18n/${l}.json`;
+      // Without a connection, the copy of last time, however old. The service
+      // worker has one, but the Android app on a plain http address has no
+      // service worker: started offline, it turned English and stayed that way.
+      const res = await fetch(url).catch(() => fetch(url, { cache: 'force-cache' }));
       if (!res.ok) throw new Error(res.statusText);
       const data = await res.json();
       cache[l] = {
@@ -172,6 +176,8 @@ const I18n = (() => {
     t,
     lang: () => lang,
     months: () => months,
+    // Numbers follow the app's language, not the browser's: 1,5 MB in German.
+    num: (n, digits = 0) => (Number(n) || 0).toLocaleString(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }),
     languages: LANGUAGES,
   };
 })();

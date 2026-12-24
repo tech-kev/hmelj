@@ -18,6 +18,13 @@
 // account explicitly per-call sidesteps the shared-mutable-state race
 // entirely rather than trying to serialize around it.
 const API = {
+  /** Translated here and not where it is shown: most places put it behind a text
+   *  of their own ("Could not save that: …"), and the page translator only knows
+   *  whole sentences. */
+  _offlineText() {
+    const text = 'No connection to the Hmelj server';
+    return typeof I18n === 'undefined' ? text : I18n.t(text);
+  },
   account: null, // current mail account id ('all' handled by the app via unified endpoints)
   _acct(url, accountId) {
     // null/undefined both mean "no override" -> fall back to the ambient
@@ -38,7 +45,7 @@ const API = {
    * rejects outright. */
   _offlineError() {
     window.Connection?.noteFailure();
-    return Object.assign(new Error('No connection to the Hmelj server'), { offline: true });
+    return Object.assign(new Error(API._offlineText()), { offline: true });
   },
 
   /** Nothing answered. For a GET that is a question the offline cache may be
@@ -58,7 +65,7 @@ const API = {
     // every few seconds — with a full reconnect refresh on every flip. What the
     // app itself asks for, and connection.js's own probe, decide this.
     const err = background
-      ? Object.assign(new Error('No connection to the Hmelj server'), { offline: true })
+      ? Object.assign(new Error(API._offlineText()), { offline: true })
       : API._offlineError();
     if (method !== 'GET') throw err;
     const hit = await window.Offline?.recall?.(url);
@@ -113,7 +120,7 @@ const API = {
       throw new Error('Not authenticated');
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at
@@ -126,7 +133,10 @@ const API = {
     // Remember it, so the same question can be answered with no server. Not
     // awaited: a cache write must never add latency to a response somebody is
     // waiting for, and offline.js swallows its own failures.
-    if (method === 'GET') window.Offline?.remember?.(url, data);
+    // Saving the settings answers with all of them, so it replaces the offline copy
+    // as well: without that, a language chosen today was the old one again as soon
+    // as the app was next opened without a connection.
+    if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
     return data;
   },
 
@@ -298,7 +308,13 @@ const API = {
   },
   clearUserLog: () => API.del('/api/log'),
   settings: () => API.get('/api/settings'),
-  saveSettings: (s, opts) => API._req('PUT', '/api/settings', s, opts),
+  saveSettings: async (s, opts) => {
+    const next = await API._req('PUT', '/api/settings', s, opts);
+    // The copy an offline start reads. Without this it came up in the language
+    // and the design from before the last change.
+    window.Offline?.remember?.('/api/settings', next);
+    return next;
+  },
   identities: () => API.get('/api/identities'),
   saveIdentities: (l) => API.put('/api/identities', l),
   contacts: () => API.get('/api/contacts'),
@@ -382,8 +398,10 @@ const API = {
   // The browser's own zone rides along so the server can resolve floating
   // events and decide which DAY each occurrence belongs to — neither of which
   // the browser should be doing for itself (see server/calendarEvents.js).
+  /** Settings › Calendars › Time zone, or this device's when that is empty. */
+  calendarZone: () => state.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
   calendarEvents: (from, to, calendarIds = null) => API.get('/api/calendar/events?from=' + from + '&to=' + to
-    + '&tz=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || '')
+    + '&tz=' + encodeURIComponent(API.calendarZone())
     + (calendarIds?.length ? '&calendars=' + encodeURIComponent(calendarIds.join(',')) : '')),
   // ---- writing ----
   // `scope` is required rather than defaulted on both of these: on a repeating
@@ -440,7 +458,7 @@ const API = {
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
-  saveHolidayOverrides: (map) => API._req('PATCH', '/api/holidays', map),
+  saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
@@ -651,7 +669,7 @@ const API = {
       throw new Error('Not authenticated');
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at

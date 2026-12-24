@@ -24,7 +24,7 @@
 //      messageFrame.js forwards those out as a postMessage; see onFrameKey.
 /* global $, $$, state, quickToggleRead, quickDelete, quickRefile, refileFor,
    openMessage, closeMessage, stepMessage, openRow, SinglePane, navCollapseOneLevel, renderedRows, snoozeRow,
-   Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame, MessageZoom,
+   Compose, Dialog, Settings, AttachmentViewer, Analytics, AdvancedSearch, Tasks, isUserMenuOpen, MessageFind, MessageFrame, MessageZoom,
    I18n, toast, esc, openFolder, rowUids, listedFolderFor, showMessageMenu */
 
 const Shortcuts = (() => {
@@ -47,11 +47,16 @@ const Shortcuts = (() => {
     if (document.querySelector('.dialog-backdrop')) return true;
     if (document.querySelector('#theme-picker-backdrop')) return true;
     if (document.querySelector('.ctx-menu')) return true;
+    // Its entries have the arrow keys; Delete there must not reach the mail behind.
+    if (document.querySelector('#user-menu-backdrop.open')) return true;
     if (typeof AttachmentViewer !== 'undefined' && AttachmentViewer.isOpen()) return true;
     if (typeof Compose !== 'undefined' && Compose.isOpen()) return true;
     if (typeof Settings !== 'undefined' && Settings.isOpen()) return true;
     if (typeof Analytics !== 'undefined' && Analytics.isOpen()) return true;
     if (typeof MessageFind !== 'undefined' && MessageFind.isOpen()) return true;
+    if (typeof AdvancedSearch !== 'undefined' && AdvancedSearch.isOpen()) return true;
+    if (typeof Tasks !== 'undefined' && Tasks.isOpen()) return true;
+    if (typeof isUserMenuOpen === 'function' && isUserMenuOpen()) return true;
     return false;
   }
 
@@ -215,6 +220,10 @@ const Shortcuts = (() => {
   }
 
   function snoozeAtCursor(m) {
+    // With the message covering the list the row has no place on screen: there
+    // it opens where the toolbar's own Snooze button opens it.
+    const btn = reading() ? $('#message-view .mv-tb-btn[data-act="snooze"]') : null;
+    if (btn) { const b = btn.getBoundingClientRect(); return snoozeRow(m, b.left, b.bottom + 4); }
     const li = elFor(rowKey(m));
     const r = li ? li.getBoundingClientRect() : { left: 80, bottom: 80 };
     // The picker is a context menu and needs somewhere to appear: the row it
@@ -305,7 +314,10 @@ const Shortcuts = (() => {
   }
 
   function init() {
-    document.addEventListener('keydown', (e) => handle(e));
+    // A key something else has already answered is spent: the Enter that
+    // confirms a dialog closes it before it gets here, so busy() no longer sees
+    // one, and the same press also opened the message under the cursor.
+    document.addEventListener('keydown', (e) => { if (!e.defaultPrevented) handle(e); });
     // Keys pressed with the caret inside the message body land in the frame's
     // OWN document and never reach the listener above — messageFrame.js posts
     // them out. Without this, clicking into a message to read it silently turns

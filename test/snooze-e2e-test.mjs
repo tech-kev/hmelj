@@ -160,6 +160,18 @@ try {
   ok(!returned.flags.includes('\\Seen'), 'it comes back UNREAD — the whole point is that it asks for attention again');
   ok((await call('GET', '/api/snoozed')).length === 0, 'and the promise is discharged');
 
+  console.log('\nwith a reminder in the calendar');
+  const source = await call('POST', '/api/calendars/sources', { kind: 'local', label: 'Local' });
+  const events = async () => (await call('GET', `/api/calendar/events?from=${wakeAt - 864e5}&to=${wakeAt + 864e5}`)).events;
+  const again = (await inFolder('INBOX')).find((m) => m.subject === 'Pogodba');
+  const withEvent = await call('POST', `/api/messages/INBOX/snooze?account=${acc.id}`, {
+    uids: [again.uid], wakeAt, addCalendar: true, calendarId: source.calendars[0].id,
+  });
+  ok(!withEvent.calendarError, 'no calendar error is reported', withEvent.calendarError);
+  ok((await events()).length === 1, 'the reminder is in the calendar');
+  await call('POST', `/api/snoozed/${withEvent.snoozed[0].id}/wake`, {});
+  ok((await events()).length === 0, 'and gone again once the message is back');
+
   console.log(`\n${pass} passed, ${fail} failed`);
 } finally {
   try { await c?.logout(); } catch {}

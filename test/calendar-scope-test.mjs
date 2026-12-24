@@ -128,7 +128,7 @@ ok(headOcc.length === 1 && headOcc[0] === AT(2026, 3, 2, 8, 0),
 console.log("deleting: scope 'all' removes the resource");
 let del = planDelete({ scope: 'all', original: SERIES, occurrenceStart: AT(2026, 3, 9, 8, 0) });
 ok(del.deleteUid === 'series-1' && del.documents.length === 0, 'the whole thing goes');
-ok(del.itipMethod === 'CANCEL', 'and attendees are told');
+ok(del.itip[0].method === 'CANCEL', 'and attendees are told');
 
 console.log("deleting: scope 'one' is an EXDATE, not a removal");
 del = planDelete({ scope: 'one', original: SERIES, occurrenceStart: AT(2026, 3, 9, 8, 0) });
@@ -162,6 +162,64 @@ ok(parseCalendar(plan.documents[0].ical).events.length === 1,
 ok(parseCalendar(plan.documents[0].ical).events[0].summary === 'Lunch out', 'edited in place');
 del = planDelete({ scope: 'one', original: ONE_OFF, occurrenceStart: AT(2026, 6, 10, 10, 0) });
 ok(del.deleteUid === 'once-1', 'and deleting one occurrence of it deletes it');
+
+/* What the edit form really sends: the times of the occurrence that was OPEN,
+   every field repeated, and `shown` as what it was opened with. */
+const RICH = SERIES.replace('END:VEVENT', [
+  'EXDATE;TZID=Europe/Ljubljana:20260316T090000', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:series-1', 'RECURRENCE-ID;TZID=Europe/Ljubljana:20260323T090000', 'SUMMARY:Special',
+  'DTSTART;TZID=Europe/Ljubljana:20260323T140000', 'DTEND;TZID=Europe/Ljubljana:20260323T141500', 'END:VEVENT',
+].join('\r\n'));
+const shownAt = (ms, over = {}) => ({ summary: 'Standup', location: '', description: '', start: ms, end: ms + 900000, allDay: false, attendees: [], alarms: [], ...over });
+const saved = (shown, over = {}) => normalizeInput({ ...shown, rrule: 'FREQ=WEEKLY;BYDAY=MO', zone: 'Europe/Ljubljana', reminders: [], ...over }, { existing: shown });
+const starts = (d) => { const e = parseCalendar(d).events.find((x) => !x.recurrenceId); return e.start.iso; };
+const component = (d, exc) => parseCalendar(d).events.find((e) => !!e.recurrenceId === exc);
+
+console.log("'all', opened from a later occurrence, moves the series instead of cutting it");
+let shown = shownAt(AT(2026, 3, 9, 8, 0));
+doc = planEdit({ scope: 'all', original: RICH, occurrenceStart: shown.start, shown, next: saved(shown, { summary: 'Renamed' }) }).documents[0].ical;
+ok(starts(doc) === '2026-03-02T08:00:00.000Z', 'a new title leaves the start of the series alone', starts(doc));
+ok(component(doc, true).summary === 'Renamed', 'and reaches the edited occurrence too');
+ok(Date.parse(component(doc, true).start.iso) === AT(2026, 3, 23, 13, 0), 'which stays at the time it was given');
+doc = planEdit({ scope: 'all', original: RICH, occurrenceStart: shown.start, shown, next: saved(shown, { start: shown.start + 7200000, end: shown.end + 7200000 }) }).documents[0].ical;
+ok(starts(doc) === '2026-03-02T10:00:00.000Z', 'two hours later moves the first one by two hours', starts(doc));
+ok(Date.parse(component(doc, false).exdates[0].iso) === AT(2026, 3, 16, 10, 0), 'the deleted date moves along, so it stays deleted');
+ok(Date.parse(component(doc, true).recurrenceId.iso) === AT(2026, 3, 23, 10, 0), 'and so does the RECURRENCE-ID');
+doc = planEdit({ scope: 'all', original: RICH, occurrenceStart: shown.start, shown, next: saved(shown, { start: shown.start + 86400000, end: shown.end + 86400000 }) }).documents[0].ical;
+ok(component(doc, false).rrule === 'FREQ=WEEKLY;BYDAY=TU', 'a day later takes BYDAY with it', component(doc, false).rrule);
+shown = shownAt(AT(2026, 3, 23, 13, 0), { summary: 'Special' });
+doc = planEdit({ scope: 'all', original: RICH, occurrenceStart: AT(2026, 3, 23, 8, 0), shown, next: saved(shown, { location: 'Room 4' }) }).documents[0].ical;
+ok(component(doc, false).summary === 'Standup' && component(doc, false).location === 'Room 4',
+  "opened from an edited occurrence, only what changed goes to the series — not that occurrence's own title");
+
+console.log('an occurrence that was edited before is changed in place');
+doc = planEdit({ scope: 'one', original: RICH, occurrenceStart: AT(2026, 3, 23, 8, 0), shown, next: saved(shown, { summary: 'Again' }) }).documents[0].ical;
+ok(parseCalendar(doc).events.length === 2 && component(doc, true).summary === 'Again', 'not joined by a second exception');
+del = planDelete({ scope: 'one', original: RICH, occurrenceStart: AT(2026, 3, 23, 8, 0) });
+ok(parseCalendar(del.documents[0].ical).events.length === 1, 'and deleting it removes the exception as well');
+const off = parseCalendar(del.itip[0].ical);
+ok(off.events[0].recurrenceId && !off.events[0].rrule, 'attendees are told about that one occurrence — a CANCEL for the series would take every other week too');
+shown = shownAt(AT(2026, 3, 9, 8, 0));
+doc = planEdit({ scope: 'one', original: SERIES, occurrenceStart: shown.start, shown, next: saved(shown, { allDay: true, start: AT(2026, 3, 9), end: AT(2026, 3, 10) }) }).documents[0].ical;
+ok(!component(doc, true).recurrenceId.allDay, 'made all-day, it still names the TIMED occurrence it replaces');
+
+console.log('the split');
+shown = shownAt(AT(2026, 3, 9, 8, 0));
+plan = planEdit({ scope: 'future', original: RICH, occurrenceStart: shown.start, shown, next: saved(shown, { summary: 'From now on' }) });
+ok(parseCalendar(plan.documents[0].ical).events.length === 1, 'later exceptions leave the first half');
+ok(component(plan.documents[1].ical, true) && component(plan.documents[1].ical, false).exdates.length === 1, 'and go to the second, with the deleted dates');
+plan = planEdit({ scope: 'future', original: SERIES.replace('BYDAY=MO', 'BYDAY=MO;COUNT=5'), occurrenceStart: shown.start, shown, next: saved(shown, { rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=5' }) });
+ok(/COUNT=4/.test(component(plan.documents[1].ical, false).rrule), 'a COUNT is shared out, not started again', component(plan.documents[1].ical, false).rrule);
+shown = shownAt(AT(2026, 3, 2, 8, 0));
+ok(planEdit({ scope: 'future', original: SERIES, occurrenceStart: shown.start, shown, next: saved(shown) }).documents.length === 1, 'from the first occurrence it is simply the whole series');
+ok(planDelete({ scope: 'future', original: SERIES, occurrenceStart: shown.start }).deleteUid === 'series-1', 'and deleting from there deletes it');
+
+console.log('reminders');
+const withAlarm = ONE_OFF.replace('END:VEVENT', 'BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT');
+shown = shownAt(AT(2026, 6, 10, 10, 0), { end: AT(2026, 6, 10, 11, 0), alarms: [{ minutesBefore: 15, related: 'START' }] });
+const alarmsAfter = (reminders) => parseCalendar(planEdit({ scope: 'all', original: withAlarm, occurrenceStart: shown.start, shown, next: saved(shown, { rrule: null, reminders }) }).documents[0].ical).events[0].alarms.map((a) => a.minutesBefore).join();
+ok(alarmsAfter([60]) === '60', 'changing one replaces it', alarmsAfter([60]));
+ok(alarmsAfter([]) === '', 'and it can be taken away');
 
 console.log('bad input');
 threw = false;

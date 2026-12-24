@@ -76,6 +76,9 @@ const Settings = (() => {
    * draft editors keep a Save button on their own page instead. */
   const AUTOSAVE_TABS = new Set(['appearance', 'general', 'reading', 'compose', 'offline']);
   const EDITOR_TABS = new Set(['identities', 'filters', 'subject', 'saved', 'templates', 'contacts']);
+  /* Pages where some or all fields wait for a button of their own (change
+   * password, special folders, an OAuth client): no blanket promise there. */
+  const MIXED_TABS = new Set(['security', 'folders', 'admin']);
   const narrow = () => matchMedia('(max-width: 900px)').matches;
   let isAdminUser = false;
 
@@ -208,6 +211,9 @@ const Settings = (() => {
   function field(label, inputHtml, hint = '', opts = {}) {
     const { sub = '', wide = false } = opts;
     const name = String(label || '').replace(/<[^>]*>/g, '').trim();
+    // The visible name sits in the other column, so a screen reader needs it on
+    // the control itself. A control inside its own <label> has one already.
+    if (!inputHtml.includes('<label')) inputHtml = inputHtml.replace(/<(input|select|textarea)\b(?![^>]*aria-label)/, (m) => `${m} aria-label="${escAttr(I18n.t(name))}"`);
     return `<div class="set-row${wide ? ' set-row-wide' : ''}" data-set-label="${escAttr(name)}">`
       + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>`
       + `${sub ? `<div class="set-sub">${esc(I18n.t(sub))}</div>` : ''}</div>`
@@ -524,6 +530,7 @@ const Settings = (() => {
     refreshOfflineUsage();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
+      if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
       e.target.disabled = true;
       // Commit first: pressing Download now with a larger number typed but
       // not yet committed (no change event yet) should download that number.
@@ -541,10 +548,7 @@ const Settings = (() => {
       if (!await Dialog.confirm(
         I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.'),
         { title: I18n.t('Delete saved mail'), okLabel: I18n.t('Delete'), danger: true })) return;
-      await Offline.wipe();
-      // wipe() also clears the outbox, and a sidebar row counting a queue that
-      // no longer exists would outlive it.
-      await Outbox.init();
+      await Offline.clearMail();
       toast(I18n.t('Saved mail deleted'));
       refreshOfflineUsage();
     });
@@ -557,7 +561,7 @@ const Settings = (() => {
     const el = document.getElementById('offline-usage');
     if (!el) return;
     const u = await Offline.usage();
-    const mb = (n) => (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+    const mb = (n) => I18n.num(n / 1024 / 1024, n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
     const lines = [
       // Two different counts on purpose, and the gap between them is the point:
       // an entry is a row in a message list (sender, subject, date — enough to
@@ -915,7 +919,7 @@ const Settings = (() => {
   function mb(bytes) {
     if (!bytes) return '0 MB';
     const m = bytes / 1024 / 1024;
-    return m < 0.1 ? '<0.1 MB' : `${m.toFixed(m < 10 ? 1 : 0)} MB`;
+    return m < 0.1 ? `<${I18n.num(0.1, 1)} MB` : `${I18n.num(m, m < 10 ? 1 : 0)} MB`;
   }
 
   /**
@@ -1888,7 +1892,7 @@ const Settings = (() => {
     const acc = allAccounts().find((a) => a.id === (id.accountId || allAccounts()[0]?.id));
     if (acc && (acc.type === 'ews' || acc.type === 'graph')) return '';
     return `<div class="row">
-        <div class="grow"><label>${esc(I18n.t('Catch-all domain'))}</label><br>${txt(`id-catchall-${i}`, id.catchAllDomain || '')}
+        <div class="grow"><label for="id-catchall-${i}">${esc(I18n.t('Catch-all domain'))}</label><br>${txt(`id-catchall-${i}`, id.catchAllDomain || '')}
           <div class="set-hint" style="grid-column:auto;margin-top:6px">${esc(I18n.t('Optional, e.g. example.com. Replies then go out from whichever address at this domain the message was sent to, and the composer lets you type any address at it — all under this identity\'s name and signature. Only for a mail server that lets you send from any address at your domain; Gmail rewrites the sender to your own address.'))}</div>
         </div>
       </div>`;
@@ -1900,16 +1904,16 @@ const Settings = (() => {
     const expanded = expandedIdentities.has(i);
     return `<div class="card${indented ? ' id-alias' : ''}" data-i="${i}">
       <div class="row">
-        <div class="grow"><label>Name</label><br>${txt(`id-name-${i}`, id.name)}</div>
-        <div class="grow"><label>E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
-        <div class="grow"><label>Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
-        <div><label>Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
+        <div class="grow"><label for="id-name-${i}">Name</label><br>${txt(`id-name-${i}`, id.name)}</div>
+        <div class="grow"><label for="id-email-${i}">E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
+        <div class="grow"><label for="id-replyto-${i}">Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
+        <div><label for="id-def-${i}">Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
         <button class="icon-btn small id-expand-toggle" data-i="${i}" title="${expanded ? I18n.t('Collapse') : I18n.t('Expand')}">${iconHtml(expanded ? 'chevron-up' : 'chevron-down')}</button>
         <button class="icon-btn small" data-del-id="${i}" title="${I18n.t('Remove identity')}" style="color:var(--danger)">${iconHtml('trash')}</button>
       </div>
       ${expanded ? `
       <div class="row">
-        <div class="grow"><label data-no-i18n>${I18n.t('Organization')}</label><br>${txt(`id-org-${i}`, id.organization)}</div>
+        <div class="grow"><label data-no-i18n>${esc(I18n.t('Organization'))}</label><br>${txt(`id-org-${i}`, id.organization)}</div>
         <div><label>Send via account</label><br>${sel(`id-acct-${i}`, allAccounts().map((a) => [a.id, a.label]), id.accountId || allAccounts()[0]?.id)}</div>
         <div><label>Signature used</label><br>${sel(`id-sigon-${i}`, [['new', 'On new messages'], ['new-reply', 'On new & replies'], ['always', 'Every time'], ['never', 'Never']], id.signatureOn || 'new-reply')}</div>
         <div><label>&nbsp;</label><br><label class="mini-toggle">${chk(`id-sigdelim-${i}`, id.signatureDelimiter !== false)} ${I18n.t('Include "-- " delimiter')}</label></div>
@@ -2222,7 +2226,9 @@ const Settings = (() => {
     // deleted, or one typed in another client) is carried as its own option
     // rather than left unmatched — an unmatched <select> silently reports the
     // FIRST option instead, quietly retargeting the filter on the next save.
-    const missing = value && !known ? `<option value="${escAttr(value)}" selected>${esc(value)}</option>` : '';
+    // Likewise nothing chosen yet: say so, instead of showing the first folder.
+    const missing = !value ? `<option value="" selected>${esc(I18n.t('Choose a folder'))}</option>`
+      : known ? '' : `<option value="${escAttr(value)}" selected>${esc(value)}</option>`;
     return `<select class="fa-value-folder">` + missing + folders.map((f) =>
       `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(f.path)}</option>`).join('') + '</select>';
   }
@@ -2599,6 +2605,8 @@ const Settings = (() => {
    * Settings with filters unsaved asks first (see close()). */
   async function saveFiltersNow(btn) {
     collectFilters();
+    const problem = filtersView === 'edit' && filterProblem(filters.find((f) => f.id === editingFilterId));
+    if (problem) { toast(I18n.t(problem), 5000); return false; }
     if (btn) btn.disabled = true;
     try {
       const saved = await API.saveFilters(filters);
@@ -2617,6 +2625,20 @@ const Settings = (() => {
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  /** Why the filter in the editor cannot do anything useful yet, or ''. */
+  function filterProblem(f) {
+    if (!f) return '';
+    if (f.match !== 'always' && !f.rules.some((r) => String(r.value ?? '').trim())) return 'Fill in at least one rule, or choose “All messages”.';
+    if (!f.actions.length) return 'Add at least one action.';
+    for (const a of f.actions) {
+      const v = String(a.value || '').trim();
+      if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
+      if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
+      if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
+    }
+    return '';
   }
 
   function filterEditor(f) {
@@ -2644,11 +2666,26 @@ const Settings = (() => {
     </div>`;
   }
 
+  /** Only comparisons that can come true for the field: "size contains" and
+   *  "subject is greater than" never matched anything. One already saved stays. */
+  function ruleOps({ field, op }) {
+    const numeric = field === 'size' || field === 'date';
+    const fits = ([k]) => k === 'is' || k === op || numeric === (k === 'greater' || k === 'less');
+    return sel('', RULE_OPS.filter(fits), op).replace('<select', '<select class="fr-op"');
+  }
+  /** A date is picked, not typed: "20.12.2026" is no date to the server, and
+   *  "10.12.2026" is one in October. */
+  function ruleValue({ field, value = '' }) {
+    const type = field === 'date' && (!value || /^\d{4}-\d\d-\d\d$/.test(value)) ? 'type="date"'
+      : field === 'size' && (!value || /^\d+$/.test(value)) ? 'type="number" min="0" step="1" inputmode="numeric"' : '';
+    return `<input class="fr-value grow" ${type} value="${escAttr(value)}" placeholder="value">`;
+  }
+
   function ruleRow(r = { field: 'subject', op: 'contains', value: '' }) {
     return `<div class="rule-row">
       ${sel('', RULE_FIELDS, r.field).replace('<select', '<select class="fr-field"')}
-      ${sel('', RULE_OPS, r.op).replace('<select', '<select class="fr-op"')}
-      <input class="fr-value grow" value="${escAttr(r.value)}" placeholder="value">
+      ${ruleOps(r)}
+      ${ruleValue(r)}
       <button class="link-btn fr-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
@@ -2728,6 +2765,17 @@ const Settings = (() => {
   }
   function bindRowDeletes() {
     body().querySelectorAll('.fr-del, .fa-del').forEach((b) => (b.onclick = () => b.parentElement.remove()));
+    body().querySelectorAll('.fr-field').forEach((s) => (s.onchange = () => {
+      const row = s.parentElement;
+      const kind = (f) => (f === 'size' || f === 'date' ? f : 'text');
+      const op = row.querySelector('.fr-op').value, value = row.querySelector('.fr-value').value;
+      const same = kind(s.value) === kind(s.dataset.was || 'subject');
+      s.dataset.was = s.value;
+      if (same) return;
+      row.querySelector('.fr-op').outerHTML = ruleOps({ field: s.value, op: op === 'is' ? op : kind(s.value) === 'text' ? 'contains' : 'greater' });
+      row.querySelector('.fr-value').outerHTML = ruleValue({ field: s.value, value: kind(s.value) === 'text' ? value : '' });
+    }));
+    body().querySelectorAll('.fr-field').forEach((s) => { s.dataset.was ||= s.value; });
   }
   function bindActionTypeSwaps() {
     body().querySelectorAll('.fa-type').forEach((s) => (s.onchange = () => {
@@ -2826,7 +2874,17 @@ const Settings = (() => {
   function subjectRuleError(r) {
     if (!r.find) return '';
     if (r.mode !== 'regex') return '';
-    try { new RegExp(r.find); return ''; } catch (e) { return e.message; }
+    // The engine's own reason ("Unterminated group") is English in every
+    // browser, so it goes in brackets behind a sentence that isn't.
+    try { new RegExp(r.find); return ''; } catch (e) { return `${I18n.t('Not a valid regular expression')} (${e.message.split(': ').pop()})`; }
+  }
+
+  /** The server's refusal, `"rule name": reason`, in the user's language. */
+  function subjectSaveError(message) {
+    const [, name, reason] = /^"(.*)": (.*)$/s.exec(message) || [];
+    if (!reason) return I18n.t(message);
+    const shown = name.replace(/^rule (\d+)$/, (_, n) => I18n.t('Rule {n}').replace('{n}', n));
+    return `${shown}: ${I18n.t(reason)}`;
   }
 
   /**
@@ -3240,6 +3298,11 @@ const Settings = (() => {
           if (err && errBox) { errBox.textContent = err; }
           else if (err) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-err" data-no-i18n>${esc(err)}</div>`);
           else if (errBox) errBox.remove();
+          // Same for the "this looks like a regex" hint: it depends on both the
+          // mode and the pattern, so it comes and goes with them.
+          card.querySelector('.sr-warn')?.remove();
+          const hint = r && !err ? subjectRuleModeHint(r) : '';
+          if (hint) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-warn">${esc(hint)}</div>`);
           // The collapsed line is what this rule will be FOUND by once it is
           // closed again, so keep it in step with the fields being typed rather
           // than letting it go stale until the next re-render.
@@ -3331,7 +3394,7 @@ const Settings = (() => {
       toast(I18n.t('Subject rules saved'));
       return true;
     } catch (e) {
-      toast(I18n.t('Could not save the subject rules') + ': ' + e.message, 5000);
+      toast(I18n.t('Could not save the subject rules') + ': ' + subjectSaveError(e.message), 5000);
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -3404,7 +3467,11 @@ const Settings = (() => {
         <p class="set-hint" style="grid-column:auto;margin:8px 0 0">${I18n.t('0 is off. Once a day, mail older than this moves from the Inbox and its subfolders into the Archive folder above — never from Sent, Drafts, Trash, Junk or Snoozed. Each sweep is written to the Log tab.')}</p>
       </div>` : `<p class="set-hint" style="grid-column:auto">${I18n.t("This account is shared with you — pick which of its folders show in your own sidebar. The owner's settings (special folders, sync) aren't shown here.")}</p>`}
       <div class="card-list">
-      ${folderList.map((f) => `<div class="card"><div class="row">
+      ${folderList.map((f) => {
+        // The same folders the sidebar's menu leaves alone: mail is filed into
+        // them by path, so one that vanishes takes the next message with it.
+        const fixed = isProtectedFolder(f.path, foldersAccountId) ? `disabled title="${escAttr(I18n.t('Special folders cannot be renamed or deleted'))}"` : '';
+        return `<div class="card"><div class="row">
         <span>${esc(f.path)}</span>
         ${f.unseen != null ? `<span class="set-hint" style="margin:0">${f.total} msgs, ${f.unseen} unread</span>` : ''}
         ${/* A real folder on the server — which is the point, so a snoozed
@@ -3419,10 +3486,11 @@ const Settings = (() => {
         <label class="mini-toggle" title="${f.system ? escAttr(I18n.t('Hmelj manages this folder')) : (!isOwner && f.hiddenByOwner ? escAttr(I18n.t("Hidden by this account's owner")) : '')}">
           <input type="checkbox" class="fo-show" data-path="${escAttr(f.path)}" ${f.hidden || f.system ? '' : 'checked'} ${f.system || (!isOwner && f.hiddenByOwner) ? 'disabled' : ''}> ${I18n.t('Show in sidebar')}
         </label>
-        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" title="${I18n.t('Rename')}">${iconHtml('compose')}</button>
+        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Rename')}"`}>${iconHtml('compose')}</button>
         <button class="icon-btn small fo-empty" data-path="${escAttr(f.path)}" title="${I18n.t('Empty')}">${iconHtml('trash')}</button>
-        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" title="${I18n.t('Delete')}" style="color:var(--danger)">${iconHtml('close')}</button>` : ''}
-      </div></div>`).join('')}
+        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Delete')}" style="color:var(--danger)"`}>${iconHtml('close')}</button>` : ''}
+      </div></div>`;
+      }).join('')}
       </div>
       ${isOwner ? `<p><button class="link-btn" id="fo-add">+ Create folder</button></p>` : ''}`;
 
@@ -3440,7 +3508,7 @@ const Settings = (() => {
       // `input` — a number field fires input on every keystroke, and "9" on
       // the way to "90" is a setting that would archive most of the mailbox.
       document.getElementById('fo-autoarchive')?.addEventListener('change', async (e) => {
-        const days = Math.max(0, Math.min(3650, Number(e.target.value) || 0));
+        const days = Math.max(0, Math.min(3650, Math.trunc(Number(e.target.value)) || 0));
         e.target.value = String(days);
         const a = state.accounts.find((x) => x.id === foldersAccountId);
         if (days > 0 && !a?.archiveFolder) {
@@ -3470,6 +3538,7 @@ const Settings = (() => {
             if (a && (role === 'junk' || role === 'archive')) {
               a[role === 'junk' ? 'hasJunk' : 'hasArchive'] = !!e.target.value;
             }
+            renderAccounts();
             toast('Saved');
           } catch (err) { toast('Save failed: ' + err.message); }
         });
@@ -3487,12 +3556,12 @@ const Settings = (() => {
       document.getElementById('fo-add').addEventListener('click', async () => {
         const name = await Dialog.prompt(I18n.t('Create folder'), { label: I18n.t('New folder path (use / for subfolders, e.g. Work/Invoices):') });
         if (!name) return;
-        try { await withPickedAccount((acct) => API.createFolder(name, acct)); toast('Folder created'); }
-        catch (e) { toast('Create failed: ' + e.message); }
+        try { await withPickedAccount((acct) => API.createFolder(name.split('/').join(folderList.find((f) => f.delimiter)?.delimiter || '/'), acct)); toast('Folder created'); }
+        catch (e) { toast('Create failed: ' + I18n.t(e.message)); }
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-        try { await withPickedAccount((acct) => API.deleteFolder(b.dataset.path, acct)); toast('Folder deleted'); }
+        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct))?.account); }); toast('Folder deleted'); }
         catch (e) { toast('Delete failed: ' + e.message); }
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {
@@ -3504,8 +3573,11 @@ const Settings = (() => {
       body().querySelectorAll('.fo-rename').forEach((b) => b.addEventListener('click', async () => {
         const np = await Dialog.prompt(I18n.t('Rename'), { label: I18n.t('New path:'), value: b.dataset.path });
         if (!np || np === b.dataset.path) return;
-        try { await withPickedAccount((acct) => API.renameFolder(b.dataset.path, np, acct)); toast('Renamed'); }
-        catch (e) { toast('Rename failed: ' + e.message); }
+        try {
+          // The account's mutes and special folders follow the new path.
+          await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.renameFolder(b.dataset.path, np, acct))?.account); });
+          toast('Renamed');
+        } catch (e) { toast('Rename failed: ' + I18n.t(e.message)); }
       }));
     }
     body().querySelectorAll('.fo-show').forEach((cb) => cb.addEventListener('change', async () => {
@@ -3529,6 +3601,8 @@ const Settings = (() => {
         await API.patchAccount(a.id, { hiddenFolders: a.myHiddenFolders });
       }
       reloadFoldersOf(foldersAccountId);
+      // "All inboxes" leaves hidden folders out, so its list changes as well.
+      if (state.currentAccount === 'all') loadMessages();
     }));
   }
 
@@ -3622,7 +3696,16 @@ const Settings = (() => {
         cb.checked = preset === 'all' ? true : preset === 'none' ? false : preset === 'weekdays' ? weekdays.has(day) : weekend.has(day);
         cb.dispatchEvent(new Event('change'));
       });
+      // Once for all seven days, and this one bubbles: the inline editor saves
+      // on the change it hears about.
+      gridWrap.dispatchEvent(new Event('change', { bubbles: true }));
     }));
+    // A schedule has no "no time": an emptied field gets back what it said,
+    // instead of being saved as the 08:00/18:00 fallback while it looks empty.
+    container.addEventListener('focusin', (e) => { if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target)) e.target.dataset.last = e.target.value; });
+    container.addEventListener('change', (e) => {
+      if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target) === '') { e.target.value = e.target.dataset.last || e.target.defaultValue; e.stopPropagation(); }
+    });
   }
 
   /** Reads a schedule editor instance's current DOM state back into the
@@ -3701,7 +3784,7 @@ const Settings = (() => {
         </div>
         <div class="card-list">
           ${schedulerHolidayList.map((h) => `<div class="card"><div class="row">
-            <span style="min-width:90px">${esc(h.date)}</span>
+            <span style="min-width:90px">${esc(dayOf(`${h.date}T00:00`))}</span>
             <span>${esc(h.name)}${h.custom ? ` <span class="set-hint" style="margin:0">(${I18n.t('custom')})</span>` : ''}</span>
             <span class="spacer"></span>
             <label class="mini-toggle">
@@ -3754,7 +3837,7 @@ const Settings = (() => {
         const h = schedulerHolidayList.find((x) => x.date === c.dataset.date);
         if (h && c.checked !== h.workFreeDefault) overrides[c.dataset.date] = c.checked;
       });
-      try { await API.saveHolidayOverrides(overrides); toast('Saved'); }
+      try { await API.saveHolidayOverrides(overrides, schedulerHolidayYear); toast('Saved'); }
       catch (e) { toast('Save failed: ' + e.message); }
     }));
 
@@ -3773,6 +3856,10 @@ const Settings = (() => {
     document.getElementById('sch-hol-add').addEventListener('click', async () => {
       const name = document.getElementById('sch-hol-new-name').value.trim();
       if (!name) { toast(I18n.t('Enter a name for the holiday')); return; }
+      // 29 February counts: it is a holiday in the years that have one.
+      const lastDay = new Date(2024, +document.getElementById('sch-hol-new-month').value, 0).getDate();
+      const day = +document.getElementById('sch-hol-new-day').value;
+      if (!(Number.isInteger(day) && day >= 1 && day <= lastDay)) { toast(I18n.t('This date does not exist')); return; }
       const data = {
         month: +document.getElementById('sch-hol-new-month').value,
         day: +document.getElementById('sch-hol-new-day').value,
@@ -4214,7 +4301,7 @@ const Settings = (() => {
     renderSsoCard();
     renderTotpCard();
     if (totpState === null) {
-      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch(() => {});
+      API.totpStatus().then((t) => { totpState = t; renderTotpCard(); }).catch((e) => { const card = document.getElementById('totp-card'); if (card) card.innerHTML = `<div class="set-hint">${esc(e.message)}</div>`; });
     }
     renderAppPasswords();
     if (apList === null) loadAppPasswords().then(renderAppPasswords);
@@ -5678,7 +5765,7 @@ const Settings = (() => {
         <span class="set-hint" style="margin:0">${p.configured ? '✓ ' + I18n.t('Configured') : I18n.t('Not configured')}</span>
       </div>
       <div class="row"><span class="set-hint" style="margin:0">${I18n.t('Redirect URI to register with the provider')}:</span></div>
-      <div class="row"><input class="oa-redirect" value="${escAttr(p.redirectUri)}" readonly onclick="this.select()" style="flex:1"></div>
+      <div class="row"><input class="oa-redirect" aria-label="${escAttr(I18n.t('Redirect URI to register with the provider'))}" value="${escAttr(p.redirectUri)}" readonly onclick="this.select()" style="flex:1"></div>
       <div class="row"><span class="set-hint" style="margin:0">${setupHelp}</span></div>
       ${p.envManaged ? `<div class="row"><span class="set-hint" style="margin:0">${I18n.t('Set by environment variables — edit those and restart to change it.')}</span></div>` : `
       <div class="row"><label style="flex:1">${I18n.t('Client ID')}<input class="oa-clientid" value="${escAttr(p.clientId)}" placeholder="${p.id === 'google' ? '…apps.googleusercontent.com' : '00000000-0000-0000-0000-000000000000'}"></label></div>
@@ -5769,7 +5856,12 @@ const Settings = (() => {
 
   async function renderAdmin() {
     body().innerHTML = `<p class="set-hint" style="grid-column:auto">Loading…</p>`;
-    [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    try {
+      [adminUsers, adminSettings, adminPresets, adminOAuth, adminFonts] = await Promise.all([API.adminUsers(), API.adminSettings(), API.presets(), API.adminOAuth().catch(() => []), API.fonts()]);
+    } catch (e) {
+      if (tab === 'admin') body().innerHTML = `<p class="set-hint" style="grid-column:auto;color:var(--danger)">${esc(e.message)}</p>`;
+      return;
+    }
     body().innerHTML = `
       <div class="card-list">${adminUsers.map(userRow).join('')}</div>
       <p class="set-section" style="border:0;margin-top:20px">Sign-up</p>
@@ -6127,7 +6219,7 @@ const Settings = (() => {
     el.textContent = I18n.t(text);
     foot?.classList.toggle('is-error', kind === 'error');
     foot?.classList.toggle('is-editor', !kind && EDITOR_TABS.has(tab));
-    foot?.classList.toggle('is-log', tab === 'log');
+    foot?.classList.toggle('is-log', tab === 'log' || (!kind && MIXED_TABS.has(tab)));
     if (kind === 'saved') statusTimer = setTimeout(() => paintStatus(), 1600);
   }
 
@@ -6143,6 +6235,12 @@ const Settings = (() => {
   // the raw category next to the method+path in the entry's own detail, so a
   // new category added server-side degrades to something readable rather than
   // to blank.
+  /** The server's own lines in a detail; what a mail server said stays as it is. */
+  const logDetail = (text) => String(text).split('\n').map((line) => {
+    const m = /^(Message|Folder|To): (.*)$/.exec(line);
+    return m ? `${I18n.t(m[1])}: ${m[2]}` : I18n.t(line);
+  }).join('\n');
+
   const LOG_CATEGORY = {
     filter: 'Filters', sync: 'Account sync', send: 'Sending', flags: 'Marking read/unread',
     move: 'Moving messages', delete: 'Deleting messages', folder: 'Folders',
@@ -6156,11 +6254,12 @@ const Settings = (() => {
   function logAgo(ts) {
     const secs = Math.max(0, Math.round((Date.now() - ts) / 1000));
     if (secs < 60) return I18n.t('just now');
+    const ago = (n, unit) => new Intl.RelativeTimeFormat(uiLocale(), { style: 'short' }).format(-n, unit);
     const mins = Math.round(secs / 60);
-    if (mins < 60) return mins + ' min';
+    if (mins < 60) return ago(mins, 'minute');
     const hours = Math.round(mins / 60);
-    if (hours < 24) return hours + ' h';
-    return Math.round(hours / 24) + ' d';
+    if (hours < 24) return ago(hours, 'hour');
+    return ago(Math.round(hours / 24), 'day');
   }
 
   function logRow(e) {
@@ -6177,11 +6276,11 @@ const Settings = (() => {
         <span class="log-when">${esc(logAgo(e.at))}${e.count > 1 ? ` <span class="log-count">×${e.count}</span>` : ''}</span>
       </button>
       ${open ? `<div class="log-detail">
-        ${e.detail ? `<pre>${esc(e.detail)}</pre>` : ''}
+        ${e.detail ? `<pre>${esc(logDetail(e.detail))}</pre>` : ''}
         <div class="log-meta">
           <span>${I18n.t('Last')}: ${esc(fmtDate(when, { long: true }))}</span>
           ${e.count > 1 ? `<span>${I18n.t('First')}: ${esc(fmtDate(new Date(e.firstAt), { long: true }))}</span>` : ''}
-          <span>${I18n.t('Category')}: ${esc(e.category)}</span>
+          <span>${I18n.t('Category')}: ${esc(cat)}</span>
         </div>
       </div>` : ''}
     </div>`;
@@ -6375,6 +6474,11 @@ const Settings = (() => {
       const was = draft.timezone || '';
       const next = e.target.value.trim();
       if (next === was) return;
+      try { if (next) new Intl.DateTimeFormat('en', { timeZone: next }); } catch {
+        e.target.value = was;
+        toast(`${I18n.t('Unknown time zone')}: ${next}`, 6000);
+        return;
+      }
       draft.timezone = next;
       paintStatus('saving');
       try {
@@ -6429,7 +6533,7 @@ const Settings = (() => {
     if (!src) return;
     const name = await Dialog.prompt(I18n.t('New calendar'), {
       label: I18n.t('Name for the new calendar'),
-      hint: I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
+      hint: src.kind === 'local' ? '' : I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
     });
     if (!name) return; // Dialog.prompt already trims and answers null for empty
     try {
@@ -6643,12 +6747,14 @@ const Settings = (() => {
             <option value="busy" ${chosen.get(idOf(c)) === 'busy' ? 'selected' : ''}>${esc(I18n.t('Busy only'))}</option>
           </select>` : ''}
         </div>`).join('')}
-      <p class="set-hint" style="grid-column:auto">${esc(I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.'))}</p>`,
+      <p class="set-hint" style="grid-column:auto">${esc(k === 'calendar' ? I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.')
+        : I18n.t('A merged collection is always read-only.'))}</p>`,
       {
         okLabel: I18n.t('Save'),
         wide: true,
+        validate: () => (document.querySelector('.dp-src:checked') ? '' : I18n.t('Choose at least one to share')),
         getValue: () => ({
-          label: document.getElementById('dp-label').value.trim(),
+          label: document.getElementById('dp-label').value.trim() || document.getElementById('dp-label').placeholder,
           kind: k,
           sources: [...document.querySelectorAll('.dp-src')].map((b, n) => {
             if (!b.checked) return null;
@@ -6661,7 +6767,6 @@ const Settings = (() => {
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.sources.length) { toast(I18n.t('Choose at least one to share')); return; }
     try {
       await API.saveDavPublished(vals, existing?.id);
       apList = null; // the app password dialog offers these
@@ -6673,7 +6778,7 @@ const Settings = (() => {
   async function removeDavPublished(id) {
     const p = (davInfo.published || []).find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop sharing')} “${p?.label || ''}”? ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
+      `${I18n.t('Stop sharing {name}?').replace('{name}', () => p?.label || '')} ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
       { title: I18n.t('Stop sharing'), okLabel: I18n.t('Stop sharing'), danger: true })) return;
     try {
       await API.deleteDavPublished(id);
@@ -6683,7 +6788,10 @@ const Settings = (() => {
     } catch (e) { toast(e.message, 6000); }
   }
 
-  async function editCalendarSource(existing, kind = null) {
+  /** `typed` is what was entered when the attempt before this one failed, with
+   *  the reason as `error`: one mistyped password is not a reason to enter the
+   *  address and the name again. */
+  async function editCalendarSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'caldav';
     const meta = calKinds[k] || {};
     const accounts = calAccountsFor(k);
@@ -6704,6 +6812,15 @@ const Settings = (() => {
 
     const vals = await Dialog.form(existing ? I18n.t('Edit calendar source') : I18n.t('Add calendar source'), bodyHtml, {
       okLabel: I18n.t('Continue'),
+      onOpen: (root) => {
+        if (!typed) return;
+        for (const [id, v] of [['cs-label', typed.label], ['cs-url', typed.url], ['cs-user', typed.username], ['cs-pass', typed.password], ['cs-account', typed.accountId]]) {
+          const input = root.querySelector(`#${id}`);
+          if (input && v) input.value = v;
+        }
+        // Under the fields, not as a toast: that would lie dimmed behind them.
+        root.querySelector('.dialog-body').insertAdjacentHTML('beforeend', `<p class="dialog-error" role="alert">${esc(typed.error)}</p>`);
+      },
       getValue: () => ({
         label: document.getElementById('cs-label').value.trim(),
         url: document.getElementById('cs-url')?.value.trim() || '',
@@ -6741,12 +6858,10 @@ const Settings = (() => {
       toast(I18n.t('Looking for calendars…'), 2500);
       found = await API.discoverCalendarSource(draftSrc);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no calendars this account can see.'), 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no calendars this account can see.') });
     }
 
     // Chosen against what the server actually reported, and never all of them
@@ -6886,7 +7001,7 @@ const Settings = (() => {
       markEditorDirty();
       toast(I18n.t('Identities saved') + ' ✓');
       return true;
-    } catch (e) { toast(I18n.t('Could not save that') + ': ' + e.message, 6000); return false; }
+    } catch (e) { toast(I18n.t('Could not save that') + ': ' + I18n.t(e.message), 6000); return false; }
     finally { if (btn) btn.disabled = false; }
   }
 
@@ -6896,7 +7011,7 @@ const Settings = (() => {
     try {
       // Compose is told directly, so its template entry appears or disappears
       // without a reload the moment the first template exists.
-      Compose.setTemplates(templates = await API.saveTemplates(templates));
+      Compose.setTemplates(templates = await API.saveTemplates(templates.map((t) => (t.name.trim() ? t : { ...t, name: I18n.t('Untitled') }))));
       markClean('templates');
       // New rows come back with the server's ids; redraw so the rows carry them.
       if (tab === 'templates') rerenderKeepScroll();

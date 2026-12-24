@@ -96,7 +96,7 @@
     "Moved out of Archive": "Aus dem Archiv verschoben",
     "No Junk folder is set for this account": "Für dieses Konto ist kein Spam-Ordner festgelegt",
     "No Archive folder is set for this account": "Für dieses Konto ist kein Archivordner festgelegt",
-    "These last two are what \"Mark as spam\" and \"Move to Archive\" mean for this account. Set either to (None) and that entry stops appearing in the message menus.": "Diese letzten beiden bestimmen, was „Als Spam melden“ und „Ins Archiv verschieben“ für dieses Konto bedeuten. Setze einen davon auf (Keiner), und der Eintrag verschwindet aus den Nachrichtenmenüs.",
+    "These last two are what \"Mark as spam\" and \"Move to Archive\" mean for this account. Set either to (None) and that entry stops appearing in the message menus.": "Diese letzten beiden bestimmen, was „Als Spam melden“ und „Ins Archiv verschieben“ für dieses Konto bedeuten. Setze einen davon auf „(Keine)“, und der Eintrag verschwindet aus den Nachrichtenmenüs.",
     "Keep the screen on": "Bildschirm eingeschaltet lassen",
     "Copy address": "Adresse kopieren",
     "Right-click (or long-press) for options": "Rechtsklick (oder lange drücken) für Optionen",
@@ -183,7 +183,7 @@
     "Insert link": "Link einfügen",
     "Clear formatting": "Formatierung entfernen",
     "Font": "Schriftart",
-    "Plain": "Einfach",
+    "Plain": "Nur Text",
     "Plain text mode": "Nur-Text-Modus",
     "Attach files": "Dateien anhängen",
     "Normal priority": "Normale Priorität",
@@ -604,7 +604,7 @@
     "The end must be after the start": "Das Ende muss nach dem Beginn liegen",
     "Only the owner of this mailbox can change its out-of-office reply": "Nur der Besitzer dieses Postfachs kann die Abwesenheitsnotiz ändern",
     "Select…": "Auswählen…",
-    "None (select)": "Keine (auswählen)",
+    "None (select)": "Keine",
     "With star": "Mit Stern",
     "Without star": "Ohne Stern",
     "All {n} on this page are selected.": "Alle {n} auf dieser Seite sind ausgewählt.",
@@ -695,7 +695,7 @@
     "Account-wide notifications": "Kontoweite Benachrichtigungen",
     "Applies to every folder in this account, unless a specific folder below has its own override.": "Gilt für jeden Ordner dieses Kontos, sofern ein Ordner unten keine eigene Einstellung hat.",
     "Per-folder overrides": "Einstellungen pro Ordner",
-    "Inherit": "Übernehmen",
+    "Inherit": "Wie Konto",
     "Always": "Immer",
     "Scheduled": "Nach Zeitplan",
     "Reschedule…": "Neu planen…",
@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Heute",
     "Remind me": "Erinnere mich",
-    "Stay quiet when mail notifications are": "Nicht stören, wenn Mail-Benachrichtigungen",
+    "Stay quiet when mail notifications are": "Ruhig bleiben, wenn auch Mail-Benachrichtigungen ruhen",
     "Whatever the event asks for": "Wie vom Termin vorgegeben",
     "At the time of the event": "Zum Zeitpunkt des Termins",
     "minutes before": "Minuten vorher",
@@ -2136,7 +2136,55 @@
     "{n} min ago": "vor {n} Min.",
     "{n} h ago": "vor {n} Std.",
     "{n} d ago": "vor {n} T.",
-    "This account is already yours": "Dieses Konto gehört dir bereits"
+    "This account is already yours": "Dieses Konto gehört dir bereits",
+    "That time has already passed": "Dieser Zeitpunkt ist schon vorbei",
+    "Attachments are still loading…": "Anhänge werden noch geladen …",
+    "That is not a web or email address": "Das ist keine Web- oder E-Mail-Adresse",
+    "Too large for the server": "Zu groß für den Server",
+    "The invitation names no organizer to answer": "In der Einladung steht kein Organisator, dem man antworten könnte",
+    "The connection to the mail server was lost": "Die Verbindung zum Mailserver ist abgebrochen",
+    "Choose a folder": "Ordner wählen",
+    "Fill in at least one rule, or choose “All messages”.": "Fülle mindestens eine Regel aus oder wähle „Alle Nachrichten“.",
+    "Add at least one action.": "Füge mindestens eine Aktion hinzu.",
+    "Choose a folder for the action.": "Wähle einen Ordner für die Aktion.",
+    "Enter a valid email address to redirect to.": "Gib eine gültige E-Mail-Adresse zum Umleiten ein.",
+    "Write the text of the automatic reply.": "Schreibe den Text der automatischen Antwort.",
+    "Not a valid regular expression": "Kein gültiger regulärer Ausdruck",
+    "not a valid regular expression": "kein gültiger regulärer Ausdruck",
+    "nothing to find": "es fehlt der zu suchende Text",
+    "Rule {n}": "Regel {n}",
+    "What is in Trash already is deleted permanently.": "Was schon im Papierkorb liegt, wird endgültig gelöscht.",
+    "The end is before the start": "Das Ende liegt vor dem Beginn",
+    "Unknown time zone": "Unbekannte Zeitzone",
+    "Delete “{title}”?": "„{title}“ löschen?",
+    "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
+    "Every identity needs an email address": "Jede Identität braucht eine E-Mail-Adresse",
+    "Untitled": "Unbenannt",
+    "Not sent: {subject}. The message is in Drafts.": "Nicht gesendet: {subject}. Die Nachricht liegt in den Entwürfen.",
+    "{subject} did not reach {addresses}": "„{subject}“ kam nicht an bei {addresses}",
+    "That is not a valid folder name": "Das ist kein gültiger Ordnername",
+    "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
+    "This cannot be empty": "Das darf nicht leer sein",
+    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
+    "Follow up on a message": "Nachricht nachfassen",
+    "Snoozed in Hmelj.": "In Hmelj zurückgestellt.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "In Hmelj zurückgestellt: liegt bis dahin in {folder} und kommt dann nach {target} zurück.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nichts zurückgestellt. Halte eine Nachricht gedrückt, um sie zurückzustellen.",
+    "the file is empty": "die Datei ist leer",
+    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Exchange-Kontakte sind in Hmelj schreibgeschützt – ändere sie in Outlook, der nächste Abgleich übernimmt es.",
+    "No server address given": "Keine Serveradresse angegeben",
+    "A calendar needs a name": "Ein Kalender braucht einen Namen",
+    "Message failed to send": "Nachricht konnte nicht gesendet werden",
+    "Scheduled message failed": "Geplante Nachricht konnte nicht gesendet werden",
+    "A snoozed message could not come back": "Eine zurückgestellte Nachricht konnte nicht zurückgeholt werden",
+    "it is still in {folder}": "sie liegt noch in {folder}",
+    "This date does not exist": "Dieses Datum gibt es nicht",
+    "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
+    "[blocked image]": "[blockiertes Bild]",
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert."
   },
   "prefixes": [
     [
@@ -2374,6 +2422,14 @@
     [
       "To: ",
       "An: "
+    ],
+    [
+      "Not a valid email address: ",
+      "Keine gültige E-Mail-Adresse: "
+    ],
+    [
+      "The mail server refused: ",
+      "Der Mailserver hat abgelehnt: "
     ]
   ],
   "regexes": [
@@ -2676,6 +2732,22 @@
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
       "Microsoft hat die Anfrage abgelehnt ($1): $2"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "„$1“ wurde nicht für alle Empfänger angenommen"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "der Ausdruck ist zu langsam und würde den Server bei jeder Mail aufhalten"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "der zu suchende Text ist länger als $1 Zeichen"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter „$1“: Aktion fehlgeschlagen ($2)"
     ]
   ]
 }

@@ -604,7 +604,7 @@
     "The end must be after the start": "La fin doit être après le début",
     "Only the owner of this mailbox can change its out-of-office reply": "Seul le propriétaire de cette boîte peut modifier sa réponse d'absence",
     "Select…": "Sélectionner…",
-    "None (select)": "Aucun (sélection)",
+    "None (select)": "Aucun",
     "With star": "Suivis",
     "Without star": "Non suivis",
     "All {n} on this page are selected.": "Les {n} messages de cette page sont sélectionnés.",
@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Aujourd'hui",
     "Remind me": "Me le rappeler",
-    "Stay quiet when mail notifications are": "Rester silencieux quand les notifications de messages sont",
+    "Stay quiet when mail notifications are": "Rester silencieux quand les notifications de messages le sont aussi",
     "Whatever the event asks for": "Selon ce que demande l'événement",
     "At the time of the event": "À l'heure de l'événement",
     "minutes before": "minutes avant",
@@ -2136,7 +2136,55 @@
     "{n} min ago": "il y a {n} min",
     "{n} h ago": "il y a {n} h",
     "{n} d ago": "il y a {n} j",
-    "This account is already yours": "Ce compte vous appartient déjà"
+    "This account is already yours": "Ce compte vous appartient déjà",
+    "That time has already passed": "Cette heure est déjà passée",
+    "Attachments are still loading…": "Les pièces jointes sont encore en cours de chargement…",
+    "That is not a web or email address": "Ce n'est ni une adresse web ni une adresse e-mail",
+    "Too large for the server": "Trop volumineux pour le serveur",
+    "The invitation names no organizer to answer": "L’invitation ne nomme aucun organisateur à qui répondre",
+    "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue",
+    "Choose a folder": "Choisir un dossier",
+    "Fill in at least one rule, or choose “All messages”.": "Remplissez au moins une règle ou choisissez « Tous les messages ».",
+    "Add at least one action.": "Ajoutez au moins une action.",
+    "Choose a folder for the action.": "Choisissez un dossier pour l’action.",
+    "Enter a valid email address to redirect to.": "Saisissez une adresse e-mail valide pour la redirection.",
+    "Write the text of the automatic reply.": "Rédigez le texte de la réponse automatique.",
+    "Not a valid regular expression": "Expression régulière non valide",
+    "not a valid regular expression": "expression régulière non valide",
+    "nothing to find": "le texte à rechercher manque",
+    "Rule {n}": "Règle {n}",
+    "What is in Trash already is deleted permanently.": "Ce qui se trouve déjà dans la corbeille est supprimé définitivement.",
+    "The end is before the start": "La fin est avant le début",
+    "Unknown time zone": "Fuseau horaire inconnu",
+    "Delete “{title}”?": "Supprimer « {title} » ?",
+    "Stop sharing {name}?": "Ne plus partager « {name} » ?",
+    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule.",
+    "Every identity needs an email address": "Chaque identité a besoin d’une adresse e-mail",
+    "Untitled": "Sans nom",
+    "Not sent: {subject}. The message is in Drafts.": "Non envoyé : {subject}. Le message est dans les brouillons.",
+    "{subject} did not reach {addresses}": "« {subject} » n’est pas arrivé à {addresses}",
+    "That is not a valid folder name": "Ce n'est pas un nom de dossier valide",
+    "Delete the folder “{name}” and every message in it?": "Supprimer le dossier « {name} » et tous les messages qu'il contient ?",
+    "This cannot be empty": "Ce champ ne peut pas être vide",
+    "Special folders cannot be renamed or deleted": "Les dossiers spéciaux ne peuvent être ni renommés ni supprimés",
+    "Follow up on a message": "Relancer un message",
+    "Snoozed in Hmelj.": "Reporté dans Hmelj.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Reporté dans Hmelj : dans {folder} jusque-là, puis de retour dans {target}.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Rien de reporté. Appuyez longuement sur un message pour le reporter.",
+    "the file is empty": "le fichier est vide",
+    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Les contacts Exchange sont en lecture seule dans Hmelj — modifiez-les dans Outlook, la prochaine synchronisation les reprendra.",
+    "No server address given": "Aucune adresse de serveur indiquée",
+    "A calendar needs a name": "Un calendrier doit avoir un nom",
+    "Message failed to send": "Échec de l’envoi du message",
+    "Scheduled message failed": "Échec du message programmé",
+    "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
+    "it is still in {folder}": "il se trouve toujours dans {folder}",
+    "This date does not exist": "Cette date n’existe pas",
+    "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
+    "[blocked image]": "[image bloquée]",
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
   },
   "prefixes": [
     [
@@ -2374,6 +2422,14 @@
     [
       "To: ",
       "À : "
+    ],
+    [
+      "Not a valid email address: ",
+      "Adresse e-mail non valide : "
+    ],
+    [
+      "The mail server refused: ",
+      "Le serveur de messagerie a refusé : "
     ]
   ],
   "regexes": [
@@ -2676,6 +2732,22 @@
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
       "Microsoft a refusé la requête ($1) : $2"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "« $1 » n’a pas été accepté pour tous les destinataires"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "l'expression est trop lente et bloquerait le serveur à chaque message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "le texte à rechercher dépasse $1 caractères"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filtre « $1 » : échec de l’action ($2)"
     ]
   ]
 }
