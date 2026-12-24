@@ -15,6 +15,7 @@
     <string name="attachment_saved">Guardado em Transferências</string>
     <string name="attachment_no_app">Nenhuma aplicação pode abrir este ficheiro</string>
     <string name="no_browser_for_signin">Nenhum navegador disponível para iniciar sessão</string>
+    <string name="no_app_for_link">Nenhuma aplicação neste dispositivo consegue abrir esta ligação</string>
     <string name="sso_not_started_here">Este início de sessão expirou ou não foi iniciado nesta aplicação. Tente novamente.</string>
     <string name="sso_server_unreachable">Não é possível contactar o servidor Hmelj e o início de sessão não foi concluído. Tente novamente.</string>
     <string name="sso_failed">O início de sessão único falhou. Tente novamente.</string>
@@ -30,4 +31,8 @@
     <string name="push_status_retrying">Servidor inacessível, nova tentativa em breve</string>
     <string name="push_status_offline">Sem rede</string>
     <string name="push_action_hide">Ocultar</string>
+    <string name="unread_badge_text">Não lidas: %d</string>
+    <string name="unread_badge_channel_name">Contador de não lidas</string>
+    <string name="calendar_channel_name">Lembretes do calendário</string>
+    <string name="followup_channel_name">Lembretes: ainda sem resposta</string>
 </resources>

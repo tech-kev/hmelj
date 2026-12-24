@@ -133,7 +133,10 @@ const API = {
     // Remember it, so the same question can be answered with no server. Not
     // awaited: a cache write must never add latency to a response somebody is
     // waiting for, and offline.js swallows its own failures.
-    if (method === 'GET') window.Offline?.remember?.(url, data);
+    // Saving the settings answers with all of them, so it replaces the offline copy
+    // as well: without that, a language chosen today was the old one again as soon
+    // as the app was next opened without a connection.
+    if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
     return data;
   },
 

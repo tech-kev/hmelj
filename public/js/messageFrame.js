@@ -1497,9 +1497,7 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
    */
   function openLink(href) {
     const url = String(href || '');
-    // An address is for writing to, and this IS a mail program. The popout
-    // (message.html) has no composer and leaves it to the system.
-    if (/^mailto:/i.test(url) && typeof Compose !== 'undefined') { Compose.openMailto(parseMailto(url)); return; }
+    if (/^mailto:/i.test(url) && composeMailto(url)) return;
     const bridge = window.AndroidApp || window.AndroidCodexa;
     // A phone number: the dialler. Not a new tab, which would stay behind empty.
     if (/^tel:/i.test(url)) {
@@ -1513,6 +1511,18 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
       if (bridge?.openExternal && /^https:/i.test(url)) { bridge.openExternal(url); return; }
     } catch (e) { /* bridge threw — fall through to the ordinary path */ }
     window.open(url, '_blank', 'noopener');
+  }
+
+  /** Write to a mailto: address here: Hmelj is the mail program. False where
+   *  there is no composer (a message in a window of its own). */
+  function composeMailto(url) {
+    if (typeof Compose === 'undefined') return false;
+    (async () => {
+      // A message somebody is still writing is kept, not replaced.
+      if (Compose.hasUnsavedText() && !await Compose.saveOpenDraft()) return;
+      Compose.openMailto(parseMailto(url));
+    })();
+    return true;
   }
 
   const findListeners = new Set();
@@ -1559,6 +1569,10 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     return iframe;
   }
 
-  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, scrollerFor: verticalScrollerFor };
+  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, composeMailto, scrollerFor: verticalScrollerFor };
 })();
-if (typeof window !== 'undefined') window.MessageFrame = MessageFrame;
+if (typeof window !== 'undefined') {
+  window.MessageFrame = MessageFrame;
+  // The Android app asks for a mailto: link that is not in a message (MainActivity).
+  window.__hmeljMailto = MessageFrame.composeMailto;
+}

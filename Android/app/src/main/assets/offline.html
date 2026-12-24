@@ -93,6 +93,24 @@
 
   var bridge = window.AndroidApp || window.AndroidCodexa || {};
 
+  // Reached, but not trusted: then it is not the connection that needs looking at.
+  var CERTIFICATE = {
+    en: ['The server is not trusted', 'This device does not trust the server\'s certificate. It may be self-signed, expired or made out to another name. Check the address, or install the certificate in Android\'s settings.'],
+    de: ['Dem Server wird nicht vertraut', 'Dieses Gerät kennt das Zertifikat des Servers nicht. Es kann selbst ausgestellt, abgelaufen oder für einen anderen Namen sein. Prüfe die Adresse oder installiere das Zertifikat in den Android-Einstellungen.'],
+    sl: ['Strežnik ni zaupanja vreden', 'Ta naprava ne zaupa potrdilu strežnika. Morda je samopodpisano, poteklo ali izdano za drugo ime. Preverite naslov ali namestite potrdilo v nastavitvah Androida.'],
+    es: ['El servidor no es de confianza', 'Este dispositivo no confía en el certificado del servidor. Puede ser autofirmado, estar caducado o ser de otro nombre. Comprueba la dirección o instala el certificado en los ajustes de Android.'],
+    fr: ['Le serveur n’est pas fiable', 'Cet appareil ne fait pas confiance au certificat du serveur. Il est peut-être auto-signé, expiré ou établi pour un autre nom. Vérifiez l’adresse ou installez le certificat dans les paramètres Android.'],
+    it: ['Il server non è attendibile', 'Questo dispositivo non considera attendibile il certificato del server. Può essere autofirmato, scaduto o emesso per un altro nome. Controlla l’indirizzo o installa il certificato nelle impostazioni di Android.'],
+    pt: ['O servidor não é fidedigno', 'Este dispositivo não confia no certificado do servidor. Pode ser autoassinado, ter expirado ou ser de outro nome. Verifique o endereço ou instale o certificado nas definições do Android.']
+  };
+  try {
+    if (bridge.getOfflineReason && bridge.getOfflineReason() === 'certificate') {
+      var words = CERTIFICATE[lang] || CERTIFICATE.en;
+      document.getElementById('title').textContent = document.title = words[0];
+      document.getElementById('body').textContent = words[1];
+    }
+  } catch (e) { /* older shell */ }
+
   try {
     var url = bridge.getServerUrl ? bridge.getServerUrl() : '';
     if (url) document.getElementById('server').textContent = url;

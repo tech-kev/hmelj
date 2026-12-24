@@ -5803,6 +5803,9 @@ Connection.onChange(async (online) => {
   startSyncStatusPolling(); // no-op if it was never actually stopped
   connectEvents();
   scheduleReconnectRefresh();
+  const retry = retryOfflineMessage;
+  retryOfflineMessage = null;
+  retry?.();
   Tasks.load(); // whatever finished meanwhile sent its last event to nobody
 });
 
@@ -6223,10 +6226,10 @@ if ('serviceWorker' in navigator) {
     } else if (e.data?.type === 'hmelj-open-calendar') {
       // A tapped calendar reminder. The calendar is a view rather than a
       // folder, so this is a navigation and not a message open.
-      openFolder(CALENDAR_FOLDER);
+      booted.then(() => openFolder(CALENDAR_FOLDER));
     } else if (e.data?.type === 'hmelj-open-followup') {
       // A tapped "No reply yet" (server/followUps.js) — straight to the list.
-      openFolder(FOLLOWUP_FOLDER);
+      booted.then(() => openFolder(FOLLOWUP_FOLDER));
     }
   });
 }
@@ -8283,6 +8286,9 @@ function offlineMessageCardHtml(m) {
   </div>`;
 }
 
+/** Reopens the message whose offline card is on screen; run on reconnect. */
+let retryOfflineMessage = null;
+
 async function showSingleMessage(view, m, { allowImages = false } = {}) {
   const msgFolder = m.folder || state.currentFolder;
   const msgAccount = accountOf(m);
@@ -8307,6 +8313,11 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
     if (e?.offline) {
       view.classList.remove('mv-placeholder');
       view.innerHTML = offlineMessageCardHtml(m);
+      // The card promises the message opens once the connection is back.
+      const card = view.firstElementChild;
+      retryOfflineMessage = () => {
+        if (card.isConnected && state.openKey === rowKey(m)) showSingleMessage(view, m, { allowImages });
+      };
       return;
     }
     view.innerHTML = `<p class="mv-error">${iconHtml('alert')}<span>${esc('Error: ' + e.message)}</span></p>`;
@@ -10867,7 +10878,8 @@ function applyUsername() {
 /* Where a start was asked to lead (a notification, a shortcut, a home screen
  * widget) has to wait until boot has opened the Inbox: its last step closes
  * whatever is on screen by then. On a phone it is slower than any fixed delay,
- * and a tapped notification ended up in the list instead of in the message. */
+ * and a tapped notification ended up in the list instead of in the message.
+ * Settled as well when boot has given up. */
 let bootDone;
 const booted = new Promise((resolve) => { bootDone = resolve; });
 /** The query of this start. Kept for the length of it, because the login page and
@@ -10916,6 +10928,10 @@ async function boot() {
   // #app starts `hidden` (see index.html) so a not-logged-in visitor never sees the
   // full mail UI flash before the redirect above fires — reveal it now that we
   // actually know a session exists, before the rest of boot() renders into it.
+  // On a phone with the folder sheet shut. It is open in the markup, which is right
+  // for a desktop's sidebar, and what shuts it comes only after the settings, the
+  // language and the accounts have loaded: every start showed an empty sheet first.
+  if (isMobileViewport()) $('#sidebar').classList.add('collapsed');
   $('#app').hidden = false;
   // displayUsername preserves the case actually typed at signup/rename (see
   // server/session.js) — login itself stays case-insensitive either way
@@ -11262,4 +11278,4 @@ boot().catch((e) => {
   // reloads by itself the moment the server answers.
   if (!Connection.isOnline()) return Connection.showBootOffline();
   toast('Startup error: ' + e.message, 8000);
-});
+}).finally(bootDone);

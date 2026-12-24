@@ -15,6 +15,7 @@
     <string name="attachment_saved">Salvato in Download</string>
     <string name="attachment_no_app">Nessuna app può aprire questo file</string>
     <string name="no_browser_for_signin">Nessun browser disponibile per accedere</string>
+    <string name="no_app_for_link">Nessuna app su questo dispositivo può aprire questo link</string>
     <string name="sso_not_started_here">Questo accesso è scaduto o non è stato avviato in questa app. Riprova.</string>
     <string name="sso_server_unreachable">Il server Hmelj non è raggiungibile e l\'accesso non è stato completato. Riprova.</string>
     <string name="sso_failed">Accesso Single Sign-On non riuscito. Riprova.</string>
@@ -30,4 +31,8 @@
     <string name="push_status_retrying">Server non raggiungibile, nuovo tentativo in arrivo</string>
     <string name="push_status_offline">Nessuna rete</string>
     <string name="push_action_hide">Nascondi</string>
+    <string name="unread_badge_text">Non letti: %d</string>
+    <string name="unread_badge_channel_name">Contatore non letti</string>
+    <string name="calendar_channel_name">Promemoria del calendario</string>
+    <string name="followup_channel_name">Promemoria: ancora nessuna risposta</string>
 </resources>
