@@ -51,7 +51,7 @@ export function startOfDay(input) {
   // west of Greenwich is still the day before.
   const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(input);
   const d = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(input);
-  if (Number.isNaN(d.getTime())) throw new Error('That is not a valid date');
+  if (Number.isNaN(d.getTime()) || (day && d.getDate() !== Number(day[3]))) throw new Error('That is not a valid date');
   d.setHours(0, 0, 0, 0);
   return d;
 }
