@@ -15,6 +15,9 @@
     <string name="attachment_saved">Guardado em Transferências</string>
     <string name="attachment_no_app">Nenhuma aplicação pode abrir este ficheiro</string>
     <string name="no_browser_for_signin">Nenhum navegador disponível para iniciar sessão</string>
+    <string name="sso_not_started_here">Este início de sessão expirou ou não foi iniciado nesta aplicação. Tente novamente.</string>
+    <string name="sso_server_unreachable">Não é possível contactar o servidor Hmelj e o início de sessão não foi concluído. Tente novamente.</string>
+    <string name="sso_failed">O início de sessão único falhou. Tente novamente.</string>
     <string name="notification_action_mark_read">Marcar como lida</string>
     <string name="notification_action_delete">Eliminar</string>
     <string name="notification_action_read_failed">Não foi possível marcar a mensagem como lida — está inalterada</string>

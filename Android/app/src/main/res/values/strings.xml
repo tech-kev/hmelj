@@ -39,6 +39,10 @@
     <string name="attachment_saved">Saved to Downloads</string>
     <string name="attachment_no_app">No app can open this file</string>
     <string name="no_browser_for_signin">No browser available to sign in with</string>
+    <!-- Single sign-on (SsoLogin.kt) -->
+    <string name="sso_not_started_here">That sign-in has expired or was not started in this app. Please try again.</string>
+    <string name="sso_server_unreachable">The Hmelj server cannot be reached, so the sign-in could not be finished. Please try again.</string>
+    <string name="sso_failed">Single sign-on failed. Please try again.</string>
     <!-- Notification tray action buttons ("Mark as read" / "Delete") and what we
          say when one of them could not be applied. These are only a FALLBACK:
          the server sends its own titles in the push payload, already in the

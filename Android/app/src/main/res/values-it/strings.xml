@@ -15,6 +15,9 @@
     <string name="attachment_saved">Salvato in Download</string>
     <string name="attachment_no_app">Nessuna app può aprire questo file</string>
     <string name="no_browser_for_signin">Nessun browser disponibile per accedere</string>
+    <string name="sso_not_started_here">Questo accesso è scaduto o non è stato avviato in questa app. Riprova.</string>
+    <string name="sso_server_unreachable">Il server Hmelj non è raggiungibile e l\'accesso non è stato completato. Riprova.</string>
+    <string name="sso_failed">Accesso Single Sign-On non riuscito. Riprova.</string>
     <string name="notification_action_mark_read">Segna come letto</string>
     <string name="notification_action_delete">Elimina</string>
     <string name="notification_action_read_failed">Impossibile segnare il messaggio come letto — è rimasto invariato</string>

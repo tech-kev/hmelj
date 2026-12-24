@@ -66,6 +66,11 @@ class MainActivity : AppCompatActivity() {
     /** Routing data from a tapped push notification, waiting for the page to finish loading. */
     private var pendingPushTapData: String? = null
 
+    /** Single sign-on through a browser tab — see SsoLogin.kt. */
+    private val ssoLogin by lazy {
+        SsoLogin(this, { currentBackground() }, { webView.settings.userAgentString }, { loadServerUrl(it) })
+    }
+
     /** True while the WebView is showing the bundled offline stand-in rather than
      *  the app itself — see showOfflinePage(). */
     private var showingOfflinePage = false
@@ -154,6 +159,11 @@ class MainActivity : AppCompatActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+
+        /** Tells the page that this app takes over /auth/oidc/start?app=1 (SsoLogin.kt).
+         *  An app without this method gets the page's plain sign-in link. */
+        @JavascriptInterface
+        fun supportsSso(): Boolean = true
 
         /** Can be called from web JS to open the change-server screen. */
         @JavascriptInterface
@@ -613,6 +623,16 @@ class MainActivity : AppCompatActivity() {
         } else {
             openServerSelect(cancellable = false)
         }
+
+        // Started by the browser's answer to a sign-in, this app having been closed
+        // meanwhile. Not on a recreation: the answer in the intent is used up then.
+        if (savedInstanceState == null) handleSsoRedirect(intent)
+    }
+
+    private fun handleSsoRedirect(intent: Intent) {
+        val redirect = intent.getStringExtra(SsoLogin.EXTRA_REDIRECT) ?: return
+        intent.removeExtra(SsoLogin.EXTRA_REDIRECT)
+        ssoLogin.handleRedirect(Uri.parse(redirect), getSavedUrl())
     }
 
     // The app was already running (in the background or foreground) and the user tapped a
@@ -621,6 +641,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra(EXTRA_PUSH_DATA)?.let { deliverPushTapToJs(it) }
+        handleSsoRedirect(intent)
     }
 
     override fun onResume() {
@@ -1007,6 +1028,7 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest
             ): Boolean {
                 val url = request.url.toString()
+                if (request.isForMainFrame && ssoLogin.intercept(request.url, getSavedUrl())) return true
                 if (url.startsWith("mailto:") || url.startsWith("tel:")) {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     return true
