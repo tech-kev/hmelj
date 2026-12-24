@@ -47,6 +47,8 @@
   .login-or[hidden] { display: none; }
   .login-or::before, .login-or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
   .login-card button.secondary { margin-top: 14px; background: none; color: var(--accent-ink); border: 1px solid var(--border); }
+  /* In the Android app single sign-on comes first (see the script below). */
+  .login-card.sso-first #btn-oidc { margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -179,16 +181,30 @@
   /* ---------- single sign-on (server/oidc.js) ----------
    * A plain navigation, not a fetch: the server answers with a redirect to the
    * identity provider, which comes back to /auth/oidc/callback and from there
-   * to the app. "Stay signed in" travels along as ?remember=. */
+   * to the app. "Stay signed in" travels along as ?remember=.
+   *
+   * In the Android app the same navigation carries app=1: the app catches it
+   * and runs the sign-in in a real browser tab (server/oidcApp.js). An older
+   * app does not know that and is not asked to. */
   const $ = (id) => document.getElementById(id);
+  const viaApp = typeof window.AndroidApp?.supportsSso === 'function';
   if (oidc) {
     $('oidc-block').hidden = false;
     // The admin's own wording (OIDC_BUTTON_LABEL) is shown as written — it is
     // usually a product name — and kept away from the translator.
     if (oidc.label) { $('btn-oidc').textContent = oidc.label; $('btn-oidc').dataset.noI18n = ''; }
     $('btn-oidc').addEventListener('click', () => {
-      location.assign('/auth/oidc/start?remember=' + ($('remember').checked ? '1' : '0'));
+      location.assign('/auth/oidc/start?remember=' + ($('remember').checked ? '1' : '0') + (viaApp ? '&app=1' : ''));
     });
+    // Typing a password on a phone is the hard way in, so there the button
+    // goes above the form and is the one that stands out.
+    if (viaApp && passwordLogin) {
+      document.querySelector('.login-card').classList.add('sso-first');
+      $('step-password').before($('oidc-block'));
+      $('oidc-block').append($('oidc-or'));
+      $('btn-oidc').classList.remove('secondary');
+      $('btn-login').classList.add('secondary');
+    }
   }
   if (!passwordLogin) {
     $('password-fields').hidden = true;

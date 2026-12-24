@@ -1,0 +1,118 @@
+// The phone's account switcher (public/js/accountSwitcher.js): which view the
+// app opens with, the order a swipe goes through, and what counts as a choice.
+//
+// The rule worth pinning down: All inboxes stays the start for everybody who
+// never chose anything, or chose exactly that. Looking into one folder of an
+// account must not quietly move somebody's start view there.
+//
+//   node test/account-switcher-test.mjs
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+let pass = 0, fail = 0;
+const ok = (c, m, e = '') => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m + (e ? ' — ' + e : '')); } };
+const src = fs.readFileSync(new URL('../public/js/accountSwitcher.js', import.meta.url), 'utf8');
+
+const A = { id: 'a', label: 'Privat', email: 'a@x.example', color: '#123', unseen: 3 };
+const B = { id: 'b', label: '<b>Arbeit', email: 'b@x.example', color: '#456', unseen: 0 };
+const C = { id: 'c', label: 'Verein', email: 'c@x.example', color: '#789', unseen: 1 };
+
+function make(accounts, { stored = null, mobile = true, storageThrows = false } = {}) {
+  const store = new Map(stored ? [['hmelj-start-account', stored]] : []);
+  const guard = () => { if (storageThrows) throw new Error('private mode'); };
+  const cls = new Set();
+  const nodes = {
+    '#acct-switch': { hidden: true, innerHTML: '', addEventListener() {} },
+    '#msg-list': { classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c) } },
+    '#btn-acct-switch': {},
+  };
+  const calls = [];
+  const state = { currentAccount: 'all', currentFolder: 'INBOX', starredOnly: false, query: '' };
+  let sheet = null;
+  const ctx = vm.createContext({
+    state, $: (s) => nodes[s] ?? null,
+    localStorage: { getItem: (k) => { guard(); return store.get(k) ?? null; }, setItem: (k, v) => { guard(); store.set(k, v); } },
+    esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), escAttr: (s) => String(s).replace(/</g, '&lt;').replace(/"/g, '&quot;'),
+    iconHtml: (n) => `<i ${n}></i>`, activeAccounts: () => accounts, unreadTotal: () => 4, isMobileViewport: () => mobile,
+    switchAccount: async (id, f) => { calls.push([id, f]); state.currentAccount = id; state.currentFolder = f; },
+    openCtxMenu: (items, x, y, o) => { sheet = { items, o }; }, syncFilterButtons: () => calls.push('filter'),
+    Settings: { open: (t) => calls.push('settings:' + t) }, I18n: { t: (s) => s }, matchMedia: () => ({ addEventListener() {} }),
+  });
+  vm.runInContext(src + '\nthis.S = AccountSwitcher;', ctx);
+  return { S: ctx.S, state, store, nodes, calls, cls, sheet: () => sheet };
+}
+
+console.log('the start view');
+{
+  ok(make([A, B]).S.home() === 'all', 'nothing chosen yet: All inboxes, as it always was');
+  ok(make([A, B], { stored: 'b' }).S.home() === 'b', 'the account chosen last');
+  ok(make([A, B], { stored: 'all' }).S.home() === 'all', 'All inboxes, when that was the choice');
+  ok(make([A, B], { stored: 'gone' }).S.home() === 'all', 'an account that no longer exists (or is another login\'s) falls back');
+  ok(make([A], { stored: 'all' }).S.home() === 'a', 'one account is always itself');
+  ok(make([]).S.home() === 'all', 'no account at all does not throw');
+  ok(make([A, B], { storageThrows: true }).S.home() === 'all', 'nor does storage that is switched off');
+}
+
+console.log('what counts as a choice');
+{
+  const m = make([A, B, C]);
+  m.S.visited('b');
+  ok(m.S.home() === 'all', 'opening a folder does not move a start view of All inboxes');
+  await m.S.choose('a');
+  ok(m.S.home() === 'a' && m.calls.at(-1)[0] === 'a' && m.calls.at(-1)[1] === 'INBOX', 'choosing goes to that Inbox and is remembered');
+  m.S.visited('c');
+  ok(m.S.home() === 'c', 'between accounts, an opened folder takes the start view along');
+  await m.S.choose('all');
+  ok(m.S.home() === 'all', 'and All inboxes can be chosen back');
+}
+{
+  const m = make([A, B]);
+  m.state.starredOnly = true;
+  await m.S.choose('a');
+  ok(m.state.starredOnly === false && m.calls[0] === 'filter', 'the starred filter is not carried into the other mailbox');
+  ok(!m.cls.has('as-leaving'), 'the dimmed list is undimmed when the switch is through');
+  const n = m.calls.length;
+  await m.S.choose('a');
+  ok(m.calls.length === n, 'choosing what is already open loads nothing');
+  m.state.currentFolder = 'Sent';
+  await m.S.choose('a');
+  ok(m.calls.length === n + 1, 'but from another folder it goes to the Inbox');
+}
+
+console.log('the swipe order');
+{
+  const { S } = make([A, B]);
+  const all = [A, B];
+  ok(S.neighbour(all, 'a', 1) === 'b' && S.neighbour(all, 'b', 1) === 'all' && S.neighbour(all, 'all', 1) === 'a', 'forward: accounts, All inboxes, around');
+  ok(S.neighbour(all, 'a', -1) === 'all' && S.neighbour(all, 'b', -1) === 'a', 'and backward');
+}
+
+console.log('what is drawn');
+{
+  const m = make([A, B, C]);
+  m.state.currentAccount = 'b';
+  m.S.render();
+  const h = m.nodes['#acct-switch'];
+  ok(!h.hidden && h.innerHTML.includes('&lt;b>Arbeit') && !h.innerHTML.includes('<b>Arbeit'), 'the current account, its name escaped');
+  ok((h.innerHTML.match(/class="as-other"/g) || []).length === 2 && !h.innerHTML.includes('data-acct="b"'), 'the others beside it, not itself');
+  ok((h.innerHTML.match(/as-dot/g) || []).length === 2, 'a dot only where something is unread');
+  h.innerHTML = 'untouched';
+  m.S.render();
+  ok(h.innerHTML === 'untouched', 'an unchanged state does not replace the buttons under a finger');
+  m.S.openSheet();
+  const rows = m.sheet().items.filter((i) => i.label);
+  ok(rows.length === 5, 'the sheet: three accounts, All inboxes, Manage accounts');
+  ok(rows.filter((i) => i.selected).length === 1 && rows[1].selected, 'exactly the current one is marked');
+  ok(rows[0].label.includes('a@x.example') && rows[0].label.includes('>3<'), 'with address and unread count');
+  rows[4].onClick();
+  ok(m.calls.includes('settings:accounts'), 'Manage accounts opens that page');
+}
+{
+  const one = make([A]); one.S.render();
+  ok(one.nodes['#acct-switch'].hidden, 'nothing with a single account');
+  const desk = make([A, B], { mobile: false }); desk.S.render();
+  ok(desk.nodes['#acct-switch'].hidden, 'nothing on a desktop');
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

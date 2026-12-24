@@ -28,6 +28,8 @@ import * as imap from './mailClient.js';
 import { db } from './cache.js';
 import * as cache from './cache.js';
 import { isLabelOverlapProne } from './scope.js';
+import { rewriteQuery, parseSize, dateWindow, fold } from './searchQuery.js';
+import { parseListUnsubscribe } from './unsubscribe.js';
 import { log } from './log.js';
 
 const alog = log.scope('analytics');
@@ -69,6 +71,21 @@ CREATE TABLE IF NOT EXISTS analytics_scan_state (
   max_uid INTEGER,
   scanned_at INTEGER,
   PRIMARY KEY (user_key, account_id, folder)
+);
+
+-- How each bulk sender can be left, as read from its newest newsletter's
+-- List-Unsubscribe headers (unsubscribe.js#parseListUnsubscribe, as JSON).
+-- Read once and kept, because the bulk "unsubscribe and delete" must not depend
+-- on a message it is about to delete. folder/uid name the message it came from:
+-- a newer newsletter means it is read again.
+CREATE TABLE IF NOT EXISTS analytics_unsub (
+  user_key TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  address TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  info TEXT,
+  PRIMARY KEY (user_key, account_id, address)
 );
 `);
 
@@ -390,6 +407,7 @@ export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
       FROM analytics_messages
      WHERE user_key=? AND account_id=? AND bulk = 1 AND from_addr <> ''
      GROUP BY from_addr`).all(uKey, accountId).map((r) => [r.from_addr, r]));
+  const known = unsubKnown(uKey, accountId);
 
   const rows = figures.map((f) => {
     const at = newest.get(f.from_addr);
@@ -407,14 +425,99 @@ export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
       lastDate: f.lastDate,
       readShare: f.messages ? Math.round((f.seen / f.messages) * 100) : 0,
       bytes: f.bytes,
+      lastBulkDate: at?.d || 0,
       folder: at?.folder || null,
       uid: at?.uid ?? null,
       unsubscribedAt: done?.at || null,
+      // 'post' and 'mail' really left; 'open' only means the page was opened.
+      unsubscribedBy: done?.method || null,
+      // How this sender can be left: 'post' | 'mail' | 'open' | 'none', or null
+      // while nobody has read its header yet (resolveUnsubscribe below).
+      method: known.has(f.from_addr) ? (known.get(f.from_addr)?.method || 'none') : null,
     };
   });
   // Busiest first; the page re-sorts on demand.
   rows.sort((a, b) => b.messages - a.messages || a.address.localeCompare(b.address));
   return { rows, total: rows.length };
+}
+
+/* ---------- how each bulk sender can be left ---------- */
+
+/** address -> parsed info (or null: read, and unusable). Only entries whose
+ *  message is still the sender's newest newsletter count as known — or whose
+ *  newsletters are gone altogether, where this is the last thing left to know. */
+function unsubKnown(uKey, accountId) {
+  const rows = db.prepare(`
+    SELECT u.address, u.info, u.folder, u.uid, n.folder AS nFolder, n.uid AS nUid
+      FROM analytics_unsub u LEFT JOIN (
+        SELECT from_addr, MAX(date) AS d, folder, uid FROM analytics_messages
+         WHERE user_key=? AND account_id=? AND bulk = 1 AND from_addr <> '' GROUP BY from_addr) n
+        ON n.from_addr = u.address
+     WHERE u.user_key=? AND u.account_id=?`).all(uKey, accountId, uKey, accountId);
+  const out = new Map();
+  for (const r of rows) {
+    if (r.nUid != null && (r.nFolder !== r.folder || String(r.nUid) !== String(r.uid))) continue;
+    let info = null;
+    try { info = r.info ? JSON.parse(r.info) : null; } catch { /* unreadable — as good as unusable */ }
+    out.set(r.address, info);
+  }
+  return out;
+}
+
+/** Both unsubscribe headers out of a raw header block, unfolded. */
+function listHeadersOf(raw) {
+  const lines = String(raw || '').replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/);
+  const value = (name) => lines.filter((l) => l.toLowerCase().startsWith(name + ':'))
+    .map((l) => l.slice(name.length + 1).trim()).filter(Boolean).join(', ');
+  return parseListUnsubscribe(value('list-unsubscribe'), value('list-unsubscribe-post'));
+}
+
+// How many of a sender's newest newsletters are tried when the newest has
+// since been deleted or moved elsewhere.
+const UNSUB_TRIES = 3;
+
+/**
+ * How each of these senders can be left (all bulk senders when `addresses` is
+ * null): Map address -> info | null. Reads the missing headers from the mail
+ * server, one FETCH per folder, and keeps them. Runs in the account's context.
+ */
+export async function resolveUnsubscribe(uKey, accountId, addresses = null) {
+  const known = unsubKnown(uKey, accountId);
+  const want = addresses ? new Set(addresses.map((a) => String(a).toLowerCase())) : null;
+  const candidates = db.prepare(`
+    SELECT from_addr, folder, uid, rank FROM (
+      SELECT from_addr, folder, uid, ROW_NUMBER() OVER (PARTITION BY from_addr ORDER BY date DESC) AS rank
+        FROM analytics_messages WHERE user_key=? AND account_id=? AND bulk = 1 AND from_addr <> '')
+     WHERE rank <= ${UNSUB_TRIES}`).all(uKey, accountId)
+    .filter((c) => !known.has(c.from_addr) && (!want || want.has(c.from_addr)));
+  const save = db.prepare(`INSERT INTO analytics_unsub (user_key, account_id, address, folder, uid, info) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (user_key, account_id, address) DO UPDATE SET folder=excluded.folder, uid=excluded.uid, info=excluded.info`);
+  const newest = new Map(candidates.filter((c) => c.rank === 1).map((c) => [c.from_addr, c]));
+
+  for (let rank = 1; rank <= UNSUB_TRIES; rank++) {
+    const byFolder = new Map();
+    for (const c of candidates) {
+      if (c.rank !== rank || known.has(c.from_addr)) continue;
+      if (!byFolder.has(c.folder)) byFolder.set(c.folder, []);
+      byFolder.get(c.folder).push(c);
+    }
+    for (const [folder, list] of byFolder) {
+      let headers;
+      try { headers = await imap.fetchListHeaders(folder, list.map((c) => cache.uidOut(c.uid))); }
+      catch (e) { alog.warn(`Could not read unsubscribe headers in ${folder}:`, e.message); continue; }
+      for (const c of list) {
+        const raw = headers.get(cache.uidOut(c.uid));
+        if (raw === undefined) continue; // gone from there since the scan — the next newest is tried
+        const info = listHeadersOf(raw);
+        known.set(c.from_addr, info);
+        // Filed under the NEWEST message even when an older one answered:
+        // that is the one unsubKnown compares with.
+        const at = newest.get(c.from_addr) || c;
+        save.run(uKey, accountId, c.from_addr, at.folder, String(at.uid), info ? JSON.stringify(info) : null);
+      }
+    }
+  }
+  return known;
 }
 
 /**
@@ -470,12 +573,31 @@ export function largest(uKey, accountId, { sort = 'size', dir = 'desc', limit = 
  * so the search shows the same messages that row counted — a bare address as
  * a substring term would also catch other addresses containing it and any
  * subject quoting it. Several `from:` terms mean "any of these senders".
+ *
+ * `subject:`, `larger:`, `smaller:`, `before:`, `after:`, `newer_than:`,
+ * `older_than:` and `is:read`/`is:unread` mean what they do in the search box
+ * (searchQuery.js) and come back in `fields`. The rest of that syntax asks for
+ * things this index does not hold — recipients, attachments, stars, text,
+ * folders — and is REFUSED. This query decides what gets deleted: read as
+ * literal text, `-has:attachment` would exclude nothing and take the very
+ * messages it was typed to keep.
  */
+const INDEXED_FIELDS = new Set(['subject', 'larger', 'smaller', 'before', 'after', 'newer_than', 'older_than', 'is']);
+
 export function parseTerms(q) {
   const include = [];
   const exclude = [];
   const from = [];
   const notFrom = [];
+  const fields = { required: [], excluded: [] };
+  q = rewriteQuery(q, (t) => {
+    if (!t.field || t.field === 'from') return undefined;
+    if (!INDEXED_FIELDS.has(t.field) || (t.field === 'is' && t.text === 'starred')) {
+      throw Object.assign(new Error(`${t.field}: cannot be used here — the analysis only knows sender, subject, date, size and read state.`), { status: 400 });
+    }
+    (t.sign === '-' ? fields.excluded : fields.required).push({ field: t.field, text: t.text });
+    return '';
+  });
   const re = /([+-]?)(?:"([^"]*)"|(\S+))/g;
   let m;
   while ((m = re.exec(q || '')) !== null) {
@@ -486,16 +608,29 @@ export function parseTerms(q) {
     if (addr) { (m[1] === '-' ? notFrom : from).push(addr); continue; }
     (m[1] === '-' ? exclude : include).push(term);
   }
-  return { include, exclude, from, notFrom };
+  return { include, exclude, from, notFrom, ...(fields.required.length || fields.excluded.length ? { fields } : {}) };
+}
+
+/** One of parseTerms' `fields` as SQL. NULLIF: 0 stands for "not known", which
+ *  must satisfy neither a term nor its negation. */
+function fieldClause(t, timezone) {
+  if (t.field === 'subject') return ['fold(subject) LIKE ?', `%${fold(t.text)}%`];
+  if (t.field === 'larger') return ['NULLIF(size, 0) > ?', parseSize(t.text)];
+  if (t.field === 'smaller') return ['NULLIF(size, 0) < ?', parseSize(t.text)];
+  if (t.field === 'is') return ['seen = ?', t.text === 'read' ? 1 : 0];
+  const w = dateWindow(t, { timezone });
+  return 'from' in w ? ['NULLIF(date, 0) >= ?', w.from] : ['NULLIF(date, 0) < ?', w.to];
 }
 
 function buildWhere(uKey, accountId, filter = {}) {
-  const { include, exclude, from, notFrom } = parseTerms(filter.q || '');
+  const { include, exclude, from, notFrom, fields = { required: [], excluded: [] } } = parseTerms(filter.q || '');
   const where = ['user_key=?', 'account_id=?'];
   const params = [uKey, accountId];
   const anyField = '(LOWER(subject) LIKE ? OR from_addr LIKE ? OR LOWER(from_name) LIKE ?)';
   for (const t of include) { where.push(anyField); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
   for (const t of exclude) { where.push(`NOT ${anyField}`); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
+  for (const t of fields.required) { const [sql, v] = fieldClause(t, filter.timezone); where.push(sql); params.push(v); }
+  for (const t of fields.excluded) { const [sql, v] = fieldClause(t, filter.timezone); where.push(`NOT ${sql}`); params.push(v); }
   if (from.length) { where.push(`from_addr IN (${from.map(() => '?').join(',')})`); params.push(...from); }
   if (notFrom.length) { where.push(`from_addr NOT IN (${notFrom.map(() => '?').join(',')})`); params.push(...notFrom); }
   if (filter.from) { where.push('from_addr = ?'); params.push(String(filter.from).toLowerCase()); }
@@ -557,16 +692,51 @@ const DELETE_CHUNK = 200;
  * can't turn "delete 40 adverts" into "delete something else". That's also why
  * the caller should show the dryRun totals first.
  */
-export async function deleteMatching(uKey, account, { filter, selection, dryRun = false } = {}) {
+export async function deleteMatching(uKey, account, req = {}) {
+  const plan = planDelete(uKey, account.id, req);
+  const { groups, ...shown } = plan;
+  if (req.dryRun) return { dryRun: true, ...shown };
+
+  let deleted = 0;
+  let action = null;
+  for (const { folder, uids } of groups) {
+    for (let i = 0; i < uids.length; i += DELETE_CHUNK) {
+      const chunk = uids.slice(i, i + DELETE_CHUNK);
+      const result = await imap.deleteMessages(folder, chunk);
+      action = result?.action || action;
+      // Mirror into the normal message cache exactly as the ordinary delete
+      // route does, so open mail views don't keep showing what's now gone.
+      if (result?.action === 'flagged') cache.applyFlags(uKey, account.id, folder, chunk, { add: ['\\Deleted'] });
+      else cache.adjustFolderCounts(uKey, account.id, folder, cache.removeMessages(uKey, account.id, folder, chunk));
+      // ...and out of this index. A 'flagged' delete leaves the message in
+      // place on the server, so it stays indexed — it genuinely still occupies
+      // space, which is the whole point of this page.
+      if (result?.action !== 'flagged') forget(uKey, account.id, folder, chunk);
+      deleted += chunk.length;
+    }
+  }
+  alog.debug(`${account.label}: deleted ${deleted} message(s), ${Math.round(plan.bytes / 1024)}KB (${action})`);
+  return { ...shown, deleted, action };
+}
+
+/**
+ * What a filter or an explicit selection comes to: totals to confirm, and
+ * `groups` ([{ folder, uids }], ids in the shape the mail layer wants — numbers
+ * for IMAP — not this table's TEXT storage form). `skipFolders` leaves folders
+ * out, for an archive run that must not empty the Trash into the Archive.
+ */
+export function planDelete(uKey, accountId, { filter, selection, skipFolders = [] } = {}) {
   let targets;
   if (Array.isArray(selection) && selection.length) {
     targets = selection.map((s) => ({ folder: String(s.folder), uid: cache.uidKey(s.uid) }));
   } else if (filter) {
-    const { sql, params } = buildWhere(uKey, account.id, filter);
+    const { sql, params } = buildWhere(uKey, accountId, filter);
     targets = db.prepare(`SELECT folder, uid FROM analytics_messages WHERE ${sql}`).all(...params);
   } else {
     throw new Error('Nothing selected');
   }
+  const skip = new Set(skipFolders);
+  if (skip.size) targets = targets.filter((t) => !skip.has(t.folder));
 
   const byFolder = new Map();
   for (const t of targets) {
@@ -576,36 +746,54 @@ export async function deleteMatching(uKey, account, { filter, selection, dryRun 
   const sizeOf = db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM analytics_messages WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
   let bytes = 0;
   for (const [folder, uids] of byFolder) {
-    for (const uid of uids) bytes += sizeOf.get(uKey, account.id, folder, uid).bytes;
+    for (const uid of uids) bytes += sizeOf.get(uKey, accountId, folder, uid).bytes;
   }
-  const plan = { messages: targets.length, bytes, folders: [...byFolder].map(([folder, uids]) => ({ folder, messages: uids.length })) };
-  if (dryRun) return { dryRun: true, ...plan };
+  return {
+    messages: targets.length,
+    bytes,
+    folders: [...byFolder].map(([folder, uids]) => ({ folder, messages: uids.length })),
+    groups: [...byFolder].map(([folder, uids]) => ({ folder, uids: uids.map((u) => cache.uidOut(u)) })),
+  };
+}
 
-  let deleted = 0;
-  let action = null;
-  for (const [folder, uids] of byFolder) {
-    for (let i = 0; i < uids.length; i += DELETE_CHUNK) {
-      const chunk = uids.slice(i, i + DELETE_CHUNK);
-      // uidOut, because the mail layer wants ids in the shape it handed out
-      // (numbers for IMAP), not this table's TEXT storage form.
-      const result = await imap.deleteMessages(folder, chunk.map((u) => cache.uidOut(u)));
-      action = result?.action || action;
-      // Mirror into the normal message cache exactly as the ordinary delete
-      // route does, so open mail views don't keep showing what's now gone.
-      if (result?.action === 'flagged') cache.applyFlags(uKey, account.id, folder, chunk.map((u) => cache.uidOut(u)), { add: ['\\Deleted'] });
-      else cache.adjustFolderCounts(uKey, account.id, folder, cache.removeMessages(uKey, account.id, folder, chunk.map((u) => cache.uidOut(u))));
-      // ...and out of this index. A 'flagged' delete leaves the message in
-      // place on the server, so it stays indexed — it genuinely still occupies
-      // space, which is the whole point of this page.
-      if (result?.action !== 'flagged') {
-        const del = db.prepare(`DELETE FROM analytics_messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${chunk.map(() => '?').join(',')})`);
-        del.run(uKey, account.id, folder, ...chunk);
-      }
-      deleted += chunk.length;
-    }
+/** Drops messages that have left this folder from the index. */
+export function forget(uKey, accountId, folder, uids) {
+  for (let i = 0; i < uids.length; i += PRUNE_CHUNK) {
+    const chunk = uids.slice(i, i + PRUNE_CHUNK).map((u) => cache.uidKey(u));
+    db.prepare(`DELETE FROM analytics_messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${chunk.map(() => '?').join(',')})`)
+      .run(uKey, accountId, folder, ...chunk);
   }
-  alog.debug(`${account.label}: deleted ${deleted} message(s), ${Math.round(bytes / 1024)}KB (${action})`);
-  return { ...plan, deleted, action };
+}
+
+/** forget() that hands back what the index knew, so an undo can put it in again
+ *  (putBack) instead of leaving those senders short until the next scan. */
+export function takeOut(uKey, accountId, folder, uids) {
+  const get = db.prepare('SELECT uid, email_id, from_addr, from_name, subject, date, size, seen, bulk FROM analytics_messages WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
+  const rows = uids.map((u) => get.get(uKey, accountId, folder, cache.uidKey(u))).filter(Boolean);
+  if (rows.length) forget(uKey, accountId, folder, uids);
+  return rows;
+}
+export function putBack(uKey, accountId, folder, rows) {
+  const put = db.prepare(`INSERT OR REPLACE INTO analytics_messages (user_key, account_id, folder, uid, email_id, from_addr, from_name, subject, date, size, seen, bulk)
+    VALUES (@uKey, @accountId, @folder, @uid, @email_id, @from_addr, @from_name, @subject, @date, @size, @seen, @bulk)`);
+  db.transaction(() => { for (const r of rows) put.run({ ...r, uKey, accountId, folder, uid: cache.uidKey(r.uid) }); })();
+}
+
+/** Messages that MOVED stay indexed, under the uid they landed with — archived
+ *  mail still belongs to its sender's count. Without a uidMap (a server lacking
+ *  UIDPLUS) they are dropped until the next scan finds them again. */
+export function noteMoved(uKey, accountId, folder, uids, target, uidMap) {
+  if (!uidMap) return forget(uKey, accountId, folder, uids);
+  const move = db.prepare('UPDATE OR REPLACE analytics_messages SET folder=?, uid=? WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
+  const missing = [];
+  db.transaction(() => {
+    for (const u of uids) {
+      const landed = uidMap[u];
+      if (landed === undefined) missing.push(u);
+      else move.run(target, cache.uidKey(landed), uKey, accountId, folder, cache.uidKey(u));
+    }
+  })();
+  if (missing.length) forget(uKey, accountId, folder, missing);
 }
 
 /** Forgets an account's index — used when an account is removed, and offered
@@ -613,4 +801,5 @@ export async function deleteMatching(uKey, account, { filter, selection, dryRun 
 export function clear(uKey, accountId) {
   db.prepare('DELETE FROM analytics_messages WHERE user_key=? AND account_id=?').run(uKey, accountId);
   db.prepare('DELETE FROM analytics_scan_state WHERE user_key=? AND account_id=?').run(uKey, accountId);
+  db.prepare('DELETE FROM analytics_unsub WHERE user_key=? AND account_id=?').run(uKey, accountId);
 }

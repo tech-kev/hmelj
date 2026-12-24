@@ -15,7 +15,8 @@ import * as imap from './mailClient.js';
 import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
-import { isSafePostTarget, parseMailto, pickUnsubscribeAnchor, ONE_CLICK_BODY } from './unsubscribe.js';
+import { pickUnsubscribeAnchor } from './unsubscribe.js';
+import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
@@ -25,7 +26,7 @@ import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
 import * as outOfOffice from './outOfOffice.js';
-import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, assertFrom } from './catchAll.js';
+import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, effectiveName, assertFrom } from './catchAll.js';
 import {
   requireAuth, createSession, destroySession, sessionFromRequest,
   setSessionCookie, clearSessionCookie, parseCookies, COOKIE_NAME,
@@ -39,6 +40,7 @@ import {
 import { generateSecret, verify as verifyTotpCode, otpauthUri, generateRecoveryCodes } from './totp.js';
 import * as imapLogin from './imapLogin.js';
 import * as oidc from './oidc.js';
+import * as oidcApp from './oidcApp.js';
 import { allowedHosts as allowedMailHosts } from './mailHosts.js';
 import * as accounts from './accounts.js';
 import { addContacts, learnRecipients } from './contacts.js';
@@ -71,14 +73,18 @@ import * as scheduledSend from './scheduledSend.js';
 import * as snooze from './snooze.js';
 import * as exportLib from './export.js';
 import * as accountOverrides from './accountOverrides.js';
-import { currentUser, runAsAccount, runWithAccount, userKey } from './session.js';
+import { currentUser, runAsAccount, runAsViewer, runWithAccount, userKey } from './session.js';
 import { listPresets, savePreset, deletePreset } from './presets.js';
 import * as fonts from './fonts.js';
 import * as cache from './cache.js';
 import * as sync from './sync.js';
 import * as push from './push.js';
+import * as pushDevices from './pushDevices.js';
+import * as pushJournal from './pushJournal.js';
 import * as contentCache from './contentCache.js';
 import * as events from './events.js';
+import * as jobs from './jobs.js';
+import * as bulkJobs from './bulkJobs.js';
 import * as scope from './scope.js';
 import * as unread from './unread.js';
 import * as holidays from './holidays.js';
@@ -86,7 +92,9 @@ import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
-import { queryNeedsBodySearch, queryNeedsAttachmentSearch, extractStarredTerm } from './searchQuery.js';
+import {
+  queryNeedsBodySearch, onlyAttachmentTerms, queryUsesFields, extractStarredTerm, splitFolderTerms, resolveFolders, resolveDates,
+} from './searchQuery.js';
 import * as subjectRules from './subjectRules.js';
 import { groupByKey, mergeGroupResults } from './unifiedMerge.js';
 import { log } from './log.js';
@@ -548,10 +556,12 @@ app.get('/api/session', (req, res) => {
         oidc: oidc.enabled()
           ? { linked: !!findUser(s.username)?.oidc, canUnlink: oidc.canUnlink(findUser(s.username)) }
           : null,
-        // '' when VAPID isn't configured server-side — the client feature-detects
-        // on this to know push notifications aren't available at all right now,
-        // same as it already does for `'PushManager' in window`.
-        vapidPublicKey: push.vapidConfigured ? config.vapidPublicKey : '',
+        // '' only when no key pair could be stored (server/vapid.js) — the
+        // client feature-detects on this, same as `'PushManager' in window`.
+        vapidPublicKey: push.vapidPublicKey,
+        // Whether the Android app should use Firebase or its own connection
+        // (public/js/notifications.js).
+        fcm: push.fcmConfigured,
       }
     : {
         loggedIn: false,
@@ -575,17 +585,38 @@ function authModeOf(u) {
 // (?oidc_error=…) that it translates; the detail is in the server log.
 app.get('/auth/oidc/start', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (!oidc.enabled()) return res.redirect(302, '/login.html');
+  // ?app=…: the Android app opened this in a browser tab (server/oidcApp.js).
+  // Whatever goes wrong from here on is told to the app, not to this tab.
+  const app = req.query.app ? oidcApp.parseStart(req.query) : null;
+  const giveUp = (error) => (app
+    ? res.type('html').send(oidcApp.returnPage(req, app, { error }))
+    : res.redirect(302, `/login.html?oidc_error=${error}`));
+  if (!oidc.enabled()) return app ? giveUp('failed') : res.redirect(302, '/login.html');
+  // Never a sign-in without the challenge that binds it to the app.
+  if (req.query.app && !app) return giveUp('failed');
+  // The app may know this server by another address (the LAN one) than the
+  // registered redirect URI has. The state cookie has to be set where the
+  // callback will arrive, so go there first — once: behind a proxy that
+  // rewrites Host the two never look equal.
+  if (app && config.publicUrl && !req.query.moved && new URL(config.publicUrl).host !== req.headers.host) {
+    return res.redirect(302, `${config.publicUrl}/auth/oidc/start?${new URLSearchParams({ ...req.query, moved: '1' })}`);
+  }
+  let linkUserId = null;
+  if (app && req.query.link) {
+    linkUserId = oidcApp.claimLinkTicket(req.query.link);
+    if (!linkUserId) return giveUp('state');
+  }
   try {
     const { url, state } = await oidc.startLogin({
       redirectUri: oidc.redirectUriFrom(req),
       remember: req.query.remember !== '0', // the login page's "Stay signed in"
+      linkUserId, app,
     });
     res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
     res.redirect(302, url);
   } catch (e) {
     log.scope('oidc').warn(`Cannot start a sign-in: ${e.message}`);
-    res.redirect(302, '/login.html?oidc_error=unavailable');
+    giveUp('unavailable');
   }
 }));
 
@@ -597,6 +628,15 @@ app.get('/auth/oidc/callback', wrap(async (req, res) => {
     cookieState: parseCookies(req)[oidc.STATE_COOKIE],
     sessionUserId: sessionFromRequest(req)?.userId || null,
   });
+  // Started by the Android app: no session for this browser, only a one-time
+  // code for the app to trade at /auth/oidc/app.
+  if (result.app) {
+    res.setHeader('Set-Cookie', oidc.clearStateCookie());
+    const code = result.ok ? oidcApp.issueCode(result.app, result.link
+      ? { linkUserId: result.linkUserId, identity: result.identity }
+      : { userId: result.user.id, remember: result.remember }) : null;
+    return res.type('html').send(oidcApp.returnPage(req, result.app, { code, error: result.error }));
+  }
   // Settings' "Link with SSO" (POST /api/oidc/link below) ends back in
   // Settings › Login, which app.js opens and reports from ?oidc_link=.
   if (result.linked || result.link) {
@@ -616,6 +656,41 @@ app.get('/auth/oidc/callback', wrap(async (req, res) => {
   setSessionCookie(res, token, req, result.remember);
   res.append('Set-Cookie', oidc.clearStateCookie()); // after: setSessionCookie replaces the header
   res.redirect(302, '/');
+}));
+
+/**
+ * The Android app trades its one-time code for the session cookie
+ * (server/oidcApp.js). `to` is the page the app opens next, also on a failure.
+ *
+ * JSON only, and that is a security check: a foreign page can make a browser
+ * send a form here, with the code and verifier of a sign-in of its own, and
+ * the visitor would be working in somebody else's account. A JSON body takes a
+ * CORS preflight, which nothing here answers.
+ */
+app.post('/auth/oidc/app', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.is('application/json')) return res.status(415).json({ error: 'JSON only' });
+  const link = !!req.body?.link;
+  const refuse = (error, forLink) => res.status(400).json({
+    error, to: forLink ? `/?settings=security&oidc_link=${error}` : `/login.html?oidc_error=${error}`,
+  });
+  const grant = oidc.enabled() ? oidcApp.redeemCode(req.body?.code, req.body?.verifier) : null;
+  if (!grant) {
+    log.scope('oidc').warn('The app\'s sign-in failed (state): unknown, expired or already used code, or not the app that started it');
+    return refuse('state', link);
+  }
+  // Only now is anything linked: this request, unlike the browser tab the
+  // identity came from, carries the session of whoever pressed the button.
+  if (grant.linkUserId) {
+    const r = oidc.linkFor({ sub: grant.identity.sub }, grant.identity.iss, grant, sessionFromRequest(req)?.userId || null);
+    return r.ok ? res.json({ ok: true, to: '/?settings=security&oidc_link=ok' }) : refuse(r.error, true);
+  }
+  // Looked up again: a minute is long enough to be disabled in.
+  const user = listUsers().find((u) => u.id === grant.userId);
+  if (!user || user.disabled) return refuse('disabled', false);
+  setSessionCookie(res, createSession(user, grant.remember, { via: 'oidc' }), req, grant.remember);
+  log.info(`Logged in: ${user.username} (single sign-on, app)`);
+  res.json({ ok: true, to: '/' });
 }));
 
 // ---------- OAuth redirect landing (see server/oauth.js) ----------
@@ -697,6 +772,10 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// The Android app's background connection, with a credential of its own rather
+// than a session — see server/pushDevices.js.
+pushDevices.mount(app, { remove: push.removeSubscription });
+
 // Everything below /api requires a valid session.
 app.use('/api', requireAuth);
 
@@ -723,6 +802,7 @@ app.delete('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {
     // Only after deleteUser succeeded — it refuses the last admin and oneself,
     // and none of this must happen then. A user's leftovers keyed by their
     // NAME would otherwise pass to whoever takes that name next.
+    jobs.forgetUser(target.id);
     const grants = accounts.forgetDeletedUser(uKey, target.id, accountIds);
     if (config.cacheEnabled) cache.deleteUserKey(uKey);
     sync.reschedule();
@@ -835,6 +915,9 @@ app.post('/api/totp/recovery-codes', wrap(async (req, res) => {
  */
 app.post('/api/oidc/link', wrap(async (req, res) => {
   if (!oidc.enabled()) return res.status(404).json({ error: 'Single sign-on is not enabled' });
+  // From the Android app: a URL on this server, which the app picks up and
+  // opens in a browser tab together with its challenge (server/oidcApp.js).
+  if (req.body?.app) return res.json({ url: `/auth/oidc/start?app=1&link=${oidcApp.issueLinkTicket(currentUser().userId)}` });
   try {
     const { url, state } = await oidc.startLogin({ redirectUri: oidc.redirectUriFrom(req), linkUserId: currentUser().userId });
     res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
@@ -1265,7 +1348,7 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
     const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : user;
     try {
       const r = await runAsAccount(runUser, a.id, () => imap.listMessages(folder, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly }));
-      return { total: r.total, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
+      return { total: r.total, incomplete: r.incomplete, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
     } catch (e) {
       log.scope('unified').warn(`Live fetch failed for ${a.label}/${folder}:`, e.message);
       return { total: 0, messages: [] };
@@ -1273,7 +1356,10 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
   }));
   const merged = perAccount.flatMap((r) => r.messages).sort((x, y) => new Date(y.date || 0) - new Date(x.date || 0));
   const total = perAccount.reduce((s, r) => s + r.total, 0);
-  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize) };
+  return {
+    total, messages: merged.slice((page - 1) * pageSize, page * pageSize),
+    ...(perAccount.some((r) => r.incomplete) ? { incomplete: true } : {}),
+  };
 }
 
 /**
@@ -1442,7 +1528,9 @@ function searchFolderPaths(folders, account) {
     const sent = folders.find((f) => f.path === account.sentFolder && f.path !== all.path);
     return sent ? [all.path, sent.path] : [all.path];
   }
-  return starredFolderPaths(folders, account);
+  // Without the \Flagged view: starredFolderPaths would take it as the answer,
+  // and "everywhere" would mean the starred messages only.
+  return starredFolderPaths(folders.filter((f) => f.specialUse !== '\\Flagged'), account);
 }
 
 /**
@@ -1466,52 +1554,104 @@ function searchFolderPaths(folders, account) {
  * where requireAuth already resolved the right one — including the owner-key swap for
  * a shared account, which re-wrapping in the VIEWER's identity would undo.
  */
-/* ---------- filetype: / has:attachment ----------
+/* ---------- what a search could not cover ----------
  *
- * These are the one kind of term no mail server can answer (see
- * searchQuery.js#ATTACHMENT_FIELDS), so they are cache-only — the exact mirror
- * of is:starred, which is live-only. Two consequences the routes below have to
- * handle rather than paper over:
- *
- *  1. They cannot be combined with a term that MUST go live. Refusing that
- *     combination in a sentence beats running half of it and returning a list
- *     that looks like an answer.
- *  2. An account whose backend does not supply filenames — Graph and EWS both
- *     hand back only "has attachments", true or false — cannot contribute to a
- *     filetype: search at all. Its messages are simply absent from the result,
- *     which is invisible unless the answer says so. `notSearched` is that
- *     saying-so; the browser puts it under the results.
+ * Some accounts never say what a term asks about: Microsoft and Exchange report
+ * that a message has attachments but not their names, and Microsoft reports no
+ * sizes (a live search can still ask it; the cached rows can't). Their messages
+ * are simply absent from such a result, which is invisible unless the answer
+ * says so. These two lists are that saying-so; the browser puts them under the
+ * results (app.js#searchScopeRow). Absent, not empty, when there is nothing to
+ * say.
  */
-const FILENAMES_FROM = new Set(['imap']);
+const FILENAMES_FROM = new Set(['imap', 'jmap']);
 
-function attachmentSearchGaps(q, accounts) {
-  if (!q || !queryNeedsAttachmentSearch(q)) return [];
-  // has:attachment alone is answerable everywhere — the boolean is cached for
-  // every backend. Only a filetype: term needs the names.
-  if (!/(^|\s)[+-]?filetype:/i.test(q)) return [];
-  return (accounts || []).filter((a) => !FILENAMES_FROM.has(a.type || 'imap')).map((a) => a.label || a.email);
+function searchGaps(q, accountList, { live = false } = {}) {
+  const names = (list) => list.map((a) => a.label || a.email);
+  const filenames = q && queryUsesFields(q, ['filetype', 'filename'])
+    ? names(accountList.filter((a) => !FILENAMES_FROM.has(a.type || 'imap'))) : [];
+  const sizes = q && !live && queryUsesFields(q, ['larger', 'smaller'])
+    ? names(accountList.filter((a) => a.type === 'graph')) : [];
+  return { ...(filenames.length ? { notSearched: filenames } : {}), ...(sizes.length ? { notSearchedSize: sizes } : {}) };
 }
 
-/** The combinations that cannot both be honoured. Returns a sentence, or null. */
-function attachmentSearchConflict(q, { starred = false, needsLive = false } = {}) {
-  if (!q || !queryNeedsAttachmentSearch(q)) return null;
-  if (starred) return 'is:starred and filetype:/has:attachment cannot be combined — one is answered live by the mail server, the other from the local cache.';
-  if (needsLive) return 'body: and filetype:/has:attachment cannot be combined unless the account has a search index — one needs a live search, the other the local cache.';
-  return null;
+/** What the search box sent, taken apart once for both list routes: `starred`
+ *  and the in: terms are questions for the route itself, `q` is what is left for
+ *  the cache and the mail servers — with its dates pinned to the asking
+ *  person's own days. */
+function readSearch(req) {
+  const { terms: inTerms, rest } = splitFolderTerms(req.query.q || '');
+  const { starred, rest: text } = extractStarredTerm(rest);
+  return { inTerms, starred, q: resolveDates(text, { timezone: viewerTimezone(req) }) };
 }
 
-async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, label = 'sweep' }) {
+/**
+ * A search that names its folders (`in:`), for one account or all of them.
+ *
+ * Folder by folder, by the rule a single folder already follows: from the cache
+ * where the folder is cached — but asking the server when the cache holds only
+ * its newest part and found nothing there — and from the server for the folders
+ * that are never cached (Archive, Drafts, Spam, Trash). `everywhere` is the
+ * link under the results: all of them live, message text included.
+ *
+ * `targets` is [{account, run, ownerKey}], see sweepLive.
+ */
+async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere }) {
+  const unknown = new Map();
+  const full = await Promise.all(targets.map(async (t) => {
+    const folders = await foldersFor(t.account, t.ownerKey, t.run);
+    const r = resolveFolders(inTerms, folders, t.account);
+    for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
+    return { ...t, folders: r.paths, rows: new Map(folders.map((f) => [f.path, f])) };
+  }));
+  const wantFlagged = starred || flaggedOnly;
+  let partial = false;
+  const cached = ({ account, ownerKey, rows }, path, need) => {
+    if (!config.cacheEnabled || !cache.hasSyncedBefore(ownerKey, account.id, path)) return null;
+    if (q && !cache.bodySearchServable(q, [account])) return null;
+    const r = cache.queryFolder(ownerKey, account.id, path, {
+      page: 1, pageSize: need, q, unreadOnly, flaggedOnly: wantFlagged,
+      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex,
+    });
+    const onServer = rows.get(path)?.total;
+    if (onServer == null || cache.countRows(ownerKey, account.id, path) < onServer) {
+      if (starred || !r.total) return null;
+      partial = true;
+    }
+    return r;
+  };
+  const swept = await sweepLive(full, {
+    page, pageSize, q, unreadOnly, flaggedOnly: wantFlagged,
+    fullText: everywhere, cached: everywhere ? null : cached, label: 'in:',
+  });
+  // Only a name no account knows is worth mentioning: in:rechnungen over three
+  // accounts is a fine question when one of them has that folder.
+  const nowhere = [...unknown].filter(([, n]) => n === targets.length).map(([name]) => name);
+  return {
+    ...swept, page, pageSize,
+    scope: everywhere ? 'folders-live' : (partial ? 'cache' : 'folders'),
+    foldersSwept: full.reduce((n, t) => n + t.folders.length, 0),
+    ...(nowhere.length ? { unknownFolders: nowhere } : {}),
+    ...searchGaps(q, targets.map((t) => t.account), { live: everywhere }),
+  };
+}
+
+async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, cached = null, label = 'sweep' }) {
   const need = page * pageSize;
   const stlog = log.scope('search');
   const t0 = Date.now();
   const sweptFolders = targets.reduce((n, t) => n + t.folders.length, 0);
-  const perAccount = await Promise.all(targets.map(async ({ account, run, folders }) => {
+  let incomplete = false;
+  const perAccount = await Promise.all(targets.map(async (target) => {
+    const { account, run, folders } = target;
     const messages = [];
     let total = 0;
     for (const path of folders) {
       try {
-        const r = await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
+        const r = cached?.(target, path, need)
+          || await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
         total += r.total;
+        if (r.incomplete) incomplete = true;
         // Every row carries its own folder and account: the results genuinely span
         // both, and the client opens/stars/moves by exactly these (app.js#withMsgCtx,
         // batchOpInner). Without them a click would act on whatever folder the list
@@ -1536,7 +1676,7 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
   // folders you have, so a "search felt slow" report can be checked against the real
   // number rather than guessed at.
   stlog.debug(`${label} swept ${sweptFolders} folder(s) across ${targets.length} account(s) in ${Date.now() - t0}ms — ${total} hit(s)`);
-  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize) };
+  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize), ...(incomplete ? { incomplete } : {}) };
 }
 
 /** The folder list to sweep for one account, preferring the cached folder tree and
@@ -1544,9 +1684,12 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
  *  that has never finished a sync) — better one extra LIST round-trip than silently
  *  searching nothing. */
 async function starredFoldersFor(account, ownerKey, run, pick = starredFolderPaths) {
-  let folders = cache.getFolders(ownerKey, account.id);
-  if (!folders.length) folders = await run(() => imap.listFolders()).catch(() => []);
-  return pick(folders, account);
+  return pick(await foldersFor(account, ownerKey, run), account);
+}
+
+async function foldersFor(account, ownerKey, run) {
+  const folders = cache.getFolders(ownerKey, account.id);
+  return folders.length ? folders : run(() => imap.listFolders()).catch(() => []);
 }
 
 /**
@@ -1574,6 +1717,15 @@ function shortenSubjects(messages, fallbackAccountId = null) {
   });
 }
 
+/** Every answer a list route gives — each has several exits, live and cached —
+ *  shows the mailbox as the running background jobs will leave it, so a mass
+ *  delete's messages do not come back with the next refresh
+ *  (bulkJobs.js#overlayList). */
+function withPendingJobs(res, scope) {
+  const json = res.json.bind(res);
+  res.json = (body) => json(bulkJobs.overlayList(body, scope));
+}
+
 app.get('/api/unified/:box', wrap(async (req, res) => {
   // Express's default weak-ETag/conditional-GET handling can otherwise let the browser
   // go on trusting a previous answer for the same URL+query without even asking the
@@ -1581,15 +1733,16 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // (see that route's own comment); this endpoint changes on every new/read/deleted
   // message just as often and had no such protection.
   res.set('Cache-Control', 'no-store');
+  withPendingJobs(res);
   const box = req.params.box; // inbox | sent
   const page = +(req.query.page || 1);
   const list = accounts.listAccounts().filter((a) => !a.disabled);
   // ?pageSize= only from "select all in this list" (app.js#selectedKeys), capped.
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || store.getSettings().messagesPerPage);
-  // `is:starred` is a flag predicate, not text — split it off so everything below
-  // (the cache SQL builder, the IMAP/EWS criteria builders, queryNeedsBodySearch) only
-  // ever sees the text part of what was typed. See searchQuery.js#extractStarredTerm.
-  const { starred: starredSearch, rest: q } = extractStarredTerm(req.query.q || '');
+  // `is:starred` is a flag predicate, not text, and in: names folders — both are split
+  // off so everything below (the cache SQL builder, the IMAP/EWS criteria builders,
+  // queryNeedsBodySearch) only ever sees what a message can be matched against.
+  const { starred: starredSearch, inTerms, q } = readSearch(req);
   const unreadOnly = req.query.unread === '1';
   // Toolbar's ★ filter (public/js/app.js's #btn-starred-only). In the unified view
   // it needs no scope of its own: this route already spans every account and every
@@ -1609,44 +1762,45 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // configured on a shared account is correctly seen too — see that function.
   const hideMuted = req.query.hideMuted === '1';
   const mutedPairs = hideMuted ? mutedPairsForGroups(groups) : null;
+  const me = { id: currentUser().userId, username: currentUser().username };
+  const asTarget = (a) => ({
+    account: a,
+    ownerKey: a.shared ? userKey(a.ownerUsername) : currentUser().userKey,
+    run: (fn) => runAsAccount(a.shared ? { id: a.ownerId, username: a.ownerUsername } : me, a.id, fn),
+  });
+
+  // Folders named in the query replace this view's own, Sent box and muted folders
+  // included: they were asked for by name.
+  if (inTerms.length) {
+    const r = await searchFolders(list.map(asTarget), {
+      inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account',
+    });
+    return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
+  }
+
   // `is:starred` takes over the whole route: it is answered live, from every folder of
   // every account, which is the one thing neither the cache path nor unifiedLive (INBOX
   // only, per account) can do. The Sent box keeps its own scope — searching every
   // folder from there would answer a question nobody asked.
-  // Before either live branch: a filetype:/has: term can only be answered from
-  // the cache, so a query carrying one must not be sent down a live path at all.
-  const attachConflict = attachmentSearchConflict(q, {
-    starred: starredSearch, needsLive: !cache.bodySearchServable(q, list),
-  });
-  if (attachConflict) return res.status(400).json({ error: attachConflict });
-  const attachOnly = !!q && queryNeedsAttachmentSearch(q);
-  const attachGaps = attachmentSearchGaps(q, list);
-
   if (starredSearch) {
-    const me = { id: currentUser().userId, username: currentUser().username };
     const targets = await Promise.all(list.map(async (a) => {
-      const ownerKey = a.shared ? userKey(a.ownerUsername) : currentUser().userKey;
-      const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : me;
-      const run = (fn) => runAsAccount(runUser, a.id, fn);
+      const { ownerKey, run } = asTarget(a);
       const folders = box === 'sent'
         ? [a.sentFolder || 'Sent']
         : await starredFoldersFor(a, ownerKey, run);
       return { account: a, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
     }));
     const starredResult = await sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
-    return res.json({ total: starredResult.total, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred' });
+    return res.json({ ...starredResult, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred', ...searchGaps(q, list, { live: true }) });
   }
   // "Search everywhere", the unified view's own version of the per-folder route's
   // scope=account branch: every account, every folder, live, header and body.
-  // …and "search everywhere" is a live sweep, so it is the other path a
-  // filetype: term must not take. It falls through to the cache below instead,
-  // which is where the filenames are.
-  if (q && req.query.scope === 'account' && !attachOnly) {
-    const me = { id: currentUser().userId, username: currentUser().username };
+  // A query of nothing but attachment terms falls through to the cache below
+  // instead: no mail server can be asked about them, so a sweep would have to read
+  // every message of every folder (see searchQuery.js#onlyAttachmentTerms).
+  if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const targets = await Promise.all(list.map(async (a) => {
-      const ownerKey = a.shared ? userKey(a.ownerUsername) : currentUser().userKey;
-      const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : me;
-      const run = (fn) => runAsAccount(runUser, a.id, fn);
+      const { ownerKey, run } = asTarget(a);
       // The Sent box keeps its own scope even here — widening it would answer a
       // question nobody asked, exactly as the is:starred branch above reasons.
       const folders = box === 'sent' ? [a.sentFolder || 'Sent'] : await starredFoldersFor(a, ownerKey, run, searchFolderPaths);
@@ -1654,8 +1808,9 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
     }));
     const swept = await sweepLive(targets, { page, pageSize, q, unreadOnly, fullText: true, label: 'search-everywhere' });
     return res.json({
-      total: swept.total, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
+      ...swept, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
       scope: 'account', foldersSwept: targets.reduce((n, t) => n + t.folders.length, 0),
+      ...searchGaps(q, list, { live: true }),
     });
   }
 
@@ -1691,7 +1846,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   let scopeUsed = indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
   let result = cacheEligible
     ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs })
-    : await unifiedLive({ id: currentUser().userId, username: currentUser().username }, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
+    : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
   // completely empty there might just be older mail the cache never kept, not a
@@ -1700,15 +1855,13 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // mailbox. Only for an actual empty result (not just "fewer than a page"), so a
   // normal small-but-real result set doesn't pay this cost on top of the cache read.
   if (q && result.total === 0 && cacheEligible) {
-    result = await unifiedLive({ id: currentUser().userId, username: currentUser().username }, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
+    result = await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
     scopeUsed = 'inboxes';
   }
   res.json({
     total: result.total, page, pageSize, unified: true, messages: shortenSubjects(result.messages), scope: scopeUsed,
-    // Which accounts a filetype: term could not cover, by name. Absent — not an
-    // empty array — when there is nothing to say, so the browser can test for
-    // it plainly.
-    ...(attachGaps.length ? { notSearched: attachGaps } : {}),
+    ...(result.incomplete ? { incomplete: true } : {}),
+    ...searchGaps(q, list, { live: scopeUsed === 'inboxes' }),
   });
 }));
 
@@ -1874,44 +2027,61 @@ app.delete('/api/log', (req, res) => res.json(userLog.clear(currentUser().viewer
 // ---------- push notification subscriptions (see server/push.js) ----------
 app.get('/api/push/subscriptions', (req, res) => res.json(push.listSubscriptions(currentUser().viewerKey)));
 app.post('/api/push/subscribe', (req, res) => {
-  const { subscription, ua } = req.body || {};
+  const { subscription, ua, replaces } = req.body || {};
   // Two valid shapes (see push.js#addSubscription): the standard Web Push
   // `{endpoint, keys}`, or `{type: 'fcm', token}` from the native Android
-  // app shell's CodexaPush bridge (public/js/app.js).
+  // app shell's CodexaPush bridge (public/js/notifications.js).
   const valid = subscription?.type === 'fcm' ? !!subscription.token : !!(subscription?.endpoint && subscription?.keys);
   if (!valid) return res.status(400).json({ error: 'Missing subscription' });
-  push.addSubscription(currentUser().viewerKey, subscription, ua);
+  // `replaces`: the endpoint this browser had before, which would otherwise
+  // stay in the list as a dead device until a push to it fails.
+  push.addSubscription(currentUser().viewerKey, subscription, ua, { origin: req.headers.origin, replaces });
   res.json({ ok: true });
 });
+// The Android app without Firebase: hands out the credential its background
+// connection signs in with. Only here is it readable (server/pushDevices.js).
+app.post('/api/push/devices', (req, res) => {
+  const { installId, name, ua } = req.body || {};
+  res.json(push.addAppDevice(currentUser().viewerKey, { installId, name, ua }));
+});
 // :endpoint (not a body — DELETE requests don't carry one anywhere else in
-// this app either, see deleteFolder/deleteAccount) is the subscription's
-// full push-service URL for a webpush entry, or its FCM token for a
-// CodexaPush one (push.js#removeSubscription checks either field) —
-// encodeURIComponent'd by the caller either way; Express decodes req.params
-// for us.
+// this app either, see deleteFolder/deleteAccount) is the device's id: the
+// subscription's full push-service URL for a webpush entry, its FCM token, or
+// an app device's own id. Express has already decoded it.
 app.delete('/api/push/subscribe/:endpoint', (req, res) => {
-  push.removeSubscription(currentUser().viewerKey, decodeURIComponent(req.params.endpoint));
+  push.removeSubscription(currentUser().viewerKey, req.params.endpoint);
   res.json({ ok: true });
+});
+// What a browser's service worker missed since `since` and should still show
+// (public/sw.js). `current` is the push that made it ask; `news` says whether
+// that one still is — read elsewhere in the meantime, it is shown silently.
+app.get('/api/push/missed', (req, res) => {
+  const uKey = currentUser().viewerKey;
+  const current = Number(req.query.current) || 0;
+  const r = pushJournal.missed(uKey, req.query.since || pushJournal.currentCursor(uKey));
+  const entry = current ? pushJournal.entryOf(uKey, current) : null;
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...r, events: r.events.filter((e) => e.seq !== current), news: !entry || !!pushJournal.refresh(uKey, entry) });
 });
 // On-demand test push to every device registered for the current user —
 // bypasses mail sync entirely (no need to wait for/send real email), so it
 // isolates "does a push actually leave this server and get accepted by the
-// push service" from "did sync.js correctly detect new mail." See
-// server/push.js#sendPushToUser's own comment for what a success here does
-// and doesn't guarantee.
+// push service" from "did sync.js correctly detect new mail." The devices
+// report back when it arrives (push.js#sendTest), and the page asks for that
+// under /api/push/test/:id.
 app.post('/api/push/test', wrap(async (req, res) => {
-  const uKey = currentUser().viewerKey;
-  const deviceCount = push.listSubscriptions(uKey).length;
-  await push.sendPushToUser(uKey, {
-    title: 'Hmelj test notification',
-    body: 'If you see this, push is working on this device.',
-    icon: '/icons/icon-192.png',
-    tag: 'hmelj-test',
-    test: true, // top-level, NOT inside `data` — see sw.js's push handler; `data` there is reserved for notificationclick's accountId/folder/uid
-    data: {},
-  });
-  res.json({ ok: true, deviceCount });
+  const r = await push.sendTest(currentUser().viewerKey);
+  res.json({ ok: true, deviceCount: r.results.length, ...r });
 }));
+app.get('/api/push/test/:id', (req, res) => {
+  const r = push.testStatus(currentUser().viewerKey, req.params.id);
+  if (!r) return res.status(404).json({ error: 'No such test' });
+  res.json(r);
+});
+app.post('/api/push/ack', (req, res) => {
+  const { testId, endpoint } = req.body || {};
+  res.json({ ok: push.testSeen(currentUser().viewerKey, String(testId || ''), String(endpoint || '')) });
+});
 
 // ---------- identities ----------
 app.get('/api/identities', (req, res) => {
@@ -3041,6 +3211,12 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
 }));
 app.post('/api/folders/:path/empty', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  // The web app always asks for this: a full Trash takes minutes to expunge.
+  if (req.body?.background) {
+    return res.status(202).json(bulkJobs.startMail({ op: 'expunge' }, {
+      resolve: { kind: 'all', folder: path }, params: { folder: path, whole: true },
+    }));
+  }
   const result = await imap.emptyFolder(path);
   // Otherwise the emptied messages and stale total/unseen counts linger in
   // the message list and folder badges until the next background sync tick.
@@ -3063,7 +3239,7 @@ app.post('/api/folders/:path/empty', wrap(async (req, res) => {
  */
 app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.path);
-  const { before, dryRun = false } = req.body || {};
+  const { before, dryRun = false, background = false } = req.body || {};
   if (!before) return res.status(400).json({ error: 'Pick a date' });
 
   const acc = accounts.currentAccount();
@@ -3081,6 +3257,12 @@ app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   try { cutoff = archive.startOfDay(before); } catch (e) { return res.status(400).json({ error: e.message }); }
 
   if (dryRun) return res.json({ count: await archive.countOlderThan(folder, cutoff), target });
+
+  if (background) {
+    return res.status(202).json(bulkJobs.startMail({ op: 'move', target }, {
+      resolve: { kind: 'older', folder, before: cutoff.toISOString() }, params: { folder, archive: true },
+    }));
+  }
 
   const acctId = currentUserAccountId();
   const { moved } = await archive.sweepFolder({ uKey, acctId, folder, target, before: cutoff });
@@ -3304,13 +3486,13 @@ app.get('/api/analytics/largest', (req, res) => {
 
 /** The "+must include / -must not include" search. POST because the filter is
  * a structured object, not because it changes anything. */
-app.post('/api/analytics/query', (req, res) => {
+app.post('/api/analytics/query', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const { filter = {}, limit, offset, sort, dir } = req.body || {};
-  res.json(analytics.query(currentUser().userKey, acc.id, filter, {
+  res.json(analytics.query(currentUser().userKey, acc.id, { ...filter, timezone: viewerTimezone(req) }, {
     limit: Math.min(2000, Number(limit) || 500), offset: Number(offset) || 0, sort, dir,
   }));
-});
+}));
 
 /**
  * Mass delete. Two-step by contract: call it with dryRun first, show the user
@@ -3322,10 +3504,67 @@ app.post('/api/analytics/query', (req, res) => {
 app.post('/api/analytics/delete', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
-  const { filter, selection, dryRun } = req.body || {};
+  const { selection, dryRun, background } = req.body || {};
+  // The same zone as the query above: one day off would delete other messages
+  // than the ones reviewed.
+  const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
+  // What was confirmed is resolved here, in the request; the deleting itself
+  // goes on by itself (server/bulkJobs.js).
+  if (background && !dryRun) return res.status(202).json(startAnalyticsJob('delete', acc, { filter, selection }));
   const result = await analytics.deleteMatching(uKey, acc, { filter, selection, dryRun: !!dryRun });
   if (!dryRun) events.broadcastForAccount(uKey, acc.id);
   res.json(result);
+}));
+
+/** A background job over whatever this filter or selection comes to. `senders`
+ *  is what lets the Subscriptions page say whose mail is on its way out. */
+function startAnalyticsJob(op, acc, req, extra = {}) {
+  const plan = analytics.planDelete(currentUser().userKey, acc.id, { ...req, skipFolders: extra.skipFolders });
+  const senders = (Array.isArray(req.filter?.fromAny) ? req.filter.fromAny : []).map((a) => String(a).toLowerCase());
+  return bulkJobs.startMail({ op, target: extra.target, groups: plan.groups }, {
+    senders, params: { ...(senders.length ? { senders: senders.length } : {}), ...(senders.length === 1 ? { name: senders[0] } : {}), ...(extra.target ? { archive: true } : {}) },
+  });
+}
+
+/** "Archive all their mail" for a set of senders: into the account's Archive
+ *  folder, leaving alone what is not incoming mail or already thrown away. */
+app.post('/api/analytics/archive', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  const uKey = currentUser().userKey;
+  const { selection, dryRun } = req.body || {};
+  const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
+  const target = refileFolderFor(acc, 'archive', uKey);
+  if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
+  const specials = cache.getFolders(uKey, acc.id)
+    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse)).map((f) => f.path);
+  const skipFolders = [...new Set([target, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  if (dryRun) {
+    const { groups, ...plan } = analytics.planDelete(uKey, acc.id, { filter, selection, skipFolders });
+    return res.json({ dryRun: true, target, ...plan });
+  }
+  res.status(202).json(startAnalyticsJob('move', acc, { filter, selection }, { target, skipFolders }));
+}));
+
+/**
+ * Leave many newsletters at once. `dryRun` answers what that would come to —
+ * how many Hmelj can leave by itself, how many need their website — for the one
+ * confirmation; without it the job starts. See bulkJobs.js for what the
+ * deleteMode values promise.
+ */
+app.post('/api/analytics/unsubscribe', wrap(async (req, res) => {
+  const { addresses, deleteMode, dryRun } = req.body || {};
+  if (dryRun) {
+    const { senders, kinds, messages } = await bulkJobs.planUnsubscribe(addresses);
+    return res.json({ dryRun: true, senders: senders.length, kinds, messages });
+  }
+  res.status(202).json(await bulkJobs.startUnsubscribe({ addresses, deleteMode }));
+}));
+
+/** How each bulk sender can be left, for the rows that do not know yet. Asked
+ *  once the list is on screen, since it may have to read headers. */
+app.post('/api/analytics/subscriptions/methods', wrap(async (req, res) => {
+  const infos = await analytics.resolveUnsubscribe(currentUser().userKey, accounts.currentAccount().id);
+  res.json({ methods: Object.fromEntries([...infos].map(([a, i]) => [a, i?.method || 'none'])) });
 }));
 
 // wrap()ped, unlike its older neighbours: a missing ?account= throws, and an
@@ -3340,8 +3579,68 @@ app.get('/api/analytics/subscriptions', wrap(async (req, res) => {
     // no subscriptions", which is not what is true.
     detectable: !['ews', 'graph'].includes(acc.type),
     archiveFolder: acc.archiveFolder || '',
+    // Senders a running job of this person is still busy with.
+    pending: bulkJobs.pendingSenders(currentUser().userId, acc.id),
   });
 }));
+
+// ---------- background jobs (server/jobs.js) ----------
+// Everything here is the signed-in person's own list, whatever ?account= says:
+// jobs are keyed by user id, and somebody else's id answers 404 like one that
+// never existed. Progress arrives over /api/events ('job').
+
+app.get('/api/jobs', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ jobs: jobs.list(currentUser().userId) });
+});
+
+/** One mass operation from the message list, on one account (?account=):
+ *  { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove }. */
+app.post('/api/jobs', wrap(async (req, res) => {
+  const { op } = req.body || {};
+  if (!['delete', 'move', 'flags'].includes(op)) return res.status(400).json({ error: 'Unknown operation' });
+  res.status(202).json(bulkJobs.startMail(req.body));
+}));
+
+/** The details: for an unsubscribe job, what became of each sender. */
+app.get('/api/jobs/:id', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const job = jobs.find(currentUser().userId, req.params.id);
+  res.json({
+    ...jobs.publicView(job),
+    ...(job.type === 'unsubscribe' ? { senders: jobs.items(job.id, 'sender').map(({ key, ...i }) => ({ address: key, ...i })) } : {}),
+  });
+}));
+app.post('/api/jobs/:id/cancel', wrap(async (req, res) => res.json(jobs.cancel(currentUser().userId, req.params.id))));
+app.post('/api/jobs/:id/retry', wrap(async (req, res) => res.json(jobs.retry(currentUser().userId, req.params.id))));
+
+/** Puts back what a finished job moved — as a job of its own, since it is
+ *  just as many messages. */
+app.post('/api/jobs/:id/undo', wrap(async (req, res) => {
+  const me = currentUser().userId;
+  const job = jobs.find(me, req.params.id);
+  if (['queued', 'running'].includes(job.status)) return res.status(409).json({ error: 'This task is still running' });
+  const access = jobs.accessFor(me, job.accountId);
+  const groups = job.state.undone ? [] : bulkJobs.undoGroups(job.id);
+  if (!access || !groups.length) return res.status(400).json({ error: 'Nothing left to undo' });
+  const started = runAsViewer(access.user, access.ownerKey, job.accountId, () => bulkJobs.startMail({ op: 'move', groups }, { params: { undo: true } }));
+  jobs.patchState(job.id, { undone: true });
+  res.status(202).json(started);
+}));
+
+/** The website of a sender that can only be left by hand was opened: written
+ *  down like the reading pane's own link is, by address from OUR record. */
+app.post('/api/jobs/:id/opened', wrap(async (req, res) => {
+  const job = jobs.find(currentUser().userId, req.params.id);
+  const item = jobs.items(job.id, 'sender').find((i) => i.key === req.body?.address);
+  if (!item?.url) return res.status(404).json({ error: 'No such task' });
+  const { key, ...rest } = item;
+  jobs.putItem(job.id, 'sender', key, { ...rest, opened: Date.now() });
+  res.json({ ok: true, ...rememberUnsubscribe(key, { method: 'open', target: item.url, url: item.url, source: 'header' }) });
+}));
+
+app.delete('/api/jobs', (req, res) => res.json({ removed: jobs.dismissFinished(currentUser().userId) }));
+app.delete('/api/jobs/:id', wrap(async (req, res) => { jobs.dismiss(currentUser().userId, req.params.id); res.json({ ok: true }); }));
 
 app.post('/api/analytics/clear', (req, res) => {
   analytics.clear(currentUser().userKey, accounts.currentAccount().id);
@@ -3503,12 +3802,13 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // browser-side staleness risk, this endpoint's contents change just as often.
   res.set('Cache-Control', 'no-store');
   const folder = decodeURIComponent(req.params.folder);
+  withPendingJobs(res, { accountId: currentUser().accountId, folder });
   const settings = store.getSettings();
   const page = parseInt(req.query.page || '1', 10);
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || settings.messagesPerPage);
-  // See /api/unified/:box above — the flag predicate is split off before anything
-  // else looks at the query text.
-  const { starred: starredSearch, rest: q } = extractStarredTerm(req.query.q || '');
+  // See /api/unified/:box above — the flag predicate and the folder terms are split
+  // off before anything else looks at the query text.
+  const { starred: starredSearch, inTerms, q } = readSearch(req);
   const unreadOnly = req.query.unread === '1';
   // Toolbar's ★ filter (public/js/app.js's #btn-starred-only). Unlike every other
   // filter on this route it also WIDENS the scope: "starred in Work" means the whole
@@ -3517,16 +3817,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // the cache branch below never falls through to IMAP while it's on.
   const flaggedOnly = req.query.flagged === '1';
 
-  // Same two guards as the unified route: a filetype:/has: term is cache-only,
-  // so it must never be handed to a live sweep, and the accounts it cannot
-  // cover are named in the answer rather than silently dropped.
-  const searchAccForAttach = accounts.currentAccount();
-  const attachConflict = attachmentSearchConflict(q, {
-    starred: starredSearch, needsLive: !cache.bodySearchServable(q, [searchAccForAttach]),
-  });
-  if (attachConflict) return res.status(400).json({ error: attachConflict });
-  const attachOnly = !!q && queryNeedsAttachmentSearch(q);
-  const attachGaps = attachmentSearchGaps(q, [searchAccForAttach]);
+  // Folders named in the query replace the one being shown.
+  if (inTerms.length) {
+    const acc = accounts.currentAccount();
+    const r = await searchFolders([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], {
+      inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account',
+    });
+    return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+  }
 
   // `is:starred` from a single account's folder view keeps that view's scope — this
   // folder and everything under it, the same subtree the ★ button covers — but sweeps
@@ -3550,7 +3848,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     // rather than nothing at all.
     const folders = subtree.length ? starredFolderPaths(subtree, acc) : [folder];
     const starredResult = await sweepLive([{ account: acc, run: (fn) => fn(), folders }], { page, pageSize, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
-    return res.json({ total: starredResult.total, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred' });
+    return res.json({ ...starredResult, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred', ...searchGaps(q, [acc], { live: true }) });
   }
 
   // "Search everywhere" (the list's own footer link — see app.js#searchScopeRow).
@@ -3559,14 +3857,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // explicit escalation: every folder of the account (All Mail where the
   // provider has one), asked live, matching header AND body. Costs a SELECT +
   // SEARCH per folder, which is why it is a link you click and not the default.
-  // Falls through to the cache when a filetype: term is present — that is where
-  // the filenames are, and a live sweep cannot see them.
-  if (q && req.query.scope === 'account' && !attachOnly) {
+  // Falls through to the cache when only attachments are asked about — see the
+  // unified route.
+  if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const acc = accounts.currentAccount();
     const folders = await starredFoldersFor(acc, currentUser().userKey, (fn) => fn(), searchFolderPaths);
     const swept = await sweepLive([{ account: acc, run: (fn) => fn(), folders }],
       { page, pageSize, q, unreadOnly, fullText: true, label: 'search-everywhere' });
-    return res.json({ total: swept.total, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length });
+    return res.json({ ...swept, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length, ...searchGaps(q, [acc], { live: true }) });
   }
 
   // See /api/unified/:box above: only an explicit body:/-body: term needs a live
@@ -3625,14 +3923,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
         return res.json({
           ...cached, messages: shortenSubjects(cached.messages, acc.id),
           scope: indexAnswered ? 'index' : 'cache',
-          ...(attachGaps.length ? { notSearched: attachGaps } : {}),
+          ...searchGaps(q, [acc]),
         });
       }
     }
   }
 
   const result = await imap.listMessages(folder, { page, pageSize, query: q, unreadOnly, flaggedOnly });
-  res.json({ ...result, messages: shortenSubjects(result.messages, accounts.currentAccount().id), scope: 'folder' });
+  res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }) });
 }));
 
 /**
@@ -4127,55 +4425,19 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
 
   const sender = senderKeyOf(msg);
   // Written down under the SENDER, so every message from this newsletter says
-  // so afterwards — not just the one the button was on. `extra` carries what
+  // so afterwards — not just the one the button was on. The outcome carries what
   // actually happened (the HTTP status, the address the mail went from), which
   // is what "it said it sent something, no idea what" was missing.
-  const done = (method, detail, extra = {}) => {
-    userLog.record(currentUser().viewerKey, {
-      level: 'info', category: 'send', message: `Unsubscribed from ${detail}`,
-      detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
-    });
-    const entry = { at: Date.now(), method, target: detail, sender, ...extra };
-    if (sender) store.saveUnsubscribes({ ...store.getUnsubscribes(), [sender]: entry });
-    res.json({ ok: true, ...entry });
-  };
-
-  if (info.method === 'post') {
-    // Re-checked rather than trusted from the parse: this is the one outbound
-    // request in the app whose address comes out of a message.
-    if (!isSafePostTarget(info.http)) return res.status(400).json({ error: 'Unsubscribe address refused' });
-    const r = await fetch(info.http, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: ONE_CLICK_BODY,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(15000),
-    });
-    // A 2xx is the sender saying it is done. Anything else is reported as-is
-    // rather than dressed up: "unsubscribed" when nothing happened is worse
-    // than an error, because nobody checks twice.
-    if (!r.ok) return res.status(502).json({ error: `The sender's server answered ${r.status}` });
-    return done('post', new URL(info.http).hostname, { status: r.status, url: info.http });
-  }
-
-  if (info.method === 'mail') {
-    const parts = parseMailto(info.mailto);
-    if (!parts) return res.status(400).json({ error: 'Unsubscribe address refused' });
-    const identity = store.getIdentities().find((i) => i.accountId === acc.id) || null;
-    await sendMail({
-      identityId: identity?.id,
-      to: parts.to,
-      subject: parts.subject,
-      text: parts.body,
-    });
-    return done('mail', parts.to, { from: identity?.email || acc.email || '', subject: parts.subject });
-  }
-
+  const outcome = await performUnsubscribe(info, acc);
+  userLog.record(currentUser().viewerKey, {
+    level: 'info', category: 'send', message: `Unsubscribed from ${outcome.target}`,
+    detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
+  });
   // 'open' — the client opens the link itself, synchronously in the click, so
   // no pop-up blocker eats it. Recorded all the same: it is the only kind whose
   // outcome nobody here can know, and saying "you opened this on the 27th" is
   // still better than offering the button as though nothing had happened.
-  return done('open', info.http, { url: info.http, source: info.source || 'header' });
+  res.json({ ok: true, ...rememberUnsubscribe(sender, outcome) });
 }));
 
 /**
@@ -5080,8 +5342,9 @@ async function saveDraft(payload, acc, previousUid) {
   // a draft save is automatic, and an address that is not allowed simply falls
   // back to the identity's own rather than losing what somebody wrote.
   const fromEmail = effectiveFrom(identity, acc, payload.fromAddress);
+  const fromName = effectiveName(identity, acc, payload.fromName);
   const raw = await buildRaw({
-    from: identity.name ? { name: identity.name, address: fromEmail } : fromEmail,
+    from: fromName ? { name: fromName, address: fromEmail } : fromEmail,
     to: payload.to || undefined,
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
@@ -5540,6 +5803,8 @@ app.listen(config.port, config.host, () => {
 });
 
 sync.start();
+// Carries on with whatever a restart interrupted (server/jobs.js).
+jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is
 // disabled — a scheduled message must still go out on a cache-less instance.
 scheduledSend.start();

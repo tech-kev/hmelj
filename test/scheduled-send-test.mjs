@@ -21,9 +21,11 @@ const u = session.createUser('sender', 'pw-sender-12345');
 const uKey = session.userKey('sender');
 
 console.log('scheduling');
-const rec = ss.schedule(uKey, { to: 'a@b.test', subject: 'later', html: '<p>hi</p>', identityId: 'x' }, Date.now() + 3600e3);
+const rec = ss.schedule(uKey, { to: 'a@b.test', subject: 'later', html: '<p>hi</p>', identityId: 'x',
+  fromAddress: 'trikots@verein.test', fromName: 'Trikot-Team' }, Date.now() + 3600e3);
 ok(!!rec.id, 'schedule() returns a summary with an id');
 ok(rec.subject === 'later' && rec.to === 'a@b.test', 'the summary carries subject and recipient');
+ok(rec.fromAddress === 'trikots@verein.test' && rec.fromName === 'Trikot-Team', 'and the catch-all sender it goes out as, for the preview');
 ok(rec.state === 'pending', 'starts pending');
 
 const onDisk = fs.readdirSync(path.join(dir, 'users', uKey, 'scheduled'));

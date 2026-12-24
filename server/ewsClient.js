@@ -42,7 +42,7 @@ import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse
 import { threadKeyFrom, normalizeId } from './threading.js';
 import { store } from './store.js';
 import { log } from './log.js';
-import { parseSearchQuery } from './searchQuery.js';
+import { splitBySupport, dateWindow, parseSize } from './searchQuery.js';
 
 const ilog = log.scope('ews');
 
@@ -258,6 +258,24 @@ function ewsContains(fieldURI, text) {
   return `<t:Contains ContainmentMode="Substring" ContainmentComparison="IgnoreCase"><t:FieldURI FieldURI="${fieldURI}"/><t:Constant Value="${escXml(text)}"/></t:Contains>`;
 }
 
+function ewsCompare(op, fieldURI, value) {
+  return `<t:${op}><t:FieldURI FieldURI="${fieldURI}"/><t:FieldURIOrConstant><t:Constant Value="${escXml(value)}"/></t:FieldURIOrConstant></t:${op}>`;
+}
+// Flag state has no plain FieldURI to restrict on (item:Flag is a complex
+// property), so this goes through the underlying MAPI property instead:
+// PR_FLAG_STATUS (0x1090), where 2 = followUp — the same state toEwsEnvelope
+// reads back as Flag/FlagStatus="Flagged". Same ExtendedFieldURI idiom the
+// PR_ATTR_HIDDEN folder check uses.
+const EWS_FLAGGED = '<t:IsEqualTo><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:FieldURIOrConstant><t:Constant Value="2"/></t:FieldURIOrConstant></t:IsEqualTo>';
+
+/** Exchange can be asked everything except an attachment's name — FindItem has no
+ *  restriction for it, and its rows don't carry the names either, so those terms
+ *  match nothing here and server/index.js#searchGaps says which accounts that is. */
+const ewsSupport = ({ field }) => (['filetype', 'filename', 'in'].includes(field) ? null : 'exact');
+
+/** The terms still to be checked on what listMessages returns — see mailClient.js. */
+export const searchResidual = (query) => splitBySupport(query, ewsSupport).residual;
+
 // Unscoped-term field list — deliberately excludes body (EWS_FIELD_URI.body) even
 // though that key still exists for the explicit body: branch below. Only an explicit
 // body:/-body: term searches message text; that's the one thing that forces a live EWS
@@ -267,7 +285,18 @@ function ewsContains(fieldURI, text) {
 const UNSCOPED_EWS_FIELDS = [EWS_FIELD_URI.from, EWS_FIELD_URI.to, EWS_FIELD_URI.subject];
 
 /** One search term (see searchQuery.js) → an EWS restriction XML fragment matching it. */
-function termToEwsRestriction({ field, text }, fullText = false) {
+function termToEwsRestriction(term, fullText = false) {
+  const { field, text } = term;
+  if (field === 'larger') return ewsCompare('IsGreaterThan', 'item:Size', parseSize(text));
+  if (field === 'smaller') return ewsCompare('IsLessThan', 'item:Size', parseSize(text));
+  if (field === 'has') return ewsCompare('IsEqualTo', 'item:HasAttachments', 'true');
+  if (field === 'is') return text === 'starred' ? EWS_FLAGGED : ewsCompare('IsEqualTo', 'message:IsRead', text === 'read');
+  if (['before', 'after', 'newer_than', 'older_than'].includes(field)) {
+    // The very field the list shows as a message's date, compared to the second.
+    const w = dateWindow(term);
+    return 'from' in w ? ewsCompare('IsGreaterThanOrEqualTo', 'item:DateTimeReceived', new Date(w.from).toISOString())
+      : ewsCompare('IsLessThan', 'item:DateTimeReceived', new Date(w.to).toISOString());
+  }
   if (field && EWS_FIELD_URI[field]) return ewsContains(EWS_FIELD_URI[field], text);
   // See imapClient.js#termToSearchObject: with "search everywhere" the user has
   // asked the server to look inside the messages too.
@@ -289,8 +318,8 @@ function andXml(parts) {
 
 /** Parses the search box's raw query text (searchQuery.js's +/-/"..."/field: syntax)
  *  into one EWS restriction XML fragment, or '' for an empty/whitespace-only query. */
-function buildEwsSearchRestriction(query, fullText = false) {
-  const { required, excluded } = parseSearchQuery(query);
+export function buildEwsSearchRestriction(query, fullText = false) {
+  const { required, excluded } = splitBySupport(query, ewsSupport).native;
   const parts = [
     ...required.map((t) => termToEwsRestriction(t, fullText)),
     ...excluded.map((t) => `<t:Not>${termToEwsRestriction(t, fullText)}</t:Not>`),
@@ -620,16 +649,9 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
 
   const restrictionParts = [];
   if (unreadOnly) {
-    restrictionParts.push(`<t:IsEqualTo><t:FieldURI FieldURI="message:IsRead"/><t:FieldURIOrConstant><t:Constant Value="false"/></t:FieldURIOrConstant></t:IsEqualTo>`);
+    restrictionParts.push(ewsCompare('IsEqualTo', 'message:IsRead', 'false'));
   }
-  // Flag state has no plain FieldURI to restrict on (item:Flag is a complex
-  // property), so this goes through the underlying MAPI property instead:
-  // PR_FLAG_STATUS (0x1090), where 2 = followUp — the same state toEwsEnvelope
-  // above reads back as Flag/FlagStatus="Flagged". Same ExtendedFieldURI idiom
-  // the PR_ATTR_HIDDEN folder check already uses.
-  if (flaggedOnly) {
-    restrictionParts.push(`<t:IsEqualTo><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:FieldURIOrConstant><t:Constant Value="2"/></t:FieldURIOrConstant></t:IsEqualTo>`);
-  }
+  if (flaggedOnly) restrictionParts.push(EWS_FLAGGED);
   const searchRestriction = query ? buildEwsSearchRestriction(query, fullText) : '';
   if (searchRestriction) restrictionParts.push(searchRestriction);
   const restriction = restrictionParts.length

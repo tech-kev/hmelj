@@ -12,6 +12,7 @@ import * as imapClient from './imapClient.js';
 import * as ewsClient from './ewsClient.js';
 import * as graphClient from './graphClient.js';
 import * as jmapClient from './jmapClient.js';
+import { matchesTerms } from './searchQuery.js';
 
 // Anything that isn't a known protocol is an IMAP account — every account
 // stored before EWS existed has no `type` field at all.
@@ -29,8 +30,51 @@ export const renameFolder = (...a) => client().renameFolder(...a);
 export const emptyFolder = (...a) => client().emptyFolder(...a);
 export const findOlderThan = (...a) => client().findOlderThan(...a);
 export const markAllRead = (...a) => client().markAllRead(...a);
-export const listMessages = (...a) => client().listMessages(...a);
+
+// How many rows of one folder a search may read to check what its mail server
+// could not be asked. Reached only when the rest of the query matches more than
+// this; the answer then says so (`incomplete`) instead of looking whole.
+const CHECK_LIMIT = 1000;
+const CHECK_PAGE = 250;
+
+/**
+ * A page of a folder — and, for a search, the second half of answering it.
+ *
+ * Each client turns as much of the query as it can into its server's own search
+ * and names the rest in searchResidual(query): attachment names on IMAP, read
+ * state on Graph, the exact hour of a date nearly everywhere. Those terms are
+ * checked here, on the rows that came back, so a search means the same on every
+ * account and no client has to page twice for its own gaps. A query with nothing
+ * left over (all the ordinary ones) goes straight through, untouched.
+ */
+export async function listMessages(path, opts = {}) {
+  const c = client();
+  const rest = opts.query ? c.searchResidual(opts.query) : null;
+  if (!rest || !(rest.required.length + rest.excluded.length)) return c.listMessages(path, opts);
+  const { page = 1, pageSize = 50 } = opts;
+  // One big read on IMAP, where each page is a SEARCH and a date scan of its own.
+  const step = c === imapClient ? CHECK_LIMIT : CHECK_PAGE;
+  const found = new Map();
+  let complete = false;
+  for (let p = 1; !complete && (p - 1) * step < CHECK_LIMIT; p++) {
+    const r = await c.listMessages(path, { ...opts, page: p, pageSize: step });
+    const before = found.size;
+    for (const m of r.messages) found.set(m.uid, m);
+    // Nothing new although there should be: a server that ignores the offset.
+    complete = !r.more && (p * step >= r.total || found.size === before);
+  }
+  const messages = [...found.values()].filter((m) => matchesTerms(m, rest))
+    .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+  return {
+    total: messages.length, page, pageSize, messages: messages.slice((page - 1) * pageSize, page * pageSize),
+    ...(complete ? {} : { incomplete: true }),
+  };
+}
+
 export const listNewMessages = (...a) => client().listNewMessages(...a);
+// Only an IMAP scan ever finds a List-Unsubscribe header in the first place
+// (see the scanMessages of the other three), so only IMAP has this one.
+export const fetchListHeaders = async (...a) => client().fetchListHeaders?.(...a) ?? new Map();
 export const refreshFlags = (...a) => client().refreshFlags(...a);
 export const scanMessages = (...a) => client().scanMessages(...a);
 export const getMessageSource = (...a) => client().getMessageSource(...a);

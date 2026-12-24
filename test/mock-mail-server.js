@@ -565,9 +565,17 @@ export function createMockSmtp({ log = console.log, insecure = false } = {}) {
     ...(insecure ? { allowInsecureAuth: true, disabledCommands: ['STARTTLS'] } : {}),
     onAuth(auth, session, cb) { cb(null, { user: auth.username }); },
     onData(stream, session, cb) {
-      let size = 0;
-      stream.on('data', (c) => (size += c.length));
-      stream.on('end', () => { log(`SMTP accepted message (${size} bytes) to`, session.envelope.rcptTo.map((r) => r.address).join(', ')); cb(); });
+      const chunks = [];
+      stream.on('data', (c) => chunks.push(c));
+      stream.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        // Who it is from, twice: the envelope and the header are set
+        // separately, and a catch-all sender has to be right in both.
+        const from = /^From: ?(.*(?:\r\n[ \t].*)*)/mi.exec(raw.toString('latin1'))?.[1].replace(/\r\n[ \t]+/g, ' ') || '';
+        log(`SMTP accepted message (${raw.length} bytes) to`, session.envelope.rcptTo.map((r) => r.address).join(', '),
+          `— envelope from ${session.envelope.mailFrom?.address || ''}, From: ${from}`);
+        cb();
+      });
     },
   });
 }

@@ -134,6 +134,7 @@ a back-compat alias — see below).
 | `isIgnoringBatteryOptimizations()` / `requestIgnoreBatteryOptimizations()` | Doze exemption prompt |
 | `setUnreadBadgeCount(n)` | launcher badge, via a silent summary notification |
 | `openExternal(url)` | opens a URL in a Chrome Custom Tab — how OAuth sign-in escapes the WebView |
+| `supportsSso()` | the shell can run single sign-on in the browser and take the result back (see `SsoLogin.kt`); missing in shells before 1.2.0 |
 | `openLink(url)` | opens an ordinary outbound link in the user's browser |
 | `openAttachment(url, filename, mime)` | downloads with the session cookie and offers it to another app |
 | `isPushSupported()` / `requestPushToken()` | the native half of `window.CodexaPush` below |

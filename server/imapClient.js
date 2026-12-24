@@ -11,7 +11,7 @@ import { log } from './log.js';
 import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse.js';
 import { threadKeyFrom, firstReference, normalizeId } from './threading.js';
 import { sortFolderTree } from './folderTree.js';
-import { parseSearchQuery } from './searchQuery.js';
+import { splitBySupport, dateWindow, parseSize } from './searchQuery.js';
 
 const ilog = log.scope('imap');
 
@@ -20,17 +20,53 @@ const ilog = log.scope('imap');
  *  searches message text, since that's the one thing that forces this whole call live
  *  instead of being answerable from the cache (see server/index.js's queryNeedsBodySearch
  *  gate and server/cache.js's own mirrored search-clause builder). */
-function termToSearchObject({ field, text }, fullText = false) {
+function termToSearchObject(term, fullText = false) {
+  const { field, text } = term;
   if (field === 'from') return { from: text };
   if (field === 'to') return { to: text };
   if (field === 'subject') return { subject: text };
   if (field === 'body') return { body: text };
+  // Both strict, like RFC 3501's own keys ("larger than", "smaller than").
+  if (field === 'larger') return { larger: parseSize(text) };
+  if (field === 'smaller') return { smaller: Math.max(1, parseSize(text)) };
+  if (field === 'is') return text === 'starred' ? { flagged: true } : { seen: text === 'read' };
+  if (DATE_FIELDS.has(field)) return dateSearchObject(dateWindow(term));
   // `fullText` is "search everywhere" (server/index.js's scope=account branch):
   // there the user has explicitly asked the SERVER to look, so an unscoped term
   // means the whole message. TEXT is exactly that in one key — headers and body
   // — rather than an OR of the three header fields.
   return fullText ? { text } : { or: [{ subject: text }, { from: text }, { to: text }] };
 }
+
+const DATE_FIELDS = new Set(['before', 'after', 'newer_than', 'older_than']);
+
+/** What IMAP SEARCH can be asked, per term (searchQuery.js#splitBySupport). */
+function imapSupport({ field }) {
+  if (DATE_FIELDS.has(field)) return 'narrow';
+  return ['has', 'filetype', 'filename', 'in'].includes(field) ? null : 'exact';
+}
+
+/**
+ * A date window as IMAP can express it: too wide on purpose.
+ *
+ * The server compares whole days, in whatever zone it wrote each date in, so the
+ * exact instant is checked afterwards on the rows that come back. One day of
+ * slack covers every zone. Both of the dates a message has are asked for: the
+ * list shows (and the exact check reads) the Date: header, falling back to the
+ * arrival time when there is none — and SENTSINCE alone would miss exactly those.
+ */
+function dateSearchObject(w) {
+  const day = 86400e3;
+  if ('from' in w) {
+    const d = new Date(Math.max(0, (Math.floor(w.from / day) - 1) * day));
+    return { or: [{ sentSince: d }, { since: d }] };
+  }
+  const d = new Date((Math.floor(w.to / day) + 2) * day);
+  return { or: [{ sentBefore: d }, { before: d }] };
+}
+
+/** The terms still to be checked on what listMessages returns — see mailClient.js. */
+export const searchResidual = (query) => splitBySupport(query, imapSupport).residual;
 
 /**
  * ANDs an arbitrary list of SearchObjects. imapflow has no direct "and" key — RFC 3501
@@ -51,9 +87,10 @@ function andAll(parts) {
 
 /** Parses the search box's raw query text (searchQuery.js's +/-/"..."/field: syntax)
  *  into one imapflow SearchObject, or null for an empty/whitespace-only query. Required
- *  terms are ANDed together; excluded terms are ANDed in as NOT. */
+ *  terms are ANDed together; excluded terms are ANDed in as NOT. What IMAP cannot be
+ *  asked is left out here and reported by searchResidual above. */
 export function buildImapSearchCriteria(query, fullText = false) {
-  const { required, excluded } = parseSearchQuery(query);
+  const { required, excluded } = splitBySupport(query, imapSupport).native;
   const parts = [
     ...required.map((t) => termToSearchObject(t, fullText)),
     ...excluded.map((t) => ({ not: termToSearchObject(t, fullText) })),
@@ -744,7 +781,10 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     if (!settings.showDeleted) search.deleted = false;
     if (unreadOnly) search.seen = false;
     if (flaggedOnly) search.flagged = true;
-    const criteria = query ? buildImapSearchCriteria(query, fullText) : null;
+    let criteria = query ? buildImapSearchCriteria(query, fullText) : null;
+    // `is:read` under the "unread only" filter: the same key twice, and Object.assign
+    // would let one win. Wrapped, both are asked (and nothing matches, correctly).
+    if (criteria && Object.keys(criteria).some((k) => k in search)) criteria = { not: { not: criteria } };
     if (criteria) Object.assign(search, criteria);
     const found = await c.search(Object.keys(search).length ? search : { all: true }, { uid: true });
     const tSearch = Date.now();
@@ -946,6 +986,23 @@ export async function scanMessages(path, { sinceUid = 0, batchSize = SCAN_BATCH,
     }
     ilog.debug(`scanMessages ${path}: sinceUid=${sinceUid} scanned=${scanned}/${uids.length} (${Date.now() - t0}ms)`);
     return { scanned, total: uids.length };
+  }, true);
+}
+
+/**
+ * The List-Unsubscribe headers of the given messages: Map uid -> raw header
+ * text (both headers, folded as the server sent them). One FETCH for the lot,
+ * so the Subscriptions page can say how each of several hundred senders is left
+ * without opening a single message. IMAP only, like the scan flag it builds on.
+ */
+export async function fetchListHeaders(path, uids) {
+  if (!uids.length) return new Map();
+  return withMailbox(path, async (c) => {
+    const out = new Map();
+    for await (const msg of c.fetch(uids, { uid: true, headers: ['list-unsubscribe', 'list-unsubscribe-post'] }, { uid: true })) {
+      out.set(msg.uid, msg.headers?.toString() || '');
+    }
+    return out;
   }, true);
 }
 

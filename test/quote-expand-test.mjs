@@ -95,12 +95,16 @@ console.log('\nprint and compose undo it outright');
   ok(/printMessage[\s\S]*hmelj-quoted'\)\.forEach\(\(el\) => \{[\s\S]*removeProperty\('display'\)/.test(app),
     'print unhides the quote');
 
-  ok(compose.includes('function unhideCollapsedQuote(html)'), 'the composer has an undo for it');
-  ok(/const inner = unhideCollapsedQuote\(msg\.html\)/.test(compose),
-    'and quoteBlock() runs every quoted message through it — this is the one that would go out over SMTP');
-  ok(/unhideCollapsedQuote[\s\S]{0,600}removeProperty\('display'\)/.test(compose),
+  // The composer's undo lives in mailHtml.js, through which every body goes that
+  // reaches the editor — a reopened draft as well as a quote.
+  const mailHtml = read('../public/js/mailHtml.js');
+  const scrub = mailHtml.slice(mailHtml.indexOf('function scrub(root)'), mailHtml.indexOf('function clean(html'));
+  ok(/const inner = \(msg\.html && MailHtml\.clean\(msg\.html/.test(compose),
+    'quoteBlock() runs every quoted message through it — this is the one that would go out over SMTP');
+  ok(/function setBodyHtml\(html\) \{[\s\S]{0,120}MailHtml\.clean\(html/.test(compose), 'and so does everything else put into the editor');
+  ok(/hmelj-quoted[\s\S]{0,300}removeProperty\('display'\)/.test(scrub),
     'it removes the inline style too, since that is what actually hides it');
-  ok(/unhideCollapsedQuote[\s\S]{0,600}hmelj-quote-toggle'\)\) b\.remove\(\)/.test(compose),
+  ok(/hmelj-quote-toggle'\)\) b\.remove\(\)/.test(scrub),
     'and the dead button, which would otherwise be sent as a stray ⋯');
 }
 

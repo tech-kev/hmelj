@@ -15,8 +15,19 @@
     <string name="attachment_saved">Shranjeno v mapo Prenosi</string>
     <string name="attachment_no_app">Te datoteke ne more odpreti nobena aplikacija</string>
     <string name="no_browser_for_signin">Na voljo ni brskalnika za prijavo</string>
+    <string name="sso_not_started_here">Ta prijava je potekla ali pa ni bila začeta v tej aplikaciji. Poskusite znova.</string>
+    <string name="sso_server_unreachable">Strežnik Hmelj ni dosegljiv, zato prijave ni bilo mogoče dokončati. Poskusite znova.</string>
+    <string name="sso_failed">Enotna prijava ni uspela. Poskusite znova.</string>
     <string name="notification_action_mark_read">Označi kot prebrano</string>
     <string name="notification_action_delete">Izbriši</string>
     <string name="notification_action_read_failed">Sporočila ni bilo mogoče označiti kot prebrano — ostalo je nespremenjeno</string>
     <string name="notification_action_delete_failed">Sporočila ni bilo mogoče izbrisati — ostalo je nespremenjeno</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Povezava v ozadju</string>
+    <string name="push_channel_description">Ohranja povezavo z vašim strežnikom, da nova pošta prispe takoj. To obvestilo lahko skrijete, pošta bo vseeno prihajala.</string>
+    <string name="push_status_connected">Povezano, nova pošta prispe takoj</string>
+    <string name="push_status_connecting">Povezovanje z vašim strežnikom…</string>
+    <string name="push_status_retrying">Strežnik ni dosegljiv, sledi nov poskus</string>
+    <string name="push_status_offline">Ni omrežja</string>
+    <string name="push_action_hide">Skrij</string>
 </resources>

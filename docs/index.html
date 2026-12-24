@@ -143,6 +143,7 @@
 <a data-section="search" href="#search">Search</a>
 <ul class="nav-sub">
 <li><a data-scroll="search-syntax" data-section="search" href="#search-syntax">Syntax</a></li>
+<li><a data-scroll="search-options" data-section="search" href="#search-options">Search options</a></li>
 <li><a data-scroll="search-scope" data-section="search" href="#search-scope">What actually gets searched</a></li>
 <li><a data-scroll="search-index" data-section="search" href="#search-index">Searching inside messages</a></li>
 <li><a data-scroll="search-saved" data-section="search" href="#search-saved">Saved searches</a></li>
@@ -316,8 +317,8 @@ AGPL-3.0
 </p>
 
 <figure>
-<img alt="The Hmelj inbox: folder sidebar, message list and reading pane" data-src="screenshots/inbox.png" decoding="async" loading="lazy"/>
-<figcaption>The three-pane view — folders, list, reading pane</figcaption>
+<img alt="The Hmelj inbox: folder sidebar and message list" data-src="screenshots/inbox.png" decoding="async" loading="lazy"/>
+<figcaption>The inbox — folders on the left, the list across the full width</figcaption>
 </figure>
 
 <h2 id="about-glance">At a Glance</h2>
@@ -326,7 +327,7 @@ AGPL-3.0
 <li><strong>Five backends</strong> — IMAP/SMTP, Gmail (app password or OAuth), Microsoft Graph, Exchange EWS, JMAP — presented identically</li>
 <li><strong>Unified inbox</strong> — merged Inbox and merged Sent across accounts, with per-account colours and unread counts</li>
 <li><strong>Local SQLite cache</strong> — a background poller keeps it warm, so lists are instant instead of a live fetch on every click</li>
-<li><strong>Real push notifications</strong> — Web Push (VAPID) for browsers and PWAs, Firebase for the Android app, with quiet hours and per-folder rules</li>
+<li><strong>Real push notifications</strong> — Web Push (VAPID) for browsers and PWAs, a connection of its own for the Android app, with quiet hours and per-folder rules</li>
 <li><strong>Conversation view</strong> — a message and its replies as one row, opened as a stack</li>
 <li><strong>Server-side filters</strong> — move, copy, redirect, auto-reply, delete, mark, star; run on a schedule or on demand, and they catch up on whatever arrived while Hmelj was off</li>
 <li><strong>Calendar and contacts</strong> — CalDAV, Google, Microsoft 365 and Exchange in one view, and Hmelj can publish calendars of its own for a phone to subscribe to</li>
@@ -379,7 +380,7 @@ Stalwart — and then Hmelj can read it.
 <div class="feature-card">
 <h3>📖 Reading</h3>
 <ul>
-<li><strong>Reading pane</strong> right, bottom, in a new window, or list-only</li>
+<li><strong>Messages open in the same window</strong>; a reading pane right or below, or a window of its own, is one setting away</li>
 <li><strong>Conversation view</strong> — replies grouped into one row and opened as a stack</li>
 <li><strong>Sandboxed rendering</strong> — message HTML is sanitised server-side and drawn in an isolated iframe</li>
 <li><strong>External-image policy</strong> — always, trusted domains only, ask per message, or never</li>
@@ -2487,24 +2488,36 @@ one timestamp risks the message coming back subtly different from the one you ap
 <tr><td><code>subject:"weekly report"</code></td><td>A scoped phrase</td></tr>
 <tr><td><code>is:starred</code></td><td>Starred mail only — a flag, not text, and searched live across every folder</td></tr>
 <tr><td><code>filetype:pdf</code></td><td>Messages with an attachment of that type — <code>pdf</code>, <code>docx</code>, <code>xlsx</code>, anything. Matched on the extension, so <code>filetype:doc</code> does not also find <code>.docx</code></td></tr>
+<tr><td><code>filename:invoice</code></td><td>Messages with an attachment whose name contains this</td></tr>
 <tr><td><code>has:attachment</code></td><td>Messages with any attachment at all</td></tr>
+<tr><td><code>larger:5M</code>, <code>smaller:500K</code></td><td>By size of the whole message, attachments included: <code>K</code>, <code>M</code>, <code>G</code>, or plain bytes. Decimals are fine (<code>larger:1.5M</code>)</td></tr>
+<tr><td><code>after:2026-12-01</code>, <code>before:2026-12-24</code></td><td>By date. <strong>Both days are included</strong>, so the two together mean the 1st through the whole of the 24th, in your time zone. <code>24.12.2026</code> and <code>2026/12/24</code> work too</td></tr>
+<tr><td><code>newer_than:7d</code>, <code>older_than:1y</code></td><td>Counted back from now: <code>d</code> days, <code>w</code> weeks, <code>m</code> months, <code>y</code> years</td></tr>
+<tr><td><code>is:unread</code>, <code>is:read</code></td><td>By read state</td></tr>
+<tr><td><code>in:sent</code></td><td>Search there instead of in the folder on screen: <code>inbox</code>, <code>sent</code>, <code>drafts</code>, <code>archive</code>, <code>spam</code>, <code>trash</code>, <code>all</code> (everything except spam and trash) or <code>anywhere</code></td></tr>
+<tr><td><code>in:"Invoices/2026"</code></td><td>A folder by its name or path. In quotes it is always a folder of yours, never one of the words above. Subfolders are not included; several <code>in:</code> are alternatives</td></tr>
 </tbody>
 </table>
 <p>
-  <code>filetype:</code> and <code>has:attachment</code> are answered from the local cache —
-  the exact opposite of <code>is:starred</code>, which is always answered live. No mail
-  server can be asked what an attachment is called: IMAP's search has no key for it, and
+  Every operator can be excluded with <code>-</code> (<code>-in:archive</code>,
+  <code>-has:attachment</code>) and combined with every other. One whose value makes no sense,
+  such as <code>larger:big</code>, is searched for as plain text.
+</p>
+<p>
+  <code>filetype:</code>, <code>filename:</code> and <code>has:attachment</code> are answered
+  from the local cache where possible — the exact opposite of <code>is:starred</code>, which is
+  always answered live. No mail server can be asked what an attachment is called: IMAP's search has no key for it, and
   matching the word "pdf" anywhere in a message would find far more than you meant. Hmelj can
   answer it because the filenames arrive with the message summary it already fetches.
 </p>
 <p>
-  Two consequences. <strong>Combining <code>filetype:</code> with <code>is:starred</code></strong>
-  — or with <code>body:</code> on an account that has no search index — is refused with an
-  explanation, since one of the two would have to be ignored. And <strong>Microsoft and
-  Exchange accounts cannot contribute</strong>: those report only <em>that</em> a message has
-  attachments, never their names, so a <code>filetype:</code> search names them under the
-  results rather than leaving them out silently. <code>has:attachment</code> works
-  everywhere.
+  In a live search Hmelj checks attachments itself, on the newest 1,000 matches of each
+  folder, and says so if there were more. <strong>Microsoft and Exchange accounts cannot
+  contribute filenames</strong>: those report only <em>that</em> a message has attachments, never
+  their names, so a <code>filetype:</code> or <code>filename:</code> search names them under the
+  results rather than leaving them out silently. Microsoft accounts likewise report no sizes in
+  the list; <code>larger:</code> and <code>smaller:</code> reach them through the search on the
+  server. <code>has:attachment</code> works everywhere.
 </p>
 </div>
 
@@ -2517,6 +2530,22 @@ change: bodies are searched locally, instantly, and a bare word covers them too.
 <a data-scroll="search-index" data-section="search" href="#search-index">Searching inside
 messages</a>.
 </div>
+<h2 id="search-options">Search options</h2>
+<p>
+  The sliders at the right end of the search field open the same syntax as a form: from, to,
+  subject, words to find and to leave out, size, period, account, folder, attachments, unread and
+  starred. Searching writes the matching query into the search field, where you can read it, change
+  it by hand or save it — and opening the form again fills it from what the field says. Anything
+  the form has no field for stays, as typed, under <strong>Has the words</strong>.
+</p>
+<p>
+  A period with a date means that long before <em>and</em> after it, both ends included; without
+  one, that long back from now. The account is a choice of view rather than part of the query.
+  <strong>Create filter</strong> carries the criteria over into a new
+  mail filter and tells you which ones a filter has no condition for (a period, a folder,
+  attachments, stars).
+</p>
+
 <p>
   An unrecognised <code>word:</code> prefix — a URL like <code>http://example.com</code>,
   or a time like <code>10:30</code> — is not treated as a field scope at all. It is kept as
@@ -3457,41 +3486,46 @@ Messages are de-duplicated by the server's own unique id on top of that.
 <p class="section-subtitle">New mail on your desktop and phone, on your schedule</p>
 
 <p>
-  Turn them on per device in <strong>Settings → General → Notifications</strong>. Where the
-  browser supports it, they arrive even with Hmelj fully closed, with the sender and
+  Turn them on per device in <strong>Settings → Notifications</strong>. The top of that page
+  says whether this device is told about new mail and, if not, why. Where the
+  browser supports it, notifications arrive even with Hmelj fully closed, with the sender and
   subject. On Android and desktop the notification itself carries <strong>Mark as
   read</strong> and <strong>Delete</strong>; tapping it opens straight to the message.
 </p>
 <p>
   <strong>Send test notification</strong> pushes to <em>every</em> device you have enabled,
   not just the one you are on — so you can trigger it from a laptop while watching your
-  phone, without waiting for real mail.
+  phone, without waiting for real mail. Each device answers for itself: shown, accepted by
+  the push service but not confirmed, not connected, or failed with the reason.
+</p>
+<p>
+  A step-by-step guide in German is in
+  <a href="https://github.com/tech-kev/hmelj/blob/main/docs/benachrichtigungen.md">docs/benachrichtigungen.md</a>.
 </p>
 
 <h2 id="notif-web">Web Push (VAPID)</h2>
 <p>
-  Real browsers and installed PWAs use Web Push. The server needs a VAPID key pair; until
-  it has one, notifications stay off. Generate a pair once:
+  Real browsers and installed PWAs use Web Push, which needs <code>https</code> and a VAPID
+  key pair. The server makes the pair itself on its first start and keeps it in
+  <code>DATA_DIR/vapid.json</code>, so there is nothing to set up. To use a pair of your own
+  (<code>npm run vapid-keys</code> makes one), put it in the environment; it wins over the
+  stored one:
 </p>
-
-<div class="code-block"><button class="copy-btn">Copy</button><pre>npm run vapid-keys</pre></div>
-
-<p>…then put both halves in the environment:</p>
 
 <div class="code-block"><button class="copy-btn">Copy</button><pre>VAPID_PUBLIC_KEY=…
 VAPID_PRIVATE_KEY=…
 VAPID_SUBJECT=mailto:you@example.com</pre></div>
 
 <p>
-  <code>VAPID_SUBJECT</code> must be a <code>mailto:</code> or <code>https:</code> address
-  identifying you; some push services use it to reach you if your server misbehaves, and
-  reject requests without one.
+  <code>VAPID_SUBJECT</code> is a <code>mailto:</code> or <code>https:</code> address
+  a push service can reach you at. Without it <code>HMELJ_PUBLIC_URL</code> is used, or else
+  the address the browser subscribed from.
 </p>
 
 <div class="callout warning">
-<strong>Changing the keys later invalidates every existing subscription</strong> — everyone
-has to switch notifications off and on again on every device. Generate them once and keep
-them.
+<strong>Changing the keys later invalidates every existing subscription.</strong> Each
+browser registers again by itself the next time Hmelj is opened in it, and gets nothing
+until then. Keep <code>DATA_DIR/vapid.json</code> in your backups.
 </div>
 
 <div class="callout">
@@ -3502,18 +3536,22 @@ laptop on into a replay of every notification it missed — mail you have very l
 read on your phone. Fifteen minutes still covers a suspended laptop, a dropped Wi-Fi link
 or an Android Doze window; anything older has stopped being news. Raise it if you would
 rather see late notifications than miss them; <code>0</code> means "deliver now or not at
-all".
+all". While it is not set, phones get four hours: their push connection stays up with the
+browser closed, so what waits there is a phone in a dead spot. What was missed for good is
+fetched from the server with the next notification that does arrive.
 </div>
 
 <h2 id="notif-devices">Devices</h2>
 <p>
-  Settings → General lists every device currently registered for this Hmelj account, with
-  what it is. Enabling notifications on one device does not register any other, so a phone
+  Settings → Notifications lists every device currently registered for this Hmelj account,
+  with what it is and when it last worked or why it failed. Enabling notifications on one device does not register any other, so a phone
   you no longer use can be removed here without needing to sign in from it.
 </p>
 <p>
-  Android app devices are listed too — they go through Firebase instead of Web Push, since
-  Android's WebView has no Push API at all. See <a data-section="android" href="#android">Android
+  Android app devices are listed too. Android's WebView has no Push API at all, so the app
+  holds a connection to your server itself — no Firebase and no account with anybody needed.
+  Android shows a small permanent notification for that, which can be hidden. If Firebase is
+  set up on the server and in the build, the app uses that instead, never both. See <a data-section="android" href="#android">Android
   App</a>.
 </p>
 
@@ -3591,7 +3629,6 @@ holiday list will not be yours.
 <tr><td>Run filters when opening Inbox</td><td>In addition to the automatic run on new mail</td></tr>
 <tr><td>Delete behavior</td><td>Move to Trash · only mark <code>\Deleted</code> and leave in place · delete permanently (expunge)</td></tr>
 <tr><td>Mark as read when deleting</td><td></td></tr>
-<tr><td>Notifications</td><td>Master switch for this device, plus the test button and the device list — see <a data-section="notifications" href="#notifications">Notifications</a></td></tr>
 <tr><td>Swipe gestures on mobile</td><td>And which direction does read/unread vs delete</td></tr>
 <tr><td>Export your data</td><td>Settings as one zip, mail as mbox — see <a data-section="export" href="#export">Exporting Your Data</a></td></tr>
 </tbody>
@@ -3967,10 +4004,10 @@ and its <strong>Search inside messages</strong> switch with its live index size.
 <table>
 <thead><tr><th>Variable</th><th>Default</th><th>What it does</th></tr></thead>
 <tbody>
-<tr><td><code>VAPID_PUBLIC_KEY</code></td><td>—</td><td rowspan="2">Web Push key pair, from <code>npm run vapid-keys</code>. Notifications stay off until both are set.</td></tr>
+<tr><td><code>VAPID_PUBLIC_KEY</code></td><td>—</td><td rowspan="2">Web Push key pair, made by the server itself and kept in <code>DATA_DIR/vapid.json</code>. Set both to use your own.</td></tr>
 <tr><td><code>VAPID_PRIVATE_KEY</code></td><td>—</td></tr>
-<tr><td><code>VAPID_SUBJECT</code></td><td><code>mailto:admin@localhost</code></td><td>A <code>mailto:</code> or <code>https:</code> address identifying you. Some push services reject requests without one.</td></tr>
-<tr><td><code>PUSH_TTL_SECONDS</code></td><td><code>900</code></td><td>How long a push service may hold a notification for an unreachable device. <code>0</code> means deliver now or not at all.</td></tr>
+<tr><td><code>VAPID_SUBJECT</code></td><td><code>HMELJ_PUBLIC_URL</code></td><td>A <code>mailto:</code> or <code>https:</code> address identifying you to push services.</td></tr>
+<tr><td><code>PUSH_TTL_SECONDS</code></td><td><code>900</code>, phones <code>14400</code></td><td>How long a push service may hold a notification for an unreachable device. <code>0</code> means deliver now or not at all.</td></tr>
 <tr><td><code>FCM_SERVICE_ACCOUNT_PATH</code></td><td><code>DATA_DIR/fcm-service-account.json</code></td><td>Firebase service-account key, for Android app push. Just dropping the file at the default path needs no variable at all.</td></tr>
 </tbody>
 </table>
@@ -4136,10 +4173,10 @@ over plain HTTP on a LAN address will not offer to install.
 <h2 id="offline-search">Searching offline</h2>
 <p>
   The search box keeps working; it searches what is saved on the device rather than asking
-  the server, and the results say so. <code>from:</code>, <code>to:</code>,
-  <code>subject:</code>, <code>is:unread</code>, <code>is:starred</code> and
-  <code>has:attachment</code> all work, as do plain words, which also match the text of
-  any message whose body is saved.
+  the server, and the results say so. The <a data-scroll="search-syntax" data-section="search"
+  href="#search-syntax">whole syntax</a> works, sizes, dates and <code>in:</code> folders included,
+  as far as the saved messages go; plain words also match the text of any message whose body is
+  saved.
 </p>
 
 <h2 id="offline-outbox">The Outbox</h2>
@@ -4575,11 +4612,11 @@ git push origin v1.0.0</pre></div>
 </tr>
 <tr>
 <td>Notifications never arrive on any device</td>
-<td><code>VAPID_PUBLIC_KEY</code> / <code>VAPID_PRIVATE_KEY</code> are not set, so Web Push is off. Check the startup log.</td>
+<td>Settings → Notifications says why on each device, and the test button what became of a notification. The server has to be able to reach the push services on the internet.</td>
 </tr>
 <tr>
 <td>Notifications arrive everywhere except the Android app</td>
-<td>No Firebase service-account key on the server, or the APK was built without <code>google-services.json</code>. The startup log says which.</td>
+<td>Android ends the app's connection to save battery. Settings → Notifications in the app offers to allow background activity; some makers have a switch of their own besides.</td>
 </tr>
 <tr>
 <td>A burst of stale notifications when a laptop wakes up</td>

@@ -255,10 +255,17 @@ const API = {
   // login can see, which is what the sidebar total, the tab title and both
   // app badges need (see server/unread.js).
   unread: () => API.get('/api/unread'),
+  /** before:/after: name calendar days, and whose day it is depends on where the
+   *  reader sits. Sent only with a search that has such a term, so every other
+   *  request keeps the URL the offline cache already knows it by. */
+  _searchZone: (params, q) => {
+    if (/\b(before|after):/i.test(q || '')) params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+    return params;
+  },
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
-    // Only "select all in this list" asks for bigger pages (app.js#selectedKeys).
+    // Only "select all in this list" asks for bigger pages (app.js#collectListKeys).
     if (opts.pageSize) q.set('pageSize', opts.pageSize);
     if (opts.q) q.set('q', opts.q);
     if (opts.unread) q.set('unread', '1');
@@ -267,6 +274,7 @@ const API = {
     // "Search everywhere" — every folder of every account, asked live, header and
     // body (see server/index.js). Only ever set from the search footer's link.
     if (opts.scope) q.set('scope', opts.scope);
+    API._searchZone(q, opts.q);
     return API.get('/api/unified/' + box + '?' + q);
   },
   // Composer spell checking (server/proofread.js). Word-level, not
@@ -440,12 +448,13 @@ const API = {
   folders: (accountId, { live = false } = {}) => API.get(API._acct('/api/folders' + (live ? '?live=1' : ''), accountId)),
   /** "Archive before…" — `dryRun` answers only how many would move, which is
    *  what the confirmation names before anything is touched. */
-  archiveBefore: (path, before, { dryRun = false, accountId } = {}) =>
-    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun }),
+  archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
+    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
   deleteFolder: (path, accountId) => API.del(API._acct('/api/folders/' + encodeURIComponent(path), accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
-  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId)),
+  /** Answers with a background task (see jobs below), not with the result. */
+  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),
   markFolderRead: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId)),
   markAccountRead: (accountId) => API.post(API._acct('/api/account/mark-read', accountId)),
   markAllAccountsRead: () => API.post('/api/unified/mark-read'),
@@ -459,10 +468,30 @@ const API = {
   anScanCancel: (accountId) => API.post(API._acct('/api/analytics/scan-cancel', accountId)),
   anSenders: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/senders?sort=' + encodeURIComponent(sort || 'bytes') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 100) + '&offset=' + (offset || 0), accountId)),
   anLargest: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/largest?sort=' + encodeURIComponent(sort || 'size') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 200) + '&offset=' + (offset || 0), accountId)),
-  anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query', accountId), body),
-  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete', accountId), body),
+  anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  // Each of these three answers a dryRun with numbers, and otherwise with the
+  // background task it started.
+  anDeleteJob: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), { ...body, background: true }),
+  anArchive: (accountId, body) => API.post(API._acct('/api/analytics/archive?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anUnsubscribe: (accountId, body) => API.post(API._acct('/api/analytics/unsubscribe', accountId), body),
+  anSubscriptionMethods: (accountId) => API.post(API._acct('/api/analytics/subscriptions/methods', accountId)),
   anClear: (accountId) => API.post(API._acct('/api/analytics/clear', accountId)),
   anSubscriptions: (accountId) => API.get(API._acct('/api/analytics/subscriptions', accountId)),
+
+  // Background tasks (server/jobs.js, public/js/tasks.js). The list is the
+  // signed-in person's own, whatever account is on screen; only starting one
+  // names a mail account.
+  jobs: () => API.get('/api/jobs'),
+  job: (id) => API.get('/api/jobs/' + encodeURIComponent(id)),
+  /** { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove } */
+  startJob: (accountId, body) => API.post(API._acct('/api/jobs', accountId), body),
+  jobCancel: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/cancel'),
+  jobRetry: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/retry'),
+  jobUndo: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/undo'),
+  jobOpened: (id, address) => API.post('/api/jobs/' + encodeURIComponent(id) + '/opened', { address }),
+  jobDismiss: (id) => API.del('/api/jobs/' + encodeURIComponent(id)),
+  jobsClear: () => API.del('/api/jobs'),
 
   messages: (folder, opts = {}, accountId) => {
     const q = new URLSearchParams();
@@ -475,6 +504,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
   },
   /** Unfinished mail, both halves at once: `links` — every message with an
@@ -631,9 +661,13 @@ const API = {
   adminDeleteFontStyle: (id, style) => API.del('/api/admin/fonts/' + id + '/' + style),
 
   pushSubscriptions: () => API.get('/api/push/subscriptions'),
-  pushSubscribe: (subscription, ua) => API.post('/api/push/subscribe', { subscription, ua }),
+  // `replaces`: the endpoint this browser had until now (server/push.js).
+  pushSubscribe: (subscription, ua, replaces) => API.post('/api/push/subscribe', { subscription, ua, replaces }),
+  pushAddDevice: (device) => API.post('/api/push/devices', device),
+  pushMissed: () => API.get('/api/push/missed'),
   pushUnsubscribe: (endpoint) => API.del('/api/push/subscribe/' + encodeURIComponent(endpoint)),
   pushTest: () => API.post('/api/push/test'),
+  pushTestStatus: (id) => API.get('/api/push/test/' + encodeURIComponent(id)),
 
   adminUsers: () => API.get('/api/admin/users'),
   adminSetUserDisabled: (id, disabled) => API._req('PATCH', '/api/admin/users/' + id, { disabled }),

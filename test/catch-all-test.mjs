@@ -55,6 +55,16 @@ ok(throws(() => ca.assertFrom(plain, IMAP, 'shop@example.com')), 'an identity wi
 ok(throws(() => ca.assertFrom(wild, IMAP, 'shop@other.com')), 'another domain is refused');
 ok(throws(() => ca.assertFrom(wild, EWS, 'shop@example.com')), 'an Exchange account is refused');
 
+console.log('\nthe name next to a typed address');
+eq(ca.effectiveName(wild, IMAP, 'Trikot-Team'), 'Trikot-Team', 'a catch-all identity may carry its own name');
+eq(ca.effectiveName(wild, IMAP, undefined), 'Me', 'none asked for: the identity\'s');
+eq(ca.effectiveName(wild, IMAP, '   '), 'Me', 'a blank one is none');
+eq(ca.effectiveName(plain, IMAP, 'Somebody Else'), 'Me', 'NO catch-all domain: the request is ignored');
+eq(ca.effectiveName(wild, EWS, 'Somebody Else'), 'Me', 'and on an Exchange account too');
+eq(ca.effectiveName(wild, IMAP, 'Shop\r\nBcc: x@y.com'), 'Shop Bcc: x@y.com', 'a line break cannot start another header');
+eq(ca.effectiveName(wild, IMAP, 'x'.repeat(500)).length, 100, 'and it is kept to a sane length');
+eq(ca.effectiveName(wild, IMAP, { evil: 1 }), 'Me', 'not a string: ignored');
+
 console.log('\nwho a reply is written as');
 const alias = { id: 'i-alias', accountId: 'acc-1', name: 'Shop', email: 'shop@example.com' };
 const other = { id: 'i-other', accountId: 'acc-9', name: 'Else', email: 'x@example.com', catchAllDomain: 'example.com' };
@@ -80,6 +90,34 @@ eq([...mine], ['me@example.com'], 'and iterating it still gives only the exact a
 ok(!new ca.OwnAddresses(['me@example.com']).has('news@example.com'), 'with no domains it is a plain set');
 eq(ca.domainsOf([plain, wild, other, { catchAllDomain: 'bad' }]), ['example.com'], 'the domains of a list of identities, once each');
 
+console.log('\nwhat the From picker offers');
+{
+  const accounts = [IMAP, EWS, GRAPH];
+  const offers = (q, identities = [wild], prefer) => FA.offersFor(q, { identities, accounts, prefer });
+  const hit = { offers: [{ identityId: 'i-plain', fromAddress: 'trikots@example.com' }], error: '' };
+  eq(offers('trikots'), hit, 'a bare name gets the domain');
+  eq(offers('trikots@'), hit, 'also with the @ already typed');
+  eq(offers('trikots@exa'), hit, 'also half way through the domain');
+  eq(offers(' trikots@Example.com '), hit, 'and as a whole address');
+  eq(offers('trikots@other.com'), { offers: [], error: 'You have no identity for this domain.' }, 'another domain: said, not offered');
+  eq(offers('me@example.com'), { offers: [], error: '' }, 'an identity\'s own address is in the list already');
+  eq(offers('trikots', [plain]), { offers: [], error: '' }, 'no catch-all: nothing to offer, nothing to say');
+  eq(offers('trikots', [{ ...wild, accountId: 'acc-2' }]), { offers: [], error: '' }, 'nor on an Exchange account');
+  const second = { id: 'i-2', accountId: 'acc-1', name: 'B', email: 'b@verein.de', catchAllDomain: 'verein.de' };
+  eq(offers('x1', [wild, second], 'i-2').offers.map((o) => o.fromAddress), ['x1@verein.de', 'x1@example.com'], 'two domains: both, the current identity\'s first');
+  eq(FA.wildcards([alias, { ...wild, id: 'i-b', default: false }, wild], accounts).map((i) => i.id), ['i-plain'], 'one entry per account and domain, the default identity\'s');
+  // The sentence and the rule must agree, and the server must share the rule.
+  const de = JSON.parse(fs.readFileSync(new URL('../public/i18n/de.json', import.meta.url), 'utf8')).strings;
+  const said = new Set();
+  for (const l of ['trikots', 'a.b', 'a+b', 'tri kots', 'a@b', 'trikötli', 'a..b', 'ab.', '.ab', '-ab', 'x'.repeat(65), 'x'.repeat(64)]) {
+    const e = FA.localError(l);
+    ok(!e === FA.validLocal(l) && !e === ca.addressAtDomain(`${l}@example.com`, 'example.com'), `${JSON.stringify(l.slice(0, 12))}: message, browser and server agree`, e);
+    if (e) said.add(e);
+  }
+  ok(said.size === 7, 'each mistake has its own sentence', [...said].join(' | '));
+  ok([...said].every((k) => de[k]), 'and each is translated');
+}
+
 console.log('\na follow-up does not mistake your own alias for a reply');
 {
   const U = 'u-1', A = 'acc-1', T = 'thread-1', SENT = Date.parse('2026-10-01T09:00:00Z');
@@ -94,6 +132,15 @@ console.log('\na follow-up does not mistake your own alias for a reply');
   ok(!cache.hasReplyInThread(U, A, T, SENT, { ...opts, ownDomains: ['example.com'] }), 'with it, it does not');
   row('ana@firma.si', SENT + 7200e3);
   ok(cache.hasReplyInThread(U, A, T, SENT, { ...opts, ownDomains: ['example.com'] }), 'and a real reply still counts');
+}
+
+console.log('\nthe composer asks for exactly that');
+{
+  const js = (f) => fs.readFileSync(new URL('../public/js/' + f, import.meta.url), 'utf8');
+  const compose = js('compose.js');
+  ok(!/c-identity|c-from-alias/.test(compose + js('settings.js') + js('app.js') + fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')), 'nothing still reads the old <select>');
+  ok(/fromAddress: fromAliasAddress\(\)/.test(compose) && /fromName: fromAliasName\(\)/.test(compose), 'payload() carries the address and the name');
+  ok(/const ident = own && FromAddress\.allows\(own, state\.accounts\)/.test(js('app.js')), 'a scheduled message is previewed with the address it goes out from');
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

@@ -45,7 +45,7 @@ import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse
 import { threadKeyFrom, normalizeId } from './threading.js';
 import { store } from './store.js';
 import { log } from './log.js';
-import { parseSearchQuery } from './searchQuery.js';
+import { splitBySupport, dateWindow, parseSize } from './searchQuery.js';
 import { isAllowedHost, allowedHosts } from './mailHosts.js';
 
 const jlog = log.scope('jmap');
@@ -570,18 +570,48 @@ export async function markAllRead(path) {
  * termToSearchObject does: only an explicit body: term — or "search
  * everywhere" (fullText) — searches message text.
  */
-function termToFilter({ field, text }, fullText = false) {
+function termToFilter(term, fullText = false) {
+  const { field, text } = term;
   const t = String(text || '').trim();
   if (!t) return null;
   if (field === 'has') return { hasAttachment: true };
+  // No standard condition for a file's name: "has a file" is sent, the name is
+  // checked on the rows, which carry it.
+  if (field === 'filename') return { hasAttachment: true };
+  // minSize is "at least", maxSize "less than" (RFC 8621 §4.4.1).
+  if (field === 'larger') return { minSize: parseSize(t) + 1 };
+  if (field === 'smaller') return { maxSize: parseSize(t) };
+  if (field === 'is') {
+    if (t === 'starred') return { hasKeyword: '$flagged' };
+    return t === 'read' ? { hasKeyword: '$seen' } : { notKeyword: '$seen' };
+  }
+  if (DATE_FIELDS.has(field)) {
+    // Filters on arrival, while the list shows (and the exact check reads) the
+    // Date: header. Mail arrives after it was sent, rarely by more than a day.
+    const w = dateWindow(term);
+    return 'from' in w ? { after: utcDate(w.from - 86400e3) } : { before: utcDate(w.to + 2 * 86400e3) };
+  }
   if (field === 'filetype') return { attachmentName: t.startsWith('.') ? t : `.${t}` };
   if (field === 'from' || field === 'to' || field === 'subject' || field === 'body') return { [field]: t };
   if (fullText) return { text: t };
   return { operator: 'OR', conditions: [{ subject: t }, { from: t }, { to: t }] };
 }
 
+const DATE_FIELDS = new Set(['before', 'after', 'newer_than', 'older_than']);
+// JMAP's UTCDate: seconds, no fraction.
+const utcDate = (ms) => new Date(Math.max(0, ms)).toISOString().replace(/\.\d+Z$/, 'Z');
+
+/** What a JMAP server can be asked (searchQuery.js#splitBySupport). */
+function jmapSupport({ field }) {
+  if (DATE_FIELDS.has(field) || field === 'filename') return 'narrow';
+  return field === 'in' ? null : 'exact';
+}
+
+/** The terms still to be checked on what listMessages returns — see mailClient.js. */
+export const searchResidual = (query) => splitBySupport(query, jmapSupport).residual;
+
 export function buildJmapFilter(query, fullText = false) {
-  const { required, excluded } = parseSearchQuery(query);
+  const { required, excluded } = splitBySupport(query, jmapSupport).native;
   const conditions = [
     ...required.map((t) => termToFilter(t, fullText)).filter(Boolean),
     ...excluded.map((t) => termToFilter(t, fullText)).filter(Boolean)

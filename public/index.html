@@ -209,14 +209,21 @@
         <button type="button" class="compose-btn" id="btn-compose"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span><span>New message</span></button>
       </div>
       <div class="sidebar-scroll">
-        <!-- The fixed views (All inboxes, Starred, Snoozed, …) on top, then one
-             stack per account with its folder tree, then the saved searches. -->
-        <ul class="folder-list smart-list" id="folder-list"></ul>
+        <!-- One stack per account with its folder tree on top, then the fixed
+             views (All inboxes, Snoozed, …) and the saved searches, each in a
+             section that folds away. -->
         <div class="accounts-head" id="accounts-head">
           <span class="accounts-head-label">Accounts</span>
           <button type="button" class="icon-btn" id="btn-tree-toggle" title="Collapse everything" aria-label="Collapse everything"></button>
         </div>
         <div class="account-list" id="account-list"></div>
+        <div class="saved-section views-section" id="views-section">
+          <button type="button" class="saved-head" id="btn-views-toggle" aria-expanded="true" aria-controls="folder-list">
+            <span class="saved-head-label">Views</span>
+            <span class="saved-chev" aria-hidden="true"></span>
+          </button>
+          <ul class="folder-list smart-list" id="folder-list"></ul>
+        </div>
         <div class="saved-section" id="saved-section" hidden>
           <button type="button" class="saved-head" id="btn-saved-toggle" aria-expanded="false" aria-controls="saved-list">
             <span class="saved-head-label">Saved searches</span>
@@ -241,14 +248,21 @@
             <button class="icon-btn" id="btn-menu" title="Toggle sidebar" aria-label="Toggle sidebar"><span class="app-icon" style="--icon:url(/images/sidebar.svg)" aria-hidden="true"></span></button>
             <div class="search">
               <button class="icon-btn" id="btn-search" title="Search" aria-label="Search"><span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span></button>
-              <input id="search-input" type="search" placeholder="Search mail" aria-label="Search mail" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
+              <input id="search-input" type="search" placeholder="Search mail" aria-label="Search mail" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;larger:5M  smaller:500K → by size&#10;after:2026-12-01  before:2026-12-24 → both days included&#10;newer_than:7d  older_than:1y → d, w, m, y&#10;in:sent  in:&quot;Folder name&quot;  in:all → in these folders&#10;is:unread  is:read&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
               <button class="icon-btn small" id="btn-search-clear" title="Clear search" aria-label="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+              <button type="button" class="icon-btn" id="btn-search-filters" title="Search options" aria-label="Search options" aria-haspopup="dialog" aria-expanded="false"><span class="app-icon" style="--icon:url(/images/tune.svg)" aria-hidden="true"></span></button>
             </div>
           </div>
+          <!-- Phone only, and only with several accounts: whose mail this is, and
+               the way to another one (js/accountSwitcher.js fills it). -->
+          <div class="acct-switch" id="acct-switch" hidden></div>
           <!-- Title row: where the list is, how much is unread, and the View
                menu. The connection dot and the refresh spinner only show up
                when there is something to say. -->
           <div class="list-title-row" id="list-title-row">
+            <!-- Wide list only: ticks every row on the page, above the rows'
+                 own boxes. -->
+            <button type="button" class="list-check" id="btn-select-page" title="Select all" aria-label="Select all"></button>
             <h1 class="list-title" id="list-title" data-no-i18n></h1>
             <!-- Phone only: the title opens the folders (mobil-01); this chevron
                  is the real button for it, the title itself only forwards taps. -->
@@ -257,6 +271,8 @@
             <button type="button" id="conn-status" class="conn" title="Connection status" aria-label="Connection status"></button>
             <button type="button" class="icon-btn list-spin" id="btn-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
             <span class="spacer"></span>
+            <!-- The pager moves in here while the list has the whole width. -->
+            <span class="list-pager-slot" id="list-pager-slot"></span>
             <button type="button" class="icon-btn" id="btn-view" title="View" aria-label="View" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/view.svg)" aria-hidden="true"></span></button>
           </div>
           <div class="list-chips" id="list-chips" role="group" aria-label="Filter">
@@ -323,7 +339,7 @@
       </section>
 
       <div class="col-resizer" id="resizer-list" title="Drag to resize"></div>
-      <section class="reading-pane" id="reading-pane">
+      <section class="reading-pane" id="reading-pane" tabindex="-1">
         <!-- Mobile-only sticky header for an open message (the whole row is
              display:none above the phone breakpoint). Two controls, so it is a
              row containing a button rather than a button pretending to be a
@@ -385,19 +401,16 @@
     </div>
     <div class="compose-body" id="compose-body">
       <div class="compose-row c-from-row">
-        <label for="c-identity">From</label>
-        <!-- The account colour of the selected identity (compose.js#syncFromDot). -->
-        <span class="c-from-dot" id="c-from-dot" aria-hidden="true"></span>
-        <select id="c-identity"></select>
-        <span class="app-icon c-from-caret" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span>
-        <!-- Only for an identity with a catch-all domain (Settings → Identities):
-             the part before the @ of the address this message goes out from.
-             Hidden for every other identity — see compose.js#syncFromAlias. -->
-        <span class="c-from-alias" id="c-from-alias" hidden>
-          <span class="c-from-as">Send as</span>
-          <input id="c-from-local" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64">
-          <span class="c-from-domain" id="c-from-domain" data-no-i18n></span>
-        </span>
+        <label for="c-from">From</label>
+        <!-- Who the message goes out as: account colour, name, address
+             (compose.js#paintSender). Opens the picker with every identity and,
+             for a catch-all domain, any address at it (js/fromPicker.js). -->
+        <button type="button" class="c-from-chip" id="c-from" aria-haspopup="dialog" aria-expanded="false" data-no-i18n>
+          <span class="c-from-dot" aria-hidden="true"></span>
+          <span class="c-from-name"></span>
+          <span class="c-from-addr"></span>
+          <span class="app-icon c-from-caret" style="--icon:url(/images/chevron-down.svg)" aria-hidden="true"></span>
+        </button>
       </div>
       <div class="compose-row">
         <label for="c-to">To</label>
@@ -566,9 +579,9 @@
   </div>
 
   <!-- User menu: a popover beside the avatar on a desktop. On a phone it is the
-       More page (mobil-06) above the bottom bar: the profile head with Log out
-       in its corner, a field that narrows the page down, the menu's own tools
-       and then every Settings page, grouped as in Settings. The entries marked
+       More page (mobil-06) above the bottom bar: the profile head, a
+       field that narrows the page down, the menu's own tools, every Settings
+       page, grouped as in Settings, and Log out on its own at the end. The entries marked
        .more-dup step aside there, because the Settings groups below carry the
        same destinations (and click these very buttons — app.js#buildMorePage). -->
   <div class="sheet-backdrop" id="user-menu-backdrop">
@@ -595,6 +608,7 @@
       <div class="sheet-sec">
         <button class="sheet-item" id="btn-run-filters" role="menuitem"><span class="app-icon" style="--icon:url(/images/filter.svg)" aria-hidden="true"></span><span>Run filters</span></button>
         <button class="sheet-item" id="btn-analytics" role="menuitem"><span class="app-icon" style="--icon:url(/images/analytics.svg)" aria-hidden="true"></span><span>Mailbox analytics</span></button>
+        <button class="sheet-item" id="btn-tasks" role="menuitem"><span class="app-icon" style="--icon:url(/images/list.svg)" aria-hidden="true"></span><span>Background tasks</span><span class="sheet-hint" id="user-menu-tasks"></span></button>
       </div>
       <div class="sheet-sec">
         <button class="sheet-item" id="btn-theme" role="menuitem" aria-haspopup="dialog"><span class="app-icon" style="--icon:url(/images/theme.svg)" aria-hidden="true"></span><span>Theme</span><span class="sheet-hint" id="user-menu-theme"></span><span class="app-icon sheet-more" style="--icon:url(/images/chevron-right.svg)" aria-hidden="true"></span></button>
@@ -604,7 +618,9 @@
         <button class="sheet-item more-only" id="btn-more-reload" role="menuitem"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span><span>Reload</span></button>
       </div>
       <div class="sheet-sec sheet-sec-logout">
-        <button class="sheet-item danger" id="btn-logout" role="menuitem" aria-label="Log out"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
+        <!-- Words, never the icon alone: a door with an arrow in a corner was
+             taken for "open" or "share". Asks first (js/logout.js). -->
+        <button class="sheet-item danger" id="btn-logout" role="menuitem"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span class="logout-label"><span>Log out</span><span class="logout-who" id="logout-who" data-no-i18n></span></span></button>
       </div>
       <p class="more-empty" id="more-empty" hidden>Nothing matches</p>
       <div class="user-menu-version" id="user-menu-version" data-no-i18n></div>
@@ -630,6 +646,7 @@
 
 <script src="/js/i18n.js"></script>
 <script src="/js/connection.js"></script>
+<script src="/js/searchSyntax.js"></script>
 <!-- Offline mode, before api.js: it is api.js that reads and writes this
      cache on every request (see public/js/offline.js). -->
 <script src="/js/offlineDb.js"></script>
@@ -637,9 +654,12 @@
 <script src="/js/outbox.js"></script>
 <script src="/js/api.js"></script>
 <script src="/js/dialog.js"></script>
+<script src="/js/tasks.js"></script>
 <script src="/js/timeField.js"></script>
 <script src="/js/scheduleUtil.js"></script>
 <script src="/js/messageFrame.js"></script>
+<script src="/js/messageZoom.js"></script>
+<script src="/js/mailHtml.js"></script>
 <script src="/js/messageFind.js"></script>
 <script src="/js/attachmentViewer.js"></script>
 <script src="/js/oauth.js"></script>
@@ -652,8 +672,15 @@
 <script src="/js/compose.js"></script>
 <script src="/js/eventTime.js"></script>
 <script src="/js/fromAddress.js"></script>
+<script src="/js/fromPicker.js"></script>
 <script src="/js/calendar.js"></script>
 <script src="/js/shortcuts.js"></script>
+<script src="/js/accountSwitcher.js"></script>
+<script src="/js/logout.js"></script>
+<script src="/js/dragMove.js"></script>
+<script src="/js/advancedSearch.js"></script>
+<script src="/js/notifications.js"></script>
+<script src="/js/singlePane.js"></script>
 <script src="/js/app.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
