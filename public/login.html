@@ -175,7 +175,11 @@
     modeBtn.hidden = !allowSignup;
     modeBtn.textContent = I18n.t(signupMode ? 'I already have an account' : 'Create account');
   };
-  modeBtn.addEventListener('click', () => { signupMode = !signupMode; applyMode(); });
+  modeBtn.addEventListener('click', () => {
+    signupMode = !signupMode;
+    document.getElementById('error').textContent = ''; // it was about the other form
+    applyMode();
+  });
   applyMode();
 
   /* ---------- single sign-on (server/oidc.js) ----------
