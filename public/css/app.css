@@ -5507,4 +5507,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   #ct-list .card .row > * { grid-row: 1; }
   #ct-list .card .row > .ct-name { grid-column: 2; }
   #ct-list .card .row > .ct-email { grid-column: 2; grid-row: 2; }
+  #ct-groups .cg-name { flex: 1 0 calc(100% - 40px); }
 }
+/* The matches in a group's "add people" dialog read as a list, not a poster. */
+.cg-editor .cg-pick { text-align: left; }

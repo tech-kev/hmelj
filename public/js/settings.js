@@ -5480,7 +5480,7 @@ const Settings = (() => {
         <input type="checkbox" class="ct-sug" data-i="${i}" ${c.sent ? 'checked' : ''}>
         <span>${esc(c.name || c.email)}</span>
       </label>
-      <span class="set-hint" style="margin:0 0 0 8px">${esc(c.email)}</span>
+      ${c.name && c.name !== c.email ? `<span class="set-hint" style="margin:0 0 0 8px">${esc(c.email)}</span>` : ''}
       <span class="spacer"></span>
       <span class="set-hint" style="margin:0">${c.sent ? `${I18n.t('sent')} ${c.sent}` : ''}${c.sent && c.received ? ' · ' : ''}${c.received ? `${I18n.t('received')} ${c.received}` : ''}</span>
     </div></div>`).join('');
@@ -6866,7 +6866,14 @@ const Settings = (() => {
       // server and are written there through their own route as they are
       // edited — sending them here would be asking contacts.json to store a
       // mirror it must never hold (see server/contactSources.js's header).
-      state.contacts = await API.saveContacts(contacts.filter((c) => !c.synced));
+      //
+      // Whoever arrived on the server since this list was read (a message sent
+      // from the phone meanwhile) is kept: not in the list we started from, so
+      // not something that was deleted here.
+      const startedFrom = new Set((state.contacts || []).map((c) => c.id));
+      const drafted = new Set(contacts.map((c) => c.id));
+      const arrived = (await API.contacts()).filter((c) => !c.synced && !startedFrom.has(c.id) && !drafted.has(c.id));
+      state.contacts = await API.saveContacts([...contacts.filter((c) => !c.synced), ...arrived]);
       contacts = structuredClone(state.contacts);
     } catch (e) {
       toast(I18n.t('Could not save that') + ': ' + e.message, 6000);
@@ -6880,7 +6887,9 @@ const Settings = (() => {
     // open composer would not offer a group until the next full page load.
     let ok = true;
     try {
-      state.contactGroups = await API.saveContactGroups(contactGroups);
+      // A nameless group is named by the server, and it only knows English.
+      state.contactGroups = await API.saveContactGroups(
+        contactGroups.map((g) => (String(g.name || '').trim() ? g : { ...g, name: I18n.t('Group') })));
       contactGroups = structuredClone(state.contactGroups);
     } catch (e) {
       ok = false;
@@ -6920,6 +6929,13 @@ const Settings = (() => {
     filters = await API.filters();
     subjectRules = await API.subjectRules();
     savedSearches = structuredClone(state.savedSearches || []);
+    // Re-read, not taken from the page: the server adds people on send and fills
+    // in names from incoming mail, and another device may have edited the list.
+    // Save writes the WHOLE list, so a stale one here would delete all of that.
+    [state.contacts, state.contactGroups] = await Promise.all([
+      API.contacts().catch(() => state.contacts),
+      API.contactGroups().catch(() => state.contactGroups),
+    ]);
     contactGroups = structuredClone(state.contactGroups || []);
     templates = await API.templates().catch(() => []);
     savedSubjectKey = subjectKey(subjectRules);
