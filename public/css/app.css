@@ -716,10 +716,13 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 /* ---------- message list column header (sort + resize) ---------- */
 .msg-list-header {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 14px; border-bottom: 1px solid var(--border);
+  padding: 6px 14px 6px 16px; border-bottom: 1px solid var(--border); /* 16: a row's own padding and its unread bar */
   background: var(--surface-2); font-size: calc(11px * var(--ui-scale)); color: var(--text-dim);
 }
 .msg-list-header .lh-cb { flex: 0 0 20px; width: 20px; }
+/* The rows only have a checkbox while selecting (above); a column kept free for
+   it here would push the headings a checkbox-width off what they head. */
+#msg-list-pane:not(.select-mode) .msg-list-header .lh-cb { display: none; }
 .msg-list-header .lh-star { flex: 0 0 20px; width: 20px; }
 .msg-list-header .lh-chip { flex: 0 0 20px; width: 20px; }
 .col-head {
@@ -1327,6 +1330,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* A thirty-person invitation must not push the message off the screen. */
 .mv-inv-people { display: block; max-height: 4.5em; overflow-y: auto; }
 .mv-inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mv-inv-answered { margin: 12px 0 0; font-weight: 600; }
 .mv-inv-btn { min-width: 84px; }
 .mv-inv-btn[data-action="accept"] { border-color: var(--accent); color: var(--accent); }
 .mv-inv-btn[data-action="decline"] { border-color: var(--danger); color: var(--danger); }
@@ -4338,9 +4342,11 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .bottom-nav-btn {
     flex: 1; min-width: 0; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 3px; border-radius: 14px; color: var(--text-dim);
-    font-size: calc(12px * var(--ui-scale)); font-weight: 600; line-height: 1.2;
+    font-size: min(calc(12px * var(--ui-scale)), 16px); font-weight: 600; line-height: 1.2;
   }
-  .bottom-nav-btn .app-icon { font-size: calc(24px * var(--ui-scale)); }
+  /* The bar's height is fixed (everything above it reserves it), so at a large
+     app font icon and label stop growing where they still fit. */
+  .bottom-nav-btn .app-icon { font-size: min(calc(24px * var(--ui-scale)), 28px); }
   .bottom-nav-btn > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bottom-nav-btn.active { color: var(--accent); }
   .bottom-nav-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -5130,7 +5136,7 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
 .as-sheet .as-row { flex-wrap: wrap; }
 .as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
 .as-sheet .as-checks { gap: 0 20px; }
-.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; }
+.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; flex-wrap: wrap; justify-content: flex-end; }
 .as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
 @media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }
 /* ---------- background tasks (js/tasks.js, SOF-198/SOF-199) ----------

@@ -20,7 +20,7 @@ import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
-import { answerByMail } from './itip.js';
+import { answerByMail, answerKey } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
@@ -2393,7 +2393,8 @@ app.post('/api/contact-sources/:id/sync', wrap(async (req, res) => {
  *  server's own zone when the setting is empty, which is what a client that has
  *  not sent one yet gets. */
 function viewerTimezone(req) {
-  const asked = String(req.query.tz || '').trim();
+  // Without a request when a snooze writes or removes its calendar reminder.
+  const asked = String(req?.query?.tz || '').trim();
   // Validated by trying it, not by pattern: the set of valid zone names is
   // whatever this Node's ICU knows, and a query parameter is user input.
   if (asked) {
@@ -4131,7 +4132,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       img: ['src', 'alt', 'width', 'height', 'style', 'srcset'],
       font: ['face', 'size', 'color'],
     },
-    allowedSchemes: ['http', 'https', 'mailto', 'cid', 'data'],
+    allowedSchemes: ['http', 'https', 'mailto', 'tel', 'cid', 'data'],
     // A disallowed tag normally has its TEXT kept and only the tag itself
     // dropped — right for <div>/<span>, wrong for <title>. Nearly every HTML
     // mail carries <head><title>Your order is on the way</title></head>, and
@@ -4271,9 +4272,9 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   let allowRemote;
   const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
   if (allowImages || settings.externalImages === 'always') allowRemote = true;
-  else if (settings.externalImages === 'never') allowRemote = false;
+  else if (['never', 'ask'].includes(settings.externalImages)) allowRemote = false;
   else {
-    // 'trusted' and 'ask' modes: a trusted entry can be a SENDER domain
+    // 'trusted' mode: a trusted entry can be a SENDER domain
     // ("Always trust garmin.com" → all images in mail from garmin.com load,
     // wherever they're hosted — newsletters use CDNs) or an image-host domain
     // (matched per image below).
@@ -4331,6 +4332,8 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // it did: press Unsubscribe, open another message, come back, and the same
   // button was sitting there with no record of anything.
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
+  // The same for an invitation that was answered from here.
+  if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4519,6 +4522,7 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
     ? await imap.respondToMeeting(folder, uid, answer)
     : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
 
+  store.noteInvitationAnswer(answerKey(msg.invitation), action);
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send',
     message: `Meeting ${action}: ${msg.invitation.summary || msg.subject || ''}`.trim(),

@@ -163,6 +163,10 @@ function recurrenceLine({ iso, allDay, floating }) {
   return `RECURRENCE-ID:${floating ? compact(String(iso).slice(0, 19)) : compact(new Date(iso).toISOString())}`;
 }
 
+/** What an answer is remembered under (store.js#noteInvitationAnswer). A new
+ *  SEQUENCE is a changed meeting, and that one has not been answered yet. */
+export const answerKey = (inv) => [inv.uid, inv.recurrenceId?.iso || '', inv.sequence || 0].join('|');
+
 const ANSWERS = {
   accept: { partstat: 'ACCEPTED', word: 'Accepted' },
   tentative: { partstat: 'TENTATIVE', word: 'Maybe' },

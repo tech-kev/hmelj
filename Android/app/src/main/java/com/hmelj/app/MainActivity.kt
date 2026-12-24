@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
          * (setSupportMultipleWindows is never enabled), so every link in a
          * message body quietly did nothing here.
          *
-         * http and https only. Like openExternal, this bridge is reachable from
+         * http, https and tel (the dialler) only. Like openExternal, this bridge is reachable from
          * page JS and must not become a general-purpose intent launcher — a
          * `mailto:` is handled by the page itself (it composes in Hmelj), and
          * nothing else is a link a message may hand us.
@@ -269,10 +269,11 @@ class MainActivity : AppCompatActivity() {
         fun openLink(url: String) {
             val uri = try { Uri.parse(url) } catch (e: Exception) { return }
             val scheme = uri.scheme?.lowercase()
-            if (scheme != "https" && scheme != "http") return
+            if (scheme != "https" && scheme != "http" && scheme != "tel") return
             runOnUiThread {
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    // ACTION_DIAL only fills in the number; calling stays the person's press.
+                    startActivity(Intent(if (scheme == "tel") Intent.ACTION_DIAL else Intent.ACTION_VIEW, uri))
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, getString(R.string.no_browser_for_signin), Toast.LENGTH_LONG).show()
                 }

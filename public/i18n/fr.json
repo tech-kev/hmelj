@@ -604,7 +604,7 @@
     "The end must be after the start": "La fin doit être après le début",
     "Only the owner of this mailbox can change its out-of-office reply": "Seul le propriétaire de cette boîte peut modifier sa réponse d'absence",
     "Select…": "Sélectionner…",
-    "None (select)": "Aucun (sélection)",
+    "None (select)": "Aucun",
     "With star": "Suivis",
     "Without star": "Non suivis",
     "All {n} on this page are selected.": "Les {n} messages de cette page sont sélectionnés.",
@@ -2103,8 +2103,6 @@
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
     "This is the first message": "C’est le premier message",
-    "the file is empty": "le fichier est vide",
-    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Une nouvelle version de Hmelj est prête. Elle se chargera d’elle-même dès que plus rien de non enregistré ne sera ouvert.",
     "Reload now": "Recharger maintenant",
     "Reload anyway?": "Recharger quand même ?",
@@ -2153,7 +2151,9 @@
     "Unknown time zone": "Fuseau horaire inconnu",
     "Delete “{title}”?": "Supprimer « {title} » ?",
     "Stop sharing {name}?": "Ne plus partager « {name} » ?",
-    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule."
+    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule.",
+    "the file is empty": "le fichier est vide",
+    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici"
   },
   "prefixes": [
     [

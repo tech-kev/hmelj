@@ -375,6 +375,16 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   }
 }
 
+/** Which cached messages a flag snapshot shows to be gone from the folder.
+ *  An answer with nothing in it proves nothing, and neither does a gap in an
+ *  Exchange answer (non-numeric ids): there an item is also left out when
+ *  reading it failed. Both wait for the full scan, as before. */
+export function goneUids(cachedUids, flagRows) {
+  if (!flagRows.length) return [];
+  const here = new Set(flagRows.map((r) => cache.uidKey(r.uid)));
+  return cachedUids.filter((u) => /^\d+$/.test(String(u)) && !here.has(cache.uidKey(u)));
+}
+
 export async function pollFolder(uKey, account, folder, { force = false, limit = null, tick = null, statusAt = 0 } = {}) {
   // The user's own choice (Settings > General), not a fixed constant — read
   // fresh each call (cheap: local JSON file, no network) so a change takes
@@ -483,6 +493,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // cached count the same way an in-app mutation's is (adjustFolderCounts),
   // rather than waiting for the next cycle's STATUS to correct it.
   let flagsChanged = 0;
+  let removed = 0;
   try {
     const cachedUids = cache.getCachedUids(uKey, account.id, path);
     // ...but not when the scan above ALREADY covered every cached message.
@@ -511,6 +522,15 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
         const r = cache.applyFlagsSnapshot(uKey, account.id, path, flagRows);
         flagsChanged = r.changed;
         if (r.changed) cache.adjustFolderCounts(uKey, account.id, path, { unseenDelta: r.unseenDelta });
+        // Every cached UID was asked about, so one that did not come back is no
+        // longer in the folder: deleted or moved by another client. Without
+        // this it stayed in the list for up to ~20 minutes, refresh button
+        // included, because only a full-depth scan prunes.
+        const gone = goneUids(cachedUids, flagRows);
+        if (gone.length) {
+          cache.adjustFolderCounts(uKey, account.id, path, cache.removeMessages(uKey, account.id, path, gone));
+          removed = gone.length;
+        }
       }
     }
   } catch (e) {
@@ -527,7 +547,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // count too, but that's not drift and it has its own handling (notifications
   // above, and no badge-only push below), so it's excluded here rather than
   // being lumped in and mislabelled.
-  const drifted = !newUids.length && (flagsChanged || unseenAfter !== unseenBefore);
+  const drifted = !newUids.length && (flagsChanged || removed || unseenAfter !== unseenBefore);
   if (newUids.length || drifted) {
     // Re-read the real count from the server before telling anyone. The
     // broadcast carries the new unread total (server/events.js), and the

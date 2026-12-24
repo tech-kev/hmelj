@@ -198,6 +198,7 @@ for (const [why, opts, init] of [
   ['the caret is in a contenteditable', { activeTag: 'CE' }, { key: 'r' }],
   ['Alt is held (a menu accelerator)', {}, { key: 'r', altKey: true }],
   ['Meta is held (the OS owns it)', {}, { key: 'r', metaKey: true }],
+  ['something else has already answered it (Enter in a dialog)', {}, { key: 'r', defaultPrevented: true }],
 ]) {
   const { calls, fire } = makeCtx({ messages: MSGS, openUid: 2, open: { uid: 2 }, ...opts });
   fire(init);
