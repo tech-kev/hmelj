@@ -2758,7 +2758,7 @@ const draftCounts = new Map();
  * single change this backs, always right; reconcileFolders() still runs afterward (once the
  * op is actually confirmed, not racing it) to true up any drift from another client. */
 function adjustUnreadCounts(m, delta) {
-  const folderPath = m.folder || state.currentFolder;
+  const folderPath = rowCtx(m).folder;
   const accountId = m.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null);
   const a = state.accounts.find((x) => x.id === accountId);
   // Does this folder feed the account badge? The server already decided (see
@@ -2849,7 +2849,7 @@ async function quickDelete(m, { confirm = true } = {}) {
     ? I18n.t('Delete this conversation ({n} messages)?').replace('{n}', uids.length)
     : I18n.t('Delete this message?');
   if (confirm && !await Dialog.confirm(prompt, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
-  const { folder, accountId } = msgCtx(m);
+  const { folder, accountId } = rowCtx(m);
   const op = trackMutation(API.deleteMsgs(folder, uids, accountId));
   const idx = state.messages.indexOf(m);
   if (idx !== -1) state.messages.splice(idx, 1);
@@ -2897,7 +2897,7 @@ async function quickDelete(m, { confirm = true } = {}) {
 function deleteIsReversible(m) {
   const mode = state.settings?.deleteBehavior || 'trash';
   if (mode === 'expunge') return false;
-  const { folder, accountId } = msgCtx(m);
+  const { folder, accountId } = rowCtx(m);
   const acc = state.accounts.find((a) => a.id === (accountId || state.currentAccount));
   return !(acc?.trashFolder && folder === acc.trashFolder);
 }
@@ -2993,7 +2993,7 @@ function offerUndoDelete(m, folder, accountId, res, uids = [m.uid]) {
  */
 function refileFor(m, box) {
   if (!m) return null;
-  const { folder, accountId } = msgCtx(m);
+  const { folder, accountId } = rowCtx(m);
   const acc = state.accounts.find((a) => a.id === (accountId || state.currentAccount));
   if (!acc) return null;
   const target = box === 'junk' ? acc.junkFolder : acc.archiveFolder;
@@ -3291,8 +3291,9 @@ async function replyFromRow(m, mode) {
  *  conversation is starred or unstarred as a whole. */
 async function quickToggleStar(m) {
   const on = !rowStarred(m);
+  const { folder, accountId } = rowCtx(m);
   try {
-    await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+    await trackMutation(API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], accountId));
   } catch (err) {
     toast('Could not star message: ' + err.message);
     return;
@@ -3783,7 +3784,7 @@ async function snoozeRowAt(m, at) {
   // The ROW's own folder and account, not the view's. In "All inboxes" there is
   // no ambient account and each row can belong to a different one — the same
   // resolution every other row action goes through (see quickRefile).
-  const { folder, accountId } = msgCtx(m);
+  const { folder, accountId } = rowCtx(m);
   const rowAccount = accountId || (state.currentAccount !== 'all' ? state.currentAccount : null);
   // Only asked when there is somewhere to put it: a question with one possible
   // answer is not a question. Cancelling the dialog abandons the whole snooze,
@@ -6218,6 +6219,20 @@ function rowUids(m) {
   return m.threadUids?.length ? m.threadUids : [m.uid];
 }
 
+/** The mailbox rowUids(m) are in — what an action on the whole row has to name.
+ *  msgCtx(m) is where the row's NEWEST message is, which for a conversation you
+ *  answered last is Sent (see cache.js#threadRowToMessage's threadFolder). */
+function rowCtx(m) {
+  const { folder, accountId } = msgCtx(m);
+  return { folder: (m.threadUids?.length && m.threadFolder) || folder, accountId };
+}
+
+/** Is this row ticked? By the keys it puts into the selection, which for such a
+ *  conversation do not include its own rowKey. */
+function rowPicked(m) {
+  return rowKeys(m).some((k) => state.selected.has(k));
+}
+
 /* ---------- row identity ----------
  *
  * A uid identifies a message inside ONE folder of ONE account, and nowhere
@@ -6272,7 +6287,7 @@ function rowKey(m) {
 function rowKeys(m) {
   const fb = rowFallback();
   const account = m?.account?.id || fb.account;
-  const folder = m?.folder || fb.folder;
+  const folder = (m?.threadUids?.length && m.threadFolder) || m?.folder || fb.folder;
   return rowUids(m).map((u) => makeRowKey(account, folder, u));
 }
 
@@ -6762,7 +6777,7 @@ function buildRow(m) {
   const acctLabel = chipAccount
     ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
   li.innerHTML = `
-    <label class="cb" title="Select"><input type="checkbox" ${state.selected.has(rowKey(m)) ? 'checked' : ''}></label>
+    <label class="cb" title="Select"><input type="checkbox" ${rowPicked(m) ? 'checked' : ''}></label>
     ${starBtnHtml(m)}
     ${chip}<span class="m-from"${fromTitle ? ` title="${escAttr(fromTitle)}"` : ''}>${esc(fromLabel)}</span>
     <!-- data-no-i18n: this span holds the user's MAIL, not the app's own words
@@ -6802,8 +6817,9 @@ async function toggleRowStar(m) {
   // to move the whole thread — otherwise unstarring a row it says is starred
   // would leave it starred, because some OTHER message in it still is.
   const on = !rowStarred(m);
+  const { folder, accountId } = rowCtx(m);
   try {
-    await trackMutation(withMsgCtx(m, (folder, acct) => API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], acct)));
+    await trackMutation(API.flags(folder, rowUids(m), on ? ['\\Flagged'] : [], on ? [] : ['\\Flagged'], accountId));
   } catch (err) {
     toast('Could not star message: ' + err.message);
     return;
@@ -6826,12 +6842,12 @@ function toggleRowPicked(li, m) {
     setSelectMode(true);
     return;
   }
-  if (state.selected.has(rowKey(m))) for (const k of keys) state.selected.delete(k);
+  if (rowPicked(m)) for (const k of keys) state.selected.delete(k);
   else for (const k of keys) state.selected.add(k);
   li.className = rowClassName(m);
-  const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(rowKey(m));
+  const cb = li.querySelector('.cb input'); if (cb) cb.checked = rowPicked(m);
   const av = li.querySelector('.mr-av');
-  if (av) av.setAttribute('aria-pressed', String(state.selected.has(rowKey(m))));
+  if (av) av.setAttribute('aria-pressed', String(rowPicked(m)));
   updateSelectToolbar();
 }
 
@@ -6852,7 +6868,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
   const acctLabel = chipAccount ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
   const tag = chipAccount && multi && acctStyle !== 'label'
     ? `<span class="mr-tag" title="${escAttr(chipAccount.label)}"><span class="mr-tag-dot" aria-hidden="true"></span><span class="mr-tag-name" data-no-i18n>${esc(chipAccount.label)}</span></span>` : '';
-  const picked = state.selected.has(rowKey(m));
+  const picked = rowPicked(m);
   const who = person.name || person.address || fromLabel;
   const archive = refileFor(m, 'archive');
   const snooze = snoozeMenuItems(m, 0, 0)[0];
@@ -7032,7 +7048,7 @@ function rowClassName(m) {
   const key = rowKey(m);
   const cursor = state.cursorKey != null && state.cursorKey === key ? ' cursor' : '';
   return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
-    (state.selectMode && state.selected.has(key) ? ' picked' : '') + cursor;
+    (state.selectMode && rowPicked(m) ? ' picked' : '') + cursor;
 }
 
 /**
@@ -7340,7 +7356,7 @@ function patchList() {
       // Nothing it draws has changed — only the row states that live in its
       // class (open, picked, keyboard cursor) can have moved.
       li.className = rowClassName(m);
-      const cb = li.querySelector('.cb input'); if (cb) cb.checked = state.selected.has(key);
+      const cb = li.querySelector('.cb input'); if (cb) cb.checked = rowPicked(m);
     } else {
       // New, or something it draws changed (read, star, a reply, the count of
       // a conversation that just grew): rebuild just this row, in place.
@@ -9761,7 +9777,7 @@ function folderTreeItems(folders, { account = null, onPick, disabled = () => fal
 /** The Move page for one row (or the open message): the row's own account,
  *  never another one — a message cannot move between accounts. */
 async function moveMenuPage(m, { title = 'Move' } = {}) {
-  const { folder } = msgCtx(m);
+  const { folder } = rowCtx(m);
   const acc = accountOf(m);
   const account = state.accounts.find((a) => a.id === acc) || null;
   const folders = await API.folders(acc || undefined);
@@ -9800,12 +9816,12 @@ async function moveMenuPage(m, { title = 'Move' } = {}) {
  * simply not offered when a server does not say.
  */
 async function moveRowTo(m, target) {
-  const { folder, accountId } = msgCtx(m);
+  const { folder, accountId } = rowCtx(m);
   if (target === folder) return;
   const uids = rowUids(m);
   let res;
   try {
-    res = await trackMutation(withMsgCtx(m, (f, acct) => API.move(f, uids, target, acct)));
+    res = await trackMutation(API.move(folder, uids, target, accountId));
   } catch (e) { toast('Move failed: ' + e.message); return; }
   const idx = state.messages.indexOf(m);
   if (idx !== -1) state.messages.splice(idx, 1);
@@ -10135,7 +10151,7 @@ async function runBatch(keys, fn, delta) {
     return delta < 0 ? unread : (m.threadUids ? m.threadCount : 1) - unread;
   };
   const wanted = new Set(keys);
-  const moved = state.messages.filter((m) => wanted.has(rowKey(m)));
+  const moved = state.messages.filter((m) => rowKeys(m).some((k) => wanted.has(k)));
   let results;
   try {
     results = await batchOp(keys, fn);

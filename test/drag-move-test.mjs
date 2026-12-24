@@ -25,13 +25,13 @@ const mailboxOf = (k) => { const [account, folder] = k.split(SEP); return { acco
 console.log('what is dragged');
 {
   const a = key('A', 'INBOX', 1), b = key('A', 'INBOX', 2), c = key('A', 'INBOX', 3);
-  const convo = { key: a, keys: [a, b] };
-  eq(D.dragged({ key: c, keys: [c] }), { kind: 'row', keys: [c], allInList: false, count: 1 }, 'a plain row: itself');
+  const convo = { keys: [a, b] };
+  eq(D.dragged({ keys: [c] }), { kind: 'row', keys: [c], allInList: false, count: 1 }, 'a plain row: itself');
   eq(D.dragged(convo).keys, [a, b], 'a conversation: every message of it');
   const selected = new Set([a, b, c]);
   eq(D.dragged(convo, { selectMode: true, selected }), { kind: 'selection', keys: [a, b, c], allInList: false, count: 3 },
     'a ticked row: the whole selection');
-  eq(D.dragged({ key: 'x', keys: ['x'] }, { selectMode: true, selected }).keys, ['x'], 'an unticked row beside a selection: only itself');
+  eq(D.dragged({ keys: ['x'] }, { selectMode: true, selected }).keys, ['x'], 'an unticked row beside a selection: only itself');
   eq(D.dragged(convo, { selectMode: false, selected }).kind, 'row', 'a leftover selection outside select mode does not count');
   eq(D.dragged(convo, { selectMode: true, selected, allInList: true, total: 240 }).count, 240, 'the whole list chosen: its total, not the page');
 }

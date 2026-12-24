@@ -33,7 +33,7 @@ const DragMove = (() => {
    * the "n selected" in the toolbar does.
    */
   function dragged(row, { selectMode = false, selected = new Set(), allInList = false, total = 0 } = {}) {
-    if (selectMode && selected.has(row.key)) {
+    if (selectMode && row.keys.some((k) => selected.has(k))) {
       return { kind: 'selection', keys: [...selected], allInList, count: allInList ? total : selected.size };
     }
     return { kind: 'row', keys: row.keys, allInList: false, count: row.keys.length };
@@ -125,7 +125,7 @@ const DragMove = (() => {
     const { m, key, id } = press;
     press = null;
     const allInList = !!state.selectAllList && state.selectAllList === listSignature();
-    const what = dragged({ key, keys: rowKeys(m) },
+    const what = dragged({ keys: rowKeys(m) },
       { selectMode: state.selectMode, selected: state.selected, allInList, total: Number(state.total) || 0 });
     drag = {
       ...what, m, key, id, x: e.clientX, y: e.clientY,
@@ -208,7 +208,11 @@ const DragMove = (() => {
       head.classList.toggle('drop-no', !canHold(head.dataset.acct));
     }
     const keys = new Set(drag.keys);
-    for (const li of $$('#msg-list .msg-row[data-key]')) li.classList.toggle('drag-source', keys.has(li.dataset.key));
+    const byKey = messagesByKey();
+    for (const li of $$('#msg-list .msg-row[data-key]')) {
+      const m = byKey.get(li.dataset.key);
+      li.classList.toggle('drag-source', !!m && rowKeys(m).some((k) => keys.has(k)));
+    }
   }
 
   /** Is there anything to look for inside this account at all? */
