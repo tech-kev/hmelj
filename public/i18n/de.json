@@ -96,7 +96,7 @@
     "Moved out of Archive": "Aus dem Archiv verschoben",
     "No Junk folder is set for this account": "Für dieses Konto ist kein Spam-Ordner festgelegt",
     "No Archive folder is set for this account": "Für dieses Konto ist kein Archivordner festgelegt",
-    "These last two are what \"Mark as spam\" and \"Move to Archive\" mean for this account. Set either to (None) and that entry stops appearing in the message menus.": "Diese letzten beiden bestimmen, was „Als Spam melden“ und „Ins Archiv verschieben“ für dieses Konto bedeuten. Setze einen davon auf (Keiner), und der Eintrag verschwindet aus den Nachrichtenmenüs.",
+    "These last two are what \"Mark as spam\" and \"Move to Archive\" mean for this account. Set either to (None) and that entry stops appearing in the message menus.": "Diese letzten beiden bestimmen, was „Als Spam melden“ und „Ins Archiv verschieben“ für dieses Konto bedeuten. Setze einen davon auf „(Keine)“, und der Eintrag verschwindet aus den Nachrichtenmenüs.",
     "Keep the screen on": "Bildschirm eingeschaltet lassen",
     "Copy address": "Adresse kopieren",
     "Right-click (or long-press) for options": "Rechtsklick (oder lange drücken) für Optionen",
@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Heute",
     "Remind me": "Erinnere mich",
-    "Stay quiet when mail notifications are": "Nicht stören, wenn Mail-Benachrichtigungen",
+    "Stay quiet when mail notifications are": "Ruhig bleiben, wenn auch Mail-Benachrichtigungen ruhen",
     "Whatever the event asks for": "Wie vom Termin vorgegeben",
     "At the time of the event": "Zum Zeitpunkt des Termins",
     "minutes before": "Minuten vorher",
@@ -2124,7 +2124,34 @@
     "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
     "Device": "Gerät",
     "This file is not a font": "Diese Datei ist keine Schriftart",
-    "Your mailbox password": "Dein Postfachpasswort"
+    "Your mailbox password": "Dein Postfachpasswort",
+    "That is not a valid folder name": "Das ist kein gültiger Ordnername",
+    "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
+    "This cannot be empty": "Das darf nicht leer sein",
+    "Special folders cannot be renamed or deleted": "Spezialordner lassen sich nicht umbenennen oder löschen",
+    "That time has already passed": "Dieser Zeitpunkt liegt schon in der Vergangenheit",
+    "Follow up on a message": "Nachricht nachfassen",
+    "Snoozed in Hmelj.": "In Hmelj zurückgestellt.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "In Hmelj zurückgestellt: liegt bis dahin in {folder} und kommt dann nach {target} zurück.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nichts zurückgestellt. Halte eine Nachricht gedrückt, um sie zurückzustellen.",
+    "The invitation names no organizer to answer": "In der Einladung steht kein Organisator, dem man antworten könnte",
+    "The connection to the mail server was lost": "Die Verbindung zum Mailserver ist abgebrochen",
+    "Choose a folder": "Ordner wählen",
+    "Fill in at least one rule, or choose “All messages”.": "Fülle mindestens eine Regel aus oder wähle „Alle Nachrichten“.",
+    "Add at least one action.": "Füge mindestens eine Aktion hinzu.",
+    "Choose a folder for the action.": "Wähle einen Ordner für die Aktion.",
+    "Enter a valid email address to redirect to.": "Gib eine gültige E-Mail-Adresse zum Umleiten ein.",
+    "Write the text of the automatic reply.": "Schreibe den Text der automatischen Antwort.",
+    "Not a valid regular expression": "Kein gültiger regulärer Ausdruck",
+    "not a valid regular expression": "kein gültiger regulärer Ausdruck",
+    "nothing to find": "es fehlt der zu suchende Text",
+    "Rule {n}": "Regel {n}",
+    "What is in Trash already is deleted permanently.": "Was schon im Papierkorb liegt, wird endgültig gelöscht.",
+    "The end is before the start": "Das Ende liegt vor dem Beginn",
+    "Unknown time zone": "Unbekannte Zeitzone",
+    "Delete “{title}”?": "„{title}“ löschen?",
+    "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt."
   },
   "prefixes": [
     [
@@ -2358,6 +2385,10 @@
     [
       "To: ",
       "An: "
+    ],
+    [
+      "The mail server refused: ",
+      "Der Mailserver hat abgelehnt: "
     ]
   ],
   "regexes": [
@@ -2552,6 +2583,14 @@
     [
       "^\"(.*)\" may or may not have been sent$",
       "„$1“ wurde möglicherweise gesendet, möglicherweise nicht"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "der Ausdruck ist zu langsam und würde den Server bei jeder Mail aufhalten"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "der zu suchende Text ist länger als $1 Zeichen"
     ]
   ]
 }

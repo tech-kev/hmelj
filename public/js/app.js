@@ -652,20 +652,28 @@ function themeColorsForFrame() {
 
 /* ---------- date formatting ---------- */
 const MONTHS = { get list() { return I18n.months(); } };
-function fmtDate(d, { long = false } = {}) {
+/** The time of day, by Settings › Time format. */
+function fmtTime(d) {
+  d = new Date(d);
+  const min = String(d.getMinutes()).padStart(2, '0');
+  if (state.settings.timeFormat === '12') return `${d.getHours() % 12 || 12}:${min} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+  return `${String(d.getHours()).padStart(2, '0')}:${min}`;
+}
+
+/** The date of an all-day event, which is kept as UTC midnight. */
+function fmtDay(ms) {
+  const u = new Date(ms);
+  return fmtDate(new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), 12), { dateOnly: true });
+}
+
+function fmtDate(d, { long = false, dateOnly = false } = {}) {
   if (!d) return '';
   d = new Date(d);
   const s = state.settings;
   const pad = (n) => String(n).padStart(2, '0');
-  let time;
-  if (s.timeFormat === '12') {
-    const h = d.getHours() % 12 || 12;
-    time = `${h}:${pad(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-  } else {
-    time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
+  const time = fmtTime(d);
   const today = new Date();
-  if (!long && d.toDateString() === today.toDateString()) return time;
+  if (!long && !dateOnly && d.toDateString() === today.toDateString()) return time;
   let date;
   switch (s.dateFormat) {
     case 'MM/DD/YYYY': date = `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`; break;
@@ -675,16 +683,23 @@ function fmtDate(d, { long = false } = {}) {
   }
   // Non-today rows in the compact list column also get the time now (used to
   // be date-only); the date cell has no nowrap so this wraps to two lines.
-  return `${date} ${time}`;
+  return dateOnly ? date : `${date} ${time}`;
 }
 
 /* ---------- folders ---------- */
 // Names of SVGs in public/images (see iconHtml), not glyphs: the sidebar draws
 // them as masks so they follow the theme and the selected row's colour.
 const FOLDER_ICONS = { '\\Inbox': 'inbox', '\\Drafts': 'compose', '\\Sent': 'send', '\\Junk': 'spam', '\\Trash': 'trash', '\\Archive': 'archive' };
-function folderIcon(f) {
+const FOLDER_ROLES = { '\\Drafts': 'draftsFolder', '\\Sent': 'sentFolder', '\\Junk': 'junkFolder', '\\Trash': 'trashFolder', '\\Archive': 'archiveFolder' };
+/** The account's own mapping (Settings > Folders) decides which folder is the
+ *  Trash, not the server's flag: that is where mail really goes. The flag only
+ *  speaks for a role the account says nothing about. */
+function folderIcon(f, account) {
   if (f.path.toUpperCase() === 'INBOX') return 'inbox';
-  return FOLDER_ICONS[f.specialUse] || 'folder';
+  const a = account || {};
+  const role = Object.keys(FOLDER_ROLES).find((use) => a[FOLDER_ROLES[use]] === f.path);
+  if (role) return FOLDER_ICONS[role];
+  return (!a[FOLDER_ROLES[f.specialUse]] && FOLDER_ICONS[f.specialUse]) || 'folder';
 }
 
 /** The sidebar's account order, from settings.accountOrder (server-side, so
@@ -892,6 +907,7 @@ function renderNoAccountState() {
 const SIDEBAR_OPEN_KEY = 'hmelj-sidebar-open';
 const SAVED_OPEN_KEY = '\u0000saved';
 const VIEWS_OPEN_KEY = '\u0000views';
+const COLUMN_OPEN_KEY = '\u0000column';
 let sidebarOpenState = null;
 const folderCache = new Map();    // accountId -> folder list, as /api/folders returns it
 const folderLoads = new Map();    // accountId -> the request in flight
@@ -968,11 +984,19 @@ function ensureFolders(accountId, { maxAge = Infinity } = {}) {
 
 /** Re-reads the folder lists of the OTHER accounts whose stacks are open, so
  *  their numbers move with everything else. Throttled: loadFolders() runs
- *  after nearly every action, and these are a request per account. */
+ *  after nearly every action, and these are a request per account. An account
+ *  the server has just reported a change for is asked again at once (see
+ *  foldersOutdated). */
 function refreshOpenStacks(maxAge = 20e3) {
   const want = activeAccounts().filter((a) => a.id !== state.currentAccount && isStackOpen(a));
   if (!want.length) return;
-  Promise.all(want.map((a) => ensureFolders(a.id, { maxAge }))).then(() => renderAccounts());
+  Promise.all(want.map((a) => ensureFolders(a.id, { maxAge: folderLoadedAt.has(a.id) ? maxAge : 0 }))).then(() => renderAccounts());
+}
+
+/** Something changed in this mailbox (every one, without an id): its cached
+ *  folder list is drawn until the next refresh, but counts as too old for it. */
+function foldersOutdated(accountId) {
+  if (accountId) folderLoadedAt.delete(accountId); else folderLoadedAt.clear();
 }
 
 /**
@@ -1080,7 +1104,7 @@ async function openSmartInbox() {
   state.starredOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
-  if (!starred) AccountSwitcher.remember(target);
+  AccountSwitcher.remember(target);
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
   else await openFolder('INBOX');
 }
@@ -1148,7 +1172,7 @@ function sidebarShape() {
     if (!list) { parts.push('?'); continue; }
     const walk = (n) => {
       const open = n.kids.length && isFolderOpen(a.id, n.f);
-      parts.push(n.f.path, n.f.name, n.f.specialUse || '', n.kids.length ? (open ? 'o' : 'c') : 'l');
+      parts.push(n.f.path, n.f.name, folderIcon(n.f, a), n.kids.length ? (open ? 'o' : 'c') : 'l');
       if (open) n.kids.forEach(walk);
     };
     buildFolderTree(list).roots.forEach(walk);
@@ -1216,6 +1240,9 @@ function buildAccountStacks(host) {
       setOpenFlags([[treeKey(a.id), !open]]);
       renderAccounts();
     });
+    // The arrow and the count beside it are not part of that button (the menu
+    // button sits between them), but look like it.
+    head.addEventListener('click', (e) => { if (!e.target.closest('button')) $('.acct-toggle', head).click(); });
     $('.row-more', head).addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       menuAt(r.left, r.bottom + 4);
@@ -1258,7 +1285,7 @@ function folderRow(a, n, depth) {
     + (kids
       ? `<button type="button" class="tree-chev" aria-expanded="${open}" aria-label="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`
       : '<span class="tree-chev" aria-hidden="true"></span>')
-    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
+    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f, a), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
     + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Folder menu'))}" title="${escAttr(I18n.t('Folder menu'))}">${iconHtml('more')}</button>`;
   if (kids) {
     $('.tree-chev', li).addEventListener('click', () => {
@@ -2567,7 +2594,23 @@ async function createFolderAt(fullPath, accountId = state.currentAccount) {
     await API.createFolder(fullPath, accountId);
     toast(`${I18n.t('Folder created')}: ${fullPath}`);
     await reloadFoldersOf(accountId);
-  } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + e.message, 6000); }
+    revealInSidebar(accountId, fullPath);
+    renderAccounts();
+  } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + I18n.t(e.message), 6000); }
+}
+
+/** Gives a folder a new path: Rename with another name, Move with another
+ *  parent. The server takes mutes, filters and the rest along and answers with
+ *  the account fields that changed. The list follows it as well: the old path
+ *  is gone, so a list still pointed at it, or at a folder inside it, would sit
+ *  there empty with no explanation. Throws what the server refused. */
+async function renameFolderPath(accountId, path, target, d) {
+  const res = await API.renameFolder(path, target, accountId);
+  Object.assign(acctById(accountId) || {}, res?.account);
+  await reloadFoldersOf(accountId);
+  if (state.currentAccount !== accountId) return;
+  const cur = String(state.currentFolder);
+  if (cur === path || cur.startsWith(path + d)) await openFolder(target + cur.slice(path.length));
 }
 
 /** Folders a date sweep may run on: not the ones with a job of their own.
@@ -2680,14 +2723,9 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
           if (!next || next === leaf) return;
           const target = parent + next.split(d).join(' ').trim();
           try {
-            await API.renameFolder(path, target, accountId);
+            await renameFolderPath(accountId, path, target, d);
             toast(I18n.t('Renamed'));
-            await reloadFoldersOf(accountId);
-            // Following it matters more than it sounds: the old path is gone,
-            // so a list still pointed at it would sit there empty with no
-            // explanation.
-            if (viewingFolder(accountId, path)) openFolder(target);
-          } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + e.message, 6000); }
+          } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + I18n.t(e.message), 6000); }
         },
       });
       // A new parent, same rules as Rename (it IS a rename, to another path).
@@ -2750,10 +2788,10 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       label: 'Delete folder', danger: true,
       onClick: async () => {
         if (!await Dialog.confirm(
-          `${I18n.t('Delete the folder')} "${path}" ${I18n.t('and every message in it?')}`,
+          I18n.t('Delete the folder “{name}” and every message in it?').replace('{name}', () => path),
           { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
         try {
-          await API.deleteFolder(path, accountId);
+          Object.assign(account, (await API.deleteFolder(path, accountId))?.account);
           toast(I18n.t('Folder deleted'));
           await reloadFoldersOf(accountId);
           if (viewingFolder(accountId, path)) openFolder('INBOX');
@@ -3606,16 +3644,25 @@ async function paintToday({ quiet = false } = {}) {
   const scroller = ul; // .msg-list is its own scroll container
   const keepScroll = quiet ? scroller?.scrollTop || 0 : 0;
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  const from = d0.getTime(), to = from + 864e5;
+  const from = d0.getTime(), to = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1).getTime();
+  const allDayNow = Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate());
   // Each source on its own: a calendar that cannot be read must not take the
   // unread mail down with it.
   const [events, snoozed, unread] = await Promise.all([
-    API.calendarEvents(from, to).then((r) => r.events || []).catch(() => null),
+    // An all-day event is stored midnight to midnight UTC, so by the clock
+    // yesterday's runs an hour or two into today: it goes by its dates instead.
+    API.calendarEvents(from, to).then((r) => (r.events || []).filter((ev) => !ev.allDay
+      || (ev.start <= allDayNow && ev.end > allDayNow))).catch(() => null),
     API.snoozed().catch(() => null),
     API.unified('inbox', { unread: true, hideMuted: true }).then((r) => r.messages || []).catch(() => null),
     refreshFollowUps().catch(() => {}),
   ]);
   if (seq !== todaySeq || state.currentFolder !== TODAY_FOLDER) return;
+  // An all-day event runs from UTC midnight to UTC midnight, whatever the
+  // viewer's clock says (server/calendarEvents.js), so east of Greenwich
+  // yesterday's still overlaps the first hours of today.
+  const utcDay = Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate());
+  const agenda = events?.filter((ev) => !ev.allDay || (ev.start < utcDay + 864e5 && ev.end > utcDay));
   const due = state.followUps?.due || [];
   const back = (snoozed || []).filter((s) => s.wakeAt < to).sort((a, b) => a.wakeAt - b.wakeAt);
   const fresh = (unread || []).filter((m) => new Date(m.date).getTime() >= from);
@@ -3641,7 +3688,7 @@ async function paintToday({ quiet = false } = {}) {
   };
   const tagOf = (accountId) => activeAccounts().length > 1 ? acctTagHtml(state.accounts.find((x) => x.id === accountId)) : '';
 
-  section('calendar', 'Calendar', events?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line({
+  section('calendar', 'Calendar', agenda?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line({
     lead: iconLead('calendar', ev.color || ''),
     title: esc(ev.summary || I18n.t('(no title)')),
     time: esc(ev.allDay ? I18n.t('All day') : `${timeOf(ev.start)}–${timeOf(ev.end)}`),
@@ -3970,7 +4017,7 @@ async function unsnoozeRow(m) {
 async function refreshSnoozed() {
   // Non-fatal: without it the sidebar badge is stale, which is not a reason to
   // break whatever else the caller was doing.
-  state.snoozed = await API.snoozed().catch(() => []);
+  state.snoozed = await API.snoozed().catch(() => state.snoozed);
   paintSnoozedBadge();
 }
 
@@ -3999,7 +4046,7 @@ function paintSnoozed() {
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length) {
     ul.innerHTML = '';
-    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
+    ul.appendChild(listEmptyRow({ title: 'All done', text: isMobileViewport() ? 'Nothing snoozed. Press and hold a message to snooze it.' : 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
     return;
   }
   ul.innerHTML = '';
@@ -5921,6 +5968,7 @@ function connectEvents() {
     // through to the reconcile below, same as before.
     try {
       const d = JSON.parse(e.data || '{}');
+      foldersOutdated(d.account);
       // Skipped while one of our own writes is in flight: this total was
       // computed server-side before that write landed, so applying it here is
       // exactly the "badge bounces back to the old number" case.
@@ -6196,8 +6244,7 @@ function rowKey(m) {
 /** Every key a row's actions may touch — one per message of a conversation,
  *  all in the row's own folder (see rowUids on why the thread's uids are the
  *  ones listed in THIS folder). */
-function rowKeys(m) {
-  const fb = rowFallback();
+function rowKeys(m, fb = rowFallback()) {
   const account = m?.account?.id || fb.account;
   const folder = (m?.threadUids?.length && m.threadFolder) || m?.folder || fb.folder;
   return rowUids(m).map((u) => makeRowKey(account, folder, u));
@@ -6450,8 +6497,10 @@ async function collectListKeys(request, total, { onPage = null, stopped = () => 
     if (data._local) throw new Error(I18n.t('Not available offline'));
     for (const m of data.messages || []) {
       // The rows of a single folder name neither account nor folder; the ones
-      // on screen by now may belong to another.
-      for (const u of rowUids(m)) keys.add(makeRowKey(m.account?.id || fallback.account, m.folder || fallback.folder, u));
+      // on screen by now may belong to another. The keys are rowKeys', as for
+      // a ticked row: a conversation answered last is drawn from Sent while
+      // its uids are the Inbox's, and pairing the two would hit other mail.
+      for (const k of rowKeys(m, fallback)) keys.add(k);
     }
     if (!(data.messages || []).length) break;
   }
@@ -7607,8 +7656,12 @@ function setSidebarOpen(open) {
   // leaving the sidebar visibly open with no backdrop to catch an
   // outside-tap and close it again.
   $('#sidebar-backdrop').hidden = !open;
+  $('#btn-menu').setAttribute('aria-expanded', String(open));
   paintBottomNav();
 }
+/** The folder column where nobody just opened or shut it: on a desktop the way
+ *  its button last left it on this device, on a phone the shut sheet. */
+const sidebarAtRest = () => !isMobileViewport() && openMap()[COLUMN_OPEN_KEY] !== 0;
 function closeSidebarIfMobile() {
   if (isMobileViewport()) setSidebarOpen(false);
 }
@@ -7681,7 +7734,7 @@ function bindBottomNav() {
   // whatever was open in the old shape is put away rather than morphed.
   matchMedia('(max-width: 900px)').addEventListener('change', (e) => {
     closeUserMenu();
-    setSidebarOpen(!e.matches);
+    setSidebarOpen(sidebarAtRest());
   });
 }
 
@@ -8347,8 +8400,10 @@ function inviteWhen(inv) {
   const s = inv.start, e = inv.end;
   if (!s) return '';
   if (inv.allDay) {
-    const from = fmtDate(s.iso, { long: false });
-    return e && e.iso !== s.iso ? `${from} – ${fmtDate(e.iso, { long: false })}` : from;
+    // Dates, not moments: no time of day, no zone, and an end that names the
+    // day AFTER the last one.
+    const from = Date.parse(s.iso), to = e ? Date.parse(e.iso) - 864e5 : from;
+    return to > from ? `${fmtDay(from)} – ${fmtDay(to)}` : fmtDay(from);
   }
   if (s.floating) {
     const t = (x) => String(x.iso).replace('T', ' ').slice(0, 16);
@@ -8358,7 +8413,7 @@ function inviteWhen(inv) {
   if (!e) return from;
   // Same day: the end needs only its time, which is how anyone reads a meeting.
   const sameDay = new Date(s.iso).toDateString() === new Date(e.iso).toDateString();
-  return `${from} – ${sameDay ? fmtDate(e.iso, { long: false }).split(' ').pop() : fmtDate(e.iso, { long: true })}`;
+  return `${from} – ${sameDay ? fmtTime(e.iso) : fmtDate(e.iso, { long: true })}`;
 }
 
 /** What kind of calendar message this is, in a word. */
@@ -8387,7 +8442,8 @@ function invitationHtml(msg) {
   if (inv.attendees.length) {
     // Everyone, but the count first: a 30-person invitation should say 30
     // rather than filling the pane before the message starts.
-    const list = inv.attendees.map((a) => addrChip(a)).join(', ');
+    // Each with their answer, which on a reply is the whole message.
+    const list = inv.attendees.map((a) => addrChip(a) + (INVITE_ANSWER[a.status] ? ` · ${esc(I18n.t(INVITE_ANSWER[a.status]))}` : '')).join(', ');
     rows.push([`${I18n.t('Attendees')} (${inv.attendees.length})`, `<span class="mv-inv-people">${list}</span>`]);
   }
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
@@ -8402,6 +8458,9 @@ function invitationHtml(msg) {
     </div>` : ''}
   </div>`;
 }
+
+/** An attendee's PARTSTAT in words; NEEDS-ACTION is no answer and says nothing. */
+const INVITE_ANSWER = { ACCEPTED: 'Accepted', DECLINED: 'Declined', TENTATIVE: 'Maybe' };
 
 const INVITE_VERB = {
   accept: { title: 'Accept', done: 'Accepted' },
@@ -8828,7 +8887,7 @@ function folderChipHtml(msg) {
     || (path.includes('/') ? path.slice(path.lastIndexOf('/') + 1)
       : /^INBOX\./i.test(path) ? path.slice(path.lastIndexOf('.') + 1)
         : path);
-  const icon = iconHtml(known ? folderIcon(known) : 'folder');
+  const icon = iconHtml(known ? folderIcon(known, state.accounts.find((a) => a.id === (msg.__account || state.currentAccount))) : 'folder');
   return `<span class="mv-folder" title="${escAttr(path)}">${icon}<span data-no-i18n>${esc(leaf)}</span></span>`;
 }
 
@@ -9752,19 +9811,6 @@ function stickCardToTop(card, done) {
  * to be a <select> of bare paths, which is unreadable once folders nest.
  */
 
-/** The icon a folder wears in a menu: the account's special folders by role,
- *  everything else a plain folder. */
-function menuFolderIcon(f, account) {
-  if (String(f.path).toUpperCase() === 'INBOX' || f.specialUse === '\\Inbox') return 'inbox';
-  const a = account || {};
-  if (f.specialUse === '\\Drafts' || f.path === a.draftsFolder) return 'compose';
-  if (f.specialUse === '\\Sent' || f.path === a.sentFolder) return 'send';
-  if (f.specialUse === '\\Junk' || f.path === a.junkFolder) return 'spam';
-  if (f.specialUse === '\\Trash' || f.path === a.trashFolder) return 'trash';
-  if (f.specialUse === '\\Archive' || f.path === a.archiveFolder) return 'archive';
-  return 'folder';
-}
-
 /**
  * One menu entry per folder, in tree order (the server sends depth-first, see
  * server/folderTree.js), indented by DISPLAY depth — `parent`, to any depth.
@@ -9793,7 +9839,7 @@ function folderTreeItems(folders, { account = null, onPick, disabled = () => fal
   };
   const inbox = shown.find((f) => String(f.path).toUpperCase() === 'INBOX');
   return shown.map((f) => ({
-    icon: menuFolderIcon(f, account),
+    icon: folderIcon(f, account),
     label: folderLabel(f) || f.path,
     plain: true,
     indent: depthOf(f),
@@ -9950,16 +9996,9 @@ async function moveFolderTo(path, newParent, d, leaf, accountId = state.currentA
     return;
   }
   try {
-    await API.renameFolder(path, target, accountId);
-  } catch (e) { toast(I18n.t('Could not move the folder') + ': ' + e.message, 6000); return; }
-  toast(`${I18n.t('Moved to')} ${newParent || I18n.t('Top level')}`);
-  await reloadFoldersOf(accountId);
-  if (accountId !== state.currentAccount) return;
-  // Same reason Rename follows the folder: the old path is gone, and a list
-  // still pointed at it (or at a folder inside it) would sit there empty.
-  const cur = state.currentFolder;
-  if (cur === path) openFolder(target);
-  else if (String(cur).startsWith(path + d)) openFolder(target + cur.slice(path.length));
+    await renameFolderPath(accountId, path, target, d);
+    toast(`${I18n.t('Moved to')} ${newParent || I18n.t('Top level')}`);
+  } catch (e) { toast(I18n.t('Could not move the folder') + ': ' + I18n.t(e.message), 6000); }
 }
 
 /* ---------- view headers dialog ---------- */
@@ -10481,7 +10520,11 @@ function bindToolbar() {
   });
   $('#search-input').addEventListener('input', (e) => { onSearchInput(e); updateSearchClearBtn(); });
   $('#btn-search-clear').addEventListener('click', clearSearch);
-  $('#btn-menu').addEventListener('click', () => setSidebarOpen($('#sidebar').classList.contains('collapsed')));
+  $('#btn-menu').addEventListener('click', () => {
+    const open = $('#sidebar').classList.contains('collapsed');
+    setSidebarOpen(open);
+    if (!isMobileViewport()) setOpenFlags([[COLUMN_OPEN_KEY, open]]);
+  });
   $('#sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false));
   $('#btn-mv-back').addEventListener('click', () => closeMessage());
   $('#btn-mv-star')?.addEventListener('click', (e) => readingAct('star', e.currentTarget));
@@ -10531,7 +10574,7 @@ function bindToolbar() {
         try { matched += (await API.runFilters('INBOX', a.id)).matched; } catch { /* skip unreachable */ }
       }
     } else {
-      matched = (await API.runFilters(state.currentFolder)).matched;
+      try { matched = (await API.runFilters(state.currentFolder)).matched; } catch (e) { return toast(e.message); }
     }
     toast(`Filters matched ${matched} message(s)`);
     loadMessages(); loadFolders();
@@ -10800,7 +10843,7 @@ async function boot() {
   state.isAdmin = !!session.isAdmin; // the user menu's head says so
   // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the
   // breakpoint later (a tablet rotated past it) is bindBottomNav's listener.
-  setSidebarOpen(!isMobileViewport());
+  setSidebarOpen(sidebarAtRest());
   // Re-probes safe-area insets (see index.html's __applyInsets) on rotation/
   // chrome changes — but NOT on a keyboard-driven resize: an on-screen
   // keyboard opening also fires 'resize', and probing while it's open/

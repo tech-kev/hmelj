@@ -2103,6 +2103,14 @@
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
+    "That is not a valid folder name": "To ni veljavno ime mape",
+    "Delete the folder “{name}” and every message in it?": "Izbrišem mapo »{name}« in vsa sporočila v njej?",
+    "This cannot be empty": "To ne sme biti prazno",
+    "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati",
+    "That time has already passed": "Ta čas je že mimo",
+    "Follow up on a message": "Vrni se k sporočilu",
+    "Snoozed in Hmelj.": "Preloženo v Hmelju.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Preloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}.",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Nova različica Hmelja je pripravljena. Naložila se bo sama, ko ne bo odprto nič neshranjenega.",
     "Reload now": "Osveži zdaj",
     "Reload anyway?": "Vseeno osvežiti?",
@@ -2124,7 +2132,26 @@
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
-    "Your mailbox password": "Vaše geslo poštnega predala"
+    "Your mailbox password": "Vaše geslo poštnega predala",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite.",
+    "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili",
+    "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena",
+    "Choose a folder": "Izberite mapo",
+    "Fill in at least one rule, or choose “All messages”.": "Izpolnite vsaj eno pravilo ali izberite »Vsa sporočila«.",
+    "Add at least one action.": "Dodajte vsaj eno dejanje.",
+    "Choose a folder for the action.": "Izberite mapo za dejanje.",
+    "Enter a valid email address to redirect to.": "Vnesite veljaven e-poštni naslov za preusmeritev.",
+    "Write the text of the automatic reply.": "Napišite besedilo samodejnega odgovora.",
+    "Not a valid regular expression": "Neveljaven regularni izraz",
+    "not a valid regular expression": "neveljaven regularni izraz",
+    "nothing to find": "manjka iskano besedilo",
+    "Rule {n}": "Pravilo {n}",
+    "What is in Trash already is deleted permanently.": "Kar je že v košu, bo trajno izbrisano.",
+    "The end is before the start": "Konec je pred začetkom",
+    "Unknown time zone": "Neznan časovni pas",
+    "Delete “{title}”?": "Izbrišem »{title}«?",
+    "Stop sharing {name}?": "Preneham deliti »{name}«?",
+    "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje."
   },
   "prefixes": [
     [
@@ -2358,6 +2385,10 @@
     [
       "To: ",
       "Za: "
+    ],
+    [
+      "The mail server refused: ",
+      "Poštni strežnik je zavrnil: "
     ]
   ],
   "regexes": [
@@ -2552,6 +2583,14 @@
     [
       "^\"(.*)\" may or may not have been sent$",
       "»$1« je bilo morda poslano, morda pa ne"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "izraz je prepočasen in bi ob vsakem sporočilu zaustavil strežnik"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "iskano besedilo je daljše od $1 znakov"
     ]
   ]
 }

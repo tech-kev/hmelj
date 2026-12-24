@@ -56,14 +56,14 @@ const TimeField = (() => {
 
   /** Date + time for one instant: ids `${id}-date` and `${id}-time`. `ms` null
    *  leaves both empty. */
-  function dateTimeHtml(id, ms, { dateAttrs = '', timeAttrs = '' } = {}) {
+  function dateTimeHtml(id, ms, { dateAttrs = '', timeAttrs = '', future = false } = {}) {
     let day = '', time = '';
     if (ms != null && Number.isFinite(+ms)) {
       const d = new Date(+ms);
       day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
       time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
-    return `<span class="hm-datetime"><input type="date" id="${esc(id)}-date" value="${day}" ${dateAttrs}>${
+    return `<span class="hm-datetime"${future ? ` data-hm-future="${esc(id)}"` : ''}><input type="date" id="${esc(id)}-date" value="${day}" ${dateAttrs}>${
       html(time, `id="${esc(id)}-time" ${timeAttrs}`)}</span>`;
   }
 
@@ -89,7 +89,8 @@ const TimeField = (() => {
     el.setAttribute('aria-invalid', String(t === null));
     if (t) el.value = format(t);
   });
-  // A dialog's OK (button or Enter) with a time it cannot read stays open, the
+  // A dialog's OK (button or Enter) with a time it cannot read — or one already
+  // gone where only a later one makes sense (`future`) — stays open, the
   // field marked and focused. Without this the caller's "not a valid date"
   // toast came AFTER the dialog had closed — and in the event editor that
   // threw away the title, the attendees and the notes over one typo. Capture
@@ -101,9 +102,15 @@ const TimeField = (() => {
       ? !!e.target.closest('.dialog-buttons [data-value="ok"]')
       : e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !e.target.closest('.dialog-buttons');
     if (!isOk) return;
-    const bad = [...modal.querySelectorAll('input[data-hm-time]')]
+    let bad = [...modal.querySelectorAll('input[data-hm-time]')]
       .find((el) => !el.hidden && !el.disabled && parse(el.value) === null);
-    if (!bad) return;
+    if (!bad) {
+      const ahead = modal.querySelector('.hm-datetime[data-hm-future]');
+      const at = ahead ? readDateTime(ahead.dataset.hmFuture, ahead) : null;
+      if (at === null || !(at <= Date.now())) return;
+      bad = ahead.querySelector('input');
+      window.toast?.(I18n.t('That time has already passed'), 5000);
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
     bad.classList.add('invalid');
@@ -114,6 +121,9 @@ const TimeField = (() => {
   document.addEventListener('click', blockBadTime, true);
   document.addEventListener('keydown', blockBadTime, true);
   document.addEventListener('input', (e) => {
+    // Any change to the pair answers "already passed"; OK asks again.
+    const marked = e.target?.closest?.('.hm-datetime')?.querySelector('input[type="date"].invalid');
+    if (marked) { marked.classList.remove('invalid'); marked.setAttribute('aria-invalid', 'false'); }
     if (e.target?.matches?.('input[data-hm-time].invalid') && parse(e.target.value) !== null) {
       e.target.classList.remove('invalid');
       e.target.setAttribute('aria-invalid', 'false');

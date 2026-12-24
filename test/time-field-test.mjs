@@ -56,8 +56,8 @@ console.log('\nleaving the field rewrites it, or marks it');
 console.log('\na dialog does not close on a time it cannot read');
 {
   const mk = (value, extra = {}) => ({ value, hidden: false, disabled: false, classList: { add() {} }, setAttribute() {}, focus() {}, select() {}, ...extra });
-  const press = (fields, ev = {}) => {
-    const modal = { querySelectorAll: () => fields };
+  const press = (fields, ev = {}, pair = null) => {
+    const modal = { querySelectorAll: () => fields, querySelector: () => pair };
     let stopped = false;
     listeners.click({ type: 'click', target: { closest: (s) => (s === '.dialog' ? modal : s.includes('[data-value="ok"]') ? {} : null) },
       preventDefault() {}, stopImmediatePropagation() { stopped = true; }, ...ev });
@@ -66,6 +66,11 @@ console.log('\na dialog does not close on a time it cannot read');
   ok(press([mk('25:00')]), 'OK with "25:00" is held back');
   ok(!press([mk('14:30'), mk('')]), 'a readable or empty time lets it through');
   ok(!press([mk('zz', { hidden: true })]), 'a hidden field (all-day event) does not count');
+  // A snooze or a send-later asks for a time still ahead.
+  const pair = (date, time) => ({ dataset: { hmFuture: 'at' }, querySelector: (sel) => (sel.includes('time') ? mk(time) : mk(date)) });
+  ok(press([mk('08:00')], {}, pair('2020-01-02', '08:00')), 'a moment already gone keeps it open where only a later one makes sense');
+  ok(!press([mk('08:00')], {}, pair('2999-01-02', '08:00')), 'one still ahead goes through');
+  ok(!press([mk('')], {}, pair('', '')), 'left empty is the caller\'s business');
 }
 
 console.log('\na date and a time, read as one instant');

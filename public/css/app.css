@@ -430,6 +430,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(16px * var(--ui-scale)); color: var(--text-dim);
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 .icon-btn.small { width: 26px; height: 26px; font-size: calc(13px * var(--ui-scale)); }
 /* Checked/pressed state for an icon-btn used as a toggle (e.g. the list toolbar's
    Unread-only / Show-muted buttons) — same "selected chip" treatment as .msg-row.picked
@@ -3356,6 +3358,7 @@ body .hm-datetime input:not([type="checkbox"]):not([type="radio"]) { min-width: 
 body .hm-datetime input[type="date"] { flex: 1 1 auto; width: auto; }
 body .hm-datetime input[data-hm-time] { flex: 0 0 8em; width: 8em; }
 /* Repeats the attribute to outrank `.dialog input:not(…):not(…)` and `.card input…`. */
+html body .hm-datetime input[type="date"].invalid,
 html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger); outline-color: var(--danger); }
 
 /* The "which of these collections do you want?" list — a Google account brings
@@ -3657,15 +3660,16 @@ body.calendar-mode .calendar-pane { display: flex; }
 
 /* An event, filled with its calendar's colour. --on-c is the ink that reads on
    it (calendar.js#inkOn). */
+/* The time comes first and small, and the chip is wider than the cell's own
+   padding would have it: a column is about 120px, and the title needs them. */
 .cal-chip {
-  display: flex; align-items: baseline; width: 100%; min-width: 0; margin-top: 4px; padding: 3px 8px;
+  display: flex; align-items: baseline; gap: 4px; width: calc(100% + 8px); min-width: 0; margin: 4px -4px 0; padding: 3px 4px 3px 6px;
   border-radius: 7px; background: var(--c, var(--accent)); color: var(--on-c, var(--on-accent));
   font-size: calc(13px * var(--ui-scale)); font-weight: 500; line-height: 1.4; text-align: left;
 }
 .cal-chip:hover { filter: brightness(1.08); }
 .cal-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; }
-.cal-chip-time::before { content: ', '; }
+.cal-chip-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; white-space: pre; font-size: .85em; }
 .cal-more { margin-top: 4px; padding: 3px 8px; border-radius: 7px; color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); font-weight: 500; line-height: 1.4; }
 .cal-more:hover { background: var(--hover); }
 
@@ -4075,7 +4079,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
 .sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
 .sidebar .row-more:focus-visible { opacity: 1; }
-.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: none; }
+.sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+.sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
 /* "Accounts" heading with the fold-everything button. */
 .accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
@@ -4087,7 +4092,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
 .acct-stack { position: relative; }
 .acct-stack.open:not(:last-child) { margin-bottom: 8px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; cursor: pointer; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
   flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
@@ -4143,7 +4148,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 @media (max-width: 900px), (hover: none) {
   .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
-  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: inline-block; }
+  .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+  .sidebar .f-count:has(+ .row-more:focus-visible) { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar .row-more { transition: none; }
@@ -5496,6 +5502,13 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .views-section + .saved-section { margin-top: 6px; }
 }
 
+/* ===== Kalender: kurze Termine im Zeitraster (SOF-192) ===== */
+.cal-block.short { flex-direction: row; gap: 5px; padding-block: 2px; }
+.cal-block.short .cal-block-title { white-space: nowrap; min-width: 0; }
+.cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
+/* What is wrong, above a dialog's buttons (dialog.js#complain). */
+.dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
+
 /* ---------- a new version is waiting (js/appUpdate.js) ----------
    In the flow at the top, like the offline bar: it must never cover the text it
    is waiting for. */
@@ -5513,3 +5526,20 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .update-bar:not([hidden]) ~ .main { --sat: 0px; }
 #app.offline .update-bar { --sat: 0px; }
 @media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }
+
+/* A question that lists what it is about, one folder per line (mass delete and
+   archive in the mailbox analytics), is shown with its line breaks. */
+.dialog-message:not(.an-plan-body) { white-space: pre-line; }
+
+/* Mailbox analytics: the hint keeps its distance from the search box. */
+.an-search + .set-hint { margin-top: 8px; }
+/* The head of the task list wraps before its close button is pushed out. */
+.tasks-head { flex-wrap: wrap; position: relative; padding-right: 52px; }
+.tasks-head [data-act="close"] { position: absolute; right: 8px; top: 8px; }
+@media (max-width: 900px) {
+  /* A folder's name has the line to itself: beside its numbers it was squeezed
+     down to a letter or two. */
+  #analytics-modal .an-table .an-c-name { flex: 1 0 100%; }
+  /* A filter's name before its buttons, which then share the next line. */
+  .f-row .row > b.grow { flex: 1 1 60%; }
+}
