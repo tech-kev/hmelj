@@ -86,7 +86,9 @@ import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
-import { queryNeedsBodySearch, queryNeedsAttachmentSearch, extractStarredTerm } from './searchQuery.js';
+import {
+  queryNeedsBodySearch, onlyAttachmentTerms, queryUsesFields, extractStarredTerm, splitFolderTerms, resolveFolders, resolveDates,
+} from './searchQuery.js';
 import * as subjectRules from './subjectRules.js';
 import { groupByKey, mergeGroupResults } from './unifiedMerge.js';
 import { log } from './log.js';
@@ -1265,7 +1267,7 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
     const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : user;
     try {
       const r = await runAsAccount(runUser, a.id, () => imap.listMessages(folder, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly }));
-      return { total: r.total, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
+      return { total: r.total, incomplete: r.incomplete, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
     } catch (e) {
       log.scope('unified').warn(`Live fetch failed for ${a.label}/${folder}:`, e.message);
       return { total: 0, messages: [] };
@@ -1273,7 +1275,10 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
   }));
   const merged = perAccount.flatMap((r) => r.messages).sort((x, y) => new Date(y.date || 0) - new Date(x.date || 0));
   const total = perAccount.reduce((s, r) => s + r.total, 0);
-  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize) };
+  return {
+    total, messages: merged.slice((page - 1) * pageSize, page * pageSize),
+    ...(perAccount.some((r) => r.incomplete) ? { incomplete: true } : {}),
+  };
 }
 
 /**
@@ -1442,7 +1447,9 @@ function searchFolderPaths(folders, account) {
     const sent = folders.find((f) => f.path === account.sentFolder && f.path !== all.path);
     return sent ? [all.path, sent.path] : [all.path];
   }
-  return starredFolderPaths(folders, account);
+  // Without the \Flagged view: starredFolderPaths would take it as the answer,
+  // and "everywhere" would mean the starred messages only.
+  return starredFolderPaths(folders.filter((f) => f.specialUse !== '\\Flagged'), account);
 }
 
 /**
@@ -1466,52 +1473,104 @@ function searchFolderPaths(folders, account) {
  * where requireAuth already resolved the right one — including the owner-key swap for
  * a shared account, which re-wrapping in the VIEWER's identity would undo.
  */
-/* ---------- filetype: / has:attachment ----------
+/* ---------- what a search could not cover ----------
  *
- * These are the one kind of term no mail server can answer (see
- * searchQuery.js#ATTACHMENT_FIELDS), so they are cache-only — the exact mirror
- * of is:starred, which is live-only. Two consequences the routes below have to
- * handle rather than paper over:
- *
- *  1. They cannot be combined with a term that MUST go live. Refusing that
- *     combination in a sentence beats running half of it and returning a list
- *     that looks like an answer.
- *  2. An account whose backend does not supply filenames — Graph and EWS both
- *     hand back only "has attachments", true or false — cannot contribute to a
- *     filetype: search at all. Its messages are simply absent from the result,
- *     which is invisible unless the answer says so. `notSearched` is that
- *     saying-so; the browser puts it under the results.
+ * Some accounts never say what a term asks about: Microsoft and Exchange report
+ * that a message has attachments but not their names, and Microsoft reports no
+ * sizes (a live search can still ask it; the cached rows can't). Their messages
+ * are simply absent from such a result, which is invisible unless the answer
+ * says so. These two lists are that saying-so; the browser puts them under the
+ * results (app.js#searchScopeRow). Absent, not empty, when there is nothing to
+ * say.
  */
-const FILENAMES_FROM = new Set(['imap']);
+const FILENAMES_FROM = new Set(['imap', 'jmap']);
 
-function attachmentSearchGaps(q, accounts) {
-  if (!q || !queryNeedsAttachmentSearch(q)) return [];
-  // has:attachment alone is answerable everywhere — the boolean is cached for
-  // every backend. Only a filetype: term needs the names.
-  if (!/(^|\s)[+-]?filetype:/i.test(q)) return [];
-  return (accounts || []).filter((a) => !FILENAMES_FROM.has(a.type || 'imap')).map((a) => a.label || a.email);
+function searchGaps(q, accountList, { live = false } = {}) {
+  const names = (list) => list.map((a) => a.label || a.email);
+  const filenames = q && queryUsesFields(q, ['filetype', 'filename'])
+    ? names(accountList.filter((a) => !FILENAMES_FROM.has(a.type || 'imap'))) : [];
+  const sizes = q && !live && queryUsesFields(q, ['larger', 'smaller'])
+    ? names(accountList.filter((a) => a.type === 'graph')) : [];
+  return { ...(filenames.length ? { notSearched: filenames } : {}), ...(sizes.length ? { notSearchedSize: sizes } : {}) };
 }
 
-/** The combinations that cannot both be honoured. Returns a sentence, or null. */
-function attachmentSearchConflict(q, { starred = false, needsLive = false } = {}) {
-  if (!q || !queryNeedsAttachmentSearch(q)) return null;
-  if (starred) return 'is:starred and filetype:/has:attachment cannot be combined — one is answered live by the mail server, the other from the local cache.';
-  if (needsLive) return 'body: and filetype:/has:attachment cannot be combined unless the account has a search index — one needs a live search, the other the local cache.';
-  return null;
+/** What the search box sent, taken apart once for both list routes: `starred`
+ *  and the in: terms are questions for the route itself, `q` is what is left for
+ *  the cache and the mail servers — with its dates pinned to the asking
+ *  person's own days. */
+function readSearch(req) {
+  const { terms: inTerms, rest } = splitFolderTerms(req.query.q || '');
+  const { starred, rest: text } = extractStarredTerm(rest);
+  return { inTerms, starred, q: resolveDates(text, { timezone: viewerTimezone(req) }) };
 }
 
-async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, label = 'sweep' }) {
+/**
+ * A search that names its folders (`in:`), for one account or all of them.
+ *
+ * Folder by folder, by the rule a single folder already follows: from the cache
+ * where the folder is cached — but asking the server when the cache holds only
+ * its newest part and found nothing there — and from the server for the folders
+ * that are never cached (Archive, Drafts, Spam, Trash). `everywhere` is the
+ * link under the results: all of them live, message text included.
+ *
+ * `targets` is [{account, run, ownerKey}], see sweepLive.
+ */
+async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere }) {
+  const unknown = new Map();
+  const full = await Promise.all(targets.map(async (t) => {
+    const folders = await foldersFor(t.account, t.ownerKey, t.run);
+    const r = resolveFolders(inTerms, folders, t.account);
+    for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
+    return { ...t, folders: r.paths, rows: new Map(folders.map((f) => [f.path, f])) };
+  }));
+  const wantFlagged = starred || flaggedOnly;
+  let partial = false;
+  const cached = ({ account, ownerKey, rows }, path, need) => {
+    if (!config.cacheEnabled || !cache.hasSyncedBefore(ownerKey, account.id, path)) return null;
+    if (q && !cache.bodySearchServable(q, [account])) return null;
+    const r = cache.queryFolder(ownerKey, account.id, path, {
+      page: 1, pageSize: need, q, unreadOnly, flaggedOnly: wantFlagged,
+      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex,
+    });
+    const onServer = rows.get(path)?.total;
+    if (onServer == null || cache.countRows(ownerKey, account.id, path) < onServer) {
+      if (starred || !r.total) return null;
+      partial = true;
+    }
+    return r;
+  };
+  const swept = await sweepLive(full, {
+    page, pageSize, q, unreadOnly, flaggedOnly: wantFlagged,
+    fullText: everywhere, cached: everywhere ? null : cached, label: 'in:',
+  });
+  // Only a name no account knows is worth mentioning: in:rechnungen over three
+  // accounts is a fine question when one of them has that folder.
+  const nowhere = [...unknown].filter(([, n]) => n === targets.length).map(([name]) => name);
+  return {
+    ...swept, page, pageSize,
+    scope: everywhere ? 'folders-live' : (partial ? 'cache' : 'folders'),
+    foldersSwept: full.reduce((n, t) => n + t.folders.length, 0),
+    ...(nowhere.length ? { unknownFolders: nowhere } : {}),
+    ...searchGaps(q, targets.map((t) => t.account), { live: everywhere }),
+  };
+}
+
+async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, cached = null, label = 'sweep' }) {
   const need = page * pageSize;
   const stlog = log.scope('search');
   const t0 = Date.now();
   const sweptFolders = targets.reduce((n, t) => n + t.folders.length, 0);
-  const perAccount = await Promise.all(targets.map(async ({ account, run, folders }) => {
+  let incomplete = false;
+  const perAccount = await Promise.all(targets.map(async (target) => {
+    const { account, run, folders } = target;
     const messages = [];
     let total = 0;
     for (const path of folders) {
       try {
-        const r = await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
+        const r = cached?.(target, path, need)
+          || await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
         total += r.total;
+        if (r.incomplete) incomplete = true;
         // Every row carries its own folder and account: the results genuinely span
         // both, and the client opens/stars/moves by exactly these (app.js#withMsgCtx,
         // batchOpInner). Without them a click would act on whatever folder the list
@@ -1536,7 +1595,7 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
   // folders you have, so a "search felt slow" report can be checked against the real
   // number rather than guessed at.
   stlog.debug(`${label} swept ${sweptFolders} folder(s) across ${targets.length} account(s) in ${Date.now() - t0}ms — ${total} hit(s)`);
-  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize) };
+  return { total, messages: merged.slice((page - 1) * pageSize, page * pageSize), ...(incomplete ? { incomplete } : {}) };
 }
 
 /** The folder list to sweep for one account, preferring the cached folder tree and
@@ -1544,9 +1603,12 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
  *  that has never finished a sync) — better one extra LIST round-trip than silently
  *  searching nothing. */
 async function starredFoldersFor(account, ownerKey, run, pick = starredFolderPaths) {
-  let folders = cache.getFolders(ownerKey, account.id);
-  if (!folders.length) folders = await run(() => imap.listFolders()).catch(() => []);
-  return pick(folders, account);
+  return pick(await foldersFor(account, ownerKey, run), account);
+}
+
+async function foldersFor(account, ownerKey, run) {
+  const folders = cache.getFolders(ownerKey, account.id);
+  return folders.length ? folders : run(() => imap.listFolders()).catch(() => []);
 }
 
 /**
@@ -1586,10 +1648,10 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   const list = accounts.listAccounts().filter((a) => !a.disabled);
   // ?pageSize= only from "select all in this list" (app.js#selectedKeys), capped.
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || store.getSettings().messagesPerPage);
-  // `is:starred` is a flag predicate, not text — split it off so everything below
-  // (the cache SQL builder, the IMAP/EWS criteria builders, queryNeedsBodySearch) only
-  // ever sees the text part of what was typed. See searchQuery.js#extractStarredTerm.
-  const { starred: starredSearch, rest: q } = extractStarredTerm(req.query.q || '');
+  // `is:starred` is a flag predicate, not text, and in: names folders — both are split
+  // off so everything below (the cache SQL builder, the IMAP/EWS criteria builders,
+  // queryNeedsBodySearch) only ever sees what a message can be matched against.
+  const { starred: starredSearch, inTerms, q } = readSearch(req);
   const unreadOnly = req.query.unread === '1';
   // Toolbar's ★ filter (public/js/app.js's #btn-starred-only). In the unified view
   // it needs no scope of its own: this route already spans every account and every
@@ -1609,44 +1671,45 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // configured on a shared account is correctly seen too — see that function.
   const hideMuted = req.query.hideMuted === '1';
   const mutedPairs = hideMuted ? mutedPairsForGroups(groups) : null;
+  const me = { id: currentUser().userId, username: currentUser().username };
+  const asTarget = (a) => ({
+    account: a,
+    ownerKey: a.shared ? userKey(a.ownerUsername) : currentUser().userKey,
+    run: (fn) => runAsAccount(a.shared ? { id: a.ownerId, username: a.ownerUsername } : me, a.id, fn),
+  });
+
+  // Folders named in the query replace this view's own, Sent box and muted folders
+  // included: they were asked for by name.
+  if (inTerms.length) {
+    const r = await searchFolders(list.map(asTarget), {
+      inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account',
+    });
+    return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
+  }
+
   // `is:starred` takes over the whole route: it is answered live, from every folder of
   // every account, which is the one thing neither the cache path nor unifiedLive (INBOX
   // only, per account) can do. The Sent box keeps its own scope — searching every
   // folder from there would answer a question nobody asked.
-  // Before either live branch: a filetype:/has: term can only be answered from
-  // the cache, so a query carrying one must not be sent down a live path at all.
-  const attachConflict = attachmentSearchConflict(q, {
-    starred: starredSearch, needsLive: !cache.bodySearchServable(q, list),
-  });
-  if (attachConflict) return res.status(400).json({ error: attachConflict });
-  const attachOnly = !!q && queryNeedsAttachmentSearch(q);
-  const attachGaps = attachmentSearchGaps(q, list);
-
   if (starredSearch) {
-    const me = { id: currentUser().userId, username: currentUser().username };
     const targets = await Promise.all(list.map(async (a) => {
-      const ownerKey = a.shared ? userKey(a.ownerUsername) : currentUser().userKey;
-      const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : me;
-      const run = (fn) => runAsAccount(runUser, a.id, fn);
+      const { ownerKey, run } = asTarget(a);
       const folders = box === 'sent'
         ? [a.sentFolder || 'Sent']
         : await starredFoldersFor(a, ownerKey, run);
       return { account: a, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
     }));
     const starredResult = await sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
-    return res.json({ total: starredResult.total, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred' });
+    return res.json({ ...starredResult, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred', ...searchGaps(q, list, { live: true }) });
   }
   // "Search everywhere", the unified view's own version of the per-folder route's
   // scope=account branch: every account, every folder, live, header and body.
-  // …and "search everywhere" is a live sweep, so it is the other path a
-  // filetype: term must not take. It falls through to the cache below instead,
-  // which is where the filenames are.
-  if (q && req.query.scope === 'account' && !attachOnly) {
-    const me = { id: currentUser().userId, username: currentUser().username };
+  // A query of nothing but attachment terms falls through to the cache below
+  // instead: no mail server can be asked about them, so a sweep would have to read
+  // every message of every folder (see searchQuery.js#onlyAttachmentTerms).
+  if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const targets = await Promise.all(list.map(async (a) => {
-      const ownerKey = a.shared ? userKey(a.ownerUsername) : currentUser().userKey;
-      const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : me;
-      const run = (fn) => runAsAccount(runUser, a.id, fn);
+      const { ownerKey, run } = asTarget(a);
       // The Sent box keeps its own scope even here — widening it would answer a
       // question nobody asked, exactly as the is:starred branch above reasons.
       const folders = box === 'sent' ? [a.sentFolder || 'Sent'] : await starredFoldersFor(a, ownerKey, run, searchFolderPaths);
@@ -1654,8 +1717,9 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
     }));
     const swept = await sweepLive(targets, { page, pageSize, q, unreadOnly, fullText: true, label: 'search-everywhere' });
     return res.json({
-      total: swept.total, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
+      ...swept, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
       scope: 'account', foldersSwept: targets.reduce((n, t) => n + t.folders.length, 0),
+      ...searchGaps(q, list, { live: true }),
     });
   }
 
@@ -1691,7 +1755,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   let scopeUsed = indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
   let result = cacheEligible
     ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs })
-    : await unifiedLive({ id: currentUser().userId, username: currentUser().username }, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
+    : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
   // completely empty there might just be older mail the cache never kept, not a
@@ -1700,15 +1764,13 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // mailbox. Only for an actual empty result (not just "fewer than a page"), so a
   // normal small-but-real result set doesn't pay this cost on top of the cache read.
   if (q && result.total === 0 && cacheEligible) {
-    result = await unifiedLive({ id: currentUser().userId, username: currentUser().username }, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
+    result = await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs });
     scopeUsed = 'inboxes';
   }
   res.json({
     total: result.total, page, pageSize, unified: true, messages: shortenSubjects(result.messages), scope: scopeUsed,
-    // Which accounts a filetype: term could not cover, by name. Absent — not an
-    // empty array — when there is nothing to say, so the browser can test for
-    // it plainly.
-    ...(attachGaps.length ? { notSearched: attachGaps } : {}),
+    ...(result.incomplete ? { incomplete: true } : {}),
+    ...searchGaps(q, list, { live: scopeUsed === 'inboxes' }),
   });
 }));
 
@@ -3304,13 +3366,13 @@ app.get('/api/analytics/largest', (req, res) => {
 
 /** The "+must include / -must not include" search. POST because the filter is
  * a structured object, not because it changes anything. */
-app.post('/api/analytics/query', (req, res) => {
+app.post('/api/analytics/query', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const { filter = {}, limit, offset, sort, dir } = req.body || {};
-  res.json(analytics.query(currentUser().userKey, acc.id, filter, {
+  res.json(analytics.query(currentUser().userKey, acc.id, { ...filter, timezone: viewerTimezone(req) }, {
     limit: Math.min(2000, Number(limit) || 500), offset: Number(offset) || 0, sort, dir,
   }));
-});
+}));
 
 /**
  * Mass delete. Two-step by contract: call it with dryRun first, show the user
@@ -3323,7 +3385,11 @@ app.post('/api/analytics/delete', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
   const { filter, selection, dryRun } = req.body || {};
-  const result = await analytics.deleteMatching(uKey, acc, { filter, selection, dryRun: !!dryRun });
+  const result = await analytics.deleteMatching(uKey, acc, {
+    // The same zone as the query above: one day off would delete other messages
+    // than the ones reviewed.
+    filter: filter && { ...filter, timezone: viewerTimezone(req) }, selection, dryRun: !!dryRun,
+  });
   if (!dryRun) events.broadcastForAccount(uKey, acc.id);
   res.json(result);
 }));
@@ -3506,9 +3572,9 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   const settings = store.getSettings();
   const page = parseInt(req.query.page || '1', 10);
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || settings.messagesPerPage);
-  // See /api/unified/:box above — the flag predicate is split off before anything
-  // else looks at the query text.
-  const { starred: starredSearch, rest: q } = extractStarredTerm(req.query.q || '');
+  // See /api/unified/:box above — the flag predicate and the folder terms are split
+  // off before anything else looks at the query text.
+  const { starred: starredSearch, inTerms, q } = readSearch(req);
   const unreadOnly = req.query.unread === '1';
   // Toolbar's ★ filter (public/js/app.js's #btn-starred-only). Unlike every other
   // filter on this route it also WIDENS the scope: "starred in Work" means the whole
@@ -3517,16 +3583,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // the cache branch below never falls through to IMAP while it's on.
   const flaggedOnly = req.query.flagged === '1';
 
-  // Same two guards as the unified route: a filetype:/has: term is cache-only,
-  // so it must never be handed to a live sweep, and the accounts it cannot
-  // cover are named in the answer rather than silently dropped.
-  const searchAccForAttach = accounts.currentAccount();
-  const attachConflict = attachmentSearchConflict(q, {
-    starred: starredSearch, needsLive: !cache.bodySearchServable(q, [searchAccForAttach]),
-  });
-  if (attachConflict) return res.status(400).json({ error: attachConflict });
-  const attachOnly = !!q && queryNeedsAttachmentSearch(q);
-  const attachGaps = attachmentSearchGaps(q, [searchAccForAttach]);
+  // Folders named in the query replace the one being shown.
+  if (inTerms.length) {
+    const acc = accounts.currentAccount();
+    const r = await searchFolders([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], {
+      inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account',
+    });
+    return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+  }
 
   // `is:starred` from a single account's folder view keeps that view's scope — this
   // folder and everything under it, the same subtree the ★ button covers — but sweeps
@@ -3550,7 +3614,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     // rather than nothing at all.
     const folders = subtree.length ? starredFolderPaths(subtree, acc) : [folder];
     const starredResult = await sweepLive([{ account: acc, run: (fn) => fn(), folders }], { page, pageSize, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
-    return res.json({ total: starredResult.total, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred' });
+    return res.json({ ...starredResult, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred', ...searchGaps(q, [acc], { live: true }) });
   }
 
   // "Search everywhere" (the list's own footer link — see app.js#searchScopeRow).
@@ -3559,14 +3623,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // explicit escalation: every folder of the account (All Mail where the
   // provider has one), asked live, matching header AND body. Costs a SELECT +
   // SEARCH per folder, which is why it is a link you click and not the default.
-  // Falls through to the cache when a filetype: term is present — that is where
-  // the filenames are, and a live sweep cannot see them.
-  if (q && req.query.scope === 'account' && !attachOnly) {
+  // Falls through to the cache when only attachments are asked about — see the
+  // unified route.
+  if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const acc = accounts.currentAccount();
     const folders = await starredFoldersFor(acc, currentUser().userKey, (fn) => fn(), searchFolderPaths);
     const swept = await sweepLive([{ account: acc, run: (fn) => fn(), folders }],
       { page, pageSize, q, unreadOnly, fullText: true, label: 'search-everywhere' });
-    return res.json({ total: swept.total, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length });
+    return res.json({ ...swept, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length, ...searchGaps(q, [acc], { live: true }) });
   }
 
   // See /api/unified/:box above: only an explicit body:/-body: term needs a live
@@ -3625,14 +3689,14 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
         return res.json({
           ...cached, messages: shortenSubjects(cached.messages, acc.id),
           scope: indexAnswered ? 'index' : 'cache',
-          ...(attachGaps.length ? { notSearched: attachGaps } : {}),
+          ...searchGaps(q, [acc]),
         });
       }
     }
   }
 
   const result = await imap.listMessages(folder, { page, pageSize, query: q, unreadOnly, flaggedOnly });
-  res.json({ ...result, messages: shortenSubjects(result.messages, accounts.currentAccount().id), scope: 'folder' });
+  res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }) });
 }));
 
 /**

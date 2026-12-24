@@ -28,6 +28,7 @@ import * as imap from './mailClient.js';
 import { db } from './cache.js';
 import * as cache from './cache.js';
 import { isLabelOverlapProne } from './scope.js';
+import { rewriteQuery, parseSize, dateWindow, fold } from './searchQuery.js';
 import { log } from './log.js';
 
 const alog = log.scope('analytics');
@@ -470,12 +471,31 @@ export function largest(uKey, accountId, { sort = 'size', dir = 'desc', limit = 
  * so the search shows the same messages that row counted — a bare address as
  * a substring term would also catch other addresses containing it and any
  * subject quoting it. Several `from:` terms mean "any of these senders".
+ *
+ * `subject:`, `larger:`, `smaller:`, `before:`, `after:`, `newer_than:`,
+ * `older_than:` and `is:read`/`is:unread` mean what they do in the search box
+ * (searchQuery.js) and come back in `fields`. The rest of that syntax asks for
+ * things this index does not hold — recipients, attachments, stars, text,
+ * folders — and is REFUSED. This query decides what gets deleted: read as
+ * literal text, `-has:attachment` would exclude nothing and take the very
+ * messages it was typed to keep.
  */
+const INDEXED_FIELDS = new Set(['subject', 'larger', 'smaller', 'before', 'after', 'newer_than', 'older_than', 'is']);
+
 export function parseTerms(q) {
   const include = [];
   const exclude = [];
   const from = [];
   const notFrom = [];
+  const fields = { required: [], excluded: [] };
+  q = rewriteQuery(q, (t) => {
+    if (!t.field || t.field === 'from') return undefined;
+    if (!INDEXED_FIELDS.has(t.field) || (t.field === 'is' && t.text === 'starred')) {
+      throw Object.assign(new Error(`${t.field}: cannot be used here — the analysis only knows sender, subject, date, size and read state.`), { status: 400 });
+    }
+    (t.sign === '-' ? fields.excluded : fields.required).push({ field: t.field, text: t.text });
+    return '';
+  });
   const re = /([+-]?)(?:"([^"]*)"|(\S+))/g;
   let m;
   while ((m = re.exec(q || '')) !== null) {
@@ -486,16 +506,29 @@ export function parseTerms(q) {
     if (addr) { (m[1] === '-' ? notFrom : from).push(addr); continue; }
     (m[1] === '-' ? exclude : include).push(term);
   }
-  return { include, exclude, from, notFrom };
+  return { include, exclude, from, notFrom, ...(fields.required.length || fields.excluded.length ? { fields } : {}) };
+}
+
+/** One of parseTerms' `fields` as SQL. NULLIF: 0 stands for "not known", which
+ *  must satisfy neither a term nor its negation. */
+function fieldClause(t, timezone) {
+  if (t.field === 'subject') return ['fold(subject) LIKE ?', `%${fold(t.text)}%`];
+  if (t.field === 'larger') return ['NULLIF(size, 0) > ?', parseSize(t.text)];
+  if (t.field === 'smaller') return ['NULLIF(size, 0) < ?', parseSize(t.text)];
+  if (t.field === 'is') return ['seen = ?', t.text === 'read' ? 1 : 0];
+  const w = dateWindow(t, { timezone });
+  return 'from' in w ? ['NULLIF(date, 0) >= ?', w.from] : ['NULLIF(date, 0) < ?', w.to];
 }
 
 function buildWhere(uKey, accountId, filter = {}) {
-  const { include, exclude, from, notFrom } = parseTerms(filter.q || '');
+  const { include, exclude, from, notFrom, fields = { required: [], excluded: [] } } = parseTerms(filter.q || '');
   const where = ['user_key=?', 'account_id=?'];
   const params = [uKey, accountId];
   const anyField = '(LOWER(subject) LIKE ? OR from_addr LIKE ? OR LOWER(from_name) LIKE ?)';
   for (const t of include) { where.push(anyField); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
   for (const t of exclude) { where.push(`NOT ${anyField}`); params.push(`%${t}%`, `%${t}%`, `%${t}%`); }
+  for (const t of fields.required) { const [sql, v] = fieldClause(t, filter.timezone); where.push(sql); params.push(v); }
+  for (const t of fields.excluded) { const [sql, v] = fieldClause(t, filter.timezone); where.push(`NOT ${sql}`); params.push(v); }
   if (from.length) { where.push(`from_addr IN (${from.map(() => '?').join(',')})`); params.push(...from); }
   if (notFrom.length) { where.push(`from_addr NOT IN (${notFrom.map(() => '?').join(',')})`); params.push(...notFrom); }
   if (filter.from) { where.push('from_addr = ?'); params.push(String(filter.from).toLowerCase()); }
