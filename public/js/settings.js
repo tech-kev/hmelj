@@ -3426,7 +3426,11 @@ const Settings = (() => {
         <p class="set-hint" style="grid-column:auto;margin:8px 0 0">${I18n.t('0 is off. Once a day, mail older than this moves from the Inbox and its subfolders into the Archive folder above — never from Sent, Drafts, Trash, Junk or Snoozed. Each sweep is written to the Log tab.')}</p>
       </div>` : `<p class="set-hint" style="grid-column:auto">${I18n.t("This account is shared with you — pick which of its folders show in your own sidebar. The owner's settings (special folders, sync) aren't shown here.")}</p>`}
       <div class="card-list">
-      ${folderList.map((f) => `<div class="card"><div class="row">
+      ${folderList.map((f) => {
+        // The same folders the sidebar's menu leaves alone: mail is filed into
+        // them by path, so one that vanishes takes the next message with it.
+        const fixed = isProtectedFolder(f.path, foldersAccountId) ? `disabled title="${escAttr(I18n.t('Special folders cannot be renamed or deleted'))}"` : '';
+        return `<div class="card"><div class="row">
         <span>${esc(f.path)}</span>
         ${f.unseen != null ? `<span class="set-hint" style="margin:0">${f.total} msgs, ${f.unseen} unread</span>` : ''}
         ${/* A real folder on the server — which is the point, so a snoozed
@@ -3441,10 +3445,11 @@ const Settings = (() => {
         <label class="mini-toggle" title="${f.system ? escAttr(I18n.t('Hmelj manages this folder')) : (!isOwner && f.hiddenByOwner ? escAttr(I18n.t("Hidden by this account's owner")) : '')}">
           <input type="checkbox" class="fo-show" data-path="${escAttr(f.path)}" ${f.hidden || f.system ? '' : 'checked'} ${f.system || (!isOwner && f.hiddenByOwner) ? 'disabled' : ''}> ${I18n.t('Show in sidebar')}
         </label>
-        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" title="${I18n.t('Rename')}">${iconHtml('compose')}</button>
+        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Rename')}"`}>${iconHtml('compose')}</button>
         <button class="icon-btn small fo-empty" data-path="${escAttr(f.path)}" title="${I18n.t('Empty')}">${iconHtml('trash')}</button>
-        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" title="${I18n.t('Delete')}" style="color:var(--danger)">${iconHtml('close')}</button>` : ''}
-      </div></div>`).join('')}
+        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Delete')}" style="color:var(--danger)"`}>${iconHtml('close')}</button>` : ''}
+      </div></div>`;
+      }).join('')}
       </div>
       ${isOwner ? `<p><button class="link-btn" id="fo-add">+ Create folder</button></p>` : ''}`;
 
@@ -3492,6 +3497,7 @@ const Settings = (() => {
             if (a && (role === 'junk' || role === 'archive')) {
               a[role === 'junk' ? 'hasJunk' : 'hasArchive'] = !!e.target.value;
             }
+            renderAccounts();
             toast('Saved');
           } catch (err) { toast('Save failed: ' + err.message); }
         });
@@ -3509,12 +3515,12 @@ const Settings = (() => {
       document.getElementById('fo-add').addEventListener('click', async () => {
         const name = await Dialog.prompt(I18n.t('Create folder'), { label: I18n.t('New folder path (use / for subfolders, e.g. Work/Invoices):') });
         if (!name) return;
-        try { await withPickedAccount((acct) => API.createFolder(name, acct)); toast('Folder created'); }
-        catch (e) { toast('Create failed: ' + e.message); }
+        try { await withPickedAccount((acct) => API.createFolder(name.split('/').join(folderList.find((f) => f.delimiter)?.delimiter || '/'), acct)); toast('Folder created'); }
+        catch (e) { toast('Create failed: ' + I18n.t(e.message)); }
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-        try { await withPickedAccount((acct) => API.deleteFolder(b.dataset.path, acct)); toast('Folder deleted'); }
+        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct))?.account); }); toast('Folder deleted'); }
         catch (e) { toast('Delete failed: ' + e.message); }
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {
@@ -3526,8 +3532,11 @@ const Settings = (() => {
       body().querySelectorAll('.fo-rename').forEach((b) => b.addEventListener('click', async () => {
         const np = await Dialog.prompt(I18n.t('Rename'), { label: I18n.t('New path:'), value: b.dataset.path });
         if (!np || np === b.dataset.path) return;
-        try { await withPickedAccount((acct) => API.renameFolder(b.dataset.path, np, acct)); toast('Renamed'); }
-        catch (e) { toast('Rename failed: ' + e.message); }
+        try {
+          // The account's mutes and special folders follow the new path.
+          await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.renameFolder(b.dataset.path, np, acct))?.account); });
+          toast('Renamed');
+        } catch (e) { toast('Rename failed: ' + I18n.t(e.message)); }
       }));
     }
     body().querySelectorAll('.fo-show').forEach((cb) => cb.addEventListener('change', async () => {
@@ -3551,6 +3560,8 @@ const Settings = (() => {
         await API.patchAccount(a.id, { hiddenFolders: a.myHiddenFolders });
       }
       reloadFoldersOf(foldersAccountId);
+      // "All inboxes" leaves hidden folders out, so its list changes as well.
+      if (state.currentAccount === 'all') loadMessages();
     }));
   }
 

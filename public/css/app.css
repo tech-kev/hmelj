@@ -430,6 +430,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(16px * var(--ui-scale)); color: var(--text-dim);
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 .icon-btn.small { width: 26px; height: 26px; font-size: calc(13px * var(--ui-scale)); }
 /* Checked/pressed state for an icon-btn used as a toggle (e.g. the list toolbar's
    Unread-only / Show-muted buttons) — same "selected chip" treatment as .msg-row.picked
@@ -3353,6 +3355,7 @@ body .hm-datetime input:not([type="checkbox"]):not([type="radio"]) { min-width: 
 body .hm-datetime input[type="date"] { flex: 1 1 auto; width: auto; }
 body .hm-datetime input[data-hm-time] { flex: 0 0 8em; width: 8em; }
 /* Repeats the attribute to outrank `.dialog input:not(…):not(…)` and `.card input…`. */
+html body .hm-datetime input[type="date"].invalid,
 html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger); outline-color: var(--danger); }
 
 /* The "which of these collections do you want?" list — a Google account brings
@@ -4073,7 +4076,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
 .sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
 .sidebar .row-more:focus-visible { opacity: 1; }
-.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: none; }
+.sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+.sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
 /* "Accounts" heading with the fold-everything button. */
 .accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
@@ -4085,7 +4089,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
 .acct-stack { position: relative; }
 .acct-stack.open:not(:last-child) { margin-bottom: 8px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; cursor: pointer; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
   flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
@@ -4141,7 +4145,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 @media (max-width: 900px), (hover: none) {
   .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
-  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: inline-block; }
+  .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+  .sidebar .f-count:has(+ .row-more:focus-visible) { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar .row-more { transition: none; }

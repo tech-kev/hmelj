@@ -23,6 +23,7 @@ import { answerByMail } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
+import { followRename, forgetFolder } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
@@ -3196,7 +3197,23 @@ async function refreshFolderCache() {
   }
 }
 
+/** Refuses a folder path nothing sensible can be made of, or one that is taken,
+ *  before the mail server gets to: its own answer to either is a bare "Command
+ *  failed", or a success with no folder to show for it. */
+async function assertNewFolderPath(path) {
+  const folders = config.cacheEnabled ? cache.getFolders(currentUser().userKey, currentUserAccountId()) : await imap.listFolders();
+  const d = folders.find((f) => f.delimiter)?.delimiter || '/';
+  if (typeof path !== 'string' || path.split(d).some((part) => !part.trim())) {
+    throw Object.assign(new Error('That is not a valid folder name'), { status: 400 });
+  }
+  if (folders.some((f) => f.path === path)) {
+    throw Object.assign(new Error('There already is a folder with that name there'), { status: 409 });
+  }
+  return { folders, delimiter: d };
+}
+
 app.post('/api/folders', wrap(async (req, res) => {
+  await assertNewFolderPath(req.body.path);
   const result = await imap.createFolder(req.body.path);
   await refreshFolderCache(); // or it stays invisible in the sidebar until the next poll
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
@@ -3208,20 +3225,29 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
   // Otherwise the deleted folder lingers in the sidebar/settings as a ghost
   // entry (and its cached messages with it) until the next background sync.
   if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  const account = forgetFolder(currentUserAccountId(), path);
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  const { folders, delimiter } = await assertNewFolderPath(req.body.newPath);
   const result = await imap.renameFolder(path, req.body.newPath);
+  // Mutes, hidden folders, filter targets and snoozes name folders by path.
+  const account = followRename(currentUserAccountId(), path, req.body.newPath, delimiter);
   // The messages cached under the OLD path are keyed by it, so the rename
   // orphans them: refreshFolderCache() prunes the folder row, which would
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
-  if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  // The same goes for every folder below it.
+  if (config.cacheEnabled) {
+    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
+      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
+    }
+  }
   await refreshFolderCache();
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/empty', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
@@ -5176,9 +5202,14 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
   // meant — which is most of the value gone. Trimmed, because a mail subject can
   // run to a paragraph and a calendar grid shows one line.
   const subject = String(env.subject || '').trim();
+  // In the reader's language: it is read in their calendar, often on a phone
+  // that has never seen Hmelj.
+  const lang = store.getSettingsFor(viewerKey).language || 'en';
+  const tr = (key) => pushI18n.t(lang, key);
+  const place = (path) => (String(path).toUpperCase() === 'INBOX' ? tr('Inbox') : path);
   const summary = subject
-    ? `Follow up: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
-    : 'Follow up on a message';
+    ? `${tr('Follow up')}: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
+    : tr('Follow up on a message');
   const who = env.from?.name || env.from?.address || '';
   const result = await calendarWrite.createEventFor(viewerKey, cal.id, {
     summary,
@@ -5192,11 +5223,13 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
     // inbox — it is asleep in the snooze folder, which is exactly what the
     // first version of this line got wrong by promising it was already back.
     description: [
-      subject ? `Subject: ${subject}` : null,
-      who ? `From: ${who}` : null,
+      subject ? `${tr('Subject')}: ${subject}` : null,
+      who ? `${tr('From')}: ${who}` : null,
       sleepingIn && returnsTo
-        ? `Snoozed in Hmelj: waiting in "${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''} until then, when it moves back to "${returnsTo}".`
-        : 'Snoozed in Hmelj.',
+        ? tr('Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.')
+          .replace('{folder}', () => `"${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''}`)
+          .replace('{target}', () => `"${place(returnsTo)}"`)
+        : tr('Snoozed in Hmelj.'),
     ].filter(Boolean).join('\n'),
     reminders: [0],
   }, writeDeps());
