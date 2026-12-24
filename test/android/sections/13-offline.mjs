@@ -10,6 +10,7 @@ export default {
       await web.waitVisible(WEB.offlineBanner, null, { timeout: 40000 }); return web.text(WEB.offlineBanner);
     });
     await t.step('Server wieder da: Balken geht von selbst weg', async () => { await env.http.up(); const t0 = Date.now(); await web.waitHidden(WEB.offlineBanner, { timeout: 90000 }); return `nach ${Math.round((Date.now() - t0) / 1000)} s`; });
+    await t.step('… und die offline angetippte Mail öffnet sich von selbst', () => web.waitVisible(WEB.messageTitle, 'Kassenprüfung', { timeout: 20000 }));
     await app.toList();
     await t.step('Flugmodus: Balken erscheint', async () => { await D.network(false); await web.waitVisible(WEB.offlineBanner, null, { timeout: 30000 }); });
     await t.step('Kaltstart ohne Netz: App kommt aus dem Cache', async () => {
