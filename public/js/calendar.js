@@ -347,7 +347,7 @@ const Calendar = (() => {
     const time = ev.allDay || ev.continued ? '' : `<span class="cal-chip-time">${esc(timeLabel(ev.vs))}</span>`;
     return `<button type="button" class="cal-chip${ev.allDay ? ' all-day' : ''}" data-event="${escAttr(ev.id)}"
       style="${escAttr(colorVars(ev))}" title="${escAttr(ev.summary || I18n.t('(no title)'))}">
-      <span class="cal-chip-title" data-no-i18n>${esc(ev.summary || I18n.t('(no title)'))}</span>${time}</button>`;
+      ${time}<span class="cal-chip-title" data-no-i18n>${esc(ev.summary || I18n.t('(no title)'))}</span></button>`;
   }
 
   /** Week and Day share one time grid — Day is a week of one column, which is
