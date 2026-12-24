@@ -641,7 +641,7 @@
     "Loading message…": "Nalaganje sporočila …",
     "just now": "pravkar",
     "No mail accounts yet.": "Še ni poštnih računov.",
-    "Shown next to your e-mail address on outgoing mail": "Prikazano ob vašem e-poštnem naslovu na odhodni pošti",
+    "Shown next to your e-mail address on outgoing mail": "Prikazano ob vašem naslovu",
     "Notifications": "Obvestila",
     "Send test notification": "Pošlji preizkusno obvestilo",
     "Offline — waiting for a connection": "Brez povezave — čakam na povezavo",
@@ -2135,7 +2135,8 @@
     "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več",
     "{n} min ago": "pred {n} min",
     "{n} h ago": "pred {n} h",
-    "{n} d ago": "pred {n} d"
+    "{n} d ago": "pred {n} d",
+    "This account is already yours": "Ta račun je že vaš"
   },
   "prefixes": [
     [

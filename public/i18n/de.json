@@ -641,7 +641,7 @@
     "Loading message…": "Lade Nachricht…",
     "just now": "gerade eben",
     "No mail accounts yet.": "Noch keine E-Mail-Konten.",
-    "Shown next to your e-mail address on outgoing mail": "Wird bei ausgehenden E-Mails neben deiner E-Mail-Adresse angezeigt",
+    "Shown next to your e-mail address on outgoing mail": "Steht neben deiner Adresse",
     "Notifications": "Benachrichtigungen",
     "Send test notification": "Testbenachrichtigung senden",
     "Offline — waiting for a connection": "Offline – warte auf eine Verbindung",
@@ -2135,7 +2135,8 @@
     "The address this message was to be sent from no longer exists": "Die Adresse, von der diese Nachricht verschickt werden sollte, gibt es nicht mehr",
     "{n} min ago": "vor {n} Min.",
     "{n} h ago": "vor {n} Std.",
-    "{n} d ago": "vor {n} T."
+    "{n} d ago": "vor {n} T.",
+    "This account is already yours": "Dieses Konto gehört dir bereits"
   },
   "prefixes": [
     [

@@ -71,6 +71,9 @@ try {
     store.saveCustomHolidays([{ id: 'h1', month: 1, day: 2, name: "owner's holiday", workFree: true }]);
   });
   accounts.shareAccount(userKey('owner'), shared.id, 'grantee');
+  let own = null;
+  try { accounts.shareAccount(userKey('owner'), shared.id, 'Owner'); } catch (e) { own = e; }
+  ok(own, 'an account cannot be shared with its own owner');
 
   // The grantee sets up their own, deliberately different, personal state.
   await asUser(grantee, {}, () => {

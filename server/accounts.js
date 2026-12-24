@@ -155,7 +155,10 @@ function saveRawFor(uKey, list) {
 function loadRaw() { return loadRawFor(currentUser().userKey); }
 function saveRaw(list) { saveRawFor(currentUser().userKey, list); }
 function loadOwn() { return loadRawFor(currentUser().viewerKey); }
-function saveOwn(list) { saveRawFor(currentUser().viewerKey, list); }
+function saveOwn(list) {
+  saveRawFor(currentUser().viewerKey, list);
+  sharedInCache.clear(); // a grantee's list repeats this account's name, folders and "disabled"
+}
 
 /**
  * SMTP host/port/TLS and user can each independently "follow" IMAP's own
@@ -356,6 +359,12 @@ export function listAccounts() {
   return [...listOwnedAccounts(), ...listSharedInAccounts(currentUser().userId, currentUser().viewerKey)];
 }
 
+/** A viewer's own name, color and hidden folders for an account shared with them. */
+export function setSharedPresentation(viewerKey, accountId, patch) {
+  accountOverrides.setOverride(viewerKey, accountId, patch);
+  sharedInCache.clear(); // the merged entry above
+}
+
 /** userKeys of everyone with live access to a mail account (its owner plus
  * every grantee) — used to fan out SSE reconcile signals (events.js) and Web
  * Push new-mail notifications (sync.js) to every viewer of a shared account,
@@ -412,6 +421,7 @@ function grantId(s) {
 export function shareAccount(ownerUserKey, accountId, targetUsername) {
   const target = findUserByUsername(targetUsername);
   if (!target) throw new Error(`No Hmelj user named "${targetUsername}"`);
+  if (userKey(target.username) === ownerUserKey) throw new Error('This account is already yours');
   const list = loadRawFor(ownerUserKey);
   const acc = list.find((a) => a.id === accountId);
   if (!acc) throw new Error('Mail account not found');
@@ -530,7 +540,7 @@ export function forgetDeletedUser(uKey, userId, accountIds) {
 
 function getAccountFrom(list, accountId) {
   const a = list.find((x) => x.id === accountId);
-  if (!a) throw new Error('Mail account not found');
+  if (!a) throw Object.assign(new Error('Mail account not found'), { status: 404 });
   // A Graph account has no password at all — its whole credential is the token
   // pair, decrypted here so oauth.js#accessTokenFor can spend it.
   if (a.type === 'graph') {

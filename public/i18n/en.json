@@ -2135,7 +2135,8 @@
     "The address this message was to be sent from no longer exists": "The address this message was to be sent from no longer exists",
     "{n} min ago": "{n} min ago",
     "{n} h ago": "{n} h ago",
-    "{n} d ago": "{n} d ago"
+    "{n} d ago": "{n} d ago",
+    "This account is already yours": "This account is already yours"
   },
   "prefixes": [
     [
