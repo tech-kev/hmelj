@@ -5799,6 +5799,7 @@ app.post('/api/send', wrap(async (req, res) => {
     // fail the send itself.
     try { followUps.register(currentUser().viewerKey, sent?.ownerKey, payload, sent?.accountId || acc.id); }
     catch (e) { log.warn('Could not keep the follow-up reminder:', e.message); }
+    scheduledSend.noteRejected(senderKey, sent, payload);
     // Everyone it went to becomes a contact (opt-out: settings.autoAddContacts).
     // After the send, not before — a message that bounced at the handshake is no
     // evidence the address was typed right. See server/contacts.js.
@@ -5835,6 +5836,7 @@ app.post('/api/send', wrap(async (req, res) => {
     } catch (e2) {
       log.error('Also failed to save the failed send as a draft:', e2.message);
     }
+    events.sendFailed(senderKey, { subject: payload.subject || '', error: e.message });
     // Reaches you even if the compose window (and the whole tab/device) is
     // long gone by the time this resolves — reuses the Web Push
     // infrastructure rather than a second, foreground-only notification

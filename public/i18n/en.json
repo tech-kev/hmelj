@@ -2147,7 +2147,9 @@
     "Stop sharing {name}?": "Stop sharing “{name}”?",
     "A merged collection is always read-only.": "A merged collection is always read-only.",
     "Every identity needs an email address": "Every identity needs an email address",
-    "Untitled": "Untitled"
+    "Untitled": "Untitled",
+    "Not sent: {subject}. The message is in Drafts.": "Not sent: {subject}. The message is in Drafts.",
+    "{subject} did not reach {addresses}": "“{subject}” did not reach {addresses}"
   },
   "prefixes": [
     [
@@ -2551,6 +2553,10 @@
     [
       "^Scheduled message \"(.*)\" could not be sent$",
       "Scheduled message \"$1\" could not be sent"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "\"$1\" was not accepted for every recipient"
     ],
     [
       "^Filters could not run on (.*)$",

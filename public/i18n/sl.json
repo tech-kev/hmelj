@@ -2147,7 +2147,9 @@
     "Stop sharing {name}?": "Preneham deliti »{name}«?",
     "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje.",
     "Every identity needs an email address": "Vsaka identiteta potrebuje e-poštni naslov",
-    "Untitled": "Brez imena"
+    "Untitled": "Brez imena",
+    "Not sent: {subject}. The message is in Drafts.": "Ni poslano: {subject}. Sporočilo je v osnutkih.",
+    "{subject} did not reach {addresses}": "»{subject}« ni prispelo do {addresses}"
   },
   "prefixes": [
     [
@@ -2551,6 +2553,10 @@
     [
       "^Scheduled message \"(.*)\" could not be sent$",
       "Načrtovanega sporočila »$1« ni bilo mogoče poslati"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "»$1« ni bilo sprejeto za vse prejemnike"
     ],
     [
       "^Filters could not run on (.*)$",

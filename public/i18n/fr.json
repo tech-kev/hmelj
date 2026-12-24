@@ -2147,7 +2147,9 @@
     "Stop sharing {name}?": "Ne plus partager « {name} » ?",
     "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule.",
     "Every identity needs an email address": "Chaque identité a besoin d’une adresse e-mail",
-    "Untitled": "Sans nom"
+    "Untitled": "Sans nom",
+    "Not sent: {subject}. The message is in Drafts.": "Non envoyé : {subject}. Le message est dans les brouillons.",
+    "{subject} did not reach {addresses}": "« {subject} » n’est pas arrivé à {addresses}"
   },
   "prefixes": [
     [
@@ -2551,6 +2553,10 @@
     [
       "^Scheduled message \"(.*)\" could not be sent$",
       "Le message planifié « $1 » n'a pas pu être envoyé"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "« $1 » n’a pas été accepté pour tous les destinataires"
     ],
     [
       "^Filters could not run on (.*)$",

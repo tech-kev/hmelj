@@ -5938,6 +5938,15 @@ function connectEvents() {
   eventSource.addEventListener('job', (e) => {
     try { Tasks.onEvent(JSON.parse(e.data)); } catch { /* the poll in tasks.js catches up */ }
   });
+  // A message sent from here was refused after the composer had closed.
+  eventSource.addEventListener('send-failed', (e) => {
+    let d = {};
+    try { d = JSON.parse(e.data || '{}'); } catch { /* the sentence works without the details */ }
+    const subject = d.subject || I18n.t('(no subject)');
+    toast(d.rejected?.length
+      ? I18n.t('{subject} did not reach {addresses}').replace('{subject}', () => subject).replace('{addresses}', () => d.rejected.join(', '))
+      : I18n.t('Not sent: {subject}. The message is in Drafts.').replace('{subject}', () => subject) + (d.error ? ` (${d.error})` : ''), 12000);
+  });
   // Sent when a "same everywhere" setting changed on another device
   // (server/index.js's PUT /api/settings): the sidebar's account order, or the
   // muted toggle. Deliberately re-reads just those keys rather than replacing
