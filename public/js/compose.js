@@ -1285,15 +1285,18 @@ const Compose = (() => {
    * rather than as a lossy approximation of it.
    */
   function reopen(p) {
+    // Its sender may have gone with the account while it was waiting: then the
+    // default one, like any new message.
+    const known = identities.some((i) => i.id === p.identityId);
     open({
       to: p.to || '',
       cc: p.cc || '',
       subject: p.subject || '',
       bodyHtml: p.html || (p.text ? `<div>${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''),
       context: 'new',
-      identityId: p.identityId || null,
-      fromAddress: p.fromAddress || '',
-      fromName: p.fromName || '',
+      identityId: known ? p.identityId : null,
+      fromAddress: (known && p.fromAddress) || '',
+      fromName: (known && p.fromName) || '',
       plain: !p.html && !!p.text,
     });
     // Everything open() doesn't take as an argument, and the two fields it

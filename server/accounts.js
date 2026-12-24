@@ -630,9 +630,9 @@ export function resolveAccountForSending(accountId) {
     return { acc: getAccount(accountId), ownerUser: { id: userId, username } };
   }
   const ownerKey = resolveSharedOwnerKey(accountId, userId);
-  if (!ownerKey) throw new Error('Mail account not found');
+  if (!ownerKey) throw Object.assign(new Error('Mail account not found'), { permanent: true });
   const owner = listUsers().find((u) => userKey(u.username) === ownerKey);
-  if (!owner) throw new Error('Mail account not found');
+  if (!owner) throw Object.assign(new Error('Mail account not found'), { permanent: true });
   return { acc: getAccountFrom(loadRawFor(ownerKey), accountId), ownerUser: { id: owner.id, username: owner.username } };
 }
 

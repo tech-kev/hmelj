@@ -2201,7 +2201,13 @@
     "This draft is already scheduled to be sent": "L’envoi de ce brouillon est déjà programmé",
     "This draft may already have been sent": "Ce brouillon a peut-être déjà été envoyé",
     "This draft has already been sent": "Ce brouillon a déjà été envoyé",
-    "Undisclosed recipients": "Destinataires masqués"
+    "Undisclosed recipients": "Destinataires masqués",
+    "Not sent": "Non envoyé",
+    "Edit and send": "Modifier et envoyer",
+    "Not sent: {subject}. The message is in Scheduled mail.": "Non envoyé : {subject}. Le message se trouve dans « Programmés ».",
+    "This message was not sent. Deleting it cannot be undone.": "Ce message n'a pas été envoyé. Sa suppression est définitive.",
+    "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.": "Messages non envoyés conservés : {n}. Vous les trouverez dans « Programmés » dès qu'un compte sera de nouveau configuré.",
+    "It is kept in Scheduled mail.": "Il est conservé dans « Programmés »."
   },
   "prefixes": [
     [
@@ -2447,6 +2453,10 @@
     [
       "The mail server refused: ",
       "Le serveur de messagerie a refusé : "
+    ],
+    [
+      "Could not delete: ",
+      "Suppression impossible : "
     ]
   ],
   "regexes": [

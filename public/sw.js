@@ -535,16 +535,17 @@ async function handleCalendarClick(action, data) {
   return self.clients.openWindow('/?view=calendar');
 }
 
-/** A follow-up reminder (server/followUps.js): bring the app up on its Follow
- *  up list. An open window is told rather than replaced, the same way the
- *  calendar reminder above does it, so whatever the user was doing survives. */
-async function handleFollowUpClick() {
+/** A follow-up reminder (server/followUps.js) or a scheduled message that failed
+ *  (server/scheduledSend.js): bring the app up on that list. An open window is
+ *  told rather than replaced, the same way the calendar reminder above does it,
+ *  so whatever the user was doing survives. `view`: 'followup' | 'scheduled'. */
+async function openView(view) {
   const target = await appWindow();
   if (target) {
-    target.postMessage({ type: 'hmelj-open-followup' });
+    target.postMessage({ type: `hmelj-open-${view}` });
     return target.focus();
   }
-  return self.clients.openWindow('/?view=followup');
+  return self.clients.openWindow(`/?view=${view}`);
 }
 
 self.addEventListener('notificationclick', (e) => {
@@ -554,7 +555,8 @@ self.addEventListener('notificationclick', (e) => {
   const action = e.action; // '' for a plain tap; 'read'/'delete'/'snooze' for the action buttons above
   e.waitUntil((async () => {
     if (data.kind === 'calendar') return handleCalendarClick(action, data);
-    if (data.kind === 'followup') return handleFollowUpClick();
+    if (data.kind === 'followup') return openView('followup');
+    if (data.kind === 'scheduled') return openView('scheduled');
     if ((action === 'read' || action === 'delete') && folder && uid !== undefined) {
       try {
         // Only when we actually have one: '?account=undefined' is not the same

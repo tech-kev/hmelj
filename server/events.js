@@ -166,13 +166,14 @@ export function draftFate(ownerUserKey, accountId, fate) {
   }
 }
 
-/** A message this person sent was not accepted, and is back in Drafts. The
- *  composer closed on "Sending…" long ago, so without this an open tab said
- *  nothing at all. `rejected`: it did go out, but not to these. Same recipients and never-throw handling as sendJob(). */
-export function sendFailed(viewerKey, { subject, error, rejected }) {
+/** A message this person sent was not accepted, and is back in Drafts — or, with
+ *  `scheduled`, still in the Scheduled view. The composer closed on "Sending…"
+ *  long ago, so without this an open tab said nothing at all. `rejected`: it did
+ *  go out, but not to these. Same recipients and never-throw handling as sendJob(). */
+export function sendFailed(viewerKey, { subject, error, rejected, scheduled }) {
   const set = clients.get(viewerKey);
   if (!set || !set.size) return;
-  const data = JSON.stringify({ subject, error, rejected });
+  const data = JSON.stringify({ subject, error, rejected, scheduled });
   for (const res of set) {
     try {
       res.write(`event: send-failed\ndata: ${data}\n\n`);

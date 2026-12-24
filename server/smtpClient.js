@@ -135,7 +135,7 @@ async function transporter(acc, ownerUser, from = acc.email) {
 function accountForIdentity(identity) {
   if (identity?.accountId) return resolveAccountForSending(identity.accountId);
   const first = listAccounts().find((a) => !a.disabled);
-  if (!first) throw new Error('No mail account configured');
+  if (!first) throw Object.assign(new Error('No mail account configured'), { permanent: true });
   return resolveAccountForSending(first.id);
 }
 

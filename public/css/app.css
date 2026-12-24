@@ -5618,3 +5618,7 @@ body:has(#compose-window:not([hidden]):not(.minimized)) .toast { bottom: calc(va
   body:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 12px + var(--sab)); }
   body.toast-up:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 76px + var(--sab)); }
 }
+/* A scheduled message that failed: its row says why, and the count in the
+   sidebar stays red until somebody has dealt with it. */
+.sched-error, .no-account-state .no-account-kept { color: var(--danger); }
+.sidebar .tree-row.has-failed .f-count { background: var(--danger); color: var(--on-danger); }

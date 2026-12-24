@@ -2201,7 +2201,13 @@
     "This draft is already scheduled to be sent": "Ta osnutek je že načrtovan za pošiljanje",
     "This draft may already have been sent": "Ta osnutek je bil morda že poslan",
     "This draft has already been sent": "Ta osnutek je že bil poslan",
-    "Undisclosed recipients": "Skriti prejemniki"
+    "Undisclosed recipients": "Skriti prejemniki",
+    "Not sent": "Ni poslano",
+    "Edit and send": "Uredi in pošlji",
+    "Not sent: {subject}. The message is in Scheduled mail.": "Ni poslano: {subject}. Sporočilo je pod »Načrtovano«.",
+    "This message was not sent. Deleting it cannot be undone.": "To sporočilo ni bilo poslano. Brisanja ni mogoče razveljaviti.",
+    "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.": "Neposlana sporočila so shranjena: {n}. Našli jih boste pod »Načrtovano«, ko bo račun spet na voljo.",
+    "It is kept in Scheduled mail.": "Shranjeno je pod »Načrtovano«."
   },
   "prefixes": [
     [
@@ -2447,6 +2453,10 @@
     [
       "The mail server refused: ",
       "Poštni strežnik je zavrnil: "
+    ],
+    [
+      "Could not delete: ",
+      "Ni bilo mogoče izbrisati: "
     ]
   ],
   "regexes": [
