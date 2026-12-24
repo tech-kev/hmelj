@@ -8565,11 +8565,12 @@ function invitationHtml(msg) {
     rows.push([`${I18n.t('Attendees')} (${inv.attendees.length})`, `<span class="mv-inv-people">${list}</span>`]);
   }
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
-  const actionable = inv.method === 'REQUEST' && !cancelled;
+  const actionable = inv.method === 'REQUEST' && !cancelled && inv.calendar?.state !== 'cancelled';
   return `<div class="mv-invite${cancelled ? ' mv-invite-cancelled' : ''}">
     <div class="mv-inv-kind">${iconHtml('calendar')} ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
     <dl class="mv-inv-grid">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
     ${actionable && inv.answered ? `<p class="mv-inv-answered">${esc(I18n.t(INVITE_VERB[inv.answered.action]?.done || 'Accepted'))} — ${esc(fmtDate(inv.answered.at, { long: true }))}</p>` : ''}
+    ${InviteStatus.html(inv)}
     ${actionable ? `<div class="mv-inv-actions">
       <button class="btn-sm mv-inv-btn" data-action="accept">${esc(I18n.t('Accept'))}</button>
       <button class="btn-sm mv-inv-btn" data-action="tentative">${esc(I18n.t('Maybe'))}</button>
@@ -8603,9 +8604,30 @@ const INVITE_VERB = {
  * first two and quietly mailed the organizer every time, which is exactly the
  * choice somebody may not want to make.
  */
-function bindInvitation(card, listEntry) {
+function bindInvitation(card, listEntry, msg) {
   const box = $('.mv-invite', card);
   if (!box) return;
+
+  // Drawn again with what the server says now, buttons and all: a mind can
+  // still be changed.
+  const redraw = (invitation) => {
+    msg.invitation = invitation;
+    box.outerHTML = invitationHtml(msg);
+    bindInvitation(card, listEntry, msg);
+  };
+  InviteStatus.bind(box, msg.invitation, {
+    apply: async () => {
+      try {
+        const r = await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.applyInvitation(folder, listEntry.uid, acct)));
+        toast(InviteStatus.outcome(r.filed) || I18n.t('Nothing to change'));
+        redraw(r.invitation);
+      } catch (e) {
+        const btn = $('.mv-inv-apply', box);
+        if (btn) btn.disabled = false;
+        toast(e.message, 6000);
+      }
+    },
+  });
 
   const answer = async (action, { comment = '', sendResponse = true }) => {
     const verb = INVITE_VERB[action];
@@ -8614,7 +8636,8 @@ function bindInvitation(card, listEntry) {
       const r = await trackMutation(withMsgCtx(listEntry, (folder, acct) =>
         API.respondToInvitation(folder, listEntry.uid, action, comment, sendResponse, acct)));
       const said = `${I18n.t(verb.done)} — ${I18n.t(r.sent === false ? 'no response sent' : 'the organizer has been told')}`;
-      toast(said);
+      const filed = InviteStatus.outcome(r.filed);
+      toast(filed ? `${said}. ${filed}` : said, ['nowhere', 'failed', 'conflict'].includes(r.filed?.did) ? 8000 : undefined);
       if (r.consumed) {
         // Exchange and Graph file a handled invitation away by default, so the
         // message this card is showing no longer exists. Taking the row out
@@ -8623,8 +8646,7 @@ function bindInvitation(card, listEntry) {
         dropMessageRow(listEntry);
       } else {
         // Still in the mailbox (the "keep answered requests" mailbox setting).
-        // Replaced rather than left alone: the buttons would now be a lie.
-        box.innerHTML = `<div class="mv-inv-kind">${iconHtml('calendar')} ${esc(said)}</div>`;
+        redraw(r.invitation);
       }
       scheduleReconcile();
       loadFolders();
@@ -9215,7 +9237,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   $('.mv-body-slot', card).appendChild(MessageFrame.create({ ...card.__frameOpts, ...themeColorsForFrame() }));
 
   bindAddressMenu(card);
-  bindInvitation(card, listEntry);
+  bindInvitation(card, listEntry, msg);
 
   // :not(.attach-chip-all) — the bundle chip is a plain download and must keep
   // its default action. Without this it is swallowed like every other chip and

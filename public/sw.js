@@ -59,6 +59,7 @@ const SHELL = [
   // entry means the global is undefined offline and the whole app dies on that
   // line, not just the calendar.
   '/js/eventTime.js',
+  '/js/inviteStatus.js',
   '/js/fromAddress.js',
   '/js/fromPicker.js',
   '/js/calendar.js',

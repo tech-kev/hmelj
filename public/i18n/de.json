@@ -2186,7 +2186,31 @@
     "[blocked image]": "[blockiertes Bild]",
     "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert.",
     "Busy": "Belegt",
-    "invitation.ics": "Einladung.ics"
+    "invitation.ics": "Einladung.ics",
+    "Not entered by itself: the mail does not come from the person who is answering.": "Nicht von selbst eingetragen: Die Mail kommt nicht von der Person, die antwortet.",
+    "Not applied by itself: the mail does not come from the organizer.": "Nicht von selbst übernommen: Die Mail kommt nicht vom Organisator.",
+    "Not applied by itself: the event in your calendar has a different organizer.": "Nicht von selbst übernommen: Der Termin in deinem Kalender hat einen anderen Organisator.",
+    "Not applied by itself: the sender of this mail could not be confirmed.": "Nicht von selbst übernommen: Der Absender dieser Mail ließ sich nicht bestätigen.",
+    "Add to the calendar": "In den Kalender eintragen",
+    "Apply the change": "Änderung übernehmen",
+    "Remove from the calendar": "Aus dem Kalender entfernen",
+    "Enter the answer": "Antwort eintragen",
+    "Added to the calendar": "Im Kalender eingetragen",
+    "Updated in the calendar": "Im Kalender aktualisiert",
+    "Answer entered in the calendar": "Antwort im Kalender eingetragen",
+    "Not in the calendar: there is none you can add events to.": "Nicht im Kalender eingetragen: Du hast keinen Kalender, in den du schreiben kannst.",
+    "This meeting has been cancelled since.": "Dieser Termin wurde inzwischen abgesagt.",
+    "Not in the calendar yet": "Noch nicht im Kalender",
+    "This mail is out of date, the calendar has a newer version.": "Diese Mail ist überholt, im Kalender steht ein neuerer Stand.",
+    "Cancelled, removed from the calendar": "Abgesagt, aus dem Kalender entfernt",
+    "Removed from the calendar": "Aus dem Kalender entfernt",
+    "In the calendar": "Im Kalender",
+    "Show event": "Termin anzeigen",
+    "The time has changed. Does it still suit you?": "Die Zeit hat sich geändert. Passt es dir noch?",
+    "Your answer so far:": "Deine bisherige Antwort:",
+    "Your calendar has another organizer’s event under this identifier, it was left alone.": "Unter dieser Kennung steht schon ein Termin eines anderen Organisators im Kalender, er bleibt unverändert.",
+    "It could not be entered in the calendar.": "Im Kalender ließ es sich nicht eintragen.",
+    "Nothing to change": "Nichts zu ändern"
   },
   "prefixes": [
     [
@@ -2432,6 +2456,22 @@
     [
       "The mail server refused: ",
       "Der Mailserver hat abgelehnt: "
+    ],
+    [
+      "Event updated from a mail: ",
+      "Termin durch eine Mail aktualisiert: "
+    ],
+    [
+      "Cancelled event removed: ",
+      "Abgesagter Termin entfernt: "
+    ],
+    [
+      "Answer to an invitation noted: ",
+      "Antwort auf eine Einladung eingetragen: "
+    ],
+    [
+      "A calendar mail could not be applied: ",
+      "Eine Kalendermail ließ sich nicht übernehmen: "
     ]
   ],
   "regexes": [

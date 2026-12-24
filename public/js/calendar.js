@@ -1203,6 +1203,21 @@ const Calendar = (() => {
     setTimeout(() => { anchor = new Date(toView(ms)); setView('day'); }, wasOpen ? 0 : 300);
   }
 
+  /** "Show event" on an invitation: that day, with the event open. `start` as
+   *  the server has it — for an all-day one UTC midnight, whose date counts. */
+  function showEvent({ calendarId, uid, start, allDay = false }) {
+    const day = allDay ? new Date(new Date(start).toISOString().slice(0, 10) + 'T12:00:00').getTime() : toView(start);
+    const wasOpen = opened;
+    if (!opened) openFolder(CALENDAR_FOLDER);
+    setTimeout(async () => {
+      anchor = new Date(day);
+      view = 'day';
+      await load({ quiet: true });
+      const ev = events.find((e) => e.calendarId === calendarId && e.uid === uid && e.start === start);
+      if (ev && isOpen()) openEvent(ev.id);
+    }, wasOpen ? 0 : 300);
+  }
+
   const isOpen = () => opened;
 
   function open() {
@@ -1290,6 +1305,6 @@ const Calendar = (() => {
     });
   }
 
-  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, newEvent: newEventHere,
+  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, showEvent, newEvent: newEventHere,
     __test: { layout, toView, fromView, whenText } };
 })();
