@@ -2150,7 +2150,17 @@
     "Every identity needs an email address": "Every identity needs an email address",
     "Untitled": "Untitled",
     "Not sent: {subject}. The message is in Drafts.": "Not sent: {subject}. The message is in Drafts.",
-    "{subject} did not reach {addresses}": "“{subject}” did not reach {addresses}"
+    "{subject} did not reach {addresses}": "“{subject}” did not reach {addresses}",
+    "the file is empty": "the file is empty",
+    "the file is damaged or in a format that cannot be shown here": "the file is damaged or in a format that cannot be shown here",
+    "That is not a valid folder name": "That is not a valid folder name",
+    "Delete the folder “{name}” and every message in it?": "Delete the folder “{name}” and every message in it?",
+    "This cannot be empty": "This cannot be empty",
+    "Special folders cannot be renamed or deleted": "Special folders cannot be renamed or deleted",
+    "Follow up on a message": "Follow up on a message",
+    "Snoozed in Hmelj.": "Snoozed in Hmelj.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it."
   },
   "prefixes": [
     [

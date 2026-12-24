@@ -14,15 +14,17 @@ import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
 import { sendMail, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
+import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
 import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
-import { answerByMail } from './itip.js';
+import { answerByMail, answerKey } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
+import { followRename, forgetFolder } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
@@ -135,8 +137,10 @@ app.use((req, res, next) => {
  * - Referrer-Policy same-origin: a remote image a user DOES allow in a
  *   message is still not told which Hmelj server, or which page of it, it was
  *   opened from.
- * - object-src / base-uri: plugins and a <base href> that would re-point
- *   every relative URL — neither is used anywhere.
+ * - object-src: plugins, with one exception — the attachment viewer shows a
+ *   PDF in an <embed> of a blob: URL it made itself (attachmentViewer.js), and
+ *   'none' left that preview a blank white page.
+ * - base-uri: a <base href> that would re-point every relative URL.
  *
  * Deliberately NOT a script-src. The pages carry inline scripts and on*=
  * handlers, and the message frame is srcdoc, which INHERITS this policy — a
@@ -145,7 +149,7 @@ app.use((req, res, next) => {
  */
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    'Content-Security-Policy': "frame-ancestors 'self'; object-src blob:; base-uri 'self'",
     'X-Frame-Options': 'SAMEORIGIN',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
@@ -1408,7 +1412,7 @@ function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flagg
   const groupResults = [];
   for (const [groupKey, groupAccounts] of groups) {
     groupResults.push(
-      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst })
+      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted })
     );
   }
   return mergeGroupResults(groupResults, page, pageSize, { unreadFirst });
@@ -2405,7 +2409,8 @@ app.post('/api/contact-sources/:id/sync', wrap(async (req, res) => {
  *  server's own zone when the setting is empty, which is what a client that has
  *  not sent one yet gets. */
 function viewerTimezone(req) {
-  const asked = String(req.query.tz || '').trim();
+  // Without a request when a snooze writes or removes its calendar reminder.
+  const asked = String(req?.query?.tz || '').trim();
   // Validated by trying it, not by pattern: the set of valid zone names is
   // whatever this Node's ICU knows, and a query parameter is user input.
   if (asked) {
@@ -3212,7 +3217,23 @@ async function refreshFolderCache() {
   }
 }
 
+/** Refuses a folder path nothing sensible can be made of, or one that is taken,
+ *  before the mail server gets to: its own answer to either is a bare "Command
+ *  failed", or a success with no folder to show for it. */
+async function assertNewFolderPath(path) {
+  const folders = config.cacheEnabled ? cache.getFolders(currentUser().userKey, currentUserAccountId()) : await imap.listFolders();
+  const d = folders.find((f) => f.delimiter)?.delimiter || '/';
+  if (typeof path !== 'string' || path.split(d).some((part) => !part.trim())) {
+    throw Object.assign(new Error('That is not a valid folder name'), { status: 400 });
+  }
+  if (folders.some((f) => f.path === path)) {
+    throw Object.assign(new Error('There already is a folder with that name there'), { status: 409 });
+  }
+  return { folders, delimiter: d };
+}
+
 app.post('/api/folders', wrap(async (req, res) => {
+  await assertNewFolderPath(req.body.path);
   const result = await imap.createFolder(req.body.path);
   await refreshFolderCache(); // or it stays invisible in the sidebar until the next poll
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
@@ -3224,20 +3245,29 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
   // Otherwise the deleted folder lingers in the sidebar/settings as a ghost
   // entry (and its cached messages with it) until the next background sync.
   if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  const account = forgetFolder(currentUserAccountId(), path);
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  const { folders, delimiter } = await assertNewFolderPath(req.body.newPath);
   const result = await imap.renameFolder(path, req.body.newPath);
+  // Mutes, hidden folders, filter targets and snoozes name folders by path.
+  const account = followRename(currentUserAccountId(), path, req.body.newPath, delimiter);
   // The messages cached under the OLD path are keyed by it, so the rename
   // orphans them: refreshFolderCache() prunes the folder row, which would
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
-  if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  // The same goes for every folder below it.
+  if (config.cacheEnabled) {
+    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
+      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
+    }
+  }
   await refreshFolderCache();
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/empty', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
@@ -4118,7 +4148,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       img: ['src', 'alt', 'width', 'height', 'style', 'srcset'],
       font: ['face', 'size', 'color'],
     },
-    allowedSchemes: ['http', 'https', 'mailto', 'cid', 'data'],
+    allowedSchemes: ['http', 'https', 'mailto', 'tel', 'cid', 'data'],
     // A disallowed tag normally has its TEXT kept and only the tag itself
     // dropped — right for <div>/<span>, wrong for <title>. Nearly every HTML
     // mail carries <head><title>Your order is on the way</title></head>, and
@@ -4256,15 +4286,15 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   }
 
   let allowRemote;
-  const senderDomain = msg.from?.[0]?.address?.split('@')[1] || '';
+  const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
   if (allowImages || settings.externalImages === 'always') allowRemote = true;
-  else if (settings.externalImages === 'never') allowRemote = false;
+  else if (['never', 'ask'].includes(settings.externalImages)) allowRemote = false;
   else {
-    // 'trusted' and 'ask' modes: a trusted entry can be a SENDER domain
+    // 'trusted' mode: a trusted entry can be a SENDER domain
     // ("Always trust garmin.com" → all images in mail from garmin.com load,
     // wherever they're hosted — newsletters use CDNs) or an image-host domain
     // (matched per image below).
-    const trusted = settings.trustedDomains || [];
+    const trusted = trustedDomains(settings.trustedDomains);
     const senderTrusted = senderDomain &&
       trusted.some((d) => senderDomain === d || senderDomain.endsWith('.' + d));
     allowRemote = senderTrusted ? true : trusted;
@@ -4318,6 +4348,8 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // it did: press Unsubscribe, open another message, come back, and the same
   // button was sitting there with no record of anything.
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
+  // The same for an invitation that was answered from here.
+  if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4506,6 +4538,7 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
     ? await imap.respondToMeeting(folder, uid, answer)
     : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
 
+  store.noteInvitationAnswer(answerKey(msg.invitation), action);
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send',
     message: `Meeting ${action}: ${msg.invitation.summary || msg.subject || ''}`.trim(),
@@ -4581,6 +4614,9 @@ app.post('/api/message/:folder/:uid/receipt', wrap(async (req, res) => {
   } catch (e) {
     log.scope('receipt').debug(`Could not set $MDNSent on ${folder}/${uid}: ${e.message}`);
   }
+  // The cached copy was parsed before the receipt went out and nothing ever
+  // refreshes its flags, so the next open would ask for a second one.
+  contentCache.addCachedFlag(currentUser().userKey, acc.id, folder, uid, '$MDNSent');
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send', message: `Read receipt sent to ${to}`,
     detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
@@ -5192,9 +5228,14 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
   // meant — which is most of the value gone. Trimmed, because a mail subject can
   // run to a paragraph and a calendar grid shows one line.
   const subject = String(env.subject || '').trim();
+  // In the reader's language: it is read in their calendar, often on a phone
+  // that has never seen Hmelj.
+  const lang = store.getSettingsFor(viewerKey).language || 'en';
+  const tr = (key) => pushI18n.t(lang, key);
+  const place = (path) => (String(path).toUpperCase() === 'INBOX' ? tr('Inbox') : path);
   const summary = subject
-    ? `Follow up: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
-    : 'Follow up on a message';
+    ? `${tr('Follow up')}: ${subject.length > 120 ? `${subject.slice(0, 117)}…` : subject}`
+    : tr('Follow up on a message');
   const who = env.from?.name || env.from?.address || '';
   const result = await calendarWrite.createEventFor(viewerKey, cal.id, {
     summary,
@@ -5208,11 +5249,13 @@ async function addSnoozeReminderEvent(viewerKey, env, when, {
     // inbox — it is asleep in the snooze folder, which is exactly what the
     // first version of this line got wrong by promising it was already back.
     description: [
-      subject ? `Subject: ${subject}` : null,
-      who ? `From: ${who}` : null,
+      subject ? `${tr('Subject')}: ${subject}` : null,
+      who ? `${tr('From')}: ${who}` : null,
       sleepingIn && returnsTo
-        ? `Snoozed in Hmelj: waiting in "${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''} until then, when it moves back to "${returnsTo}".`
-        : 'Snoozed in Hmelj.',
+        ? tr('Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.')
+          .replace('{folder}', () => `"${sleepingIn}"${accountLabel ? ` (${accountLabel})` : ''}`)
+          .replace('{target}', () => `"${place(returnsTo)}"`)
+        : tr('Snoozed in Hmelj.'),
     ].filter(Boolean).join('\n'),
     reminders: [0],
   }, writeDeps());

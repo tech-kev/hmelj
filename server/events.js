@@ -43,11 +43,12 @@ export function removeClient(userKey, res) {
 /** Tells every open tab/device for this user to reconcile now. Never throws —
  * a write to an already-dead socket (the client went away between our last
  * cleanup and now) just drops that one connection instead of taking the
- * whole broadcast down. */
-export function broadcast(key) {
+ * whole broadcast down. `accountId` says which mailbox changed, so a tab
+ * re-reads that account's folder counts and leaves the others alone. */
+export function broadcast(key, accountId = null) {
   const set = clients.get(key);
   if (!set || !set.size) return;
-  const data = JSON.stringify({ total: totalFor(key) });
+  const data = JSON.stringify({ total: totalFor(key), account: accountId });
   for (const res of set) {
     try {
       res.write(`event: mail-changed\ndata: ${data}\n\n`);
@@ -89,7 +90,7 @@ export function broadcastSettings(key) {
  * swap) — a plain broadcast(userKey) from inside one of those routes would
  * only ever reach the owner's own open tabs, never a grantee's. */
 export function broadcastForAccount(ownerUserKey, accountId) {
-  for (const key of accounts.accessorKeysFor(ownerUserKey, accountId)) broadcast(key);
+  for (const key of accounts.accessorKeysFor(ownerUserKey, accountId)) broadcast(key, accountId);
 }
 
 /**

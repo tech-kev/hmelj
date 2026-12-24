@@ -686,7 +686,7 @@ const Analytics = (() => {
             ${p.messages.other ? esc(tr('{n} messages of the others stay.', { n: fmtNum(p.messages.other) })) : ''}</p>
           <label class="an-plan-always"><input type="checkbox" id="an-always">
             <span>${esc(tr('Delete the mail even where unsubscribing does not work ({n} messages in all)', { n: fmtNum(p.messages.left + p.messages.other) }))}</span></label>
-          <p class="set-hint">${esc(fateText())}</p>`);
+          <p class="set-hint">${esc(fateText([]))}</p>`);
       }
       return out.join('');
     };

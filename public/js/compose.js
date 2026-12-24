@@ -899,7 +899,7 @@ const Compose = (() => {
 
   /** `plain` only for a message that comes back as what it was; anything new
    *  opens in the format from Settings. */
-  function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '', plain = state.settings.composeFormat === 'plain' } = {}) {
+  function open({ to = '', cc = '', bcc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '', plain = state.settings.composeFormat === 'plain' } = {}) {
     keepOpenMessage();
     const w = el();
     w.hidden = false;
@@ -939,7 +939,7 @@ const Compose = (() => {
     putSender({ identityId: identityId || defaultIdentityId(), fromAddress, fromName });
     document.getElementById('c-to').value = to;
     document.getElementById('c-cc').value = cc;
-    document.getElementById('c-bcc').value = '';
+    document.getElementById('c-bcc').value = bcc;
     // Shown when this message HAS a Cc, hidden when it does not — decided here
     // every time rather than left as whatever the last window was.
     //
@@ -950,7 +950,7 @@ const Compose = (() => {
     // and hidden rather than rebuilt, revealing Cc once by hand left it open on
     // every unrelated message afterwards; it looked like a remembered
     // preference, but nothing was remembering anything.
-    setCcVisible(!!cc);
+    setCcVisible(!!(cc || bcc));
     // The values above were just assigned; a field that came in with ten
     // addresses has to be measured before it is looked at, not on first keypress.
     growRecipients();
@@ -1233,24 +1233,9 @@ const Compose = (() => {
     }));
   }
 
-  /** What a mailto: link asks for (RFC 6068). `+` is a plus there, not a space. */
-  function parseMailto(href) {
-    const [, path = '', query = ''] = /^mailto:([^?]*)\??(.*)$/is.exec(String(href || '').trim()) || [];
-    const q = new URLSearchParams(query.replace(/\+/g, '%2B').replace(/&amp;/g, '&'));
-    const get = (name) => [...q].filter(([k]) => k.toLowerCase() === name).map(([, v]) => v).join(', ');
-    let to = path;
-    try { to = decodeURIComponent(path); } catch { /* a stray % is taken as written */ }
-    return { to: [to, get('to')].filter(Boolean).join(', '), cc: get('cc'), bcc: get('bcc'), subject: get('subject').replace(/[\r\n]+/g, ' '), body: get('body') };
-  }
-
-  function openMailto(href) {
-    const m = parseMailto(href);
-    open({ to: m.to, cc: m.cc, subject: m.subject, bodyHtml: m.body ? freshBody(esc(m.body).replace(/\r?\n/g, '<br>')) : '' });
-    if (m.bcc) {
-      document.getElementById('c-bcc').value = m.bcc;
-      setCcVisible(true);
-      growRecipients();
-    }
+  /** What a mailto: link asks for, as messageFrame.js#parseMailto reads it. */
+  function openMailto({ text = '', ...fields }) {
+    open({ ...fields, bodyHtml: text ? freshBody(esc(text).replace(/\n/g, '<br>')) : '' });
   }
 
   function whileLoadingParts(promise) {
@@ -3318,7 +3303,7 @@ const Compose = (() => {
         const value = await Dialog.form(
           I18n.t(snoozing ? 'Snooze until' : 'Send later'),
           `<label class="dialog-label">${I18n.t(snoozing ? 'Bring this message back at' : 'Send this message at')}</label>
-           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
+           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { future: true, dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
            <div class="set-hint">${I18n.t(snoozing
              ? 'If your server is not running then, the message comes back as soon as it is.'
              : 'Your server has to be running then — if it is not, the message goes out as soon as it is back.')}</div>`,

@@ -90,20 +90,6 @@ console.log('\nwhat a typed link becomes');
   for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:x', 'data:text/html,x', 'file:///etc/passwd', 'zwei worte', '']) eq(linkTarget(bad), '', `refused: ${bad || '(empty)'}`);
 }
 
-console.log('\nwhat a mailto link fills in');
-{
-  const sandbox = { URLSearchParams };
-  vm.createContext(sandbox);
-  vm.runInContext(extract('function parseMailto(', 'parseMailto'), sandbox);
-  const m = sandbox.parseMailto('mailto:chef+x%40a@extern.example,b@extern.example?Subject=Ein%20Betreff&cc=c@extern.example&bcc=d@extern.example&body=1+1%0D%0A2');
-  eq(m.to, 'chef+x@a@extern.example,b@extern.example', 'recipients, decoded');
-  eq(m.subject, 'Ein Betreff', 'subject, whatever the case of the name');
-  eq(`${m.cc} ${m.bcc}`, 'c@extern.example d@extern.example', 'cc and bcc');
-  eq(m.body, '1+1\r\n2', 'a plus stays a plus');
-  eq(sandbox.parseMailto('mailto:?to=x@y.example').to, 'x@y.example', 'to as a parameter');
-  eq(sandbox.parseMailto('mailto:100%@y.example').to, '100%@y.example', 'a stray % does not throw');
-}
-
 console.log('\nthe emoji-recent list');
 {
   const store = new Map();

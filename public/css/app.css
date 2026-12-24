@@ -430,6 +430,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(16px * var(--ui-scale)); color: var(--text-dim);
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 .icon-btn.small { width: 26px; height: 26px; font-size: calc(13px * var(--ui-scale)); }
 /* Checked/pressed state for an icon-btn used as a toggle (e.g. the list toolbar's
    Unread-only / Show-muted buttons) — same "selected chip" treatment as .msg-row.picked
@@ -714,10 +716,13 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 /* ---------- message list column header (sort + resize) ---------- */
 .msg-list-header {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 14px; border-bottom: 1px solid var(--border);
+  padding: 6px 14px 6px 16px; border-bottom: 1px solid var(--border); /* 16: a row's own padding and its unread bar */
   background: var(--surface-2); font-size: calc(11px * var(--ui-scale)); color: var(--text-dim);
 }
 .msg-list-header .lh-cb { flex: 0 0 20px; width: 20px; }
+/* The rows only have a checkbox while selecting (above); a column kept free for
+   it here would push the headings a checkbox-width off what they head. */
+#msg-list-pane:not(.select-mode) .msg-list-header .lh-cb { display: none; }
 .msg-list-header .lh-star { flex: 0 0 20px; width: 20px; }
 .msg-list-header .lh-chip { flex: 0 0 20px; width: 20px; }
 .col-head {
@@ -1325,6 +1330,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* A thirty-person invitation must not push the message off the screen. */
 .mv-inv-people { display: block; max-height: 4.5em; overflow-y: auto; }
 .mv-inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mv-inv-answered { margin: 12px 0 0; font-weight: 600; }
 .mv-inv-btn { min-width: 84px; }
 .mv-inv-btn[data-action="accept"] { border-color: var(--accent); color: var(--accent); }
 .mv-inv-btn[data-action="decline"] { border-color: var(--danger); color: var(--danger); }
@@ -3353,6 +3359,7 @@ body .hm-datetime input:not([type="checkbox"]):not([type="radio"]) { min-width: 
 body .hm-datetime input[type="date"] { flex: 1 1 auto; width: auto; }
 body .hm-datetime input[data-hm-time] { flex: 0 0 8em; width: 8em; }
 /* Repeats the attribute to outrank `.dialog input:not(…):not(…)` and `.card input…`. */
+html body .hm-datetime input[type="date"].invalid,
 html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger); outline-color: var(--danger); }
 
 /* The "which of these collections do you want?" list — a Google account brings
@@ -4073,7 +4080,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
 .sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
 .sidebar .row-more:focus-visible { opacity: 1; }
-.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: none; }
+.sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+.sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
 /* "Accounts" heading with the fold-everything button. */
 .accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
@@ -4085,7 +4093,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
 .acct-stack { position: relative; }
 .acct-stack.open:not(:last-child) { margin-bottom: 8px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; cursor: pointer; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
   flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;
@@ -4141,7 +4149,8 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 @media (max-width: 900px), (hover: none) {
   .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
-  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count { display: inline-block; }
+  .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
+  .sidebar .f-count:has(+ .row-more:focus-visible) { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar .row-more { transition: none; }
@@ -4333,9 +4342,11 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .bottom-nav-btn {
     flex: 1; min-width: 0; height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 3px; border-radius: 14px; color: var(--text-dim);
-    font-size: calc(12px * var(--ui-scale)); font-weight: 600; line-height: 1.2;
+    font-size: min(calc(12px * var(--ui-scale)), 16px); font-weight: 600; line-height: 1.2;
   }
-  .bottom-nav-btn .app-icon { font-size: calc(24px * var(--ui-scale)); }
+  /* The bar's height is fixed (everything above it reserves it), so at a large
+     app font icon and label stop growing where they still fit. */
+  .bottom-nav-btn .app-icon { font-size: min(calc(24px * var(--ui-scale)), 28px); }
   .bottom-nav-btn > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bottom-nav-btn.active { color: var(--accent); }
   .bottom-nav-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -5126,7 +5137,7 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
 .as-sheet .as-row { flex-wrap: wrap; }
 .as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
 .as-sheet .as-checks { gap: 0 20px; }
-.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; }
+.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; flex-wrap: wrap; justify-content: flex-end; }
 .as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
 @media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }
 /* ---------- background tasks (js/tasks.js, SOF-198/SOF-199) ----------

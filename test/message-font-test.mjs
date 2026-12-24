@@ -127,5 +127,18 @@ console.log('the family name cannot break out of its CSS string');
   // above are the actual property, checked per rule and without guessing.
 }
 
+console.log('gradients count as what the text is on');
+{
+  // Run from the BUILT document: the script lives in a template literal, where
+  // a backslash written once is gone by the time it reaches the frame.
+  const d = doc({ html: '<p>hi</p>' });
+  const cut = (name) => d.slice(d.indexOf(`function ${name}(`), d.indexOf('\n  }\n', d.indexOf(`function ${name}(`)) + 4);
+  const gradientColor = new Function(`${cut('parseColor')}\n${cut('gradientColor')}\nreturn gradientColor;`)();
+  const c = gradientColor('linear-gradient(90deg, rgb(255, 255, 255) 0%, rgb(235, 235, 235) 100%)');
+  ok(c && c.r === 245 && c.g === 245 && c.b === 245, 'the mean of its stops', JSON.stringify(c));
+  ok(gradientColor('linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0))') === null, 'a mostly transparent one does not count');
+  ok(gradientColor('url("https://x.example/a.png")') === null && gradientColor('none') === null, 'nor does an image, or nothing');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
