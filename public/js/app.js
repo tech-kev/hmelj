@@ -5383,8 +5383,43 @@ async function reconcileMessages() {
   if (data.total === state.total && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
   state.messages = data.messages;
   state.total = data.total;
+  followOpenThread();
   patchList();
   renderPager(data);
+}
+
+/**
+ * Keeps an open conversation in step with its row after a background refresh.
+ *
+ * A conversation row is keyed by its newest message, so a reply arriving gives
+ * it a new key: without this the pane stood for a row that was no longer in the
+ * list — nothing selected, no "x of N", Archive acting on a stale object — and
+ * the reply itself was nowhere to be seen until the conversation was reopened.
+ * It joins the stack as a collapsed line, so nothing moves under the reader.
+ */
+async function followOpenThread() {
+  const view = $('#message-view');
+  const old = view.hidden ? null : view.__row;
+  if (!old?.threadUids || !old.threadId || state.openKey !== rowKey(old)) return;
+  const row = state.messages.find((m) => m.threadUids && m.threadId === old.threadId && m.account?.id === old.account?.id);
+  if (!row) return;
+  const key = rowKey(row);
+  if (key === state.openKey && row.threadCount === old.threadCount) return;
+  if (stickyOpen?.key === state.openKey) stickyOpen = { ...stickyOpen, key };
+  state.openKey = key;
+  view.__row = row;
+  let members;
+  try { members = (await API.thread(row.threadId, listedFolderFor(row), accountOf(row))).messages; } catch { return; }
+  if (state.openKey !== key || view.hidden) return; // something else was opened while we fetched
+  correctThreadCount(row, members.length);
+  const cards = $$('.mv-card', view);
+  for (const entry of members) {
+    if (row.account) entry.account = row.account;
+    const k = rowKey(entry);
+    if (cards.some((c) => c.__listEntry && rowKey(c.__listEntry) === k)) continue;
+    const later = cards.find((c) => c.__listEntry && new Date(c.__listEntry.date) > new Date(entry.date));
+    view.insertBefore(buildThreadStub(entry), later || $('.mv-replybar', view));
+  }
 }
 
 /** Silent counterpart to loadFolders(): patches unread-count badges in place
