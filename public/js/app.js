@@ -8833,18 +8833,13 @@ window.__hmeljSetWritableCalendars = (n) => { writableCalendarCount = n; };
  *
  * The subject becomes the title and the body becomes the notes, both trimmed —
  * a whole newsletter pasted into an event's description is not what anybody
- * meant by "add this to my calendar". Everyone the message was addressed to is
- * offered as an attendee, since a meeting proposed by mail usually involves
- * exactly those people; they are only prefilled, and are removable before Save.
+ * meant by "add this to my calendar". Nobody is entered as an attendee: whoever
+ * is listed gets an invitation on Save, and noting down a date is not inviting.
  */
 function eventFromMessage(msg) {
   const text = String(msg.text || '').replace(/\r/g, '').trim();
-  // `from` is a list on a fetched message (mailparser's shape); wrapping it in
-  // another array used to drop the sender from the attendees every time.
+  // `from` is a list on a fetched message (mailparser's shape).
   const fromList = Array.isArray(msg.from) ? msg.from : (msg.from ? [msg.from] : []);
-  const people = [...fromList, ...(msg.to || [])]
-    .map((p) => ({ name: p.name || '', address: p.address || '' }))
-    .filter((p) => p.address && !isOwnAddress(p.address));
   // Where it came from, as the last line of the notes — the message is how
   // anyone looking at the event later finds out what it was about.
   const sender = fromList[0] ? (fromList[0].name || fromList[0].address) : '';
@@ -8856,7 +8851,6 @@ function eventFromMessage(msg) {
   Calendar.createFrom({
     summary: msg.subject || '',
     description: `${body}${body ? '\n\n' : ''}${origin}`,
-    attendees: people,
     // The day (and time) the message talks about, when it names one — see
     // public/js/eventTime.js. Otherwise the editor's own default.
     ...(window.EventTime?.find(msg) || {}),

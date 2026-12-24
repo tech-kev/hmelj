@@ -2210,7 +2210,19 @@
     "Your answer so far:": "Deine bisherige Antwort:",
     "Your calendar has another organizer’s event under this identifier, it was left alone.": "Unter dieser Kennung steht schon ein Termin eines anderen Organisators im Kalender, er bleibt unverändert.",
     "It could not be entered in the calendar.": "Im Kalender ließ es sich nicht eintragen.",
-    "Nothing to change": "Nichts zu ändern"
+    "Nothing to change": "Nichts zu ändern",
+    "Event moved": "Termin verschoben",
+    "Move the event?": "Termin verschieben?",
+    "Everyone invited is told the new time by email.": "Alle Eingeladenen bekommen die neue Zeit per E-Mail.",
+    "Repeat ends": "Wiederholung endet",
+    "On a date": "An einem Datum",
+    "After a number of times": "Nach einer Anzahl Termine",
+    "Last day": "Letzter Tag",
+    "Number of events": "Anzahl der Termine",
+    "An event can repeat 1 to 999 times": "Ein Termin kann sich 1- bis 999-mal wiederholen",
+    "The repeat ends before it begins": "Die Wiederholung endet vor dem Beginn",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "Ein wiederkehrender Termin von Microsoft oder Exchange lässt sich nicht in einen anderen Kalender verschieben.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Diese Serie wiederholt sich an einem bestimmten Wochentag im Monat. Um sie auf einen anderen Tag zu legen, ändere auch die Wiederholung."
   },
   "prefixes": [
     [

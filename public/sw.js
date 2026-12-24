@@ -62,6 +62,7 @@ const SHELL = [
   '/js/inviteStatus.js',
   '/js/fromAddress.js',
   '/js/fromPicker.js',
+  '/js/calendarDrag.js',
   '/js/calendar.js',
   '/js/shortcuts.js',
   '/js/accountSwitcher.js',

@@ -22,7 +22,7 @@ const ctx = vm.createContext({
 });
 vm.runInContext(`const API = { calendarZone: () => state.settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone };
 ${dates}\n${src('calendar.js')}\nthis.view = Calendar.__test;`, ctx);
-const { layout, toView, fromView, whenText } = ctx.view;
+const { layout, toView, fromView, whenText, splitEnd, untilDay, untilValue } = ctx.view;
 const at = (d, h, mi = 0) => new Date(2027, 2, d, h, mi).getTime();
 const ev = (id, a, b) => ({ id, vs: a, ve: b });
 
@@ -45,6 +45,21 @@ const day = (d) => Date.UTC(2027, 2, d);
 ok(whenText({ allDay: true, start: day(5), end: day(6) }) === 'All day · 05.03.2027', 'one whole day', whenText({ allDay: true, start: day(5), end: day(6) }));
 ok(whenText({ allDay: true, start: day(5), end: day(8) }) === 'All day · 05.03.2027 – 07.03.2027', 'three whole days end on the third, not the day after');
 ok(whenText(ev('x', at(5, 22), at(6, 1))) === '05.03.2027 22:00 – 06.03.2027 01:00', 'past midnight the end says its date', whenText(ev('x', at(5, 22), at(6, 1))));
+
+console.log('the end of a series');
+ok(JSON.stringify(splitEnd('FREQ=WEEKLY;COUNT=5;BYDAY=MO')) === '{"base":"FREQ=WEEKLY;BYDAY=MO","until":"","count":5}', 'the end is taken off the rule', JSON.stringify(splitEnd('FREQ=WEEKLY;COUNT=5;BYDAY=MO')));
+ok(untilValue('2027-03-10', true) === '20270310', 'all-day series end on a date', untilValue('2027-03-10', true));
+ok(untilValue('2027-03-10', false) === '20270310T225959Z', 'timed ones at the end of that day here', untilValue('2027-03-10', false));
+ok(untilValue('2027-07-10', false) === '20270710T215959Z', 'in summer time too', untilValue('2027-07-10', false));
+ok(untilDay(untilValue('2027-03-10', false)) === '2027-03-10' && untilDay('20270310') === '2027-03-10', 'and the form reads back the day it wrote');
+
+console.log('dragging');
+vm.runInContext(`${src('calendarDrag.js')}\nthis.moved = CalendarDrag.moved;`, ctx);
+const timed = { vs: at(27, 9), start: at(27, 9), end: at(27, 10) };
+const next = ctx.moved(timed, { days: 1, minutes: 15 });
+ok(next.start === at(28, 9, 15) && next.end - next.start === 3600000, 'onto the day the clocks change it stays the hour on the clock, and as long', new Date(next.start).toString());
+const whole = ctx.moved({ allDay: true, start: day(27), end: day(29) }, { days: 3, minutes: 0 });
+ok(whole.start === day(30) && whole.end === day(32), 'an all-day event keeps its number of days');
 
 console.log('a title somebody else wrote');
 const made = [];

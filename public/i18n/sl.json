@@ -2210,7 +2210,19 @@
     "Your answer so far:": "Tvoj dosedanji odgovor:",
     "Your calendar has another organizer’s event under this identifier, it was left alone.": "Pod to oznako je v koledarju dogodek drugega organizatorja, ostal je nespremenjen.",
     "It could not be entered in the calendar.": "V koledar ga ni bilo mogoče vnesti.",
-    "Nothing to change": "Ni sprememb"
+    "Nothing to change": "Ni sprememb",
+    "Event moved": "Dogodek premaknjen",
+    "Move the event?": "Premaknem dogodek?",
+    "Everyone invited is told the new time by email.": "Vsi povabljeni bodo o novem času obveščeni po e-pošti.",
+    "Repeat ends": "Ponavljanje se konča",
+    "On a date": "Na datum",
+    "After a number of times": "Po številu ponovitev",
+    "Last day": "Zadnji dan",
+    "Number of events": "Število dogodkov",
+    "An event can repeat 1 to 999 times": "Dogodek se lahko ponovi 1- do 999-krat",
+    "The repeat ends before it begins": "Ponavljanje se konča pred začetkom",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "Ponavljajočega se dogodka iz Microsofta ali Exchangea ni mogoče premakniti v drug koledar.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Ta niz se ponavlja na določen dan v tednu v mesecu. Če jo želiš premakniti na drug dan, spremeni tudi ponavljanje."
   },
   "prefixes": [
     [

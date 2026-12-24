@@ -2210,7 +2210,19 @@
     "Your answer so far:": "Your answer so far:",
     "Your calendar has another organizer’s event under this identifier, it was left alone.": "Your calendar has another organizer’s event under this identifier, it was left alone.",
     "It could not be entered in the calendar.": "It could not be entered in the calendar.",
-    "Nothing to change": "Nothing to change"
+    "Nothing to change": "Nothing to change",
+    "Event moved": "Event moved",
+    "Move the event?": "Move the event?",
+    "Everyone invited is told the new time by email.": "Everyone invited is told the new time by email.",
+    "Repeat ends": "Repeat ends",
+    "On a date": "On a date",
+    "After a number of times": "After a number of times",
+    "Last day": "Last day",
+    "Number of events": "Number of events",
+    "An event can repeat 1 to 999 times": "An event can repeat 1 to 999 times",
+    "The repeat ends before it begins": "The repeat ends before it begins",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "A repeating Microsoft or Exchange event cannot be moved to another calendar.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well."
   },
   "prefixes": [
     [
