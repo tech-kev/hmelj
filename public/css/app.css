@@ -5612,6 +5612,9 @@ body:has(#content #message-view:not([hidden]) > .mv-replybar:not([hidden])) .toa
 body:has(#compose-window:not([hidden]):not(.minimized)) .toast { bottom: calc(var(--send-bar) + 12px + var(--sab)); }
 @media (min-width: 901px) {
   body:has(#compose-window.max:not([hidden]):not(.minimized)) .toast { bottom: calc(var(--send-bar) + 32px + var(--sab)); }
+  /* The toast is above the pill's own place then: the pill can stay in it. */
+  body.toast-up:has(#content.pane-right #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill,
+  body.toast-up:has(#compose-window:not([hidden]):not(.minimized)) .tasks-pill { bottom: calc(16px + var(--sab)); }
   body:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 12px + var(--sab)); }
   body.toast-up:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 76px + var(--sab)); }
 }
