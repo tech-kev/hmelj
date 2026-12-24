@@ -68,12 +68,18 @@ export function broadcast(key, accountId = null) {
  * cheap reconcile into two extra round trips per marked-read message. Same
  * payload-free philosophy as broadcast() — the client re-reads what it needs.
  * Never throws (dead sockets are dropped, same as broadcast). */
-export function broadcastSettings(key) {
+export function broadcastSettings(key) { signal(key, 'settings-changed'); }
+
+/** The accounts this login can see changed through somebody ELSE: one was
+ * shared with it, taken back, or removed by its owner. */
+export function broadcastAccounts(key) { signal(key, 'accounts-changed'); }
+
+function signal(key, event) {
   const set = clients.get(key);
   if (!set || !set.size) return;
   for (const res of set) {
     try {
-      res.write('event: settings-changed\ndata: {}\n\n');
+      res.write(`event: ${event}\ndata: {}\n\n`);
     } catch (e) {
       slog.debug(`Dropping a dead connection for ${key}:`, e.message);
       set.delete(res);

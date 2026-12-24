@@ -164,6 +164,14 @@ await snooze.runFor(U, { now: Date.now() + 1000 });
 ok(moves.length === 0, 'no move is attempted for a user that no longer exists');
 ok(snooze.list(U).length === 0, 'and the stranded record is cleared rather than left to run every minute');
 
+console.log('\nthe account is removed');
+{
+  const own = add({ accountId: 'removed' }), other = add({ accountId: 'stays' });
+  snooze.forgetAccount('removed');
+  const left = snooze.list(U).map((r) => r.id);
+  ok(!left.includes(own.id) && left.includes(other.id), 'its snoozes go with it, those of other accounts stay');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 fs.rmSync(TMP, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);

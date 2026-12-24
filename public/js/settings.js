@@ -699,21 +699,15 @@ const Settings = (() => {
   let wizardSwitch = null;
   let accountStatuses = {}; // accountId -> {lastSyncedAt, syncing, lastError} — from /api/sync/status
   let statusPollTimer = null;
-  // Resolved by the inline wizard (save -> the account, cancel/back -> null)
-  // only when Settings.accountWizard() (below) is the one driving it — i.e.
-  // the first-run "you have zero accounts, add one" bootstrap in app.js.
-  // Null the rest of the time, when the wizard was opened by clicking
-  // Add/Edit from an already-open Accounts tab.
-  let wizardDoneResolver = null;
 
   function fmtRelativeTime(ms) {
     const diff = Date.now() - ms;
     if (diff < 60e3) return I18n.t('just now');
     const mins = Math.round(diff / 60e3);
-    if (mins < 60) return `${mins}m ${I18n.t('ago')}`;
+    if (mins < 60) return I18n.t('{n} min ago').replace('{n}', mins);
     const hrs = Math.round(mins / 60);
-    if (hrs < 24) return `${hrs}h ${I18n.t('ago')}`;
-    return `${Math.round(hrs / 24)}d ${I18n.t('ago')}`;
+    if (hrs < 24) return I18n.t('{n} h ago').replace('{n}', hrs);
+    return I18n.t('{n} d ago').replace('{n}', Math.round(hrs / 24));
   }
 
   /** Connection dot (reuses the header's .conn/.conn.ok convention) + last-sync
@@ -724,6 +718,7 @@ const Settings = (() => {
   function accountStatusHtml(accountId) {
     const s = accountStatuses[accountId];
     if (!s) return `<span class="set-hint" style="margin:0">…</span>`;
+    if (s.needsReauth) return ''; // the card says so in full, with its button
     if (s.syncing) return `<span class="conn ok">●</span><span class="set-hint" style="margin:0">${I18n.t('Syncing…')}</span>`;
     if (s.lastError) return `<span class="conn" title="${escAttr(s.lastError)}">●</span><span class="set-hint" style="margin:0;color:var(--danger)">${esc(s.lastError)}</span>`;
     if (!s.lastSyncedAt) return `<span class="set-hint" style="margin:0">${I18n.t('Not synced yet')}</span>`;
@@ -743,6 +738,12 @@ const Settings = (() => {
     try {
       accountStatuses = Object.fromEntries((await API.syncStatus()).map((s) => [s.accountId, s]));
     } catch { return; }
+    // A sign-in that expired (or was renewed) meanwhile changes more than the
+    // status line: the card gains or loses its "Sign in again" button.
+    if (body().querySelector('.ac-status') && state.accounts.some((a) => {
+      const s = accountStatuses[a.id];
+      return s && !!s.needsReauth !== !!(a.graph || a.oauth)?.needsReauth;
+    })) return reloadAccounts();
     for (const a of state.accounts) {
       const el = body().querySelector(`.ac-status[data-status-for="${a.id}"]`);
       if (el) el.innerHTML = accountStatusHtml(a.id);
@@ -965,9 +966,12 @@ const Settings = (() => {
    * because "will this still work if the server is off?" has a different
    * answer for each. See server/outOfOffice.js.
    */
-  async function editOutOfOffice(accountId) {
+  async function editOutOfOffice(accountId, draft = null) {
     let cur;
     try { cur = await API.outOfOffice(accountId); } catch (e) { toast(e.message, 5000); return; }
+    // Refused values come back into the form — a typed reply must not be lost to
+    // a mistyped date.
+    if (draft) cur = { ...cur, ...draft };
     const fld = (label, html, hint = '') => `<label class="set-field"><span class="set-label">${esc(label)}</span>${html}${hint ? `<span class="set-hint">${esc(hint)}</span>` : ''}</label>`;
     const how = cur.via === 'exchange'
       ? I18n.t('Saved on Exchange, which sends the replies itself — they keep going out even when Hmelj is not running, and Outlook shows the same setting.')
@@ -993,12 +997,16 @@ const Settings = (() => {
       }),
     });
     if (!vals || vals === 'cancel') return;
-    if (Number.isNaN(vals.start) || Number.isNaN(vals.end)) { toast(I18n.t('That is not a valid date')); return; }
+    if (Number.isNaN(vals.start) || Number.isNaN(vals.end)) {
+      toast(I18n.t('That is not a valid date'));
+      return editOutOfOffice(accountId, { ...vals, start: vals.start || null, end: vals.end || null });
+    }
     try {
       const saved = await API.saveOutOfOffice(accountId, vals);
-      toast(saved.enabled ? (saved.active ? I18n.t('Out-of-office reply is on') : I18n.t('Out-of-office reply is scheduled')) : I18n.t('Out-of-office reply is off'));
+      toast(saved.enabled ? (saved.active ? I18n.t('Out-of-office reply is on') : saved.end && saved.end <= Date.now() ? I18n.t('That period is already over — no replies are sent') : I18n.t('Out-of-office reply is scheduled')) : I18n.t('Out-of-office reply is off'));
     } catch (e) {
       toast(I18n.t('Could not save the out-of-office reply: ') + e.message, 6000);
+      return editOutOfOffice(accountId, vals);
     }
   }
 
@@ -1158,16 +1166,19 @@ const Settings = (() => {
   }
 
   async function reloadAccounts() {
-    state.accounts = await API.accounts();
+    const before = new Set(state.accounts.map((a) => a.id));
+    [state.accounts, state.identities] = await Promise.all([API.accounts(), API.identities()]);
+    // The server gives a new account its first identity, and a removed one takes
+    // its own along. The Identities page saves the whole list, so its draft has
+    // to follow, or saving it would undo both.
+    const dirty = editorDirty('identities');
+    const now = new Set(state.accounts.map((a) => a.id));
+    identities = identities.filter((i) => !before.has(i.accountId) || now.has(i.accountId))
+      .concat(structuredClone(state.identities.filter((i) => now.has(i.accountId) && !before.has(i.accountId))));
+    if (!dirty) delete pristine.identities; // noted afresh when the page is next shown
     renderAccountsTab();
-    renderAccounts();
-    // Switch away if the account being viewed was deleted, OR just disabled
-    // (it's about to disappear from the sidebar either way).
-    const stillActive = state.accounts.some((a) => a.id === state.currentAccount && !a.disabled);
-    if (!stillActive && state.currentAccount !== 'all') {
-      const active = activeAccounts();
-      switchAccount(active.length ? active[0].id : 'all');
-    }
+    // The mail behind the dialog follows on its own time (see app.js).
+    accountsChanged().catch((e) => toast(e.message, 6000));
   }
 
   /**
@@ -1340,21 +1351,14 @@ const Settings = (() => {
         <div class="full">
           <label>${I18n.t('Check for new mail')}</label>
           <select id="w-monitor">
-            <option value="idle" ${monitorValue === 'idle' ? 'selected' : ''}>${I18n.t('Live — as it arrives')}${type === 'ews' ? ' (~15s)' : (type === 'graph' ? ' (~30s)' : (type === 'jmap' ? ' (~1s)' : ''))}</option>
+            <option value="idle" ${monitorValue === 'idle' ? 'selected' : ''}></option>
             <option value="30000" ${monitorValue === '30000' ? 'selected' : ''}>${I18n.t('Every 30 seconds')}</option>
             <option value="60000" ${monitorValue === '60000' ? 'selected' : ''}>${I18n.t('Every minute')}</option>
             <option value="120000" ${monitorValue === '120000' ? 'selected' : ''}>${I18n.t('Every 2 minutes')}</option>
             <option value="300000" ${monitorValue === '300000' ? 'selected' : ''}>${I18n.t('Every 5 minutes')}</option>
             <option value="900000" ${monitorValue === '900000' ? 'selected' : ''}>${I18n.t('Every 15 minutes')}</option>
           </select>
-          <div class="set-hint" style="margin-top:4px">${type === 'ews'
-            ? I18n.t('Live asks Exchange every 15 seconds what has actually changed (a pull subscription) — more accurate than a plain timer, which can miss mail on a busy mailbox. True push is not possible over this Exchange connection. Everything else checks on a fixed timer.')
-            : type === 'graph'
-              ? I18n.t('Live checks your Inbox at Microsoft every 30 seconds — one tiny request per check, well within what Microsoft allows. True push would need this Hmelj to be reachable from the public internet, so it is not used. Everything else checks on a slower fixed timer.')
-            : type === 'jmap'
-              ? I18n.t('Live keeps the server\'s JMAP push channel open and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')
-              : I18n.t('Live keeps one extra connection open to this server (IMAP IDLE) and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')}
-            ${I18n.t('Live accounts still run a slow background check as a safety net.')}</div>
+          <div class="set-hint" id="w-live-hint" style="margin-top:4px"></div>
         </div>
 
         <div class="wiz-status" id="w-status"></div>
@@ -1380,7 +1384,6 @@ const Settings = (() => {
       accountsView = 'list';
       renderAccountsTab();
       body().scrollTop = accountsListScrollTop;
-      if (wizardDoneResolver) { wizardDoneResolver(null); wizardDoneResolver = null; }
     };
     document.getElementById('w-back').addEventListener('click', leave);
     document.getElementById('w-cancel').addEventListener('click', leave);
@@ -1406,8 +1409,22 @@ const Settings = (() => {
     const currentType = () => (wizardRevert ? 'imap' : wizardSwitch || (typeSel ? typeSel.value : type));
     // 'graph' and 'gmail' both sign in; they differ in which providers apply.
     const oauthKind = (t) => (t === 'graph' ? 'graph' : t === 'gmail' ? 'imap' : '');
+    // What "Live" means, and how fast it is, depends on the type picked above.
+    const syncLiveHint = (t) => {
+      const every = { ews: ' (~15s)', graph: ' (~30s)', jmap: ' (~1s)' }[t] || '';
+      g('w-monitor').options[0].textContent = I18n.t('Live — as it arrives') + every;
+      const how = t === 'ews'
+        ? I18n.t('Live asks Exchange every 15 seconds what has actually changed (a pull subscription) — more accurate than a plain timer, which can miss mail on a busy mailbox. True push is not possible over this Exchange connection. Everything else checks on a fixed timer.')
+        : t === 'graph'
+          ? I18n.t('Live checks your Inbox at Microsoft every 30 seconds — one tiny request per check, well within what Microsoft allows. True push would need this Hmelj to be reachable from the public internet, so it is not used. Everything else checks on a slower fixed timer.')
+          : t === 'jmap'
+            ? I18n.t('Live keeps the server\'s JMAP push channel open and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')
+            : I18n.t('Live keeps one extra connection open to this server (IMAP IDLE) and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.');
+      g('w-live-hint').textContent = `${how} ${I18n.t('Live accounts still run a slow background check as a safety net.')}`;
+    };
     const syncType = () => {
       const t = currentType();
+      syncLiveHint(t);
       const kind = oauthKind(t);
       const showsImapFields = t === 'imap';
       imapFields.hidden = !showsImapFields;
@@ -1417,12 +1434,11 @@ const Settings = (() => {
       graphOnlyFields.forEach((f) => { f.hidden = t !== 'graph'; });
       gmailOnlyFields.forEach((f) => { f.hidden = t !== 'gmail'; });
       imapOnlyFields.forEach((f) => { f.hidden = !showsImapFields; }); // the provider preset picker
+      passOnlyFields.forEach((f) => { f.hidden = !showsImapFields; });
+      // After it: the SMTP username/password are in both sets, and "same
+      // credentials" is what hides them on an IMAP account.
       syncHost();
       syncCreds();
-      // Runs last: it has to win over syncCreds(), which would otherwise
-      // reveal the SMTP username/password it just unchecked "same credentials"
-      // for.
-      passOnlyFields.forEach((f) => { f.hidden = !showsImapFields; });
       // Only the providers that belong to this type, and never a stale
       // selection left behind by switching between the two sign-in types.
       const provSel = g('w-oauth-provider');
@@ -1598,7 +1614,7 @@ const Settings = (() => {
       g('w-stls').checked = p.smtpTls !== false;
       if (p.helpText || p.helpUrl) {
         help.style.display = '';
-        help.innerHTML = esc(p.helpText || '') + (p.helpUrl ? ` <a href="${escAttr(p.helpUrl)}" target="_blank" rel="noopener">${esc(p.helpUrl)}</a>` : '');
+        help.innerHTML = esc(I18n.t(p.helpText || '')) + (p.helpUrl ? ` <a href="${escAttr(p.helpUrl)}" target="_blank" rel="noopener">${esc(p.helpUrl)}</a>` : '');
       } else {
         help.style.display = 'none';
       }
@@ -1607,9 +1623,20 @@ const Settings = (() => {
     document.getElementById('w-submit').addEventListener('click', () => submitWizard(e));
   }
 
+  /** What an account connects with, minus passwords — equal when an edit left
+   *  the connection alone. Blank user names mean the e-mail address. */
+  function connectionKey(a, email) {
+    if (a.ews) return JSON.stringify([a.ews.url, a.ews.domain || '', a.ews.user || email, a.ews.tlsRejectUnauthorized !== false]);
+    if (a.jmap) return JSON.stringify([a.jmap.url, a.jmap.user || email, a.jmap.tlsRejectUnauthorized !== false]);
+    const i = a.imap || {}, s = a.smtp || {};
+    return JSON.stringify([i.host, +i.port, i.secure !== false, i.user || email, i.tlsRejectUnauthorized !== false,
+      !!s.sameServer || [s.host, +s.port, s.secure !== false], !!s.sameCredentials || s.user || i.user || email]);
+  }
+
   async function submitWizard(existingAcc) {
     const g = (id) => document.getElementById(id);
     const status = g('w-status');
+    const submit = g('w-submit');
     // An account's type never changes after creation (see renderAccountWizard) —
     // the existing account is authoritative on edit; the selector only exists
     // when adding new.
@@ -1628,10 +1655,10 @@ const Settings = (() => {
     const type = isGmail ? 'imap' : wizType;
     const input = {
       type,
+      // `id` lets the server's connection test fall back to this account's
+      // stored password or token for whatever the form left blank.
+      ...(existingAcc ? { id: existingAcc.id } : {}),
       ...(signsIn ? {
-        // `id` lets the server's connection test fall back to this account's
-        // stored token when re-testing an edit without signing in again.
-        ...(existingAcc ? { id: existingAcc.id } : {}),
         [isGraph ? 'graph' : 'oauth']: {
           provider: wizardOAuth.provider,
           // Omitted when editing without a fresh sign-in — the server then
@@ -1650,9 +1677,6 @@ const Settings = (() => {
       // An account that signs in has no server fields to read at all — that
       // whole block is hidden for it, and reading it would only pick up empty
       // inputs (and, on an edit, overwrite the stored host with them).
-      // A protocol switch sends the id so the connection test can fall back to
-      // the stored password when the field is left blank.
-      ...(wizardSwitch && existingAcc ? { id: existingAcc.id } : {}),
       ...(signsIn ? {} : type === 'jmap' ? {
         jmap: {
           url: g('w-jmap-url').value.trim(),
@@ -1732,48 +1756,42 @@ const Settings = (() => {
     }
     status.className = 'wiz-status';
     status.textContent = I18n.t('Testing connection… this can take a while for a large mailbox.');
+    submit.disabled = true; // a second press would add the account twice
     try {
-      // for edits with unchanged password we can't test — skip test, just save
-      let detected = {};
-      // An account that signs in always has something to test with: either the
-      // sign-in just completed, or the token already stored against it.
-      // A protocol switch is always tested: the server has the stored password.
-      const canTest = signsIn || wizardSwitch
-        ? true
-        : (type === 'ews' ? !!input.ews.pass : type === 'jmap' ? !!input.jmap.pass : !!input.imap.pass);
-      if (canTest) detected = await API.testAccount(input);
-      const saved = await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
+      // Anything that decides whether the account still connects is tried out
+      // first; the server fills in a password left blank from the stored one.
+      // Only a new name or color is saved without: that must work while the
+      // mail server is down.
+      const typed = [input.ews?.pass, input.jmap?.pass, input.imap?.pass, input.smtp?.pass].some(Boolean);
+      const mustTest = !existingAcc || signsIn || wizardSwitch || typed
+        || connectionKey(input, input.email) !== connectionKey(existingAcc, existingAcc.email);
+      let detected = mustTest ? await API.testAccount(input) : {};
+      // The folders found belong to a new account, a new server or a new
+      // protocol. Changing a password must not undo Settings › Folders.
+      const hostOf = (a) => a?.imap?.host || a?.ews?.url || a?.jmap?.url || '';
+      if (existingAcc && !wizardSwitch && (signsIn || hostOf(input) === hostOf(existingAcc))) detected = {};
+      if (!submit.isConnected) return; // cancelled while the test was running
+      await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
       toast(I18n.t('Mail account saved') + ' ✓');
-      // The server guarantees a new account gets an identity (accounts.js#saveAccount);
-      // just pull the fresh list so Compose's dropdown picks it up right away.
-      if (!existingAcc) {
-        state.identities = await API.identities();
-        Compose.setIdentities(state.identities);
-      }
       accountsView = 'list';
       await reloadAccounts();
       body().scrollTop = accountsListScrollTop;
-      if (wizardDoneResolver) { wizardDoneResolver(saved); wizardDoneResolver = null; }
     } catch (err) {
       // Inline error, form left exactly as typed — unlike the old
       // Dialog.form version, nothing here needs to close/rebuild to show it.
       status.className = 'wiz-status err';
       status.textContent = I18n.t('Connection test failed: ') + err.message;
+      submit.disabled = false;
     }
   }
 
   /** Public entry point (see the returned object below) — used by app.js for
-   * the first-run "you have zero mail accounts yet" bootstrap, the one
-   * caller that needs the wizard before the Settings modal would otherwise
-   * be open. Opens the modal straight to the inline wizard and resolves
-   * once the user saves or backs out. */
+   * "you have zero mail accounts yet", the one caller that needs the wizard
+   * before the Settings modal would otherwise be open. */
   function accountWizard() {
-    return new Promise((resolve) => {
-      wizardDoneResolver = resolve;
-      wizardTarget = null;
-      accountsView = 'wizard';
-      open('accounts');
-    });
+    wizardTarget = null;
+    accountsListScrollTop = 0;
+    return open('accounts', { wizard: true });
   }
 
   /* ---------- identities ---------- */
@@ -1863,6 +1881,8 @@ const Settings = (() => {
       </div>`;
   }
 
+  // The organization label is data-no-i18n: its German, "Organisation", is also
+  // the English key of a group of pages and would be translated once more.
   function identityCard(id, i, indented) {
     const expanded = expandedIdentities.has(i);
     return `<div class="card${indented ? ' id-alias' : ''}" data-i="${i}">
@@ -4566,8 +4586,8 @@ const Settings = (() => {
       contactGroups.push({ id: uid(), name: '', members: [] });
       renderGroupsCard();
       const input = host.querySelector('[data-group]:last-child .cg-name');
-      input?.scrollIntoView({ block: 'nearest' });
-      input?.focus();
+      input?.scrollIntoView({ block: 'center' }); // clear of the sticky Save bar
+      input?.focus({ preventScroll: true });
     });
     host.querySelectorAll('.cg-members').forEach((b) => b.addEventListener('click', async () => {
       collectGroups();
@@ -4834,11 +4854,11 @@ const Settings = (() => {
     host.querySelectorAll('.ct-book').forEach((b) => b.addEventListener('change', () => toggleContactBook(b.dataset.src, b.dataset.book, b.checked)));
   }
 
-  /** Add or edit one source. Discovery runs from inside the dialog, so a
-   *  mistyped password is corrected there instead of leaving a broken source
+  /** Add or edit one source. Discovery runs before anything is saved, so a
+   *  mistyped password is corrected in the form instead of leaving a broken source
    *  saved behind — which is what happens with a save-then-discover flow, and
    *  it is the common case when adding one. */
-  async function editContactSource(existing, kind = null) {
+  async function editContactSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'carddav';
     const meta = ctSourceKinds[k] || {};
     const accounts = ctAccountsFor(k);
@@ -4847,18 +4867,19 @@ const Settings = (() => {
       return;
     }
     const body = `
-      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(existing?.label || I18n.t(meta.label) || '')}">`)}
+      ${field(I18n.t('Name'), `<input id="cs-label" value="${escAttr(typed?.label ?? existing?.label ?? I18n.t(meta.label || ''))}">`)}
       ${k === 'carddav' ? `
-        ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(existing?.url || '')}">`,
+        ${field(I18n.t('Server address'), `<input id="cs-url" placeholder="https://cloud.example.com" value="${escAttr(typed?.url ?? existing?.url ?? '')}">`,
           I18n.t('The server, or the address book itself if you already have its URL. Hmelj works the rest out.'))}
-        ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(existing?.username || '')}">`)}
-        ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
+        ${field(I18n.t('Username'), `<input id="cs-user" autocomplete="off" value="${escAttr(typed?.username ?? existing?.username ?? '')}">`)}
+        ${field(I18n.t('Password'), `<input id="cs-pass" type="password" autocomplete="new-password" value="${escAttr(typed?.password || '')}" placeholder="${escAttr(existing?.passwordSet ? I18n.t('unchanged') : '')}">`,
           I18n.t('If your provider uses two-factor authentication, this has to be an app-specific password generated in their own settings — the account password will always be refused.'))}
-      ` : meta.credentials !== 'account' ? '' : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), existing?.accountId || accounts[0]?.id))}
+      ` : meta.credentials !== 'account' ? '' : field(I18n.t('Sign in with'), sel('cs-account', accounts.map((a) => [a.id, a.label]), typed?.accountId || existing?.accountId || accounts[0]?.id))}
       ${field(I18n.t('Direction'), sel('cs-direction', [
         ['pull', I18n.t('Read only — never change anything on the server')],
         ['two-way', I18n.t('Two-way — edits here are written back')],
-      ], existing?.direction || 'pull'))}`;
+      ], typed?.direction || existing?.direction || 'pull'))}
+      ${typed?.error ? `<p class="dialog-error" role="alert">${esc(typed.error)}</p>` : ''}`;
 
     const vals = await Dialog.form(existing ? I18n.t('Edit address book source') : I18n.t('Add address book source'), body, {
       okLabel: I18n.t('Continue'),
@@ -4888,12 +4909,13 @@ const Settings = (() => {
       toast(I18n.t('Looking for address books…'), 2500);
       found = await API.discoverContactSource(draft);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      // Back to the form with everything still in it, and the reason under it
+      // (a toast would lie dimmed behind the dialog): one mistyped password is
+      // not a reason to enter the address and the name again.
+      return editContactSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no address books this account can see.'), 8000);
-      return;
+      return editContactSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no address books this account can see.') });
     }
 
     // Which books to sync, chosen against what the server actually reported —
@@ -4926,7 +4948,7 @@ const Settings = (() => {
   async function removeContactSource(id) {
     const src = ctSources.find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop syncing')} ${src?.label || ''}? ${I18n.t('Its contacts are removed from Hmelj. Nothing is deleted on the server, and your own contacts are untouched.')}`,
+      `${I18n.t('Stop syncing {name}?').replace('{name}', () => src?.label || '')} ${I18n.t('Its contacts are removed from Hmelj. Nothing is deleted on the server, and your own contacts are untouched.')}`,
       { title: I18n.t('Stop syncing'), okLabel: I18n.t('Stop syncing'), danger: true })) return;
     try {
       await API.deleteContactSource(id);
@@ -4960,7 +4982,7 @@ const Settings = (() => {
         added: a.added + (b.added || 0), updated: a.updated + (b.updated || 0), removed: a.removed + (b.removed || 0),
       }), { added: 0, updated: 0, removed: 0 });
       const failed = (r.books || []).find((b) => b.error);
-      if (failed) toast(`${I18n.t('Sync failed')}: ${failed.error}`, 8000);
+      if (failed) toast(`${I18n.t('Sync failed')}: ${I18n.t(failed.error)}`, 8000);
       else if (totals.added || totals.updated || totals.removed) {
         toast(`${I18n.t('Synced')}: +${totals.added} ~${totals.updated} -${totals.removed}`);
       } else toast(I18n.t('Already up to date'));
@@ -5039,9 +5061,9 @@ const Settings = (() => {
    */
 
   // Anchored, so "E-mail Address" cannot be mistaken for a name column.
-  const CT_COL_FIRST = /^(first[\s_-]*names?|given[\s_-]*names?|fore[\s_-]*names?|name|full[\s_-]*name|display[\s_-]*name|ime|polno[\s_-]*ime|naziv)$/i;
-  const CT_COL_LAST = /^(last[\s_-]*names?|surnames?|family[\s_-]*names?|priimek)$/i;
-  const CT_COL_MAIL = /(e-?mail|e-?po[sš]ta|elektronsk)/i;
+  const CT_COL_FIRST = /^(first[\s_-]*names?|given[\s_-]*names?|fore[\s_-]*names?|name|full[\s_-]*name|display[\s_-]*name|ime|polno[\s_-]*ime|naziv|vorname|(voller|vollst[äa]ndiger)[\s_-]*name|anzeigename|pr[ée]nom)$/i;
+  const CT_COL_LAST = /^(last[\s_-]*names?|surnames?|family[\s_-]*names?|priimek|nachname|familienname|zuname|nom([\s_-]*de[\s_-]*famille)?)$/i;
+  const CT_COL_MAIL = /(e-?mail|e-?po[sš]ta|elektronsk|mail-?adresse|courriel)/i;
 
   /** The e-mail column, by header and then by what is actually IN the column.
    *
@@ -5179,7 +5201,7 @@ const Settings = (() => {
           const dataRows = hasHeader ? rows.slice(1) : rows;
           const mapped = mappedRows(dataRows, readMap(root));
           root.querySelector('#cm-count').textContent =
-            `${dataRows.length} ${I18n.t('rows')} · ${I18n.t('separator')} “${delimiterName}”`;
+            `${dataRows.length === 1 ? I18n.t('1 row') : `${dataRows.length} ${I18n.t('rows')}`} · ${I18n.t('separator')} “${delimiterName}”`;
           // Disabled rather than "Import" followed by a complaint: with no
           // e-mail column there is nothing this button could do.
           ok.disabled = !mapped.length;
@@ -5266,14 +5288,11 @@ const Settings = (() => {
         <span class="set-hint" style="margin:0">${matches.length}${matches.length !== contacts.length ? ` / ${contacts.length}` : ''}</span>
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px">
-        <label class="set-hint" style="margin:0" for="ct-sort">${I18n.t('Sort')}</label>
-        ${sel('ct-sort', CT_SORTS.map(([v, l]) => [v, I18n.t(l)]), ctSort)}
-        <label class="set-hint" style="margin:0" for="ct-filter">${I18n.t('Show')}</label>
-        ${sel('ct-filter', CT_FILTERS.map(([v, l]) => [v, I18n.t(l)]), ctFilter)}
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-sort">${I18n.t('Sort')}</label> ${sel('ct-sort', CT_SORTS.map(([v, l]) => [v, I18n.t(l)]), ctSort)}</span>
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-filter">${I18n.t('Show')}</label> ${sel('ct-filter', CT_FILTERS.map(([v, l]) => [v, I18n.t(l)]), ctFilter)}</span>
         ${ctFilter || ctSearch ? `<button type="button" class="link-btn" id="ct-reset-view">${I18n.t('Reset')}</button>` : ''}
         <span class="spacer"></span>
-        <label class="set-hint" style="margin:0" for="ct-per">${I18n.t('Per page')}</label>
-        ${sel('ct-per', CT_PAGE_SIZES.map((n) => [String(n), n ? String(n) : I18n.t('All')]), String(ctPageSize))}
+        <span class="ct-ctl"><label class="set-hint" style="margin:0" for="ct-per">${I18n.t('Per page')}</label> ${sel('ct-per', CT_PAGE_SIZES.map((n) => [String(n), n ? String(n) : I18n.t('All')]), String(ctPageSize))}</span>
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px">
         <label class="mini-toggle" style="gap:6px"
@@ -5411,8 +5430,10 @@ const Settings = (() => {
       // Focus belongs here even on a phone — unlike a page that merely opened,
       // "+ Add contact" is an explicit request to start typing.
       const name = body().querySelector('#ct-list .card .ct-name');
-      name?.scrollIntoView({ block: 'nearest' });
-      name?.focus();
+      // `center`, not `nearest`: the Save bar sticks to the bottom of the pane, so
+      // the nearest edge is exactly the strip it covers.
+      name?.scrollIntoView({ block: 'center' });
+      name?.focus({ preventScroll: true });
     });
 
     document.getElementById('ct-all').addEventListener('change', (e) => {
@@ -5471,8 +5492,9 @@ const Settings = (() => {
       if (!ctQuickDelete) return;
       const rest = body().querySelectorAll('#ct-list .ct-del');
       const next = rest[Math.min(i, rest.length - 1)];
-      next?.focus();
-      next?.scrollIntoView({ block: 'nearest' });
+      next?.focus({ preventScroll: true });
+      const row = next?.getBoundingClientRect(), bar = body().querySelector('.set-editor-foot')?.getBoundingClientRect();
+      if (row && bar && (row.bottom > bar.top || row.top < 0)) next.scrollIntoView({ block: 'center' });
     }));
     document.getElementById('ct-import').addEventListener('click', () => document.getElementById('ct-file').click());
     document.getElementById('ct-file').addEventListener('change', async (e) => {
@@ -5482,11 +5504,18 @@ const Settings = (() => {
       // wrong the first time.
       e.target.value = '';
       if (!f) return;
-      const text = await f.text();
-      if (text.trimStart().startsWith('BEGIN:VCARD')) {
+      const text = Csv.decode(await f.arrayBuffer());
+      if (/^BEGIN:VCARD/i.test(text.trimStart())) {
         // A vCard says what each field is; there is nothing to map.
-        const r = await API.importContacts(text);
-        toast(`${I18n.t('Imported')} ${r.added} ${I18n.t('contact(s)')}`);
+        let r;
+        try { r = await API.importContacts(text); } catch (err) {
+          toast(I18n.t('Could not add contacts: ') + err.message, 5000);
+          return;
+        }
+        if (!r.found) { toast(I18n.t('No contact with an e-mail address in that file'), 5000); return; }
+        const already = r.found - r.added;
+        toast(`${I18n.t('Imported')} ${r.added} ${I18n.t('contact(s)')}${
+          already ? ` — ${already} ${I18n.t('already in your contacts')}` : ''}`, 5000);
         await adoptImportedContacts();
         renderContacts();
         return;
@@ -5603,7 +5632,7 @@ const Settings = (() => {
         <input type="checkbox" class="ct-sug" data-i="${i}" ${c.sent ? 'checked' : ''}>
         <span>${esc(c.name || c.email)}</span>
       </label>
-      <span class="set-hint" style="margin:0 0 0 8px">${esc(c.email)}</span>
+      ${c.name && c.name !== c.email ? `<span class="set-hint" style="margin:0 0 0 8px">${esc(c.email)}</span>` : ''}
       <span class="spacer"></span>
       <span class="set-hint" style="margin:0">${c.sent ? `${I18n.t('sent')} ${c.sent}` : ''}${c.sent && c.received ? ' · ' : ''}${c.received ? `${I18n.t('received')} ${c.received}` : ''}</span>
     </div></div>`).join('');
@@ -5647,7 +5676,9 @@ const Settings = (() => {
     // keystroke, and pruning then would drop a just-added row the moment its
     // name is typed (email still empty) — its card would stay on screen but no
     // longer be in `contacts`, so Save would silently send it nowhere.
-    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email);
+    // Nor a row with only a name: searching or sorting must not eat a contact
+    // whose address is still to come. saveContactsNow asks for the address.
+    if (!draftingOnly) contacts = contacts.filter((c) => c.synced || c.email || c.name);
     // The group name inputs sit on this same tab and are drafted the same way.
     collectGroups();
     // The two address-book upkeep switches on this tab save themselves as
@@ -5684,7 +5715,7 @@ const Settings = (() => {
     // preset to the next.
     return `<div class="card" data-pid="${p.id}">
       <div class="row"><b>${esc(p.name)}</b></div>
-      <div class="row"><span class="set-hint" style="margin:0">${esc(p.imapHost)}:${p.imapPort} / ${esc(p.smtpHost)}:${p.smtpPort}</span></div>
+      <div class="row"><span class="set-hint" style="margin:0">${esc([[p.imapHost, p.imapPort], [p.smtpHost, p.smtpPort]].filter(([h]) => h).map((x) => x.join(':')).join(' / ') || I18n.t('No server filled in'))}</span></div>
       <div class="row">
         <button class="link-btn ap-edit">Edit</button>
         <button class="link-btn ap-del" style="color:var(--danger)">Remove</button>
@@ -6846,7 +6877,7 @@ const Settings = (() => {
   async function removeCalendarSource(id) {
     const src = calSources.find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop syncing')} ${src?.label || ''}? ${I18n.t('Its events are removed from Hmelj. Nothing is deleted on the server.')}`,
+      `${I18n.t('Stop syncing {name}?').replace('{name}', () => src?.label || '')} ${I18n.t('Its events are removed from Hmelj. Nothing is deleted on the server.')}`,
       { title: I18n.t('Stop syncing'), okLabel: I18n.t('Stop syncing'), danger: true })) return;
     try {
       await API.deleteCalendarSource(id);
@@ -6879,7 +6910,7 @@ const Settings = (() => {
     try {
       const r = await API.syncCalendarSource(id);
       const failed = (r.calendars || []).find((c) => c.error);
-      if (failed) toast(`${I18n.t('Sync failed')}: ${failed.error}`, 8000);
+      if (failed) toast(`${I18n.t('Sync failed')}: ${I18n.t(failed.error)}`, 8000);
       else {
         const n = (r.calendars || []).reduce((a, c) => a + (c.added || 0), 0);
         toast(n ? `${I18n.t('Synced')}: ${n} ${I18n.t('events')}` : I18n.t('Already up to date'));
@@ -6991,15 +7022,41 @@ const Settings = (() => {
     finally { if (btn) btn.disabled = false; }
   }
 
+  /** Brings one local contact on screen, whatever the search, the filter or the
+   *  page were hiding, and puts the caret in its address. */
+  function showContactRow(id) {
+    if (tab !== 'contacts') return;
+    if (!filteredContacts().some((c) => c.id === id)) { ctSearch = ''; ctFilter = ''; }
+    const at = filteredContacts().findIndex((c) => c.id === id);
+    ctPage = ctPageSize ? Math.floor(Math.max(at, 0) / ctPageSize) : 0;
+    renderContacts();
+    const field = body().querySelector(`#ct-list .card[data-id="${CSS.escape(id)}"] .ct-email`);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus();
+  }
+
   async function saveContactsNow(btn) {
     if (tab === 'contacts') collectContacts();
+    const incomplete = contacts.find((c) => !c.synced && !String(c.email || '').includes('@'));
+    if (incomplete) {
+      toast(I18n.t('A contact needs an e-mail address'), 5000);
+      showContactRow(incomplete.id);
+      return false;
+    }
     if (btn) btn.disabled = true;
     try {
       // Only the LOCAL address book. Synced contacts belong to somebody else's
       // server and are written there through their own route as they are
       // edited — sending them here would be asking contacts.json to store a
       // mirror it must never hold (see server/contactSources.js's header).
-      state.contacts = await API.saveContacts(contacts.filter((c) => !c.synced));
+      //
+      // Whoever arrived on the server since this list was read (a message sent
+      // from the phone meanwhile) is kept: not in the list we started from, so
+      // not something that was deleted here.
+      const startedFrom = new Set((state.contacts || []).map((c) => c.id));
+      const drafted = new Set(contacts.map((c) => c.id));
+      const arrived = (await API.contacts()).filter((c) => !c.synced && !startedFrom.has(c.id) && !drafted.has(c.id));
+      state.contacts = await API.saveContacts([...contacts.filter((c) => !c.synced), ...arrived]);
       contacts = structuredClone(state.contacts);
       contactsBase = structuredClone(state.contacts);
     } catch (e) {
@@ -7014,7 +7071,9 @@ const Settings = (() => {
     // open composer would not offer a group until the next full page load.
     let ok = true;
     try {
-      state.contactGroups = await API.saveContactGroups(contactGroups);
+      // A nameless group is named by the server, and it only knows English.
+      state.contactGroups = await API.saveContactGroups(
+        contactGroups.map((g) => (String(g.name || '').trim() ? g : { ...g, name: I18n.t('Group') })));
       contactGroups = structuredClone(state.contactGroups);
     } catch (e) {
       ok = false;
@@ -7048,12 +7107,19 @@ const Settings = (() => {
     return ok;
   }
 
-  async function open(startTab) {
+  async function open(startTab, { wizard = false } = {}) {
     draft = { ...state.settings };
     identities = structuredClone(state.identities);
     filters = await API.filters();
     subjectRules = await API.subjectRules();
     savedSearches = structuredClone(state.savedSearches || []);
+    // Re-read, not taken from the page: the server adds people on send and fills
+    // in names from incoming mail, and another device may have edited the list.
+    // Save writes the WHOLE list, so a stale one here would delete all of that.
+    [state.contacts, state.contactGroups] = await Promise.all([
+      API.contacts().catch(() => state.contacts),
+      API.contactGroups().catch(() => state.contactGroups),
+    ]);
     contactGroups = structuredClone(state.contactGroups || []);
     templates = await API.templates().catch(() => []);
     savedSubjectKey = subjectKey(subjectRules);
@@ -7085,8 +7151,9 @@ const Settings = (() => {
     // uploaded from another session without needing a full reload here too.
     await refreshCustomFonts();
     // A wizard abandoned by closing the dialog is not somewhere to reopen into
-    // — its draft is long gone. The Accounts tab always comes back as the list.
-    accountsView = 'list';
+    // — its draft is long gone. The Accounts tab comes back as the list, unless
+    // accountWizard() asks for the form itself.
+    accountsView = wizard ? 'wizard' : 'list';
     // Refetched per open rather than per page load: mail arrives, and so do new
     // people to suggest. Within one open it's cached (the Contacts tab
     // re-renders on every add/delete, and each rescan is a full cache scan).

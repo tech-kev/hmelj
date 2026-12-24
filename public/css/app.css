@@ -2957,7 +2957,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      to a bottom bar — see "Redesign: phone shell" at the end of the file. */
   .col-resizer { display: none; }        /* drag-resize is a desktop affordance */
   .col-resize { display: none; }
-  .wiz-grid { grid-template-columns: 1fr; }
 
   /* ---- list vs. full-screen message: only one pane at a time ---- */
   .content { padding: 0; gap: 0; }
@@ -3441,16 +3440,17 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * uses the same classes and keeps working unchanged either way. */
 .wiz-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; margin-top: 6px; }
 .wiz-grid .full { grid-column: 1 / -1; }
+@media (max-width: 900px) { .wiz-grid { grid-template-columns: 1fr; } }
 /* Grid tracks default to content-based (min-width:auto) sizing, and a plain
    <input>/<select> has its own non-zero intrinsic minimum width regardless
    of width:100% (a longstanding form-control default in every browser) —
    without this, that minimum could force a grid track (and the whole modal)
    wider than the viewport on mobile. .w-imap-fields/.w-ews-fields/
-   .w-oauth-fields/.w-imap-only use display:contents (see below) to let the
+   .w-oauth-fields use display:contents (see below) to let the
    Type selector show/hide a whole field group at once — their OWN children
    become the real grid items once promoted, not the display:contents wrapper
    itself, so this needs to target both levels explicitly. */
-.wiz-grid > *, .w-imap-fields > *, .w-ews-fields > *, .w-oauth-fields > *, .w-imap-only > * { min-width: 0; }
+.wiz-grid > *, .w-imap-fields > *, .w-ews-fields > *, .w-jmap-fields > *, .w-oauth-fields > * { min-width: 0; }
 /* :not(.mini-toggle) so this doesn't clobber the TLS/self-signed checkbox
  * labels, which are <label> too but need their own inline-flex layout. */
 .wiz-grid label:not(.mini-toggle) { font-size: calc(12.5px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); display: block; margin-bottom: 6px; letter-spacing: .1px; }
@@ -3477,8 +3477,8 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
 }
 .wiz-grid input[type="checkbox"], .wiz-grid input[type="radio"] { width: auto; flex: 0 0 auto; margin: 0; }
 .wiz-section { grid-column: 1 / -1; font-weight: 600; font-size: calc(13px * var(--ui-scale)); margin-top: 10px; padding-bottom: 6px; color: var(--text); border-bottom: 1px solid var(--border); }
-/* Account-type field groups (.w-imap-fields / .w-ews-fields / .w-oauth-fields
- * / .w-imap-only)
+/* Account-type field groups (.w-imap-fields / .w-ews-fields / .w-jmap-fields /
+ * .w-oauth-fields)
  * wrap several of .wiz-grid's own direct children (field rows, section
  * headers) so the wizard's Type selector can show/hide one whole group at
  * once — display:contents makes the wrapper itself invisible to the grid,
@@ -3488,13 +3488,13 @@ html body input[data-hm-time][data-hm-time].invalid { border-color: var(--danger
  * because it has to beat the plain class selector above on specificity —
  * otherwise the two rules tie and source order alone decides, which isn't
  * reliable against the browser's own UA stylesheet [hidden] rule. */
-.w-imap-fields, .w-ews-fields, .w-oauth-fields, .w-imap-only { display: contents; }
-.w-imap-fields[hidden], .w-ews-fields[hidden], .w-oauth-fields[hidden], .w-imap-only[hidden] { display: none; }
+.w-imap-fields, .w-ews-fields, .w-jmap-fields, .w-oauth-fields { display: contents; }
+.w-imap-fields[hidden], .w-ews-fields[hidden], .w-jmap-fields[hidden], .w-oauth-fields[hidden] { display: none; }
 /* The sign-in block's explanatory paragraphs are prose, not fields — half-width
  * grid tracks would set them as two narrow columns side by side. (display:
  * contents on the wrapper doesn't affect selector matching, only layout, so
  * these are matched here and laid out as direct grid items.) */
-.w-oauth-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
+.w-oauth-fields > p.set-hint, .w-ews-fields > p.set-hint, .w-jmap-fields > p.set-hint { grid-column: 1 / -1; margin: 0; }
 .wiz-status { grid-column: 1 / -1; font-size: calc(13px * var(--ui-scale)); min-height: 18px; }
 .wiz-status.ok { color: var(--ok); }
 .wiz-status.err { color: var(--danger); }
@@ -5516,6 +5516,29 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
 /* What is wrong, above a dialog's buttons (dialog.js#complain). */
 .dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
+/* ==== Rows outside a card (settings pages, dialogs) ====
+   `.row` is only laid out inside a `.card`; the contact list's search, sort and
+   selection bars, the account form's buttons and the rows of a dialog sat in
+   plain text flow. :where() keeps this weaker than every more specific rule. */
+:where(#settings-body, .dialog) :where(.row) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+:where(#settings-body, .dialog) :where(.row) > :where(.grow) { flex: 1 1 0; min-width: 120px; }
+/* A label stays with its own select when the bar wraps. */
+.ct-ctl { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 900px) {
+  /* Name over address: side by side, no address fitted its half of a phone. */
+  #ct-list .card .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  #ct-list .card .row > * { grid-row: 1; }
+  #ct-list .card .row > .ct-name { grid-column: 2; }
+  #ct-list .card .row > .ct-email { grid-column: 2; grid-row: 2; }
+  #ct-groups .cg-name { flex: 1 0 calc(100% - 40px); }
+}
+/* The matches in a group's "add people" dialog read as a list, not a poster. */
+.cg-editor .cg-pick { text-align: left; }
+/* Settings fields used in a dialog: the label belongs to its own input, not to
+   the one above it. */
+.dialog .set-row { margin-bottom: 12px; }
+.dialog .set-row-text { margin-bottom: 6px; }
+.dialog-error { margin: 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
 
 /* ---------- a new version is waiting (js/appUpdate.js) ----------
    In the flow at the top, like the offline bar: it must never cover the text it
