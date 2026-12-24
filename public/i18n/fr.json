@@ -814,7 +814,7 @@
     "Pick the Regular style file next — the family is created once that upload finishes.": "Choisissez ensuite le fichier du style Regular — la famille est créée une fois cet envoi terminé.",
     "Remove family": "Supprimer la famille",
     "Remove this font family? It will no longer be selectable by any user.": "Supprimer cette famille de polices ? Elle ne pourra plus être choisie par aucun utilisateur.",
-    "Regular": "Regular",
+    "Regular": "Normal",
     "Bold Italic": "Gras italique",
     "Available to every user in the App font / Message font pickers. Select multiple TTF/OTF/WOFF/WOFF2 files at once (e.g. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — family name and style are detected from each filename automatically.": "Disponibles pour tous les utilisateurs dans les choix Police de l'application / Police des messages. Sélectionnez plusieurs fichiers TTF/OTF/WOFF/WOFF2 à la fois (par ex. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — le nom de famille et le style sont détectés automatiquement d'après chaque nom de fichier.",
     "Font(s) added": "Police(s) ajoutée(s)",
@@ -2120,7 +2120,11 @@
     "No senders selected": "Aucun expéditeur sélectionné",
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google n'accepte plus votre mot de passe habituel ici. Activez la validation en deux étapes, créez un mot de passe d'application sur myaccount.google.com/apppasswords et collez ce code de 16 caractères comme mot de passe ci-dessous. Ou évitez tout cela : choisissez le type de compte « Gmail (connexion avec Google) » et connectez-vous simplement — mêmes serveurs, sans mot de passe d'application (un client OAuth doit avoir été configuré une fois dans Paramètres → Administration).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. ime.priimek@t-2.net) et le mot de passe celui du webmail T-2.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant que la connexion fonctionne. Le nom d'utilisateur est votre adresse GMX complète."
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant que la connexion fonctionne. Le nom d'utilisateur est votre adresse GMX complète.",
+    "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
+    "Device": "Appareil",
+    "This file is not a font": "Ce fichier n'est pas une police",
+    "Your mailbox password": "Votre mot de passe de messagerie"
   },
   "prefixes": [
     [

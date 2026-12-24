@@ -39,23 +39,25 @@ function load() {
   catch { return []; }
 }
 
-/** Alnum/space/hyphen only, 1-64 chars — never used in a filesystem path
+/** Letters (umlauts included), digits, space and hyphen only, 1-64 chars — never used in a filesystem path
  * itself (the on-disk directory is always the family's generated id, see
  * uploadFontStyle below, closing off path traversal regardless of what a
  * family name contains), this is purely to keep it a sane, unambiguous CSS
  * font-family value and dropdown label. */
 function sanitizeFamily(name) {
-  const trimmed = String(name || '').trim().replace(/[^\w \-]/g, '').slice(0, 64);
+  const trimmed = String(name || '').trim().replace(/[^\p{L}\p{N}_ \-]/gu, '').slice(0, 64);
   if (!trimmed) throw new Error('Font family name required');
   if (RESERVED_NAMES.has(trimmed.toLowerCase())) throw new Error(`"${trimmed}" is a reserved font name`);
   return trimmed;
 }
 
-/** Extension by declared filename first, falling back to MIME type — neither
- * is deep binary validation, but a mismatched-but-harmless file just fails
- * silently in the browser as an unusable @font-face rule (never executed,
- * only parsed by the font engine), not a security concern worth heavier
- * validation for an admin-only upload endpoint. */
+/** The first four bytes of TrueType (three spellings), OpenType, WOFF and
+ * WOFF2. Not a security check — a browser parses a font, never runs it — but
+ * anything else would become a family that is offered everywhere and changes
+ * nothing, with no word about why. */
+const SIGNATURES = ['\x00\x01\x00\x00', 'true', 'ttcf', 'OTTO', 'wOFF', 'wOF2'];
+
+/** Extension by declared filename first, falling back to MIME type. */
 function extFor(file) {
   const byName = path.extname(file.originalname || '').toLowerCase();
   if (ALLOWED_EXT.has(byName)) return byName;
@@ -85,6 +87,7 @@ export function uploadFontStyle({ familyId, family, style }, file) {
   let entry = familyId ? list.find((f) => f.id === familyId) : null;
   if (familyId && !entry) throw new Error('Font family not found');
   const ext = extFor(file);
+  if (!SIGNATURES.includes(file.buffer.toString('latin1', 0, 4))) throw new Error('This file is not a font');
   if (entry) {
     // Family name is fixed once created via its first upload — a mismatched
     // `family` alongside an existing familyId is rejected rather than
