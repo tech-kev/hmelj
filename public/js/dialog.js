@@ -214,9 +214,9 @@ const Dialog = (() => {
   }
 
   /** Arbitrary form dialog: bodyHtml + getValue(root). Used by the account wizard. */
-  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null } = {}) {
+  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false } = {}) {
     return run({ title, onOpen, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true }],
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true, danger }],
       getValue });
   }
 

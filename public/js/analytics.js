@@ -73,6 +73,14 @@ const Analytics = (() => {
   // rows, which is the whole point: the browser has only seen one page of them.
   let allMatching = null;                // null | { filter, total }
 
+  // What a background task is deleting right now, so a table does not go on
+  // offering it: single rows by key, and whole filters. Both by task id, and
+  // forgotten when that task is through (onJob).
+  const goingRows = new Map();           // key -> job id
+  const goingFilters = new Map();        // JSON of the filter -> job id
+  const isGoing = (filter) => goingFilters.has(JSON.stringify(filter));
+  const stillThere = (rows) => rows.filter((r) => !goingRows.has(key(r.folder, r.uid)));
+
   const $a = (sel) => document.querySelector(sel);
   const body = () => document.getElementById('an-body');
   const modal = () => document.getElementById('analytics-modal');
@@ -317,39 +325,103 @@ const Analytics = (() => {
     latest: (r) => r.lastDate || 0,
   };
 
-  /** Selection + delete control for the Subscriptions list, above and below it
-   * like the tables' delete bars. Senders rather than messages are what is
-   * ticked here, so it has its own button and count. */
-  function subsBarHtml(pos, total) {
-    return `<div class="an-deletebar an-deletebar-${pos}">
-      <button class="send-btn danger an-sub-del${pos === 'top' ? ' an-del-compact' : ''}" disabled>${esc(I18n.t('Delete all their mail…'))}</button>
-      <span class="an-sub-sel-text an-sel-text"></span>
+  /** {n}-style placeholders on top of I18n.t. */
+  const tr = (s, vars) => Object.entries(vars).reduce((out, [k, v]) => out.replace(`{${k}}`, () => v), I18n.t(s));
+
+  /** A newsletter that is still coming this long after it was left ignored the
+   *  request, and may be left again (server/bulkJobs.js#leftAt says the same). */
+  const GRACE_MS = 3 * 86400e3;
+  const stillSending = (r) => (r.lastBulkDate || 0) > (r.unsubscribedAt || 0) + GRACE_MS;
+  const pendingOf = (r) => subsData.pending?.[r.address] || null;
+
+  /** Selection and actions for the Subscriptions list. One bar that stays in
+   *  view while the list scrolls (app.css), since several hundred senders lie
+   *  between its top and its bottom. */
+  function subsBarHtml(total) {
+    return `<div class="an-deletebar an-subbar">
       <label class="mini-toggle" title="${escAttr(I18n.t('Select every sender in this list'))}">
         <input type="checkbox" class="an-sub-all"> ${esc(I18n.t('Select all'))} (${fmtNum(total)})</label>
-      ${pos === 'bottom' ? '<span class="spacer"></span>' : ''}
+      <span class="an-sub-sel-text an-sel-text"></span>
+      <span class="an-subbar-acts">
+        <button class="btn-sm" data-sub="leave" disabled>${esc(I18n.t('Unsubscribe'))}</button>
+        <button class="btn-sm an-danger" data-sub="leave-delete" disabled>${esc(I18n.t('Unsubscribe and delete all their mail'))}</button>
+        ${subsData.archiveFolder ? `<button class="btn-sm" data-sub="archive" disabled>${esc(I18n.t('Archive all their mail'))}</button>` : ''}
+        <button class="btn-sm an-danger" data-sub="delete" disabled>${esc(I18n.t('Delete all their mail'))}</button>
+      </span>
     </div>`;
   }
 
   function updateSubsSel() {
     const n = subsPicked.size;
-    const total = subsData?.rows.length || 0;
+    const total = subsData?.rows.filter((r) => !pendingOf(r)).length || 0;
     body().querySelectorAll('.an-sub-sel-text').forEach((t) => {
       t.textContent = n ? `${fmtNum(n)} ${I18n.t('senders selected')}` : I18n.t('Nothing selected');
     });
-    body().querySelectorAll('.an-sub-del').forEach((b) => { b.disabled = !n; });
+    body().querySelectorAll('.an-subbar-acts button').forEach((b) => { b.disabled = !n; });
     body().querySelectorAll('.an-sub-all').forEach((box) => {
       box.checked = total > 0 && n === total;
       box.indeterminate = n > 0 && n < total;
+      box.disabled = !total;
     });
+  }
+
+  /** Where a sender stands: being worked on, left, or how it can be left. */
+  function subStateHtml(r) {
+    const busy = pendingOf(r);
+    if (busy) return `<span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t(busy === 'delete' ? 'Deleting the mail…' : 'Unsubscribing…'))}</span>`;
+    const out = [];
+    if (r.unsubscribedAt) {
+      const opened = r.unsubscribedBy === 'open';
+      out.push(`<span class="an-sub-state${opened ? '' : ' left'}">${opened ? '' : iconHtml('check')}${esc(tr(opened ? 'Unsubscribe page opened on {date}' : 'Unsubscribed on {date}', { date: fmtWhen(r.unsubscribedAt) }))}</span>`);
+      if (!opened && stillSending(r)) out.push(`<span class="an-sub-state warn">${esc(I18n.t('still sending'))}</span>`);
+    } else if (r.method === 'open') out.push(`<span class="an-sub-state">${esc(I18n.t('only on its website'))}</span>`);
+    else if (r.method === 'none') out.push(`<span class="an-sub-state">${esc(I18n.t('no unsubscribe link'))}</span>`);
+    return out.join('');
+  }
+
+  /** `bare` leaves the tick out: what patchSubs compares, since ticking a box
+   *  is no reason to draw its row anew. */
+  function subRowHtml(r, bare = false) {
+    const picked = !bare && subsPicked.has(r.address);
+    const busy = !!pendingOf(r);
+    const left = r.unsubscribedAt && r.unsubscribedBy !== 'open' && !stillSending(r);
+    const canLeave = !busy && !left && r.folder && r.uid != null;
+    return `<div class="an-sub-row${picked ? ' picked' : ''}${busy ? ' busy' : ''}" data-address="${escAttr(r.address)}">
+        <label class="an-sub-who" title="${escAttr(r.name ? `${r.name} <${r.address}>` : r.address)}">
+          <input type="checkbox" class="an-sub-check" ${picked ? 'checked' : ''} ${busy ? 'disabled' : ''}
+            aria-label="${escAttr(I18n.t('Select') + ' ' + (r.name || r.address))}">
+          <span class="an-sub-name">${esc(r.name || r.address)}</span>${r.name ? `<span class="an-sub-addr">${esc(r.address)}</span>` : ''}
+        </label>
+        <div class="an-sub-meta">
+          <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
+          <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString() : '0'}</b></span>
+          <span>${esc(I18n.t('Read'))} <b>${r.readShare}%</b></span>
+          <span>${esc(I18n.t('Latest'))} <b>${fmtWhen(r.lastDate)}</b></span>
+          ${subStateHtml(r)}
+        </div>
+        <div class="an-sub-acts">
+          ${canLeave ? `<button class="btn-sm" data-row="leave">${esc(I18n.t('Unsubscribe'))}</button>
+          <button class="btn-sm an-danger" data-row="leave-delete" title="${escAttr(I18n.t('Unsubscribe and delete all mail of this sender'))}">${esc(I18n.t('Unsubscribe + delete'))}</button>` : ''}
+          ${busy ? '' : `${subsData.archiveFolder ? `<button class="btn-sm an-icon-btn" data-row="autoarch" title="${escAttr(I18n.t('Auto-archive'))}" aria-label="${escAttr(I18n.t('Auto-archive'))}">${iconHtml('archive')}</button>` : ''}
+          <button class="btn-sm an-icon-btn" data-row="clean" title="${escAttr(I18n.t('Clean up →'))}" aria-label="${escAttr(I18n.t('Clean up →'))}">${iconHtml('eraser')}</button>`}
+        </div>
+      </div>`;
   }
 
   async function renderSubscriptions() {
     if (!summaryData.messages) { body().innerHTML = needsScan(); return; }
     if (!subsData || subsData.accountId !== accountId) {
+      const forAccount = accountId;
       body().innerHTML = `<div class="an-empty">${esc(I18n.t('Loading…'))}</div>`;
-      try {
-        subsData = { accountId, ...(await API.anSubscriptions(accountId)) };
-      } catch (e) { body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`; return; }
+      let data;
+      try { data = await API.anSubscriptions(forAccount); } catch (e) {
+        if (tab === 'subs' && accountId === forAccount) body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`;
+        return;
+      }
+      // Another tab or account was chosen while this was on its way.
+      if (accountId !== forAccount) return;
+      subsData = { accountId: forAccount, ...data };
+      if (tab !== 'subs') return;
     }
     if (!subsData.detectable) {
       body().innerHTML = `<div class="an-empty">${esc(I18n.t('Newsletters are recognised by their List-Unsubscribe header, which an Exchange or Microsoft 365 scan cannot read without opening every message one by one. Subscriptions are found on IMAP accounts — Gmail, and any other.'))}</div>`;
@@ -360,112 +432,269 @@ const Analytics = (() => {
       return;
     }
     const st = sorts.subs;
-    const key = SUB_SORTS[st.key] || SUB_SORTS.messages;
+    const sortKey = SUB_SORTS[st.key] || SUB_SORTS.messages;
     const rows = subsData.rows.slice().sort((a, b) => {
-      const x = key(a), y = key(b);
+      const x = sortKey(a), y = sortKey(b);
       return (x < y ? -1 : x > y ? 1 : 0) * (st.dir === 'asc' ? 1 : -1);
     });
-    const canArchive = !!subsData.archiveFolder;
 
     body().innerHTML = `
       <p class="set-hint">${esc(I18n.t('Everyone who mails you in bulk. The figures cover all mail from a sender in every scanned folder, Trash included, not only the newsletters — exactly what "Delete all their mail" removes. "Per month" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.'))}</p>
       ${sortBar('subs', [['messages', I18n.t('Messages')], ['perMonth', I18n.t('Per month')], ['read', I18n.t('Read')], ['latest', I18n.t('Latest')], ['sender', I18n.t('Sender')]]).replace('an-sortbar', 'an-sortbar an-sortbar-always')}
-      ${subsBarHtml('top', rows.length)}
-      <div class="an-sub-list">${rows.map((r) => `<div class="an-sub-row${subsPicked.has(r.address) ? ' picked' : ''}" data-i="${subsData.rows.indexOf(r)}">
-        <label class="an-sub-who" title="${escAttr(r.name ? `${r.name} <${r.address}>` : r.address)}">
-          <input type="checkbox" class="an-sub-check" ${subsPicked.has(r.address) ? 'checked' : ''}
-            aria-label="${escAttr(I18n.t('Select') + ' ' + (r.name || r.address))}">
-          <span class="an-sub-name">${esc(r.name || r.address)}</span>${r.name ? `<span class="an-sub-addr">${esc(r.address)}</span>` : ''}
-        </label>
-        <div class="an-sub-meta">
-          <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
-          <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString() : '0'}</b></span>
-          <span>${esc(I18n.t('Read'))} <b>${r.readShare}%</b></span>
-          <span>${esc(I18n.t('Latest'))} <b>${fmtWhen(r.lastDate)}</b></span>
-        </div>
-        <div class="an-sub-acts">
-          ${r.unsubscribedAt
-            ? `<span class="set-hint" style="margin:0">✓ ${esc(I18n.t('Unsubscribed'))} ${fmtWhen(r.unsubscribedAt)}</span>`
-            : (r.folder && r.uid != null ? `<button class="btn-sm an-unsub">${esc(I18n.t('Unsubscribe'))}</button>` : '')}
-          ${canArchive ? `<button class="btn-sm an-icon-btn an-autoarch" title="${escAttr(I18n.t('Auto-archive'))}" aria-label="${escAttr(I18n.t('Auto-archive'))}">${iconHtml('archive')}</button>` : ''}
-          <button class="btn-sm an-icon-btn an-sub-clean" title="${escAttr(I18n.t('Clean up →'))}" aria-label="${escAttr(I18n.t('Clean up →'))}">${iconHtml('eraser')}</button>
-        </div>
-      </div>`).join('')}</div>
-      ${subsBarHtml('bottom', rows.length)}`;
+      ${subsBarHtml(rows.length)}
+      <div class="an-sub-list">${rows.map((r) => subRowHtml(r)).join('')}</div>`;
 
     wireSort(renderSubscriptions);
-    const rowOf = (el) => subsData.rows[Number(el.closest('.an-sub-row').dataset.i)];
+    const list = body().querySelector('.an-sub-list');
+    [...list.children].forEach((el, i) => { el._bare = subRowHtml(rows[i], true); });
 
-    const subBoxes = [...body().querySelectorAll('.an-sub-check')];
-    subBoxes.forEach((c) => c.addEventListener('change', () => {
-      for (const b of rangeOf(subBoxes, c, (x) => rowOf(x).address)) {
+    // On the list, not on each row: rows are replaced one by one while a task
+    // works through them (refreshSubs).
+    list.addEventListener('change', (e) => {
+      const c = e.target.closest('.an-sub-check');
+      if (!c) return;
+      const boxes = [...list.querySelectorAll('.an-sub-check')];
+      for (const b of rangeOf(boxes, c, (x) => subRowOf(x).address)) {
         b.checked = c.checked;
-        if (c.checked) subsPicked.add(rowOf(b).address); else subsPicked.delete(rowOf(b).address);
+        if (c.checked) subsPicked.add(subRowOf(b).address); else subsPicked.delete(subRowOf(b).address);
         b.closest('.an-sub-row').classList.toggle('picked', c.checked);
       }
       updateSubsSel();
-    }));
-    body().querySelectorAll('.an-sub-all').forEach((box) => box.addEventListener('change', () => {
+    });
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-row]');
+      if (b) onSubRowAction(b, subRowOf(b));
+    });
+    body().querySelector('.an-sub-all').addEventListener('change', (e) => {
       subsPicked.clear();
-      if (box.checked) subsData.rows.forEach((r) => subsPicked.add(r.address));
-      body().querySelectorAll('.an-sub-check').forEach((c) => {
-        c.checked = box.checked;
-        c.closest('.an-sub-row').classList.toggle('picked', box.checked);
+      // Every sender there is, not the ones scrolled into view — except those
+      // a task is already busy with.
+      if (e.target.checked) for (const r of subsData.rows) if (!pendingOf(r)) subsPicked.add(r.address);
+      list.querySelectorAll('.an-sub-check').forEach((c) => {
+        c.checked = subsPicked.has(subRowOf(c).address);
+        c.closest('.an-sub-row').classList.toggle('picked', c.checked);
       });
       updateSubsSel();
-    }));
-    body().querySelectorAll('.an-sub-del').forEach((b) => b.addEventListener('click', () => {
-      if (!subsPicked.size) return;
+    });
+    body().querySelector('.an-subbar-acts').addEventListener('click', (e) => {
+      const what = e.target.closest('button[data-sub]')?.dataset.sub;
+      const picked = [...subsPicked];
+      if (!what || !picked.length) return;
+      if (what === 'leave') askUnsubscribe(picked, false);
+      else if (what === 'leave-delete') askUnsubscribe(picked, true);
+      else if (what === 'archive') askArchive(picked);
       // Every message from these senders, not only their newsletters: the
       // point is to be rid of them. The dry run's count says exactly how many.
-      confirmDelete({ filter: { fromAny: [...subsPicked] } }, '.an-sub-del', I18n.t('Delete all their mail…'));
-    }));
+      else if (what === 'delete') confirmDelete({ filter: { fromAny: picked } });
+    });
     updateSubsSel();
+    fetchMethods();
+  }
 
-    body().querySelectorAll('.an-unsub').forEach((b) => b.addEventListener('click', async () => {
-      const r = rowOf(b);
-      b.disabled = true;
-      try {
-        const res = await API.unsubscribe(r.folder, r.uid, accountId);
-        if (res.method === 'open' && res.url) {
-          // The sender only offers a web page. A popup cannot be opened now —
-          // a browser allows that only inside the click itself, and this is
-          // after a round trip — so it becomes a real link to click.
-          const a = document.createElement('a');
-          a.href = res.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-          a.className = 'btn-sm';
-          a.textContent = I18n.t('Open unsubscribe page');
-          b.replaceWith(a);
-          return;
-        }
-        r.unsubscribedAt = res.at || Date.now();
-        toast(I18n.t('Unsubscribed'));
-        renderSubscriptions();
-      } catch (e) {
-        b.disabled = false;
-        toast('Unsubscribe failed: ' + e.message, 6000);
-      }
-    }));
+  const subRowOf = (el) => subsData.rows.find((r) => r.address === el.closest('.an-sub-row').dataset.address);
 
-    body().querySelectorAll('.an-autoarch').forEach((b) => b.addEventListener('click', () => {
-      const r = rowOf(b);
+  /** Repaint the rows that changed, and only those: nothing under the pointer
+   *  moves, no tick is lost, the scroll position stays. */
+  function patchSubs() {
+    const list = tab === 'subs' ? body().querySelector('.an-sub-list') : null;
+    if (!list) return;
+    const byAddress = new Map(subsData.rows.map((r) => [r.address, r]));
+    for (const a of [...subsPicked]) if (!byAddress.has(a) || pendingOf(byAddress.get(a))) subsPicked.delete(a);
+    for (const el of [...list.children]) {
+      const r = byAddress.get(el.dataset.address);
+      byAddress.delete(el.dataset.address);
+      if (!r) { el.remove(); continue; }
+      const bare = subRowHtml(r, true);
+      if (el._bare === bare) continue;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = subRowHtml(r);
+      const fresh = tmp.firstElementChild;
+      fresh._bare = bare;
+      el.replaceWith(fresh);
+    }
+    // Somebody new, or nobody left: that is a different list.
+    if (byAddress.size || !list.children.length) return renderSubscriptions();
+    const all = body().querySelector('.an-sub-all');
+    if (all) all.nextSibling.textContent = ` ${I18n.t('Select all')} (${fmtNum(subsData.rows.length)})`;
+    updateSubsSel();
+  }
+
+  let subsTimer = null, subsAsked = 0;
+  /** Read the list again behind the scenes, at most every few seconds. */
+  function refreshSubs({ now = false } = {}) {
+    clearTimeout(subsTimer);
+    const run = async () => {
+      subsAsked = Date.now();
+      if (!isOpen() || !subsData || subsData.accountId !== accountId) return;
+      const forAccount = accountId;
+      let data;
+      try { data = await API.anSubscriptions(forAccount); } catch { return; }
+      if (!subsData || subsData.accountId !== forAccount || accountId !== forAccount) return;
+      const methods = new Map(subsData.rows.map((r) => [r.address, r.method]));
+      for (const r of data.rows) r.method ||= methods.get(r.address) || null;
+      subsData = { accountId: forAccount, asked: subsData.asked, ...data };
+      patchSubs();
+    };
+    const wait = now ? 0 : Math.max(0, subsAsked + 3000 - Date.now());
+    subsTimer = setTimeout(run, wait);
+  }
+
+  /** Which senders have no automatic way out. Asked once the list stands there,
+   *  because the answer may take reading a few hundred headers. */
+  async function fetchMethods() {
+    const data = subsData;
+    if (data.asked || data.rows.every((r) => r.method)) return;
+    data.asked = true;
+    let methods;
+    try { ({ methods } = await API.anSubscriptionMethods(data.accountId)); } catch { return; }
+    if (!subsData || subsData.accountId !== data.accountId) return;
+    for (const r of subsData.rows) r.method = methods[r.address] || r.method;
+    patchSubs();
+  }
+
+  /** These senders are being worked on from this moment, not from the next
+   *  answer of the server. */
+  function markPending(addresses, what) {
+    if (!subsData) return;
+    subsData.pending = { ...subsData.pending, ...Object.fromEntries(addresses.map((a) => [a, what])) };
+    patchSubs();
+  }
+
+  async function onSubRowAction(b, r) {
+    const what = b.dataset.row;
+    if (what === 'leave') return leaveOne(b, r);
+    if (what === 'leave-delete') {
+      // One click where it can be taken back (the mail goes to Trash and the
+      // task offers an undo); a question where it could not.
+      if ((state.settings.deleteBehavior || 'trash') !== 'trash') return askUnsubscribe([r.address], true);
+      return startUnsubscribe([r.address], 'success');
+    }
+    if (what === 'autoarch') {
       // Closed first: Settings is a modal of its own, and the filter editor is
       // where the user's attention goes next.
       close();
-      Settings.newFilterFrom({ accountId, from: r.address, name: r.name || r.address, moveTo: subsData.archiveFolder });
-    }));
+      return Settings.newFilterFrom({ accountId, from: r.address, name: r.name || r.address, moveTo: subsData.archiveFolder });
+    }
+    // Exactly what the Senders tab's "Clean up →" does: the sender goes into
+    // Search & clean up, with its own count and confirmation before anything
+    // is deleted. `from:` matches the address exactly, so the search lists
+    // the same messages this row counts.
+    queryText = `from:${r.address}`;
+    tab = 'cleanup';
+    resetSelection();
+    render();
+    runQuery();
+  }
 
-    body().querySelectorAll('.an-sub-clean').forEach((b) => b.addEventListener('click', () => {
-      // Exactly what the Senders tab's "Clean up →" does: the sender goes into
-      // Search & clean up, with its own count and confirmation before anything
-      // is deleted. `from:` matches the address exactly, so the search lists
-      // the same messages this row counts.
-      queryText = `from:${rowOf(b).address}`;
-      tab = 'cleanup';
-      resetSelection();
-      render();
-      runQuery();
-    }));
+  /** One newsletter, right away: the message's own unsubscribe route. */
+  async function leaveOne(b, r) {
+    b.disabled = true;
+    try {
+      const res = await API.unsubscribe(r.folder, r.uid, accountId);
+      if (res.method === 'open' && res.url) {
+        // The sender only offers a web page. A popup cannot be opened now —
+        // a browser allows that only inside the click itself, and this is
+        // after a round trip — so it becomes a real link to click.
+        const a = document.createElement('a');
+        a.href = res.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.className = 'btn-sm';
+        a.textContent = I18n.t('Open unsubscribe page');
+        b.replaceWith(a);
+        return;
+      }
+      r.unsubscribedAt = res.at || Date.now();
+      r.unsubscribedBy = res.method || 'post';
+      toast(I18n.t('Unsubscribed'));
+      patchSubs();
+    } catch (e) {
+      b.disabled = false;
+      toast('Unsubscribe failed: ' + e.message, 6000);
+    }
+  }
+
+  /** What deleting means with this account's setting. */
+  function fateText() {
+    const mode = state.settings.deleteBehavior;
+    return mode === 'expunge'
+      ? I18n.t('They will be deleted permanently and cannot be recovered.')
+      : mode === 'flag'
+        ? I18n.t('They will be marked deleted but stay in place — they keep using space until you expunge them.')
+        : I18n.t('They will be moved to Trash, so a mistake is recoverable. Space is only reclaimed once Trash is emptied.');
+  }
+
+  /**
+   * The one question before any number of newsletters. It is on screen at once;
+   * the figures follow, since finding out who can be left automatically may
+   * take reading headers.
+   *
+   * Mail is deleted only where leaving worked. The newsletter somebody still
+   * has to leave by hand is worth keeping until that is done — unless the box
+   * says otherwise.
+   */
+  async function askUnsubscribe(addresses, withDelete) {
+    const n = fmtNum(addresses.length);
+    let plan = null;
+    const line = (text) => `<li>${esc(text)}</li>`;
+    const fill = (p) => {
+      const k = p.kinds;
+      const auto = k.post + k.mail;
+      const out = [`<ul class="an-plan">`,
+        auto ? line(tr(auto === 1 ? 'One is unsubscribed automatically.' : '{n} are unsubscribed automatically.', { n: fmtNum(auto) }) + (k.mail ? ' ' + tr('{n} of them by an email sent from your account.', { n: fmtNum(k.mail) }) : '')) : '',
+        k.open ? line(tr(k.open === 1 ? 'One can only be left on its website. You get the link afterwards.' : '{n} can only be left on their website. You get the links afterwards.', { n: fmtNum(k.open) })) : '',
+        k.none ? line(tr(k.none === 1 ? 'One names no way to unsubscribe in its header. Hmelj looks for a link in its latest mail.' : '{n} name no way to unsubscribe in their header. Hmelj looks for a link in their latest mail.', { n: fmtNum(k.none) })) : '',
+        k.already ? line(tr(k.already === 1 ? 'One is already unsubscribed and is not asked again.' : '{n} are already unsubscribed and are not asked again.', { n: fmtNum(k.already) })) : '',
+        '</ul>'];
+      if (withDelete) {
+        out.push(`<p>${esc(tr('The mail of a sender is deleted once leaving it has worked: up to {n} messages.', { n: fmtNum(p.messages.left) }))}
+            ${p.messages.other ? esc(tr('{n} messages of the others stay.', { n: fmtNum(p.messages.other) })) : ''}</p>
+          <label class="an-plan-always"><input type="checkbox" id="an-always">
+            <span>${esc(tr('Delete the mail even where unsubscribing does not work ({n} messages in all)', { n: fmtNum(p.messages.left + p.messages.other) }))}</span></label>
+          <p class="set-hint">${esc(fateText())}</p>`);
+      }
+      return out.join('');
+    };
+    const mode = await Dialog.form(
+      esc(tr(addresses.length === 1 ? 'Unsubscribe from one sender?' : 'Unsubscribe from {n} senders?', { n })),
+      `<div class="dialog-message an-plan-body"><span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t('Checking how they can be left…'))}</span></div>`,
+      {
+        okLabel: I18n.t(withDelete ? 'Unsubscribe and delete' : 'Unsubscribe'), danger: withDelete,
+        getValue: (root) => (!plan ? null : !withDelete ? 'none' : root.querySelector('#an-always')?.checked ? 'always' : 'success'),
+        onOpen: async (root) => {
+          const ok = root.querySelector('.dialog-buttons [data-value="ok"]');
+          ok.disabled = true;
+          try {
+            const p = await API.anUnsubscribe(accountId, { addresses, dryRun: true });
+            root.querySelector('.an-plan-body').innerHTML = fill(p);
+            plan = p;
+            ok.disabled = false;
+          } catch (e) { root.querySelector('.an-plan-body').textContent = `${I18n.t('Could not check the selection: ')}${I18n.t(e.message)}`; }
+        },
+      });
+    if (mode) startUnsubscribe(addresses, mode);
+  }
+
+  async function startUnsubscribe(addresses, deleteMode) {
+    markPending(addresses, 'unsubscribe');
+    try {
+      Tasks.add(await API.anUnsubscribe(accountId, { addresses, deleteMode }));
+    } catch (e) { toast('Unsubscribe failed: ' + e.message, 6000); }
+    refreshSubs({ now: true });
+  }
+
+  async function askArchive(addresses) {
+    const req = { filter: { fromAny: addresses } };
+    let plan;
+    try { plan = await API.anArchive(accountId, { ...req, dryRun: true }); } catch (e) { toast(I18n.t('Archiving failed') + ': ' + I18n.t(e.message), 6000); return; }
+    if (!plan.messages) { toast(I18n.t('Nothing to archive: their mail is already out of the way.')); return; }
+    const perFolder = plan.folders.map((f) => `${f.folder}: ${fmtNum(f.messages)}`).join('\n');
+    if (!await Dialog.confirm(`${tr('Move {n} messages to “{folder}”?', { n: fmtNum(plan.messages), folder: plan.target })}\n\n${perFolder}`,
+      { title: I18n.t('Archive all their mail'), okLabel: I18n.t('Move') })) return;
+    try {
+      Tasks.add(await API.anArchive(accountId, req));
+      subsPicked.clear();
+      patchSubs();
+      loadMessages();
+    } catch (e) { toast(I18n.t('Archiving failed') + ': ' + I18n.t(e.message), 6000); }
   }
 
   /** Shown on every tab that needs the index, when there isn't one yet. The
@@ -590,6 +819,8 @@ const Analytics = (() => {
     try {
       ({ rows, total } = await API.anLargest(accountId, sorts.largest.key, sorts.largest.dir, PAGE_SIZE, (pages.largest - 1) * PAGE_SIZE));
     } catch (e) { body().innerHTML = `<div class="an-empty">${esc(e.message)}</div>`; return; }
+    if (isGoing(largestSel().filter)) { rows = []; total = 0; }
+    rows = stillThere(rows);
     body().innerHTML = `
       <p class="set-hint">${I18n.t('The heaviest single messages — usually big attachments. Deleting a handful of these often frees more space than thousands of small ones.')}</p>
       ${sortBar('largest', COLS.messages(true))}
@@ -655,6 +886,7 @@ const Analytics = (() => {
       target.innerHTML = `<div class="an-empty">${esc(e.message)}</div>`;
       return;
     }
+    if (isGoing({ q: queryText })) lastQuery = { rows: [], messages: 0, bytes: 0 };
     renderResults();
   }
 
@@ -667,7 +899,8 @@ const Analytics = (() => {
     const target = document.getElementById('an-results');
     if (!target || !lastQuery) return;
     const sizes = summaryData.sizesAvailable;
-    const { rows, messages, bytes } = lastQuery;
+    const { messages, bytes } = lastQuery;
+    const rows = stillThere(lastQuery.rows);
     target.innerHTML = `
       <div class="an-resultbar">
         <strong>${fmtNum(messages)}</strong> ${I18n.t('messages match')}${sizes ? ` · <strong>${fmtBytes(bytes)}</strong>` : ''}
@@ -776,7 +1009,7 @@ const Analytics = (() => {
    * the user confirms those numbers. Nothing here trusts this page's own idea
    * of how much is about to disappear.
    */
-  async function confirmDelete(req, btnSel = '.an-del-btn', idleLabel = I18n.t('Delete selected…')) {
+  async function confirmDelete(req) {
     let plan;
     try {
       plan = await API.anDelete(accountId, { ...req, dryRun: true });
@@ -784,35 +1017,57 @@ const Analytics = (() => {
     if (!plan.messages) { toast(I18n.t('Nothing selected')); return; }
 
     const perFolder = plan.folders.map((f) => `${f.folder}: ${fmtNum(f.messages)}`).join('\n');
-    const mode = state.settings.deleteBehavior;
-    const fate = mode === 'expunge'
-      ? I18n.t('They will be deleted permanently and cannot be recovered.')
-      : mode === 'flag'
-        ? I18n.t('They will be marked deleted but stay in place — they keep using space until you expunge them.')
-        : I18n.t('They will be moved to Trash, so a mistake is recoverable. Space is only reclaimed once Trash is emptied.');
     const ok = await Dialog.confirm(
       `${I18n.t('Delete')} ${fmtNum(plan.messages)} ${I18n.t('messages')}`
-      + (summaryData.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fate}`,
+      + (summaryData.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText()}`,
       { title: I18n.t('Confirm mass delete'), okLabel: I18n.t('Delete'), danger: true });
     if (!ok) return;
 
-    const btns = [...body().querySelectorAll(btnSel)];
-    btns.forEach((b) => { b.disabled = true; b.textContent = I18n.t('Deleting…'); });
-    try {
-      const result = await API.anDelete(accountId, req);
-      toast(`${I18n.t('Deleted')} ${fmtNum(result.deleted)} ${I18n.t('messages')}`
-        + (summaryData.sizesAvailable ? ` (${fmtBytes(result.bytes)})` : ''));
-      resetSelection();
-      // The mail list behind this dialog is now stale too.
-      loadMessages(); loadFolders();
-      await reload();
-      if (tab === 'cleanup' && queryText) runQuery();
-    } catch (e) {
-      toast('Delete failed: ' + e.message, 6000);
-    } finally {
-      // Still on screen only if the delete failed (success re-renders the tab).
-      btns.forEach((b) => { if (b.isConnected) { b.disabled = false; b.textContent = idleLabel; } });
+    // Handed over to the server (js/tasks.js); this page carries on at once,
+    // without the rows that are on their way out.
+    let job;
+    try { job = await API.anDeleteJob(accountId, req); } catch (e) { toast('Delete failed: ' + e.message, 6000); return; }
+    for (const { folder, uid } of req.selection || []) goingRows.set(key(folder, uid), job.id);
+    if (req.filter && !req.filter.fromAny) goingFilters.set(JSON.stringify(req.filter), job.id);
+    Tasks.add(job);
+    if (req.filter?.fromAny) { subsPicked.clear(); markPending(req.filter.fromAny, 'delete'); }
+    resetSelection();
+    if (lastQuery && isGoing({ q: queryText })) lastQuery = { rows: [], messages: 0, bytes: 0 };
+    if (tab !== 'subs') render();
+    loadMessages(); // the list behind this page has changed as well
+  }
+
+  /** A background task of this person moved on (js/tasks.js). */
+  function onJob(job) {
+    const active = job.status === 'queued' || job.status === 'running';
+    if (!active) {
+      for (const [k, id] of goingRows) if (id === job.id) goingRows.delete(k);
+      for (const [k, id] of goingFilters) if (id === job.id) goingFilters.delete(k);
     }
+    if (!isOpen() || job.accountId !== accountId || !summaryData) return;
+    if (tab === 'subs' && subsData) return refreshSubs({ now: !active });
+    if (active) return;
+    subsData = null;
+    refreshSummary();
+  }
+  /** The numbers after a task, without touching what is ticked. */
+  async function refreshSummary() {
+    const forAccount = accountId;
+    let data;
+    try { data = await API.anSummary(forAccount); } catch { return; }
+    if (!isOpen() || accountId !== forAccount || tab === 'subs') return;
+    summaryData = data;
+    if (tab === 'cleanup') { if (lastQuery) runQuery(); } else render();
+  }
+
+  /** The page of a sender that can only be left there was opened from the
+   *  task list. */
+  function onOpened(address) {
+    const r = subsData?.rows.find((x) => x.address === address);
+    if (!r) return;
+    r.unsubscribedAt = Date.now();
+    r.unsubscribedBy = 'open';
+    patchSubs();
   }
 
   /** Called from app.js when the server announces a finished scan (SSE
@@ -877,5 +1132,5 @@ const Analytics = (() => {
     document.getElementById('btn-an-cancel').addEventListener('click', () => API.anScanCancel(accountId).catch(() => {}));
   }
 
-  return { init, open, close, isOpen, onScanFinished };
+  return { init, open, close, isOpen, onScanFinished, onJob, onOpened };
 })();

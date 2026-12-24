@@ -2528,14 +2528,9 @@ async function askArchiveBefore(path, accountId = state.currentAccount) {
     `${I18n.t('Move {n} message(s) to the Archive?').replace('{n}', count)} ${I18n.t('This is not undone message by message — they can be moved back from the Archive folder.')}`,
     { title: I18n.t('Archive before'), okLabel: I18n.t('Archive') })) return;
 
-  toast(I18n.t('Archiving…'));
-  try {
-    const r = await API.archiveBefore(path, before, { accountId });
-    toast(`${I18n.t('Archived')} ${r.moved} ${I18n.t('message(s)')}`, 5000);
-    await reloadFoldersOf(accountId);
-    // An Inbox is also part of the unified list.
-    if (viewingFolder(accountId, path) || state.currentAccount === 'all') loadMessages();
-  } catch (e) { toast(I18n.t('Archiving failed') + ': ' + e.message, 8000); }
+  // A background task (js/tasks.js): it reports its own progress, and the
+  // server's events refresh the list and the counts as it goes along.
+  try { Tasks.add(await API.archiveBefore(path, before, { accountId, background: true })); } catch (e) { toast(I18n.t('Archiving failed') + ': ' + e.message, 8000); }
 }
 
 /**
@@ -2656,10 +2651,10 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       onClick: async () => {
         if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
         try {
-          const r = await API.emptyFolder(path, accountId);
-          toast(`Deleted ${r.deleted} message(s)`);
-          await reloadFoldersOf(accountId);
-          if (viewingFolder(accountId, path)) loadMessages();
+          // A background task (js/tasks.js). The list answers as if it were
+          // done already, so an open one empties right here.
+          Tasks.add(await API.emptyFolder(path, accountId));
+          if (viewingFolder(accountId, path)) { closeMessage(); loadMessages(); }
         } catch (e) { toast('Empty failed: ' + e.message); }
       },
     });
@@ -5094,6 +5089,7 @@ async function loadMessages() {
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   state.total = data.total;
+  state.listPending = data.pending || 0;
   state.listLocal = !!data._local;
   state.searchScopeUsed = data.scope || null;
   // Accounts a filetype: search could not cover — see attachmentSearchGaps in
@@ -5281,6 +5277,9 @@ async function reconcileMessages() {
   if (seq !== reconcileMessagesSeq || load !== loadMessagesSeq) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 1; return; } // a write started while we were fetching — this answer predates it
   data.messages = keepOpenRow(data.messages, listView()); // the message being read must not vanish — see keepOpenRow
+  const wasPending = state.listPending;
+  state.listPending = data.pending || 0;
+  if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return renderPager(data); }
   if (data.total === state.total && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
   state.messages = data.messages;
   state.total = data.total;
@@ -5536,6 +5535,7 @@ Connection.onChange(async (online) => {
   startSyncStatusPolling(); // no-op if it was never actually stopped
   connectEvents();
   scheduleReconnectRefresh();
+  Tasks.load(); // whatever finished meanwhile sent its last event to nobody
 });
 
 /* ---------- coming back ----------
@@ -5668,6 +5668,7 @@ function updateOfflineBanner() {
  */
 const OFFLINE_DISABLED = [
   '#btn-run-filters',  // filters run server-side, over the whole mailbox
+  '#btn-tasks',        // so do the background tasks, and stopping one
   '#btn-analytics',    // a scan of the mailbox, on the server
   '#btn-send-later',   // the scheduled-send queue lives on the server, not here
 ];
@@ -5802,6 +5803,10 @@ function connectEvents() {
     else if (d.cancelled) toast(`${I18n.t('Analytics scan stopped')} — ${label}`);
     else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString()} ${I18n.t('messages indexed')}`, 6000);
     Analytics.onScanFinished(d.accountId);
+  });
+  // A background task moved on (server/jobs.js) — see js/tasks.js.
+  eventSource.addEventListener('job', (e) => {
+    try { Tasks.onEvent(JSON.parse(e.data)); } catch { /* the poll in tasks.js catches up */ }
   });
   // Sent when a "same everywhere" setting changed on another device
   // (server/index.js's PUT /api/settings): the sidebar's account order, or the
@@ -6484,32 +6489,38 @@ function showSelectMenu(btn) {
   ], r.left, r.bottom + 2, { anchor: btn, title: 'Select' });
 }
 
+/** What the list on screen was asked for, written down: "select the whole
+ *  list" is worked off page by page while the person may already have moved on
+ *  to another folder. */
+function listRequest() {
+  const account = state.currentAccount, folder = state.currentFolder;
+  const opts = { pageSize: 200, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
+  const hideMuted = !state.showMuted;
+  return (page) => (account === 'all'
+    ? API.unified(folder === '__SENT__' ? 'sent' : 'inbox', { ...opts, page, hideMuted })
+    : API.messages(folder, { ...opts, page }, account));
+}
+
 /**
- * The keys an action should act on: what is ticked, or — when the whole list
- * was chosen — every message of every page of it, fetched now with the same
- * view, filters and search the list itself was loaded with. Null if fetching
- * failed (already reported) so the caller does nothing rather than act on
- * half a list.
+ * Every key of every page of a list, read with the view, filters and search it
+ * was loaded with. `onPage(done, total)` hears how far it is; `stopped()` ends
+ * it early (null). Throws when a page cannot be read, so the caller does
+ * nothing rather than act on half a list.
  */
-async function selectedKeys() {
-  if (!state.selectAllList || state.selectAllList !== listSignature()) return [...state.selected];
-  const pageSize = 200;
-  const total = Number(state.total) || 0;
+async function collectListKeys(request, total, { onPage = null, stopped = () => false } = {}) {
   const keys = new Set();
-  try {
-    for (let page = 1; page <= Math.ceil(total / pageSize); page++) {
-      toast(I18n.t('Collecting messages… {n} of {total}').replace('{n}', Math.min(page * pageSize, total).toLocaleString()).replace('{total}', total.toLocaleString()), 4000);
-      const opts = { page, pageSize, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
-      const data = state.currentAccount === 'all'
-        ? await API.unified(state.currentFolder === '__SENT__' ? 'sent' : 'inbox', { ...opts, hideMuted: !state.showMuted })
-        : await API.messages(state.currentFolder, opts);
-      if (data._local) throw new Error(I18n.t('Not available offline'));
-      for (const m of data.messages || []) for (const k of rowKeys(m)) keys.add(k);
-      if (!(data.messages || []).length) break;
+  const fallback = rowFallback();
+  for (let page = 1; page <= Math.ceil(total / 200); page++) {
+    onPage?.(Math.min((page - 1) * 200, total), total);
+    const data = await request(page);
+    if (stopped()) return null;
+    if (data._local) throw new Error(I18n.t('Not available offline'));
+    for (const m of data.messages || []) {
+      // The rows of a single folder name neither account nor folder; the ones
+      // on screen by now may belong to another.
+      for (const u of rowUids(m)) keys.add(makeRowKey(m.account?.id || fallback.account, m.folder || fallback.folder, u));
     }
-  } catch (e) {
-    toast(I18n.t('Could not collect the messages: ') + e.message, 6000);
-    return null;
+    if (!(data.messages || []).length) break;
   }
   return [...keys];
 }
@@ -7158,7 +7169,10 @@ function renderList() {
     // Appended, not assigned: the offline note above it is part of the answer
     // — "nothing here" and "nothing here among what was saved" are different
     // sentences, and overwriting the list would leave only the first.
-    ul.appendChild(listEmptyRow());
+    // Emptied by a background task that is still at it: "All done" would be
+    // one word too many.
+    ul.appendChild(listEmptyRow(state.listPending
+      ? { title: 'Working on it', text: 'What was here is being handled in the background.', icon: 'check' } : {}));
     const emptyScopeRow = searchScopeRow();
     if (emptyScopeRow) ul.appendChild(emptyScopeRow); // "nothing found" is exactly when the wider search is worth offering
     placePagerRow();
@@ -7504,6 +7518,9 @@ function navCollapseOneLevel() {
   //     collapses back to the filter list), then closes without saving, same
   //     as its own X button.
   if (Settings.isOpen()) { if (!Settings.collapseOneLevel()) Settings.close(); return true; }
+  //  4a. The background tasks' list, which lies on top of whatever it was
+  //     opened over.
+  if (Tasks.isOpen()) { Tasks.closePanel(); return true; }
   //  4b. Mailbox analytics, likewise. A scan keeps running in the background
   //     if one is going; closing the page only stops watching it.
   if (Analytics.isOpen()) { Analytics.close(); return true; }
@@ -9819,15 +9836,7 @@ async function showMoveDialog(msg, listEntry, point = null) {
 
 /** Select mode's Move: every selected message to one folder of the current
  *  account. The batch logic is the one the old <select> ran on `change`. */
-async function moveSelectionTo(target) {
-  const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
-  let results;
-  try { results = await batchOp(keys, (folder, u, acct) => API.move(folder, u, target, acct)); } catch (e) { return toast('Action failed: ' + e.message, 4000); }
-  setSelectMode(false); closeMessage(); loadMessages(); loadFolders();
-  // The move route answers {destination, uidMap} like a delete into Trash
-  // does, so the same undo works for it.
-  offerUndoSelection((results || []).map((g) => ({ ...g, res: g.res && { ...g.res, destination: g.res.destination || target } })), `${I18n.t('Moved to')} ${target}`);
-}
+function moveSelectionTo(target) { return actOnSelection({ op: 'move', target }); }
 
 function showSelectionMoveMenu(btn) {
   // In "All inboxes" the selection can span accounts with different trees, so
@@ -10103,41 +10112,122 @@ async function batchOpInner(keys, fn) {
   return results;
 }
 
+// From this many messages on, a selection is handed to the server as a
+// background task (js/tasks.js) instead of being worked off by this tab. Below
+// it one request does it, with its undo in the toast, as always.
+const BULK_TASK_MIN = 100;
+
 /**
- * batchOp plus the two things every caller of it was missing: error handling
- * (an unawaited rejection left the list never reloading and showed nothing),
- * and the unread-badge nudge (the single-message paths all do this via
- * adjustUnreadCounts; the toolbar ones didn't, so a bulk mark-read left every
- * badge stale until a full server round trip).
+ * What a selection's action does to the list, at once: the rows leave (or
+ * change their mark), the unread badges follow, and select mode ends. Nobody
+ * waits for the mail server any more; if it refuses, the caller reloads.
  *
- * `delta` is the per-message change to unread, applied only to messages
- * `affects` says will actually move (marking 10 already-read messages read
- * must not move the badge by -10). Returns false if the op failed.
+ * `gone` is for delete and move, otherwise `seen` says which mark to set. A
+ * conversation row stands for several messages, so it moves the badge by
+ * however many of ITS messages actually changed state.
  */
-async function runBatch(keys, fn, delta) {
-  // How much this action moves the unread badges, per affected ROW. `delta`
-  // says which way: -1 is "unread messages stop being unread" (read, deleted),
-  // +1 is "read messages become unread". A conversation row stands for several
-  // messages, so it moves the badge by however many of ITS messages actually
-  // changed state — a thread with three unread drops the badge by three.
-  const affected = (m) => {
+function applyToList(wanted, { gone = false, seen = true, all = false }) {
+  const hit = state.messages.filter((m) => all || wanted.has(rowKey(m)));
+  let openGone = false;
+  for (const m of hit) {
     const unread = m.threadUids ? (m.threadUnseen || 0) : (m.seen ? 0 : 1);
-    return delta < 0 ? unread : (m.threadUids ? m.threadCount : 1) - unread;
-  };
-  const wanted = new Set(keys);
-  const moved = state.messages.filter((m) => wanted.has(rowKey(m)));
-  let results;
+    const n = gone || seen ? -unread : (m.threadUids ? m.threadCount : 1) - unread;
+    if (n) adjustUnreadCounts(m, n);
+    if (gone) openGone ||= state.openKey === rowKey(m);
+    else {
+      m.seen = seen;
+      if (m.threadUids) m.threadUnseen = seen ? 0 : m.threadCount;
+    }
+  }
+  if (gone) {
+    const out = new Set(hit);
+    state.messages = state.messages.filter((m) => !out.has(m));
+    state.total = all ? 0 : Math.max(0, (Number(state.total) || 0) - out.size);
+    // An emptied page says that work goes on, not "All done", until the next
+    // answer from the server says which of the two it is.
+    state.listPending = out.size;
+  }
+  setSelectMode(false);
+  if (openGone) closeMessage();
+}
+
+/**
+ * The select toolbar's one way to act: delete, move, or mark what is ticked —
+ * or the whole list, every page of it. The question comes first, then the
+ * list changes, and only then does the work start.
+ */
+async function actOnSelection({ op, target = null, add = [], remove = [] }) {
+  const whole = !!state.selectAllList && state.selectAllList === listSignature();
+  const keys = [...state.selected];
+  const total = whole ? Number(state.total) || 0 : keys.length;
+  if (!total) return toast('Nothing selected');
+  if (op === 'delete') {
+    // The whole list is counted in rows, and a row can be a conversation.
+    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString())
+      : total === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', total);
+    if (!await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
+  }
+  const request = listRequest();
+  const task = { op, target, add, remove };
+  const effect = { gone: op !== 'flags', seen: add.includes('\\Seen'), all: whole };
+  // Offline the outbox takes it, whatever its size.
+  if (!whole && (total < BULK_TASK_MIN || Outbox.shouldQueue())) return actNow(keys, task, effect);
+
+  // Started BEFORE the list changes: collecting remembers which mailbox is on
+  // screen, and does so in this tick.
+  let stopped = false;
+  const prep = whole ? Tasks.local(I18n.t('Collecting the selected messages'), { onCancel: () => { stopped = true; } }) : null;
+  const collecting = whole
+    ? collectListKeys(request, total, { onPage: (n, of) => prep.progress(n, of), stopped: () => stopped })
+    : Promise.resolve(keys);
+  applyToList(new Set(keys), effect);
   try {
-    results = await batchOp(keys, fn);
+    // Held back until the server knows: it would still list all of it.
+    await trackMutation((async () => {
+      const list = await collecting;
+      if (list?.length) await startSelectionTasks(list, task);
+    })());
   } catch (e) {
+    toast('Action failed: ' + e.message, 6000);
+  } finally {
+    prep?.end();
+    scheduleReconcile();
+  }
+}
+
+/** One task per mail account — a task works in exactly one. */
+async function startSelectionTasks(keys, { op, target, add, remove }) {
+  const byAccount = new Map();
+  for (const key of keys) {
+    const { account, folder } = keyMailbox(key);
+    if (!byAccount.has(account)) byAccount.set(account, new Map());
+    const boxes = byAccount.get(account);
+    if (!boxes.has(folder)) boxes.set(folder, []);
+    boxes.get(folder).push(keyUid(key));
+  }
+  for (const [account, boxes] of byAccount) {
+    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target).map(([folder, uids]) => ({ folder, uids }));
+    if (groups.length) Tasks.add(await API.startJob(account, { op, groups, target, add, remove }));
+  }
+}
+
+/** The small case: one request per mailbox, straight away. */
+async function actNow(keys, { op, target, add, remove }, effect) {
+  const run = batchOp(keys, (folder, u, acct) => (op === 'delete' ? API.deleteMsgs(folder, u, acct)
+    : op === 'move' ? API.move(folder, u, target, acct) : API.flags(folder, u, add, remove, acct)));
+  applyToList(new Set(keys), effect);
+  let results;
+  try { results = await run; } catch (e) {
     toast('Action failed: ' + e.message, 4000);
-    return false;
+    // The rows and the numbers were changed ahead of the server; take its word.
+    loadMessages(); loadFolders();
+    return;
   }
-  for (const m of moved) {
-    const n = affected(m);
-    if (n) adjustUnreadCounts(m, delta * n);
-  }
-  return results || [];
+  scheduleReconcile();
+  if (op === 'delete') return offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`);
+  // The move route answers {destination, uidMap} like a delete into Trash
+  // does, so the same undo works for it.
+  if (op === 'move') offerUndoSelection((results || []).map((g) => ({ ...g, res: g.res && { ...g.res, destination: g.res.destination || target } })), `${I18n.t('Moved to')} ${target}`);
 }
 
 /**
@@ -10178,25 +10268,9 @@ function bindToolbar() {
     state.selectAllList = b.dataset.act === 'list' ? listSignature() : null;
     updateSelectToolbar();
   });
-  $('#sel-delete').addEventListener('click', async () => {
-    const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
-    const msg = keys.length === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', keys.length);
-    if (!await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
-    const results = await runBatch(keys, (folder, u, acct) => API.deleteMsgs(folder, u, acct), -1);
-    if (!results) return;
-    setSelectMode(false); closeMessage(); loadMessages(); scheduleReconcile(2);
-    offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`);
-  });
-  $('#sel-read').addEventListener('click', async () => {
-    const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
-    if (!await runBatch(keys, (folder, u, acct) => API.flags(folder, u, ['\\Seen'], [], acct), -1)) return;
-    setSelectMode(false); loadMessages(); scheduleReconcile(2);
-  });
-  $('#sel-unread').addEventListener('click', async () => {
-    const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
-    if (!await runBatch(keys, (folder, u, acct) => API.flags(folder, u, [], ['\\Seen'], acct), +1)) return;
-    setSelectMode(false); loadMessages(); scheduleReconcile(2);
-  });
+  $('#sel-delete').addEventListener('click', () => actOnSelection({ op: 'delete' }));
+  $('#sel-read').addEventListener('click', () => actOnSelection({ op: 'flags', add: ['\\Seen'] }));
+  $('#sel-unread').addEventListener('click', () => actOnSelection({ op: 'flags', remove: ['\\Seen'] }));
   $('#sel-move-target').addEventListener('click', (e) => showSelectionMoveMenu(e.currentTarget));
   // The filter chips: one at a time, as in the design — "All" is none of
   // them, and pressing the chip that is on goes back to All. Per tab, not
@@ -10356,6 +10430,7 @@ function bindToolbar() {
     items[to]?.focus();
   });
   $('#btn-theme').addEventListener('click', showThemePicker);
+  $('#btn-tasks').addEventListener('click', () => Tasks.open());
   $('#btn-analytics').addEventListener('click', () => { if (requireAccount()) Analytics.open(); });
   $('#btn-run-filters').addEventListener('click', async () => {
     if (!requireAccount()) return;
@@ -10626,6 +10701,7 @@ async function boot() {
   Compose.init();
   Settings.init();
   Analytics.init();
+  Tasks.init();
   Calendar.init();
   // Last of the four, and deliberately: every shortcut calls into one of the
   // modules above, and its guard asks each of them whether it is open.

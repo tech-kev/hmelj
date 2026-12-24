@@ -47,6 +47,7 @@ const SHELL = [
   '/js/csv.js',
   '/js/settings.js',
   '/js/analytics.js',
+  '/js/tasks.js',
   '/js/proofread.js',
   '/js/compose.js',
   // Before app.js, which calls Calendar.init() at boot: a missing precache

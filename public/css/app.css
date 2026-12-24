@@ -4867,3 +4867,126 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-theme-name { font-size: calc(15px * var(--ui-scale)); }
   #settings-modal .set-theme-note { margin: 0 4px 14px; }
 }
+
+/* ---------- background tasks (js/tasks.js, SOF-198/SOF-199) ----------
+ * A pill in the bottom-left corner of the content and the list it opens. Above
+ * the analytics and Settings pages (100), which start most of the tasks, but
+ * below menus, toasts and out of the way of dialogs. */
+.tasks-pill {
+  position: fixed; z-index: 120; left: calc(16px + var(--sal) + var(--tasks-left, 0px)); bottom: calc(16px + var(--sab));
+  display: inline-flex; align-items: center; gap: 9px; box-sizing: border-box;
+  max-width: min(340px, calc(100vw - 32px)); min-height: 40px; padding: 6px 14px 6px 11px;
+  border: 1px solid var(--border); border-radius: 20px; cursor: pointer;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop);
+  font-size: calc(13px * var(--ui-scale)); line-height: 1.2; transition: bottom .18s ease;
+}
+.tasks-pill[hidden], .tasks-panel[hidden] { display: none; }
+.tasks-pill:hover { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.tasks-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tasks-pill .app-icon { font-size: calc(17px * var(--ui-scale)); color: var(--accent); flex: none; }
+.tasks-pill[data-tone="warn"] .app-icon { color: var(--danger); }
+.tasks-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tasks-pill-pct { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tasks-pill-pct:empty { display: none; }
+.tasks-ring {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  background: conic-gradient(var(--accent) calc(var(--pct, 0) * 1%), color-mix(in srgb, var(--text) 16%, transparent) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 66%, #000 70%); mask: radial-gradient(closest-side, transparent 66%, #000 70%);
+}
+.tasks-ring.unknown { animation: tasks-turn 1s linear infinite; }
+@keyframes tasks-turn { to { transform: rotate(360deg); } }
+
+.tasks-panel {
+  position: fixed; z-index: 190; left: calc(16px + var(--sal) + var(--tasks-left, 0px)); bottom: calc(66px + var(--sab));
+  width: 420px; max-width: calc(100vw - 32px); max-height: min(560px, calc(100vh - 110px)); box-sizing: border-box;
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop);
+}
+.tasks-head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 16px; border-bottom: 1px solid var(--border); }
+.tasks-head h2 { flex: 1; margin: 0; font-size: calc(15px * var(--ui-scale)); font-weight: 600; }
+.tasks-head .link-btn { font-size: calc(13px * var(--ui-scale)); }
+.tasks-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tasks-none { display: flex; align-items: center; gap: 10px; margin: 0; padding: 18px 16px; color: var(--text-dim); font-size: calc(13.5px * var(--ui-scale)); }
+.tasks-none[hidden] { display: none; }
+.task { padding: 12px 10px 12px 16px; }
+.task + .task { border-top: 1px solid var(--border); }
+.task-top { display: flex; align-items: flex-start; gap: 10px; }
+.task-top > .list-spinner, .task-icon { flex: none; margin-top: 2px; }
+.task-icon { font-size: calc(18px * var(--ui-scale)); color: var(--accent); }
+.task[data-tone="warn"] .task-icon { color: var(--danger); }
+.task-text { flex: 1; min-width: 0; }
+.task-title { font-weight: 600; font-size: calc(14px * var(--ui-scale)); overflow-wrap: anywhere; }
+.task-account, .task-sub, .task-dim { color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
+.task-sub { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.task-x { flex: none; margin-top: -4px; }
+.task-bar { height: 5px; margin: 9px 6px 0 28px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.task-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s ease; }
+.task-bar.unknown > span { width: 30%; animation: tasks-slide 1.4s ease-in-out infinite alternate; }
+@keyframes tasks-slide { from { margin-left: 0; } to { margin-left: 70%; } }
+.task-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 0 28px; }
+.task-details { margin: 9px 6px 0 28px; font-size: calc(13px * var(--ui-scale)); }
+.task-details p { margin: 4px 0; }
+.task-err { color: var(--danger); overflow-wrap: anywhere; }
+.task-sender { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
+.task-sender-who { flex: 1; min-width: 0; }
+.task-sender-who > b, .task-sender-who > span { display: block; }
+.task-sender-who > b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-sender-who > span { color: var(--text-dim); font-size: calc(12px * var(--ui-scale)); overflow-wrap: anywhere; }
+.task-sender[data-status="failed"] .task-sender-who > span { color: var(--danger); }
+.task-link { flex: none; text-decoration: none; }
+
+/* A question comes first: nothing floats over a dialog. */
+body:has(.dialog-backdrop) .tasks-pill, body:has(.dialog-backdrop) .tasks-panel { display: none; }
+/* Room to scroll the last rows out from under it. */
+body.has-tasks #an-body { padding-bottom: 76px; }
+body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
+@media (prefers-reduced-motion: reduce) {
+  .tasks-ring.unknown, .task-bar.unknown > span { animation: none; }
+  .tasks-pill, .task-bar > span { transition: none; }
+}
+@media (max-width: 900px) {
+  /* Above the bottom bar, left of the compose button, both of which step aside
+     over a message, the composer and the keyboard, as the pill does too. */
+  .tasks-pill { left: calc(12px + var(--sal)); bottom: calc(var(--bnav-h) + 12px); max-width: calc(100vw - 12px - 92px - var(--sal) - var(--sar)); min-height: 44px; border-radius: 22px; }
+  .tasks-panel { left: calc(12px + var(--sal)); right: calc(12px + var(--sar)); width: auto; max-width: none; bottom: calc(var(--bnav-h) + 64px); max-height: calc(100vh - var(--bnav-h) - 64px - 24px - var(--sat)); max-height: calc(100dvh - var(--bnav-h) - 64px - 24px - var(--sat)); }
+  #app:has(#settings-modal:not([hidden])) .tasks-pill,
+  #app:has(#analytics-modal:not([hidden])) .tasks-pill { bottom: calc(16px + var(--sab)); max-width: calc(100vw - 24px); }
+  #app:has(#settings-modal:not([hidden])) .tasks-panel,
+  #app:has(#analytics-modal:not([hidden])) .tasks-panel { bottom: calc(68px + var(--sab)); max-height: calc(100vh - 100px - var(--sab) - var(--sat)); max-height: calc(100dvh - 100px - var(--sab) - var(--sat)); }
+  #app:has(#content.mobile-show-message) .tasks-pill:not([aria-expanded="true"]),
+  #app:has(#compose-window:not([hidden]):not(.minimized)) .tasks-pill,
+  body.kbd-open .tasks-pill { display: none; }
+  /* The toast is as wide as the screen here and sits in the same place. */
+  body.toast-up .tasks-pill { bottom: calc(var(--bnav-h) + 28px); }
+  body.toast-up #app:has(#settings-modal:not([hidden])) .tasks-pill,
+  body.toast-up #app:has(#analytics-modal:not([hidden])) .tasks-pill { bottom: calc(96px + var(--sab)); }
+  .task-acts .btn-sm, .task-link { min-height: 38px; }
+}
+
+/* Subscriptions tab: the bar that acts on the ticked senders stays in view
+   while hundreds of them scroll by under it. */
+#analytics-modal .an-subbar {
+  position: sticky; top: 0; z-index: 2; margin: 0 0 8px; padding: 10px 0; row-gap: 8px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.an-subbar .mini-toggle { margin-left: 0; }
+.an-subbar-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.btn-sm.an-danger { color: var(--danger); }
+.btn-sm.an-danger:disabled { color: inherit; }
+.an-sub-state { display: inline-flex; align-items: center; gap: 5px; }
+.an-sub-state.left { color: var(--accent); font-weight: 600; }
+.an-sub-state.warn { color: var(--danger); font-weight: 600; }
+.an-sub-state .list-spinner { width: 12px; height: 12px; }
+.an-sub-row.busy .an-sub-who, .an-sub-row.busy .an-sub-meta > span:not(.an-sub-state) { opacity: .55; }
+.an-plan { margin: 0 0 10px; padding-left: 20px; }
+.an-plan li { margin: 3px 0; }
+.an-plan-body { white-space: normal; }
+.an-plan-body p { margin: 0 0 10px; }
+.an-plan-always { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 10px; cursor: pointer; }
+.an-plan-always input { margin: 3px 0 0; flex: none; }
+@media (max-width: 600px) {
+  .an-subbar-acts { margin-left: 0; width: 100%; }
+  .an-subbar-acts .btn-sm { flex: 1 1 auto; min-height: 40px; }
+  .an-sub-acts { width: 100%; }
+}
