@@ -2102,7 +2102,8 @@
     "In a new window": "In a new window",
     "{i} of {n}": "{i} of {n}",
     "This is the last message": "This is the last message",
-    "This is the first message": "This is the first message"
+    "This is the first message": "This is the first message",
+    "The connection to the mail server was lost": "The connection to the mail server was lost"
   },
   "prefixes": [
     [
@@ -2336,6 +2337,10 @@
     [
       "To: ",
       "To: "
+    ],
+    [
+      "The mail server refused: ",
+      "The mail server refused: "
     ]
   ],
   "regexes": [

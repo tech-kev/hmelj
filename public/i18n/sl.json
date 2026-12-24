@@ -2102,7 +2102,8 @@
     "In a new window": "V novem oknu",
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
-    "This is the first message": "To je prvo sporočilo"
+    "This is the first message": "To je prvo sporočilo",
+    "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena"
   },
   "prefixes": [
     [
@@ -2336,6 +2337,10 @@
     [
       "To: ",
       "Za: "
+    ],
+    [
+      "The mail server refused: ",
+      "Poštni strežnik je zavrnil: "
     ]
   ],
   "regexes": [

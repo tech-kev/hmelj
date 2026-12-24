@@ -2102,7 +2102,8 @@
     "In a new window": "Dans une nouvelle fenêtre",
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
-    "This is the first message": "C’est le premier message"
+    "This is the first message": "C’est le premier message",
+    "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue"
   },
   "prefixes": [
     [
@@ -2336,6 +2337,10 @@
     [
       "To: ",
       "À : "
+    ],
+    [
+      "The mail server refused: ",
+      "Le serveur de messagerie a refusé : "
     ]
   ],
   "regexes": [
