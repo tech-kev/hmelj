@@ -3906,6 +3906,8 @@ async function snoozeRowAt(m, at) {
     // appear at all until the page was reloaded and boot fetched the list.
     // (unsnoozeRow has always done this; only the other direction was missing.)
     await refreshSnoozed();
+    // It has left the list; the pane must not go on showing it, as after a move.
+    if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
     await loadMessages();
     loadFolders();
   } catch (e) {
