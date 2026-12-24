@@ -2137,7 +2137,12 @@
     "not a valid regular expression": "neveljaven regularni izraz",
     "nothing to find": "manjka iskano besedilo",
     "Rule {n}": "Pravilo {n}",
-    "What is in Trash already is deleted permanently.": "Kar je že v košu, bo trajno izbrisano."
+    "What is in Trash already is deleted permanently.": "Kar je že v košu, bo trajno izbrisano.",
+    "The end is before the start": "Konec je pred začetkom",
+    "Unknown time zone": "Neznan časovni pas",
+    "Delete “{title}”?": "Izbrišem »{title}«?",
+    "Stop sharing {name}?": "Preneham deliti »{name}«?",
+    "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje."
   },
   "prefixes": [
     [

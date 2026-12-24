@@ -6386,6 +6386,11 @@ const Settings = (() => {
       const was = draft.timezone || '';
       const next = e.target.value.trim();
       if (next === was) return;
+      try { if (next) new Intl.DateTimeFormat('en', { timeZone: next }); } catch {
+        e.target.value = was;
+        toast(`${I18n.t('Unknown time zone')}: ${next}`, 6000);
+        return;
+      }
       draft.timezone = next;
       paintStatus('saving');
       try {
@@ -6440,7 +6445,7 @@ const Settings = (() => {
     if (!src) return;
     const name = await Dialog.prompt(I18n.t('New calendar'), {
       label: I18n.t('Name for the new calendar'),
-      hint: I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
+      hint: src.kind === 'local' ? '' : I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
     });
     if (!name) return; // Dialog.prompt already trims and answers null for empty
     try {
@@ -6654,12 +6659,14 @@ const Settings = (() => {
             <option value="busy" ${chosen.get(idOf(c)) === 'busy' ? 'selected' : ''}>${esc(I18n.t('Busy only'))}</option>
           </select>` : ''}
         </div>`).join('')}
-      <p class="set-hint" style="grid-column:auto">${esc(I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.'))}</p>`,
+      <p class="set-hint" style="grid-column:auto">${esc(k === 'calendar' ? I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.')
+        : I18n.t('A merged collection is always read-only.'))}</p>`,
       {
         okLabel: I18n.t('Save'),
         wide: true,
+        validate: () => (document.querySelector('.dp-src:checked') ? '' : I18n.t('Choose at least one to share')),
         getValue: () => ({
-          label: document.getElementById('dp-label').value.trim(),
+          label: document.getElementById('dp-label').value.trim() || document.getElementById('dp-label').placeholder,
           kind: k,
           sources: [...document.querySelectorAll('.dp-src')].map((b, n) => {
             if (!b.checked) return null;
@@ -6672,7 +6679,6 @@ const Settings = (() => {
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.sources.length) { toast(I18n.t('Choose at least one to share')); return; }
     try {
       await API.saveDavPublished(vals, existing?.id);
       apList = null; // the app password dialog offers these
@@ -6684,7 +6690,7 @@ const Settings = (() => {
   async function removeDavPublished(id) {
     const p = (davInfo.published || []).find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop sharing')} “${p?.label || ''}”? ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
+      `${I18n.t('Stop sharing {name}?').replace('{name}', () => p?.label || '')} ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
       { title: I18n.t('Stop sharing'), okLabel: I18n.t('Stop sharing'), danger: true })) return;
     try {
       await API.deleteDavPublished(id);
@@ -6694,7 +6700,10 @@ const Settings = (() => {
     } catch (e) { toast(e.message, 6000); }
   }
 
-  async function editCalendarSource(existing, kind = null) {
+  /** `typed` is what was entered when the attempt before this one failed, with
+   *  the reason as `error`: one mistyped password is not a reason to enter the
+   *  address and the name again. */
+  async function editCalendarSource(existing, kind = null, typed = null) {
     const k = existing?.kind || kind || 'caldav';
     const meta = calKinds[k] || {};
     const accounts = calAccountsFor(k);
@@ -6715,6 +6724,15 @@ const Settings = (() => {
 
     const vals = await Dialog.form(existing ? I18n.t('Edit calendar source') : I18n.t('Add calendar source'), bodyHtml, {
       okLabel: I18n.t('Continue'),
+      onOpen: (root) => {
+        if (!typed) return;
+        for (const [id, v] of [['cs-label', typed.label], ['cs-url', typed.url], ['cs-user', typed.username], ['cs-pass', typed.password], ['cs-account', typed.accountId]]) {
+          const input = root.querySelector(`#${id}`);
+          if (input && v) input.value = v;
+        }
+        // Under the fields, not as a toast: that would lie dimmed behind them.
+        root.querySelector('.dialog-body').insertAdjacentHTML('beforeend', `<p class="dialog-error" role="alert">${esc(typed.error)}</p>`);
+      },
       getValue: () => ({
         label: document.getElementById('cs-label').value.trim(),
         url: document.getElementById('cs-url')?.value.trim() || '',
@@ -6752,12 +6770,10 @@ const Settings = (() => {
       toast(I18n.t('Looking for calendars…'), 2500);
       found = await API.discoverCalendarSource(draftSrc);
     } catch (e) {
-      toast(I18n.t('Could not reach that server: ') + e.message, 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('Could not reach that server: ') + e.message });
     }
     if (!found.collections?.length) {
-      toast(I18n.t('That server answered, but has no calendars this account can see.'), 8000);
-      return;
+      return editCalendarSource(existing, k, { ...vals, error: I18n.t('That server answered, but has no calendars this account can see.') });
     }
 
     // Chosen against what the server actually reported, and never all of them

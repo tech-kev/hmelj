@@ -2137,7 +2137,12 @@
     "not a valid regular expression": "not a valid regular expression",
     "nothing to find": "nothing to find",
     "Rule {n}": "Rule {n}",
-    "What is in Trash already is deleted permanently.": "What is in Trash already is deleted permanently."
+    "What is in Trash already is deleted permanently.": "What is in Trash already is deleted permanently.",
+    "The end is before the start": "The end is before the start",
+    "Unknown time zone": "Unknown time zone",
+    "Delete “{title}”?": "Delete “{title}”?",
+    "Stop sharing {name}?": "Stop sharing “{name}”?",
+    "A merged collection is always read-only.": "A merged collection is always read-only."
   },
   "prefixes": [
     [

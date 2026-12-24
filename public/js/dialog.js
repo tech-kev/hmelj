@@ -7,6 +7,8 @@ const Dialog = (() => {
   // topmost one, the same as its Escape key / backdrop tap would.
   const open = [];
 
+  // `title` is TEXT and escaped here: it is routinely something out of a mail or
+  // a calendar somebody else writes to (an event's title, a folder's name).
   function build({ title, bodyHtml, buttons, expandable = false }) {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop dialog-backdrop';
@@ -17,7 +19,7 @@ const Dialog = (() => {
     backdrop.innerHTML = `
       <div class="modal dialog" role="dialog" aria-modal="true">
         ${title || expandable ? `<div class="dialog-title">
-          <span class="dialog-title-text">${title || ''}</span>
+          <span class="dialog-title-text">${esc(title || '')}</span>
           ${expandable ? `<button type="button" class="dialog-expand icon-btn"
             aria-label="Expand" title="Expand">⤢</button>` : ''}
         </div>` : ''}
@@ -70,6 +72,38 @@ const Dialog = (() => {
         if (i !== -1) open.splice(i, 1);
         resolve(value);
       };
+      // `validate` answers with what is wrong, or nothing. The form then stays
+      // open: closing it first and complaining afterwards throws away
+      // everything that was typed.
+      // `submit` does the actual saving while the form is still there: offline,
+      // or with a server that says no, it throws and everything that was typed
+      // stays on screen. An error with no message (the user backed out of a
+      // question) leaves it open without a word. One at a time — a second press
+      // while the first is on its way would save twice.
+      // Said above the buttons, not in a toast: that one sits behind the dialog.
+      const complain = (message) => {
+        backdrop.querySelector('.dialog-error')?.remove();
+        if (!message) return;
+        const p = document.createElement('p');
+        p.className = 'dialog-error';
+        p.setAttribute('role', 'alert');
+        p.textContent = message;
+        const row = backdrop.querySelector('.dialog-buttons');
+        row.before(p);
+        row.scrollIntoView?.({ block: 'nearest' });
+      };
+      let submitting = false;
+      const accept = async () => {
+        if (submitting) return;
+        const wrong = opts.validate?.(backdrop);
+        if (wrong) { complain(wrong); return; }
+        const value = opts.getValue ? opts.getValue(backdrop) : true;
+        if (opts.submit) {
+          submitting = true;
+          try { await opts.submit(value); } catch (e) { complain(e.message); return; } finally { submitting = false; }
+        }
+        finish(value);
+      };
       const entry = { cancel: () => finish(null) };
       open.push(entry);
 
@@ -104,7 +138,7 @@ const Dialog = (() => {
       backdrop.querySelectorAll('.dialog-buttons button').forEach((b) =>
         b.addEventListener('click', () => {
           const v = b.dataset.value;
-          if (v === 'ok') finish(opts.getValue ? opts.getValue(backdrop) : true);
+          if (v === 'ok') accept();
           else if (v === 'cancel') finish(null);
           else finish(v);
         }));
@@ -132,7 +166,7 @@ const Dialog = (() => {
         // on "Copy" closed the recovery codes nobody can be shown twice.
         if (e.key === 'Enter' && !e.target.closest('textarea, button, a[href]')) {
           e.preventDefault();
-          finish(opts.getValue ? opts.getValue(backdrop) : true);
+          accept();
         }
       });
       // After the DOM is in place and before focus: a form whose fields depend
@@ -196,12 +230,12 @@ const Dialog = (() => {
    * rather than a sentence. Only one of the two is ever used, and `message`
    * stays the default so the escaping is what a caller gets without asking.
    */
-  function choose(message, { title = '', buttons = [], bodyHtml = null, expandable = false } = {}) {
+  function choose(message, { title = '', buttons = [], bodyHtml = null, expandable = false, cancelLabel = 'Cancel' } = {}) {
     const primary = buttons.find((b) => b.primary);
     return run({
       title,
       bodyHtml: bodyHtml ?? `<div class="dialog-message">${esc(message)}</div>`,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, ...buttons],
+      buttons: [{ label: cancelLabel, value: 'cancel' }, ...buttons],
       expandable,
       getValue: () => primary?.value ?? null,
     });
@@ -218,8 +252,8 @@ const Dialog = (() => {
   }
 
   /** Arbitrary form dialog: bodyHtml + getValue(root). Used by the account wizard. */
-  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false } = {}) {
-    return run({ title, onOpen, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
+  function form(title, bodyHtml, { okLabel = 'Save', getValue, wide = false, onOpen = null, danger = false, validate = null, submit = null } = {}) {
+    return run({ title, onOpen, validate, submit, bodyHtml: wide ? `<div class="dialog-wide">${bodyHtml}</div>` : bodyHtml,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', primary: true, danger }],
       getValue });
   }

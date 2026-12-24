@@ -2457,7 +2457,10 @@ app.post('/api/calendars/sources/:id/sync', wrap(async (req, res) => {
   const result = await calendarSync.syncSourceNow(currentUser().viewerKey, req.params.id, {
     force: !!req.body?.force, interactive: true,
   });
-  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars() });
+  // What happened to each, on the calendar it happened to: the list alone said
+  // "already up to date" about a calendar the server had just refused.
+  const outcome = new Map((result?.calendars || []).map(({ calendarId, error, added }) => [calendarId, { error, added }]));
+  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars().map((c) => ({ ...c, ...outcome.get(c.id) })) });
 }));
 
 /**
@@ -2597,10 +2600,13 @@ function calendarOrganizer() {
 /** The arguments every write shares. `withSource` and `backendFor` come from
  *  the dispatcher rather than being rebuilt here, so the write path resolves
  *  credentials exactly the way the sync path does. */
-const writeDeps = () => ({
+const writeDeps = (req) => ({
   backendFor: calendarBackends.backendFor,
   withSource: calendarBackends.withSource,
   organizer: calendarOrganizer(),
+  // Every address that is this person, to tell their meetings from others'.
+  own: [...store.getIdentities(), ...accounts.listAccounts()].map((x) => String(x.email || '').toLowerCase()).filter(Boolean),
+  timezone: viewerTimezone(req),
 });
 
 /** Re-reads the one calendar a write touched, so the new state is visible
@@ -2638,7 +2644,7 @@ function applyEventColor(uKey, calendarId, uid, input) {
 app.post('/api/calendar/events', wrap(async (req, res) => {
   const uKey = currentUser().viewerKey;
   const { calendarId, ...input } = req.body || {};
-  const result = await calendarWrite.createEventFor(uKey, calendarId, input, writeDeps());
+  const result = await calendarWrite.createEventFor(uKey, calendarId, input, writeDeps(req));
   applyEventColor(uKey, calendarId, result?.uid, input);
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
@@ -2661,7 +2667,7 @@ app.put('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
   const result = await calendarWrite.updateEventFor(uKey, calendarId, req.params.uid, input, {
-    scope, occurrenceStart, ...writeDeps(),
+    scope, occurrenceStart, ...writeDeps(req),
   });
   // `result.uid` rather than the one in the URL: a "this and following" split
   // writes a NEW series under a new uid, and the colour belongs to the half the
@@ -2681,7 +2687,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   const result = await calendarWrite.deleteEventFor(uKey, calendarId, req.params.uid, {
     scope,
     occurrenceStart: req.query.start ? Number(req.query.start) : null,
-    ...writeDeps(),
+    ...writeDeps(req),
   });
   // Only when the whole event went. Deleting ONE occurrence, or capping a
   // series, leaves the rest of it on the calendar still wanting its colour.

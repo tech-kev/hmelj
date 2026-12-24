@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Aujourd'hui",
     "Remind me": "Me le rappeler",
-    "Stay quiet when mail notifications are": "Rester silencieux quand les notifications de messages sont",
+    "Stay quiet when mail notifications are": "Rester silencieux quand les notifications de messages le sont aussi",
     "Whatever the event asks for": "Selon ce que demande l'événement",
     "At the time of the event": "À l'heure de l'événement",
     "minutes before": "minutes avant",
@@ -2137,7 +2137,12 @@
     "not a valid regular expression": "expression régulière non valide",
     "nothing to find": "le texte à rechercher manque",
     "Rule {n}": "Règle {n}",
-    "What is in Trash already is deleted permanently.": "Ce qui se trouve déjà dans la corbeille est supprimé définitivement."
+    "What is in Trash already is deleted permanently.": "Ce qui se trouve déjà dans la corbeille est supprimé définitivement.",
+    "The end is before the start": "La fin est avant le début",
+    "Unknown time zone": "Fuseau horaire inconnu",
+    "Delete “{title}”?": "Supprimer « {title} » ?",
+    "Stop sharing {name}?": "Ne plus partager « {name} » ?",
+    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule."
   },
   "prefixes": [
     [

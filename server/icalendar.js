@@ -376,14 +376,16 @@ function parseAlarm(comp, tzOffsets) {
     const at = dateProp(trigger, tzOffsets);
     return at ? { action, absolute: at, minutesBefore: null, related: null, description: propValue(comp, 'DESCRIPTION') } : null;
   }
-  const ms = parseDuration(trigger.value);
+  // parseDuration calls zero "no duration"; for a reminder it is a real answer,
+  // "at the time of the event".
+  const ms = /^[+-]?P(T?0+[WDHMS])+$/.test(trigger.value.trim()) ? 0 : parseDuration(trigger.value);
   if (ms === null) return null;
   return {
     action,
     absolute: null,
     // Negative durations are the normal case ("15 minutes BEFORE"), so a
     // positive `minutesBefore` reads the way a person says it.
-    minutesBefore: Math.round(-ms / 60000),
+    minutesBefore: Math.round(-ms / 60000) || 0, // never -0, which is what negating a zero gives
     // RELATED=END is rare but real, and a reminder measured from the wrong end
     // of a two-hour meeting is off by two hours.
     related: (trigger.params.RELATED || 'START').toUpperCase(),
@@ -682,7 +684,9 @@ export function serializeEvent(ev) {
   const lines = ['BEGIN:VEVENT', `UID:${ev.uid}`, `DTSTAMP:${icalUtc(Date.now())}`];
   lines.push(dateLine('DTSTART', ev.start, { allDay: ev.allDay, zone }));
   if (ev.end != null) lines.push(dateLine('DTEND', ev.end, { allDay: ev.allDay, zone }));
-  if (ev.recurrenceId != null) lines.push(dateLine('RECURRENCE-ID', ev.recurrenceId, { allDay: ev.allDay, zone }));
+  // Typed like the SERIES' DTSTART, not like this occurrence's own: a timed
+  // meeting made all-day for one week still replaces the timed occurrence.
+  if (ev.recurrenceId != null) lines.push(dateLine('RECURRENCE-ID', ev.recurrenceId, { allDay: ev.recurrenceAllDay ?? ev.allDay, zone }));
   if (ev.summary) lines.push(`SUMMARY:${escapeText(ev.summary)}`);
   if (ev.location) lines.push(`LOCATION:${escapeText(ev.location)}`);
   if (ev.description) lines.push(`DESCRIPTION:${escapeText(ev.description)}`);
@@ -705,15 +709,35 @@ export function serializeEvent(ev) {
       + `;PARTSTAT=${a.status || 'NEEDS-ACTION'};RSVP=TRUE`);
     if (att) lines.push(att);
   }
-  for (const al of ev.alarms || []) {
-    lines.push('BEGIN:VALARM', 'ACTION:DISPLAY',
-      `DESCRIPTION:${escapeText(al.description || ev.summary || 'Reminder')}`);
-    if (al.absolute != null) lines.push(`TRIGGER;VALUE=DATE-TIME:${icalUtc(al.absolute)}`);
-    else lines.push(`TRIGGER${al.related === 'END' ? ';RELATED=END' : ''}:-PT${Math.max(0, al.minutesBefore || 0)}M`);
-    lines.push('END:VALARM');
-  }
+  for (const al of ev.alarms || []) lines.push(...alarmLines(al, ev.summary));
   lines.push('END:VEVENT');
   return lines;
+}
+
+/** One reminder's VALARM. `absolute` is an instant, or the date shape
+ *  parseAlarm hands back when an existing alarm is being carried along. */
+export function alarmLines(al, summary = '') {
+  const lines = ['BEGIN:VALARM', 'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeText(al.description || summary || 'Reminder')}`];
+  const at = al.absolute?.iso ? Date.parse(al.absolute.iso) : al.absolute;
+  const min = al.minutesBefore || 0;
+  if (at != null) lines.push(`TRIGGER;VALUE=DATE-TIME:${icalUtc(at)}`);
+  else lines.push(`TRIGGER${al.related === 'END' ? ';RELATED=END' : ''}:${min < 0 ? '' : '-'}PT${Math.abs(min)}M`);
+  lines.push('END:VALARM');
+  return lines;
+}
+
+/** Adds a VTIMEZONE for every zone the document names but does not define. An
+ *  edit can bring in a zone the other client never wrote (an event stored in
+ *  UTC, changed here), and a TZID without its definition is invalid. */
+export function withTimezones(text) {
+  const src = unfold(text).replace(/\r/g, '');
+  const missing = [...new Set([...src.matchAll(/^[A-Z-]+[^:\n]*;TZID=([^:;\n]+)/gm)].map((m) => m[1]))]
+    .filter((z) => ianaZone(z) === z && !src.includes(`\nTZID:${z}\n`));
+  const extra = missing.flatMap((z) => buildVTimezone(z) || []);
+  const at = text.search(/^BEGIN:VEVENT/m);
+  if (!extra.length || at < 0) return text;
+  return text.slice(0, at) + extra.map(foldLine).join('\r\n') + '\r\n' + text.slice(at);
 }
 
 /**
@@ -738,6 +762,23 @@ export function serializeCalendar(events, { method = null, prodid = 'Hmelj' } = 
   return lines.map(foldLine).join('\r\n') + '\r\n';
 }
 
+/** A VEVENT's lines with its on-screen reminders swapped for `replacement`. */
+function replaceAlarms(lines, replacement) {
+  const out = [];
+  let block = null;
+  for (const l of lines) {
+    if (!block && /^BEGIN:VALARM$/i.test(l)) { block = [l]; continue; }
+    if (!block) { out.push(l); continue; }
+    block.push(l);
+    if (/^END:VALARM$/i.test(l)) {
+      if (block.some((x) => /^ACTION:EMAIL$/i.test(x))) out.push(...block);
+      block = null;
+    }
+  }
+  out.splice(out.length - 1, 0, ...[].concat(replacement || []));
+  return out;
+}
+
 /**
  * Rewrites an EXISTING iCalendar document, changing only the properties named
  * in `patch` on the component that `match` selects.
@@ -751,7 +792,11 @@ export function serializeCalendar(events, { method = null, prodid = 'Hmelj' } = 
  * side, with the same fix: keep the original text and replace lines in place.
  *
  * `patch` maps a property name to a full replacement LINE (or an array of them,
- * or null to remove the property). Anything not mentioned is untouched.
+ * or null to remove the property). Anything not mentioned is untouched. Two
+ * extras: `VALARM` replaces the reminders as a whole (the lines of the new
+ * ones, or null for none; EMAIL alarms stay), and `patch` may be a function of
+ * the parsed component that answers with its patch — or with null, which drops
+ * the component from the document.
  */
 export function patchEvent(text, patch, { match = () => true } = {}) {
   const src = unfold(text);
@@ -761,8 +806,9 @@ export function patchEvent(text, patch, { match = () => true } = {}) {
   let selected = false;
   let pending = null;     // the component's lines, while deciding whether it matches
 
-  const applyTo = (lines) => {
-    const seen = new Set();
+  const applyTo = (lines, patch) => {
+    if (Object.prototype.hasOwnProperty.call(patch, 'VALARM')) lines = replaceAlarms(lines, patch.VALARM);
+    const seen = new Set(['VALARM']);
     const result = [];
     // Nesting depth INSIDE the VEVENT. A VALARM has its own DESCRIPTION and its
     // own TRIGGER, and a flat scan replaces those too — turning "set the event's
@@ -810,7 +856,8 @@ export function patchEvent(text, patch, { match = () => true } = {}) {
         pending.push(line);
         const parsed = parseCalendar(['BEGIN:VCALENDAR', 'VERSION:2.0', ...pending, 'END:VCALENDAR'].join('\r\n'));
         selected = !!parsed?.events?.[0] && match(parsed.events[0]);
-        out.push(...(selected ? applyTo(pending) : pending));
+        const mine = !selected ? {} : (typeof patch === 'function' ? patch(parsed.events[0]) : patch);
+        if (mine) out.push(...applyTo(pending, mine));
         inEvent = false; pending = null;
         continue;
       } else if (/^END:/i.test(line)) depth--;

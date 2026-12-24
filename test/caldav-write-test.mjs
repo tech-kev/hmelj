@@ -267,6 +267,27 @@ try {
   await backends.syncSourceFor(UK, localSrc.id, {});
   const localList = calendarEvents.occurrencesIn(UK, [localCal], AT(2026, 5, 1), AT(2026, 6, 1), { timezone: 'UTC' });
   ok(localList.length === 1 && localList[0].summary === 'Zobozdravnik', 'and reads back through the same query as any other');
+
+  console.log('renaming it, and moving a series into it');
+  const renamed = as(() => calendarStore.saveSource({ kind: 'local', label: 'Familie' }, localSrc.id));
+  ok(renamed.calendars[0].displayName === 'Familie', 'the calendar takes the name its source was given', renamed.calendars[0].displayName);
+  const otherSrc = as(() => calendarStore.saveSource({ kind: 'local', label: 'Other' }));
+  const other = otherSrc.calendars[0].id;
+  const course = { summary: 'Kurs', start: AT(2026, 5, 5, 8, 0), end: AT(2026, 5, 5, 9, 0), rrule: 'FREQ=WEEKLY;COUNT=4' };
+  const series = await as(() => calendarWrite.createEventFor(UK, other, course, deps()));
+  await backends.syncSourceFor(UK, otherSrc.id, {});
+  await as(() => calendarWrite.deleteEventFor(UK, other, series.uid, { scope: 'one', occurrenceStart: AT(2026, 5, 12, 8, 0), ...deps() }));
+  await backends.syncSourceFor(UK, otherSrc.id, {});
+  // Opened at its third week and saved with another calendar picked.
+  const third = AT(2026, 5, 19, 8, 0);
+  const moved = await as(() => calendarWrite.createEventFor(UK, localCal, { ...course, start: third, end: third + 3600000,
+    copyOf: { calendarId: other, uid: series.uid, occurrenceStart: third } }, deps()));
+  await backends.syncSourceFor(UK, localSrc.id, {});
+  const inNew = calendarEvents.occurrencesIn(UK, [localCal], AT(2026, 5, 5), AT(2026, 7, 1), { timezone: 'UTC' });
+  ok(inNew.map((e) => new Date(e.start).toISOString().slice(5, 10)).join() === '05-05,05-19,05-26',
+    'the series keeps its beginning, its end and the week that was deleted', inNew.map((e) => new Date(e.start).toISOString()).join());
+  await as(() => calendarWrite.deleteEventFor(UK, localCal, moved.uid, { scope: 'all', ...deps() }));
+
   await as(() => calendarWrite.deleteEventFor(UK, localCal, localEv.uid, { scope: 'all', ...deps() }));
   ok(calendarStore.readLocalEvent(UK, localCal, localEv.uid) === null, 'deleting removes the file');
 } finally {
