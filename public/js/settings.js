@@ -3827,7 +3827,7 @@ const Settings = (() => {
     const vals = await Dialog.form(I18n.t('New app password'), `
       ${field(I18n.t('What is it for?'), '<input id="ap-label" placeholder="iPhone">',
         I18n.t('A name you will recognise later, so you can revoke the right one.'))}
-      <div class="row" style="gap:18px;margin:10px 0 0">
+      <div style="display:flex;gap:18px;margin:10px 0 0">
         <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
         <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
       </div>
