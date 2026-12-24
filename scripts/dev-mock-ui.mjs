@@ -47,7 +47,10 @@ const LOGIN = { username: 'demo', password: 'demo-passwort' };
 const ACCOUNTS = [
   { mailbox: 'privat', label: 'Privat', email: 'alex@privat.example', name: 'Alex Beispiel' },
   { mailbox: 'arbeit', label: 'Arbeit', email: 'alex.beispiel@firma.example', name: 'Alex Beispiel' },
-  { mailbox: 'verein', label: 'Sportverein', email: 'kasse@sportverein.example', name: 'Kasse SV Musterdorf' },
+  { mailbox: 'verein', label: 'Sportverein', email: 'kasse@sportverein.example', name: 'Kasse SV Musterdorf',
+    // Its identity is a catch-all, so the composer's From field can be tried
+    // with "any name @sportverein.example" (server/catchAll.js).
+    catchAll: 'sportverein.example' },
 ];
 const MOCK_PASS = 'mock-only-password';
 
@@ -142,13 +145,18 @@ try {
     a.inbox = list.total ?? (list.messages || []).length;
   }
 
+  // Attaching an account created its identity; the catch-all is set on that.
+  const domains = new Map(ACCOUNTS.filter((a) => a.catchAll).map((a) => [a.id, a.catchAll]));
+  await call('PUT', '/api/identities', (await call('GET', '/api/identities'))
+    .map((i) => (domains.has(i.accountId) ? { ...i, catchAllDomain: domains.get(i.accountId) } : i)));
+
   const shownHost = HOST === '0.0.0.0' ? os.hostname() : HOST;
   console.log(`
   Hmelj UI fixture is running
 
     URL        http://${shownHost}:${PORT}
     Login      ${LOGIN.username} / ${LOGIN.password}
-    Accounts   ${ACCOUNTS.map((a) => `${a.label} (${a.email}, ${a.inbox} in Inbox)`).join('\n               ')}
+    Accounts   ${ACCOUNTS.map((a) => `${a.label} (${a.email}, ${a.inbox} in Inbox${a.catchAll ? `, catch-all *@${a.catchAll}` : ''})`).join('\n               ')}
     Data dir   ${DATA_DIR}${KEEP || givenDir ? '  (kept on exit)' : '  (deleted on exit)'}
 
   Mock IMAP ports: ${ACCOUNTS.map((a) => `${a.mailbox}=${a.imapPort}`).join(', ')}; SMTP sink: ${smtpPort}
