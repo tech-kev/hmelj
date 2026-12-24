@@ -5492,3 +5492,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .saved-head { height: 32px; margin-top: 0; }
   .views-section + .saved-section { margin-top: 6px; }
 }
+
+/* ===== Kalender: kurze Termine im Zeitraster (SOF-192) ===== */
+.cal-block.short { flex-direction: row; gap: 5px; padding-block: 2px; }
+.cal-block.short .cal-block-title { white-space: nowrap; min-width: 0; }

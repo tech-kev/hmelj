@@ -6283,6 +6283,11 @@ const Settings = (() => {
       const was = draft.timezone || '';
       const next = e.target.value.trim();
       if (next === was) return;
+      try { if (next) new Intl.DateTimeFormat('en', { timeZone: next }); } catch {
+        e.target.value = was;
+        toast(`${I18n.t('Unknown time zone')}: ${next}`, 6000);
+        return;
+      }
       draft.timezone = next;
       paintStatus('saving');
       try {

@@ -1145,7 +1145,7 @@
     "Agenda": "Agenda",
     "Today": "Heute",
     "Remind me": "Erinnere mich",
-    "Stay quiet when mail notifications are": "Nicht stören, wenn Mail-Benachrichtigungen",
+    "Stay quiet when mail notifications are": "Ruhig bleiben, wenn auch Mail-Benachrichtigungen ruhen",
     "Whatever the event asks for": "Wie vom Termin vorgegeben",
     "At the time of the event": "Zum Zeitpunkt des Termins",
     "minutes before": "Minuten vorher",
@@ -2102,7 +2102,9 @@
     "In a new window": "In einem neuen Fenster",
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
-    "This is the first message": "Das ist die erste Nachricht"
+    "This is the first message": "Das ist die erste Nachricht",
+    "The end is before the start": "Das Ende liegt vor dem Beginn",
+    "Unknown time zone": "Unbekannte Zeitzone"
   },
   "prefixes": [
     [
