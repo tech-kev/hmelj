@@ -2113,7 +2113,8 @@
     "Not a valid regular expression": "Expression régulière non valide",
     "not a valid regular expression": "expression régulière non valide",
     "nothing to find": "le texte à rechercher manque",
-    "Rule {n}": "Règle {n}"
+    "Rule {n}": "Règle {n}",
+    "What is in Trash already is deleted permanently.": "Ce qui se trouve déjà dans la corbeille est supprimé définitivement."
   },
   "prefixes": [
     [

@@ -2113,7 +2113,8 @@
     "Not a valid regular expression": "Neveljaven regularni izraz",
     "not a valid regular expression": "neveljaven regularni izraz",
     "nothing to find": "manjka iskano besedilo",
-    "Rule {n}": "Pravilo {n}"
+    "Rule {n}": "Pravilo {n}",
+    "What is in Trash already is deleted permanently.": "Kar je že v košu, bo trajno izbrisano."
   },
   "prefixes": [
     [

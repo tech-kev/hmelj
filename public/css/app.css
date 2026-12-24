@@ -5496,3 +5496,14 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 /* A question that lists what it is about, one folder per line (mass delete and
    archive in the mailbox analytics), is shown with its line breaks. */
 .dialog-message:not(.an-plan-body) { white-space: pre-line; }
+
+/* Mailbox analytics: the hint keeps its distance from the search box. */
+.an-search + .set-hint { margin-top: 8px; }
+/* The head of the task list wraps before its close button is pushed out. */
+.tasks-head { flex-wrap: wrap; position: relative; padding-right: 52px; }
+.tasks-head [data-act="close"] { position: absolute; right: 8px; top: 8px; }
+@media (max-width: 900px) {
+  /* A folder's name has the line to itself: beside its numbers it was squeezed
+     down to a letter or two. */
+  #analytics-modal .an-table .an-c-name { flex: 1 0 100%; }
+}

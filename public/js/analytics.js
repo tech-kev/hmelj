@@ -644,14 +644,19 @@ const Analytics = (() => {
     }
   }
 
-  /** What deleting means with this account's setting. */
-  function fateText() {
+  /** What deleting means with this account's setting. `folders` (the plan's, when
+   *  it names them) says whether any of it lies in Trash already, where there is
+   *  no second Trash to move it to. */
+  function fateText(folders = null) {
     const mode = state.settings.deleteBehavior;
+    const trash = (state.accounts || []).find((a) => a.id === accountId)?.trashFolder;
+    const inTrash = !folders || folders.some((f) => f.folder === trash);
     return mode === 'expunge'
       ? I18n.t('They will be deleted permanently and cannot be recovered.')
       : mode === 'flag'
         ? I18n.t('They will be marked deleted but stay in place — they keep using space until you expunge them.')
-        : I18n.t('They will be moved to Trash, so a mistake is recoverable. Space is only reclaimed once Trash is emptied.');
+        : I18n.t('They will be moved to Trash, so a mistake is recoverable. Space is only reclaimed once Trash is emptied.')
+          + (inTrash ? ' ' + I18n.t('What is in Trash already is deleted permanently.') : '');
   }
 
   /**
@@ -1065,7 +1070,7 @@ const Analytics = (() => {
     const perFolder = plan.folders.map((f) => `${f.folder}: ${fmtNum(f.messages)}`).join('\n');
     const ok = await Dialog.confirm(
       tr('Delete {n} messages', { n: fmtNum(plan.messages) })
-      + (summaryData?.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText()}`,
+      + (summaryData?.sizesAvailable ? ` (${fmtBytes(plan.bytes)})` : '') + `?\n\n${perFolder}\n\n${fateText(plan.folders)}`,
       { title: I18n.t('Confirm mass delete'), okLabel: I18n.t('Delete'), danger: true });
     if (!ok) return;
 
