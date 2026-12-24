@@ -2132,7 +2132,10 @@
     "Your mailbox password": "Votre mot de passe de messagerie",
     "No server filled in": "sans serveur prérempli",
     "That period is already over — no replies are sent": "Cette période est déjà terminée – aucune réponse ne sera envoyée",
-    "The address this message was to be sent from no longer exists": "L’adresse depuis laquelle ce message devait partir n’existe plus"
+    "The address this message was to be sent from no longer exists": "L’adresse depuis laquelle ce message devait partir n’existe plus",
+    "{n} min ago": "il y a {n} min",
+    "{n} h ago": "il y a {n} h",
+    "{n} d ago": "il y a {n} j"
   },
   "prefixes": [
     [

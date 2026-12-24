@@ -225,6 +225,15 @@ export function forget(uKey, id) {
   removeRecord(uKey, id);
 }
 
+/** Drops every snooze in an account that has just been removed, whoever snoozed
+ *  it: the message stays in the mailbox's snooze folder, but Hmelj has no way
+ *  left to bring it back, and the row would only offer actions that fail. */
+export function forgetAccount(accountId) {
+  for (const { uKey } of queues()) {
+    for (const rec of allRecords(uKey)) if (rec.accountId === accountId) removeRecord(uKey, rec.id);
+  }
+}
+
 /** Moves a snooze to a new time, leaving the message where it is. */
 export function resnooze(uKey, id, wakeAt) {
   assertId(id);

@@ -700,10 +700,10 @@ const Settings = (() => {
     const diff = Date.now() - ms;
     if (diff < 60e3) return I18n.t('just now');
     const mins = Math.round(diff / 60e3);
-    if (mins < 60) return `${mins}m ${I18n.t('ago')}`;
+    if (mins < 60) return I18n.t('{n} min ago').replace('{n}', mins);
     const hrs = Math.round(mins / 60);
-    if (hrs < 24) return `${hrs}h ${I18n.t('ago')}`;
-    return `${Math.round(hrs / 24)}d ${I18n.t('ago')}`;
+    if (hrs < 24) return I18n.t('{n} h ago').replace('{n}', hrs);
+    return I18n.t('{n} d ago').replace('{n}', Math.round(hrs / 24));
   }
 
   /** Connection dot (reuses the header's .conn/.conn.ok convention) + last-sync

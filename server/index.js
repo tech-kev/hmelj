@@ -1205,6 +1205,7 @@ app.put('/api/accounts/:id', requireOwnAccount, wrap(async (req, res) => {
 app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => {
   const others = granteesOf(req.params.id);
   accounts.deleteAccount(req.params.id);
+  snooze.forgetAccount(req.params.id);
   sync.reschedule();
   others.forEach(events.broadcastAccounts);
   res.json({ ok: true });

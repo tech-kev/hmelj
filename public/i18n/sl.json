@@ -2132,7 +2132,10 @@
     "Your mailbox password": "Vaše geslo poštnega predala",
     "No server filled in": "brez privzetega strežnika",
     "That period is already over — no replies are sent": "To obdobje je že minilo – odgovori se ne pošiljajo",
-    "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več"
+    "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več",
+    "{n} min ago": "pred {n} min",
+    "{n} h ago": "pred {n} h",
+    "{n} d ago": "pred {n} d"
   },
   "prefixes": [
     [

@@ -2132,7 +2132,10 @@
     "Your mailbox password": "Dein Postfachpasswort",
     "No server filled in": "ohne Servervorgabe",
     "That period is already over — no replies are sent": "Dieser Zeitraum ist schon vorbei – es werden keine Antworten verschickt",
-    "The address this message was to be sent from no longer exists": "Die Adresse, von der diese Nachricht verschickt werden sollte, gibt es nicht mehr"
+    "The address this message was to be sent from no longer exists": "Die Adresse, von der diese Nachricht verschickt werden sollte, gibt es nicht mehr",
+    "{n} min ago": "vor {n} Min.",
+    "{n} h ago": "vor {n} Std.",
+    "{n} d ago": "vor {n} T."
   },
   "prefixes": [
     [
