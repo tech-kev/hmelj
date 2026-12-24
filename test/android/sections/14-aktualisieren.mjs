@@ -15,7 +15,7 @@ export default {
       }, [WEB.list]);
       const v = web.webView(); D.swipe(v.x + v.w / 2, v.y + v.h * 0.35, v.x + v.w / 2, v.y + v.h * 0.8, 500); await t.sleep(2000);
       const req = await web.eval('window.__e2eReq');
-      if (!req.some((u) => /sync-now|\/messages\//.test(u))) t.skip('Ziehen zum Aktualisieren gibt es in dieser Fassung nicht');
+      if (!req.some((u) => /sync-now/.test(u))) t.skip('Ziehen zum Aktualisieren gibt es in dieser Fassung nicht');
       return req.join(' ').slice(0, 200);
     });
   },
