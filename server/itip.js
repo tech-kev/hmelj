@@ -50,14 +50,30 @@ const calendarPart = (ical, method) => ({
   contentType: `text/calendar; charset=utf-8; method=${method}`,
 });
 
+/** The time as somebody reads it: "Friday, 26 March 2027, 17:30 – 18:30
+ *  (Europe/Berlin)". On the event's own clock, else on the sender's — the
+ *  recipient's is not known, which is why the zone is named beside it. */
+function whenText(lang, ev, timezone, t) {
+  const start = Date.parse(ev.start?.iso), end = Date.parse(ev.end?.iso);
+  if (!Number.isFinite(start)) return '';
+  if (ev.allDay) {
+    // The stored end names the day AFTER the last one.
+    const f = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC' });
+    return `${f.formatRange(start, Math.max(start, (end || 0) - 86400000))} (${t('All day')})`;
+  }
+  const own = ev.start.zone && ev.start.zone !== 'UTC' ? ev.start.zone : null;
+  const zone = ev.start.floating ? 'UTC' : own || timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const f = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeStyle: 'short', timeZone: zone });
+  const said = end > start ? f.formatRange(start, end) : f.format(start);
+  return ev.start.floating ? said : `${said} (${zone})`;
+}
+
 /** What a person sees if their client cannot render the invitation itself —
  *  which is still most webmail. Plain text on purpose: an invitation body that
  *  is a wall of HTML is worse than four lines that say when and where. */
-function humanBody(lang, method, ev, organizer) {
+export function humanBody(lang, method, ev, organizer, timezone = null) {
   const t = (s) => pushI18n.t(lang, s);
-  const when = ev.allDay
-    ? `${ev.start?.iso || ''} (${t('All day')})`
-    : `${ev.start?.iso || ''} – ${ev.end?.iso || ''}`;
+  const when = whenText(lang, ev, timezone, t);
   const lines = [
     method === 'CANCEL' ? t('This event has been cancelled.') : t('You have been invited to an event.'),
     '',
@@ -112,7 +128,7 @@ export async function maybeInvite({ uKey, backend, method, organizer, attendees,
       // attendee's reply should come back to.
       to: to.join(', '),
       subject: `${subjectPrefix}: ${summary || ev.summary || pushI18n.t(lang, '(no title)')}`,
-      text: humanBody(lang, method, ev, organizer),
+      text: humanBody(lang, method, ev, organizer, store.getSettingsFor(uKey).timezone),
       attachments: [calendarPart(body, method)],
       // Not a draft, not scheduled, and never added to the address book: an
       // attendee list is not the same act as writing to somebody, which is the
