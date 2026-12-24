@@ -890,6 +890,7 @@ function renderNoAccountState() {
 const SIDEBAR_OPEN_KEY = 'hmelj-sidebar-open';
 const SAVED_OPEN_KEY = '\u0000saved';
 const VIEWS_OPEN_KEY = '\u0000views';
+const COLUMN_OPEN_KEY = '\u0000column';
 let sidebarOpenState = null;
 const folderCache = new Map();    // accountId -> folder list, as /api/folders returns it
 const folderLoads = new Map();    // accountId -> the request in flight
@@ -7565,8 +7566,12 @@ function setSidebarOpen(open) {
   // leaving the sidebar visibly open with no backdrop to catch an
   // outside-tap and close it again.
   $('#sidebar-backdrop').hidden = !open;
+  $('#btn-menu').setAttribute('aria-expanded', String(open));
   paintBottomNav();
 }
+/** The folder column where nobody just opened or shut it: on a desktop the way
+ *  its button last left it on this device, on a phone the shut sheet. */
+const sidebarAtRest = () => !isMobileViewport() && openMap()[COLUMN_OPEN_KEY] !== 0;
 function closeSidebarIfMobile() {
   if (isMobileViewport()) setSidebarOpen(false);
 }
@@ -7639,7 +7644,7 @@ function bindBottomNav() {
   // whatever was open in the old shape is put away rather than morphed.
   matchMedia('(max-width: 900px)').addEventListener('change', (e) => {
     closeUserMenu();
-    setSidebarOpen(!e.matches);
+    setSidebarOpen(sidebarAtRest());
   });
 }
 
@@ -10423,7 +10428,11 @@ function bindToolbar() {
     doSearch();
     $('#search-input').focus();
   });
-  $('#btn-menu').addEventListener('click', () => setSidebarOpen($('#sidebar').classList.contains('collapsed')));
+  $('#btn-menu').addEventListener('click', () => {
+    const open = $('#sidebar').classList.contains('collapsed');
+    setSidebarOpen(open);
+    if (!isMobileViewport()) setOpenFlags([[COLUMN_OPEN_KEY, open]]);
+  });
   $('#sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false));
   $('#btn-mv-back').addEventListener('click', () => closeMessage());
   $('#btn-mv-star')?.addEventListener('click', (e) => readingAct('star', e.currentTarget));
@@ -10735,7 +10744,7 @@ async function boot() {
   state.isAdmin = !!session.isAdmin; // the user menu's head says so
   // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the
   // breakpoint later (a tablet rotated past it) is bindBottomNav's listener.
-  setSidebarOpen(!isMobileViewport());
+  setSidebarOpen(sidebarAtRest());
   // Re-probes safe-area insets (see index.html's __applyInsets) on rotation/
   // chrome changes — but NOT on a keyboard-driven resize: an on-screen
   // keyboard opening also fires 'resize', and probing while it's open/
