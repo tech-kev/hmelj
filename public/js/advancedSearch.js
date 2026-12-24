@@ -275,9 +275,11 @@ const AdvancedSearch = (() => {
       const here = id === state.currentAccount && !String(state.currentFolder).startsWith('__') ? listTitleInfo().title
         : id === state.currentAccount && state.currentFolder === '__SENT__' ? I18n.t('All sent')
           : I18n.t(id === 'all' ? 'All inboxes' : 'Inbox');
-      const known = (v) => !folders || SearchSyntax.resolveFolders(SearchSyntax.splitFolderTerms(v).terms, folders, account).paths.length > 0;
-      const places = PLACES.filter(([v]) => known(v));
-      const own = (folders || []).filter((f) => !f.system && !f.hidden && !f.path.includes('"') && f.path.toUpperCase() !== 'INBOX')
+      const pathsOf = (v) => SearchSyntax.resolveFolders(SearchSyntax.splitFolderTerms(v).terms, folders || [], account).paths;
+      const places = PLACES.filter(([v]) => !folders || pathsOf(v).length);
+      // Sent, Trash and the like are on offer above already, by their usual name.
+      const listed = new Set(places.filter(([v]) => !/^in:(all|anywhere)$/.test(v)).flatMap(([v]) => pathsOf(v)));
+      const own = (folders || []).filter((f) => !f.system && !f.hidden && !f.path.includes('"') && !listed.has(f.path))
         .map((f) => [`in:"${f.path}"`, f.path]);
       const sel = $p('#as-where');
       sel.innerHTML = opt('', I18n.t('This view: {name}').replace('{name}', here), true)
@@ -307,6 +309,7 @@ const AdvancedSearch = (() => {
 
   function writeForm(f) {
     for (const k of FIELDS) if (k !== 'where') $p('#as-' + k).value = f[k];
+    if (I18n.lang() !== 'en') $p('#as-size').value = f.size.replace('.', ','); // sizeText() reads both
     for (const k of CHECKS) $p('#as-' + k).checked = f[k];
     fillWhere(f.where);
     refresh();

@@ -4902,7 +4902,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .as-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 4px; }
 .as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
 .as-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
-.as-foot { display: flex; align-items: center; gap: 8px; padding: 10px 20px 16px; }
+.as-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--border); }
 .as-foot .link-btn, .as-foot .send-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; font-weight: 600; }
 .as-foot .send-btn { padding: 0 22px; }
 .as-foot .link-btn { color: var(--accent-ink); }
@@ -4924,6 +4924,6 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .as-sheet .as-row { flex-wrap: wrap; }
 .as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
 .as-sheet .as-checks { gap: 0 20px; }
-.as-sheet .as-foot { padding: 8px 12px 14px; border-top: 1px solid var(--border); }
+.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; }
 .as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
 @media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }
