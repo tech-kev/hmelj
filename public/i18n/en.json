@@ -1907,7 +1907,8 @@
     "Accepted by the push service, but the device has not confirmed it. It may be switched off, offline or set to “do not disturb”.": "Accepted by the push service, but the device has not confirmed it. It may be switched off, offline or set to “do not disturb”.",
     "Not connected. It gets the notification as soon as it is.": "Not connected. It gets the notification as soon as it is.",
     "Not delivered": "Not delivered",
-    "No longer exists and was removed from the list": "No longer exists and was removed from the list"
+    "No longer exists and was removed from the list": "No longer exists and was removed from the list",
+    "The server cannot reach the push service": "The server cannot reach the push service"
   },
   "prefixes": [
     [

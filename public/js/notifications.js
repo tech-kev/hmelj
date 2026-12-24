@@ -260,8 +260,12 @@ const Notifications = (() => {
       return;
     }
     if (permission() !== 'default') return;
-    store.set(PROMPTED_KEY, '1');
+    // Counts as offered once it has been readable for a while: the very first
+    // visit reloads the page a few seconds in, when the service worker takes
+    // over, and would otherwise use up the one chance.
+    setTimeout(() => store.set(PROMPTED_KEY, '1'), 10000);
     toast(t('Get told about new mail even when Hmelj is closed?'), 20000, async () => {
+      store.set(PROMPTED_KEY, '1');
       toast(await turnOn() ? t('Notifications are on for this device') : (await explain()).text, 8000);
     }, t('Turn on'));
   }
@@ -345,10 +349,15 @@ const Notifications = (() => {
 
   const when = (iso) => fmtDate(new Date(iso), { long: true });
 
+  /** An error as the server noted it. The usual one, a server without a way out
+   *  to the push service, in words; the code stays for looking it up. */
+  const reason = (e) => (/^(ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOST|ENETUN|Socket timeout)/.test(e || '')
+    ? `${t('The server cannot reach the push service')} (${e})` : String(e || ''));
+
   /** One line under a device: what is known about it, the newest thing first. */
   function deviceNote(d) {
     if (d.renew) return { bad: true, text: t('Has to be registered again: open Hmelj there once.') };
-    if (d.lastError && (!d.lastOkAt || d.lastErrorAt > d.lastOkAt)) return { bad: true, text: `${t('Last attempt failed')} ${when(d.lastErrorAt)}: ${d.lastError}` };
+    if (d.lastError && (!d.lastOkAt || d.lastErrorAt > d.lastOkAt)) return { bad: true, text: `${t('Last attempt failed')} ${when(d.lastErrorAt)}: ${reason(d.lastError)}` };
     if (d.type === 'app' && !d.connected) return { bad: false, text: d.lastSeenAt ? `${t('Not connected, last seen')} ${when(d.lastSeenAt)}` : t('Not connected yet') };
     if (d.lastOkAt) return { bad: false, text: `${d.type === 'app' ? `${t('Connected')} · ` : ''}${t('Last delivered')} ${when(d.lastOkAt)}` };
     return { bad: false, text: d.type === 'app' ? t('Connected') : `${t('Registered')} ${when(d.createdAt)}` };
@@ -359,7 +368,7 @@ const Notifications = (() => {
   function testNote(r, seen, over) {
     if (seen) return { cls: 'ok', icon: 'check', text: t('Shown on this device') };
     if (r.status === 'gone') return { cls: 'bad', icon: 'close', text: t('No longer exists and was removed from the list') };
-    if (r.status === 'failed') return { cls: 'bad', icon: 'close', text: `${t('Not delivered')}: ${r.error === 'renew' ? t('Has to be registered again: open Hmelj there once.') : r.error}` };
+    if (r.status === 'failed') return { cls: 'bad', icon: 'close', text: `${t('Not delivered')}: ${r.error === 'renew' ? t('Has to be registered again: open Hmelj there once.') : reason(r.error)}` };
     if (r.status === 'waiting') return { cls: 'wait', icon: 'snooze', text: t('Not connected. It gets the notification as soon as it is.') };
     if (!over) return { cls: 'wait', icon: 'snooze', text: t('Sent, waiting for the device …') };
     return { cls: 'wait', icon: 'warning', text: t('Accepted by the push service, but the device has not confirmed it. It may be switched off, offline or set to “do not disturb”.') };

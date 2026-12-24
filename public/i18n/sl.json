@@ -1907,7 +1907,8 @@
     "Accepted by the push service, but the device has not confirmed it. It may be switched off, offline or set to “do not disturb”.": "Storitev push je sprejela, naprava pa ni potrdila. Morda je izklopljena, brez povezave ali v načinu »Ne moti«.",
     "Not connected. It gets the notification as soon as it is.": "Ni povezana. Obvestilo prejme takoj, ko se poveže.",
     "Not delivered": "Ni dostavljeno",
-    "No longer exists and was removed from the list": "Ne obstaja več in je bila odstranjena s seznama"
+    "No longer exists and was removed from the list": "Ne obstaja več in je bila odstranjena s seznama",
+    "The server cannot reach the push service": "Strežnik ne doseže storitve push"
   },
   "prefixes": [
     [

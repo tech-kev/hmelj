@@ -675,7 +675,7 @@
     "Changing your username signs you out on every device — you'll need to log back in with the new one.": "Wenn du deinen Benutzernamen änderst, wirst du auf allen Geräten abgemeldet – du musst dich mit dem neuen erneut anmelden.",
     "Change your username? You'll be signed out on every device and need to log back in with the new username.": "Benutzernamen ändern? Du wirst auf allen Geräten abgemeldet und musst dich mit dem neuen Benutzernamen erneut anmelden.",
     "Login": "Anmeldung",
-    "Scheduler": "Benachrichtigungen",
+    "Scheduler": "Ruhezeiten",
     "Show muted": "Stummgeschaltete anzeigen",
     "Always notify": "Immer benachrichtigen",
     "Never notify": "Nie benachrichtigen",
@@ -1907,7 +1907,8 @@
     "Accepted by the push service, but the device has not confirmed it. It may be switched off, offline or set to “do not disturb”.": "Vom Push-Dienst angenommen, aber vom Gerät nicht bestätigt. Vielleicht ist es aus, offline oder auf „Nicht stören“ gestellt.",
     "Not connected. It gets the notification as soon as it is.": "Nicht verbunden. Die Benachrichtigung kommt an, sobald die Verbindung wieder steht.",
     "Not delivered": "Nicht zugestellt",
-    "No longer exists and was removed from the list": "Gibt es nicht mehr und wurde aus der Liste entfernt"
+    "No longer exists and was removed from the list": "Gibt es nicht mehr und wurde aus der Liste entfernt",
+    "The server cannot reach the push service": "Der Server erreicht den Push-Dienst nicht"
   },
   "prefixes": [
     [
