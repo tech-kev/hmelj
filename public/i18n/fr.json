@@ -604,7 +604,7 @@
     "The end must be after the start": "La fin doit être après le début",
     "Only the owner of this mailbox can change its out-of-office reply": "Seul le propriétaire de cette boîte peut modifier sa réponse d'absence",
     "Select…": "Sélectionner…",
-    "None (select)": "Aucun (sélection)",
+    "None (select)": "Aucun",
     "With star": "Suivis",
     "Without star": "Non suivis",
     "All {n} on this page are selected.": "Les {n} messages de cette page sont sélectionnés.",
