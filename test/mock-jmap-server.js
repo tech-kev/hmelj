@@ -9,6 +9,8 @@
 //   - Email/get answers through a back-reference (#ids) the way JMAP defines it
 //   - an email is ONE object with a set of mailboxIds — a "copy" adds a
 //     mailbox, a "move" edits the set, and the id never changes
+//   - any header can be read as `header:<name>:asRaw`: as sent, folds and all,
+//     null when there is none
 //   - EmailSubmission/set resolves '#creationId' references across methods and
 //     applies onSuccessUpdateEmail / onSuccessDestroyEmail only on success
 //
@@ -95,6 +97,12 @@ export function startMockJmap({ user = 'me@example.com', pass = 'secret', sessio
 
   const pick = (obj, props) => (props ? Object.fromEntries(props.filter((p) => p in obj).map((p) => [p, obj[p]])) : { ...obj });
 
+  /** The `header:<name>:asRaw` properties of an email (RFC 8621 §4.1.2). */
+  const rawHeaders = (e, props) => Object.fromEntries((props || []).filter((p) => /^header:.+:asRaw$/.test(p)).map((p) => {
+    const head = blobs.get(e.blobId).toString('binary').split(/\r?\n\r?\n/)[0];
+    return [p, new RegExp(`^${p.split(':')[1]}:((?:.*(?:\\r?\\n[ \\t]+)?)*)`, 'im').exec(head)?.[1] ?? null];
+  }));
+
   function matches(e, f) {
     if (!f) return true;
     if (f.operator) {
@@ -149,7 +157,7 @@ export function startMockJmap({ user = 'me@example.com', pass = 'secret', sessio
     'Email/get': (a) => {
       const want = a.ids || [];
       const found = want.filter((id) => emails.has(id));
-      return { accountId: ACCOUNT, list: found.map((id) => pick(emails.get(id), a.properties)), notFound: want.filter((id) => !emails.has(id)) };
+      return { accountId: ACCOUNT, list: found.map((id) => ({ ...pick(emails.get(id), a.properties), ...rawHeaders(emails.get(id), a.properties) })), notFound: want.filter((id) => !emails.has(id)) };
     },
     'Email/set': (a) => {
       const out = { accountId: ACCOUNT, updated: {}, destroyed: [], notUpdated: {}, notDestroyed: {} };

@@ -1042,7 +1042,7 @@ export async function scanMessages(path, { sinceUid = 0, batchSize = SCAN_BATCH,
  * The List-Unsubscribe headers of the given messages: Map uid -> raw header
  * text (both headers, folded as the server sent them). One FETCH for the lot,
  * so the Subscriptions page can say how each of several hundred senders is left
- * without opening a single message. IMAP only, like the scan flag it builds on.
+ * without opening a single message. jmapClient.js has the same.
  */
 export async function fetchListHeaders(path, uids) {
   if (!uids.length) return new Map();
