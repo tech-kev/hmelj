@@ -5567,6 +5567,10 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 #app.offline .update-bar { --sat: 0px; }
 @media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }
 
+/* ---------- links inside settings hints (sign-in page, provider help) ----------
+   The browser's own link blue is unreadable on the dark theme. */
+.set-hint a, .wiz-status a { color: var(--accent); }
+
 /* ---------- notification schedule inside a dialog (js/settings.js) ----------
    Two times and a dash belong on one line; `.dialog input` makes every field
    full width, which stacked them. */

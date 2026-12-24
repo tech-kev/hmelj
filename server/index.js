@@ -1258,7 +1258,7 @@ app.patch('/api/accounts/:id', (req, res) => {
   }
   const allowed = ['label', 'color', 'hiddenFolders'];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
-  accountOverrides.setOverride(viewerKey, id, patch);
+  accounts.setSharedPresentation(viewerKey, id, patch);
   res.json({ ok: true });
 });
 
@@ -1333,8 +1333,10 @@ app.delete('/api/accounts/:id/share/:userId', requireOwnAccount, (req, res) => {
 // — the whole point is a grantee removing THEMSELVES, which they could
 // never pass that check for).
 app.post('/api/accounts/:id/leave', (req, res) => {
+  const ownerKey = accounts.resolveSharedOwnerKey(req.params.id, currentUser().userId);
   const left = accounts.leaveSharedAccount(req.params.id, currentUser().userId);
   if (!left) return res.status(404).json({ error: 'Not a shared account you have access to' });
+  events.broadcastAccounts(ownerKey); // the owner's "Shared with" list just got shorter
   res.json({ ok: true });
 });
 

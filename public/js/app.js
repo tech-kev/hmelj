@@ -6112,7 +6112,7 @@ function connectEvents() {
     } catch { /* offline or logged out — next boot picks it up */ }
   });
   // Somebody shared an account with this user, or took one back.
-  eventSource.addEventListener('accounts-changed', () => { accountsChanged().catch(() => { /* offline — next boot picks it up */ }); });
+  eventSource.addEventListener('accounts-changed', () => { accountsChanged().then(() => Settings.accountsUpdated()).catch(() => { /* offline — next boot picks it up */ }); });
   // EventSource retries a dropped connection on its own, but ONLY for a
   // transport-level drop. A non-2xx response or a wrong Content-Type — an
   // expired session answering 401, a proxy 502, a login redirect serving

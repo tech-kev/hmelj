@@ -48,7 +48,6 @@
     "Send this message at": "Pošlji to sporočilo ob",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Strežnik mora takrat delovati — če ne, bo sporočilo poslano takoj, ko bo spet na voljo.",
     "That is not a valid date": "To ni veljaven datum",
-    "That time has already passed": "Ta čas je že minil",
     "Open": "Odpri",
     "Remove from contacts?": "Odstranim iz stikov?",
     "press Del again": "ponovno pritisnite Del",
@@ -642,7 +641,7 @@
     "Loading message…": "Nalaganje sporočila …",
     "just now": "pravkar",
     "No mail accounts yet.": "Še ni poštnih računov.",
-    "Shown next to your e-mail address on outgoing mail": "Prikazano ob vašem e-poštnem naslovu na odhodni pošti",
+    "Shown next to your e-mail address on outgoing mail": "Prikazano ob vašem naslovu",
     "Notifications": "Obvestila",
     "Send test notification": "Pošlji preizkusno obvestilo",
     "Offline — waiting for a connection": "Brez povezave — čakam na povezavo",
@@ -2104,6 +2103,15 @@
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
+    "No contact with an e-mail address in that file": "V tej datoteki ni stika z e-poštnim naslovom",
+    "1 row": "1 vrstica",
+    "Stop syncing {name}?": "Ustaviti sinhronizacijo za {name}?",
+    "Invalid URL": "To ni veljaven naslov",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več vašega običajnega gesla. Vklopite preverjanje v dveh korakih, na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in 16-mestno kodo prilepite spodaj kot geslo. Ali preprosteje: izberite vrsto računa »Gmail (prijava z Googlom)« in se prijavite (odjemalca OAuth je treba enkrat nastaviti v Nastavitve → Admin).",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), sicer povezava ne bo delovala. Uporabniško ime je vaš celoten naslov GMX.",
+    "Generic IMAP server": "Drug strežnik IMAP",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Nova različica Hmelja je pripravljena. Naložila se bo sama, ko ne bo odprto nič neshranjenega.",
     "Reload now": "Osveži zdaj",
     "Reload anyway?": "Vseeno osvežiti?",
@@ -2117,18 +2125,22 @@
     "Del": "Del",
     "Ctrl": "Ctrl",
     "My contacts": "Moji stiki",
-    "Generic IMAP server": "Drug strežnik IMAP",
     "No senders selected": "Ni izbranih pošiljateljev",
-    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več vašega običajnega gesla. Vklopite preverjanje v dveh korakih, na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in 16-mestno kodo prilepite spodaj kot geslo. Ali preprosteje: izberite vrsto računa »Gmail (prijava z Googlom)« in se prijavite (odjemalca OAuth je treba enkrat nastaviti v Nastavitve → Admin).",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), sicer povezava ne bo delovala. Uporabniško ime je vaš celoten naslov GMX.",
-    "Attachments are still loading…": "Priponke se še nalagajo …",
-    "That is not a web or email address": "To ni spletni ali e-poštni naslov",
-    "Too large for the server": "Preveliko za strežnik",
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
     "Your mailbox password": "Vaše geslo poštnega predala",
+    "No server filled in": "brez privzetega strežnika",
+    "That period is already over — no replies are sent": "To obdobje je že minilo – odgovori se ne pošiljajo",
+    "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več",
+    "{n} min ago": "pred {n} min",
+    "{n} h ago": "pred {n} h",
+    "{n} d ago": "pred {n} d",
+    "This account is already yours": "Ta račun je že vaš",
+    "That time has already passed": "Ta čas je že minil",
+    "Attachments are still loading…": "Priponke se še nalagajo …",
+    "That is not a web or email address": "To ni spletni ali e-poštni naslov",
+    "Too large for the server": "Preveliko za strežnik",
     "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili",
     "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena",
     "Choose a folder": "Izberite mapo",
@@ -2172,18 +2184,7 @@
     "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Nečesa v odhodni pošti ni bilo mogoče izvesti. Odpri odhodno pošto, tam je razlog.",
     "[blocked image]": "[blokirana slika]",
-    "Saved back to Drafts.": "Znova shranjeno med osnutke.",
-    "No contact with an e-mail address in that file": "V tej datoteki ni stika z e-poštnim naslovom",
-    "1 row": "1 vrstica",
-    "Stop syncing {name}?": "Ustaviti sinhronizacijo za {name}?",
-    "Invalid URL": "To ni veljaven naslov",
-    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
-    "No server filled in": "brez privzetega strežnika",
-    "That period is already over — no replies are sent": "To obdobje je že minilo – odgovori se ne pošiljajo",
-    "The address this message was to be sent from no longer exists": "Naslov, s katerega naj bi bilo to sporočilo poslano, ne obstaja več",
-    "{n} min ago": "pred {n} min",
-    "{n} h ago": "pred {n} h",
-    "{n} d ago": "pred {n} d"
+    "Saved back to Drafts.": "Znova shranjeno med osnutke."
   },
   "prefixes": [
     [
@@ -2245,6 +2246,10 @@
     [
       "Microsoft import failed: ",
       "Uvoz iz Microsofta ni uspel: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "Povezava SMTP ni uspela: "
     ],
     [
       "IMAP connection failed: ",
@@ -2425,10 +2430,6 @@
     [
       "The mail server refused: ",
       "Poštni strežnik je zavrnil: "
-    ],
-    [
-      "SMTP connection failed: ",
-      "Povezava SMTP ni uspela: "
     ]
   ],
   "regexes": [
@@ -2593,28 +2594,12 @@
       "Načrtovanega sporočila »$1« ni bilo mogoče poslati"
     ],
     [
-      "^\"(.*)\" was not accepted for every recipient$",
-      "»$1« ni bilo sprejeto za vse prejemnike"
-    ],
-    [
       "^Filters could not run on (.*)$",
       "Filtrov ni bilo mogoče zagnati: $1"
     ],
     [
       "^Out-of-office reply to (.*) failed$",
       "Odgovor o odsotnosti za $1 ni uspel"
-    ],
-    [
-      "^pattern is too slow \\(.*$",
-      "izraz je prepočasen in bi ob vsakem sporočilu zaustavil strežnik"
-    ],
-    [
-      "^the text to find is longer than (\\d+) characters$",
-      "iskano besedilo je daljše od $1 znakov"
-    ],
-    [
-      "^Filter \"(.*)\": (\\w+) failed$",
-      "Filter »$1«: dejanje ni uspelo ($2)"
     ],
     [
       "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
@@ -2742,11 +2727,27 @@
     ],
     [
       "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
-      "Microsoft zavrača dostop do tega nabiralnika (403). Znova se prijavite ali prosite skrbnika, naj dovoli Hmelj."
+      "Microsoft zavrača dostop (403). Znova se prijavite ali prosite skrbnika, naj dovoli Hmelj."
     ],
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
       "Microsoft je zavrnil zahtevo ($1): $2"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "»$1« ni bilo sprejeto za vse prejemnike"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "izraz je prepočasen in bi ob vsakem sporočilu zaustavil strežnik"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "iskano besedilo je daljše od $1 znakov"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter »$1«: dejanje ni uspelo ($2)"
     ]
   ]
 }

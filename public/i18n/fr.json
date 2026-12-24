@@ -48,7 +48,6 @@
     "Send this message at": "Envoyer ce message le",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Votre serveur doit être en marche à ce moment-là — sinon, le message partira dès son retour.",
     "That is not a valid date": "Cette date n'est pas valide",
-    "That time has already passed": "Cette heure est déjà passée",
     "Open": "Ouvrir",
     "Remove from contacts?": "Retirer des contacts ?",
     "press Del again": "appuyez à nouveau sur Suppr",
@@ -642,7 +641,7 @@
     "Loading message…": "Chargement du message…",
     "just now": "à l'instant",
     "No mail accounts yet.": "Aucun compte de messagerie pour l'instant.",
-    "Shown next to your e-mail address on outgoing mail": "Affiché à côté de votre adresse e-mail dans les messages envoyés",
+    "Shown next to your e-mail address on outgoing mail": "Affiché à côté de votre adresse",
     "Notifications": "Notifications",
     "Send test notification": "Envoyer une notification de test",
     "Offline — waiting for a connection": "Hors ligne — en attente de connexion",
@@ -2104,6 +2103,15 @@
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
     "This is the first message": "C’est le premier message",
+    "No contact with an e-mail address in that file": "Aucun contact avec une adresse e-mail dans ce fichier",
+    "1 row": "1 ligne",
+    "Stop syncing {name}?": "Arrêter la synchronisation de {name} ?",
+    "Invalid URL": "Ce n'est pas une adresse valide",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google n'accepte plus votre mot de passe habituel ici. Activez la validation en deux étapes, créez un mot de passe d'application sur myaccount.google.com/apppasswords et collez ce code de 16 caractères comme mot de passe ci-dessous. Plus simple : choisissez le type de compte « Gmail (connexion avec Google) » et connectez-vous (un client OAuth doit être configuré une fois dans Paramètres → Admin).",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. prenom.nom@t-2.net), le mot de passe est celui du webmail T-2.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant de pouvoir se connecter. Le nom d'utilisateur est votre adresse GMX complète.",
+    "Generic IMAP server": "Autre serveur IMAP",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d’utilisateur est votre adresse e-mail complète (par ex. prenom.nom@t-2.net), le mot de passe est celui du webmail T-2.",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Une nouvelle version de Hmelj est prête. Elle se chargera d’elle-même dès que plus rien de non enregistré ne sera ouvert.",
     "Reload now": "Recharger maintenant",
     "Reload anyway?": "Recharger quand même ?",
@@ -2117,18 +2125,22 @@
     "Del": "Suppr",
     "Ctrl": "Ctrl",
     "My contacts": "Mes contacts",
-    "Generic IMAP server": "Autre serveur IMAP",
     "No senders selected": "Aucun expéditeur sélectionné",
-    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google n'accepte plus votre mot de passe habituel ici. Activez la validation en deux étapes, créez un mot de passe d'application sur myaccount.google.com/apppasswords et collez ce code de 16 caractères comme mot de passe ci-dessous. Plus simple : choisissez le type de compte « Gmail (connexion avec Google) » et connectez-vous (un client OAuth doit être configuré une fois dans Paramètres → Admin).",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d’utilisateur est votre adresse e-mail complète (par ex. prenom.nom@t-2.net), le mot de passe est celui du webmail T-2.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant de pouvoir se connecter. Le nom d'utilisateur est votre adresse GMX complète.",
-    "Attachments are still loading…": "Les pièces jointes sont encore en cours de chargement…",
-    "That is not a web or email address": "Ce n'est ni une adresse web ni une adresse e-mail",
-    "Too large for the server": "Trop volumineux pour le serveur",
     "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
     "Device": "Appareil",
     "This file is not a font": "Ce fichier n'est pas une police",
     "Your mailbox password": "Votre mot de passe de messagerie",
+    "No server filled in": "sans serveur prérempli",
+    "That period is already over — no replies are sent": "Cette période est déjà terminée – aucune réponse ne sera envoyée",
+    "The address this message was to be sent from no longer exists": "L’adresse depuis laquelle ce message devait partir n’existe plus",
+    "{n} min ago": "il y a {n} min",
+    "{n} h ago": "il y a {n} h",
+    "{n} d ago": "il y a {n} j",
+    "This account is already yours": "Ce compte vous appartient déjà",
+    "That time has already passed": "Cette heure est déjà passée",
+    "Attachments are still loading…": "Les pièces jointes sont encore en cours de chargement…",
+    "That is not a web or email address": "Ce n'est ni une adresse web ni une adresse e-mail",
+    "Too large for the server": "Trop volumineux pour le serveur",
     "The invitation names no organizer to answer": "L’invitation ne nomme aucun organisateur à qui répondre",
     "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue",
     "Choose a folder": "Choisir un dossier",
@@ -2172,18 +2184,7 @@
     "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
     "[blocked image]": "[image bloquée]",
-    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons.",
-    "No contact with an e-mail address in that file": "Aucun contact avec une adresse e-mail dans ce fichier",
-    "1 row": "1 ligne",
-    "Stop syncing {name}?": "Arrêter la synchronisation de {name} ?",
-    "Invalid URL": "Ce n'est pas une adresse valide",
-    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. prenom.nom@t-2.net), le mot de passe est celui du webmail T-2.",
-    "No server filled in": "sans serveur prérempli",
-    "That period is already over — no replies are sent": "Cette période est déjà terminée – aucune réponse ne sera envoyée",
-    "The address this message was to be sent from no longer exists": "L’adresse depuis laquelle ce message devait partir n’existe plus",
-    "{n} min ago": "il y a {n} min",
-    "{n} h ago": "il y a {n} h",
-    "{n} d ago": "il y a {n} j"
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
   },
   "prefixes": [
     [
@@ -2245,6 +2246,10 @@
     [
       "Microsoft import failed: ",
       "Échec de l'import Microsoft : "
+    ],
+    [
+      "SMTP connection failed: ",
+      "Échec de la connexion SMTP : "
     ],
     [
       "IMAP connection failed: ",
@@ -2425,10 +2430,6 @@
     [
       "The mail server refused: ",
       "Le serveur de messagerie a refusé : "
-    ],
-    [
-      "SMTP connection failed: ",
-      "Échec de la connexion SMTP : "
     ]
   ],
   "regexes": [
@@ -2593,28 +2594,12 @@
       "Le message planifié « $1 » n'a pas pu être envoyé"
     ],
     [
-      "^\"(.*)\" was not accepted for every recipient$",
-      "« $1 » n’a pas été accepté pour tous les destinataires"
-    ],
-    [
       "^Filters could not run on (.*)$",
       "Impossible d'exécuter les filtres sur $1"
     ],
     [
       "^Out-of-office reply to (.*) failed$",
       "Échec de la réponse d'absence à $1"
-    ],
-    [
-      "^pattern is too slow \\(.*$",
-      "l'expression est trop lente et bloquerait le serveur à chaque message"
-    ],
-    [
-      "^the text to find is longer than (\\d+) characters$",
-      "le texte à rechercher dépasse $1 caractères"
-    ],
-    [
-      "^Filter \"(.*)\": (\\w+) failed$",
-      "Filtre « $1 » : échec de l’action ($2)"
     ],
     [
       "^The server rejected the credentials for (\\S+)\\. For a provider with two-factor.*$",
@@ -2742,11 +2727,27 @@
     ],
     [
       "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
-      "Microsoft refuse l’accès à cette boîte (403). Reconnectez-vous ou demandez à votre administrateur d’autoriser Hmelj."
+      "Microsoft refuse l’accès (403). Reconnectez-vous ou demandez à votre administrateur d’autoriser Hmelj."
     ],
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
       "Microsoft a refusé la requête ($1) : $2"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "« $1 » n’a pas été accepté pour tous les destinataires"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "l'expression est trop lente et bloquerait le serveur à chaque message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "le texte à rechercher dépasse $1 caractères"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filtre « $1 » : échec de l’action ($2)"
     ]
   ]
 }
