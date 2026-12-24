@@ -2867,8 +2867,7 @@ app.get('/api/export/settings', wrap(async (req, res) => {
  *
  * A message that cannot be fetched is SKIPPED and counted, never fatal: one
  * unreadable message must not cost somebody the other twenty thousand. The
- * count goes in a trailer comment at the end of the file, where an importer
- * ignores it and a person reading the file can see it.
+ * count then goes in a line at the end of the file, where a person can see it.
  */
 app.get('/api/export/mail', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.query.folder || 'INBOX');
@@ -2886,14 +2885,20 @@ app.get('/api/export/mail', wrap(async (req, res) => {
     const list = batch?.messages || [];
     if (!list.length) break;
     for (const m of list) {
+      // Cancelled in the browser: `drain` never comes then, and the rest of the
+      // mailbox would be read for nobody.
+      if (res.destroyed) return;
       if (since && m.date && new Date(m.date).getTime() < since) continue;
       try {
-        const raw = await imap.getMessageSource(folder, m.uid);
+        const { source } = await imap.getMessageSource(folder, m.uid);
         // Backpressure: without awaiting drain, a fast mailbox and a slow
         // connection buffer the whole folder in memory anyway, which is the one
         // thing streaming was for.
-        if (!res.write(exportLib.mboxEntry(raw, { from: m.from?.address, date: m.date }))) {
-          await new Promise((r) => res.once('drain', r));
+        if (!res.write(exportLib.mboxEntry(source, { from: m.from?.address, date: m.date }))) {
+          await new Promise((r) => {
+            const go = () => { res.off('drain', go); res.off('close', go); r(); };
+            res.on('drain', go); res.on('close', go);
+          });
         }
         written++;
       } catch (e) {
@@ -2904,7 +2909,9 @@ app.get('/api/export/mail', wrap(async (req, res) => {
     if (list.length < PAGE) break;
     page++;
   }
-  res.end(`\n# Hmelj export: ${written} message(s) from ${folder}${skipped ? `, ${skipped} skipped (unreadable)` : ''}\n`);
+  // Only when something is missing: mbox knows no comments, a reader counts these
+  // lines to the last message — and a complete export must not alter one.
+  res.end(skipped ? `\n# Hmelj export: ${written} message(s) from ${folder}, ${skipped} skipped (unreadable)\n` : '');
   log.info(`Exported ${written} message(s) from ${acc.label}/${folder}${skipped ? ` (${skipped} skipped)` : ''}`);
 }));
 
