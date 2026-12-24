@@ -320,7 +320,7 @@ function deriveCustomTheme(bg, fg) {
     '--surface': `color-mix(in srgb, white 8%, ${bg} 92%)`,
     '--surface-2': `color-mix(in srgb, white 16%, ${bg} 84%)`,
     '--text': fg,
-    '--text-dim': `color-mix(in srgb, ${fg} 55%, ${bg} 45%)`,
+    '--text-dim': `color-mix(in srgb, ${fg} 74%, ${bg} 26%)`,
     '--border': `color-mix(in srgb, ${fg} 18%, ${bg} 82%)`,
     '--accent': accent,
     '--on-accent': light ? '#fff' : '#0d1633',

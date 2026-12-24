@@ -133,6 +133,7 @@
   --read-bg: #fbf5e6;
   --hover: rgba(59, 47, 34, 0.08);
   --danger: #a33b2b;
+  --star: #8f5c00;
   --shadow: 0 1px 3px rgba(59, 47, 34, .18);
 }
 
@@ -2270,7 +2271,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    opacity:1 — that was making every button in a disabled account's row
    (Identities/Folders/Share/Enable/Remove) look equally disabled together,
    including the "Enable" button that's supposed to look actionable. */
-.card.ac-disabled .row:first-child { opacity: .55; }
+.card.ac-disabled .row:first-child { opacity: .78; }
 .card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 /* Flex items default to min-width:auto (content-based, won't shrink below
    their own text's intrinsic width) — a long account label/email/server
@@ -3671,7 +3672,7 @@ body.calendar-mode .calendar-pane { display: flex; }
   grid-template-rows: repeat(var(--weeks, 5), minmax(calc(54px + 52px * var(--ui-scale)), 1fr));
 }
 .cal-cell { background: var(--surface-2); border-radius: 12px; padding: 8px; min-width: 0; overflow: hidden; }
-.cal-cell.other-month { opacity: .45; }
+.cal-cell.other-month { opacity: .62; }
 .cal-cell-num {
   display: grid; place-items: center; width: max-content; min-width: 26px; height: 26px; padding: 0 4px;
   border-radius: 13px; font-weight: 600;
@@ -4027,7 +4028,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .msg-row .m-acct-label { display: none; }
 #msg-list-pane[data-acct-style="label"] .msg-row .m-acct-label {
   display: inline-block; vertical-align: 1px; margin-right: 6px; padding: 0 7px;
-  border-radius: 6px; background: var(--acct, var(--accent)); color: #fff;
+  border-radius: 6px; background: color-mix(in srgb, var(--acct, var(--accent)) 80%, #000); color: #fff;
   font-size: calc(11px * var(--ui-scale)); font-weight: 600; line-height: 1.6;
   max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -4844,6 +4845,10 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
    Desktop only: up to 900px the phone rules above do the same job. */
 #search-input::-webkit-search-cancel-button { display: none; } /* the field has its own */
 .list-check, .mv-tb-nav { display: none; }
+/* The browser's own grey ignores the theme. */
+:where(input, textarea)::placeholder { color: var(--text-dim); opacity: 1; }
+/* On the accent tint of a chosen row the star's own colour is too close. */
+#msg-list-pane #msg-list .msg-row:is(.picked, .selected) .m-star.on { color: color-mix(in srgb, var(--star) 72%, var(--text)); }
 .list-pager-slot { display: flex; }
 .list-pager-slot[hidden] { display: none; }
 .reading-pane:focus { outline: none; } /* focused by singlePane.js, for the arrow keys */
@@ -4970,7 +4975,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #msg-list .msg-row.mr span.mr-av { order: 1; flex: 0 0 28px; width: 28px; height: 28px; font-size: 12px; }
   #msg-list .msg-row.mr span.mr-av.mr-av-icon { font-size: 15px; }
 
-  #msg-list .msg-row.mr .m-star { order: 2; display: grid; width: 28px; height: 28px; margin: 0; color: color-mix(in srgb, var(--text-dim) 75%, transparent); font-size: calc(16px * var(--ui-scale)); }
+  #msg-list .msg-row.mr .m-star { order: 2; display: grid; width: 28px; height: 28px; margin: 0; color: var(--text-dim); font-size: calc(16px * var(--ui-scale)); }
   #msg-list .msg-row.mr .m-star.on, #msg-list .msg-row.mr .m-star:hover { color: var(--star); }
   #msg-list .msg-row.mr .mr-from { order: 3; flex: 0 0 clamp(150px, 19cqi, 240px); font-size: calc(14px * var(--ui-scale)); }
   #msg-list .msg-row.mr .mr-stack { order: 4; box-shadow: none; }
