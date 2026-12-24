@@ -5498,3 +5498,21 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .saved-head { height: 32px; margin-top: 0; }
   .views-section + .saved-section { margin-top: 6px; }
 }
+
+/* ---------- a new version is waiting (js/appUpdate.js) ----------
+   In the flow at the top, like the offline bar: it must never cover the text it
+   is waiting for. */
+.update-bar {
+  display: flex; align-items: center; gap: 10px; flex: 0 0 auto;
+  position: sticky; top: 0; z-index: 41;
+  padding: calc(9px + var(--sat, 0px)) calc(14px + var(--sar, 0px)) 9px calc(14px + var(--sal, 0px));
+  background: var(--surface-2); color: var(--text); border-bottom: 1px solid var(--border);
+  font-size: calc(13px * var(--ui-scale)); line-height: 1.35;
+}
+.update-bar[hidden] { display: none; }
+.update-bar .app-icon { flex: 0 0 auto; color: var(--accent); }
+.update-bar-text { flex: 1; min-width: 0; }
+.update-bar .btn-sm { flex: 0 0 auto; }
+.update-bar:not([hidden]) ~ .main { --sat: 0px; }
+#app.offline .update-bar { --sat: 0px; }
+@media (max-width: 900px) { .update-bar .btn-sm { min-height: 44px; } }

@@ -317,8 +317,8 @@ AGPL-3.0
 </p>
 
 <figure>
-<img alt="The Hmelj inbox: folder sidebar, message list and reading pane" data-src="screenshots/inbox.png" decoding="async" loading="lazy"/>
-<figcaption>The three-pane view — folders, list, reading pane</figcaption>
+<img alt="The Hmelj inbox: folder sidebar and message list" data-src="screenshots/inbox.png" decoding="async" loading="lazy"/>
+<figcaption>The inbox — folders on the left, the list across the full width</figcaption>
 </figure>
 
 <h2 id="about-glance">At a Glance</h2>
@@ -327,7 +327,7 @@ AGPL-3.0
 <li><strong>Five backends</strong> — IMAP/SMTP, Gmail (app password or OAuth), Microsoft Graph, Exchange EWS, JMAP — presented identically</li>
 <li><strong>Unified inbox</strong> — merged Inbox and merged Sent across accounts, with per-account colours and unread counts</li>
 <li><strong>Local SQLite cache</strong> — a background poller keeps it warm, so lists are instant instead of a live fetch on every click</li>
-<li><strong>Real push notifications</strong> — Web Push (VAPID) for browsers and PWAs, Firebase for the Android app, with quiet hours and per-folder rules</li>
+<li><strong>Real push notifications</strong> — Web Push (VAPID) for browsers and PWAs, a connection of its own for the Android app, with quiet hours and per-folder rules</li>
 <li><strong>Conversation view</strong> — a message and its replies as one row, opened as a stack</li>
 <li><strong>Server-side filters</strong> — move, copy, redirect, auto-reply, delete, mark, star; run on a schedule or on demand, and they catch up on whatever arrived while Hmelj was off</li>
 <li><strong>Calendar and contacts</strong> — CalDAV, Google, Microsoft 365 and Exchange in one view, and Hmelj can publish calendars of its own for a phone to subscribe to</li>
@@ -380,7 +380,7 @@ Stalwart — and then Hmelj can read it.
 <div class="feature-card">
 <h3>📖 Reading</h3>
 <ul>
-<li><strong>Reading pane</strong> right, bottom, in a new window, or list-only</li>
+<li><strong>Messages open in the same window</strong>; a reading pane right or below, or a window of its own, is one setting away</li>
 <li><strong>Conversation view</strong> — replies grouped into one row and opened as a stack</li>
 <li><strong>Sandboxed rendering</strong> — message HTML is sanitised server-side and drawn in an isolated iframe</li>
 <li><strong>External-image policy</strong> — always, trusted domains only, ask per message, or never</li>

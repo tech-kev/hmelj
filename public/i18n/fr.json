@@ -814,7 +814,7 @@
     "Pick the Regular style file next — the family is created once that upload finishes.": "Choisissez ensuite le fichier du style Regular — la famille est créée une fois cet envoi terminé.",
     "Remove family": "Supprimer la famille",
     "Remove this font family? It will no longer be selectable by any user.": "Supprimer cette famille de polices ? Elle ne pourra plus être choisie par aucun utilisateur.",
-    "Regular": "Regular",
+    "Regular": "Normal",
     "Bold Italic": "Gras italique",
     "Available to every user in the App font / Message font pickers. Select multiple TTF/OTF/WOFF/WOFF2 files at once (e.g. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — family name and style are detected from each filename automatically.": "Disponibles pour tous les utilisateurs dans les choix Police de l'application / Police des messages. Sélectionnez plusieurs fichiers TTF/OTF/WOFF/WOFF2 à la fois (par ex. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — le nom de famille et le style sont détectés automatiquement d'après chaque nom de fichier.",
     "Font(s) added": "Police(s) ajoutée(s)",
@@ -2107,7 +2107,28 @@
     "No server address given": "Aucune adresse de serveur indiquée",
     "No senders selected": "Aucun expéditeur sélectionné",
     "A calendar needs a name": "Un calendrier doit avoir un nom",
-    "not a valid regular expression": "expression régulière non valide"
+    "not a valid regular expression": "expression régulière non valide",
+    "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Une nouvelle version de Hmelj est prête. Elle se chargera d’elle-même dès que plus rien de non enregistré ne sera ouvert.",
+    "Reload now": "Recharger maintenant",
+    "Reload anyway?": "Recharger quand même ?",
+    "What you have not saved yet in the open window will be lost.": "Ce que vous n’avez pas encore enregistré dans la fenêtre ouverte sera perdu.",
+    "The message you are writing could not be saved to Drafts. Reloading would lose it.": "Le message que vous rédigez n’a pas pu être enregistré dans les brouillons. Le rechargement le ferait disparaître.",
+    "The message you were writing is in Drafts": "Le message que vous rédigiez est dans les brouillons",
+    "Allowed: {min} to {max}": "Valeurs autorisées : {min} à {max}",
+    "Hmelj calendar": "Calendrier Hmelj",
+    "Google Calendar": "Google Agenda",
+    "Google Contacts": "Google Contacts",
+    "Del": "Suppr",
+    "Ctrl": "Ctrl",
+    "My contacts": "Mes contacts",
+    "Generic IMAP server": "Autre serveur IMAP",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google n'accepte plus votre mot de passe habituel ici. Activez la validation en deux étapes, créez un mot de passe d'application sur myaccount.google.com/apppasswords et collez ce code de 16 caractères comme mot de passe ci-dessous. Ou évitez tout cela : choisissez le type de compte « Gmail (connexion avec Google) » et connectez-vous simplement — mêmes serveurs, sans mot de passe d'application (un client OAuth doit avoir été configuré une fois dans Paramètres → Administration).",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Le nom d'utilisateur est votre adresse e-mail complète (par ex. ime.priimek@t-2.net) et le mot de passe celui du webmail T-2.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "L'accès POP3/IMAP doit être activé une fois dans le webmail GMX (Paramètres → POP3 & IMAP) avant que la connexion fonctionne. Le nom d'utilisateur est votre adresse GMX complète.",
+    "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
+    "Device": "Appareil",
+    "This file is not a font": "Ce fichier n'est pas une police",
+    "Your mailbox password": "Votre mot de passe de messagerie"
   },
   "prefixes": [
     [
@@ -2511,6 +2532,30 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Échec de la réponse d'absence à $1"
+    ],
+    [
+      "^(.*) is read-only on the server — Hmelj cannot change it\\.$",
+      "« $1 » est en lecture seule sur le serveur — Hmelj ne peut pas le modifier."
+    ],
+    [
+      "^\"(.*)\" is a reserved font name$",
+      "« $1 » est un nom de police réservé"
+    ],
+    [
+      "^\"(.*)\": not a valid regular expression$",
+      "« $1 » : expression régulière non valide"
+    ],
+    [
+      "^\"(.*)\": nothing to find$",
+      "« $1 » : rien à rechercher"
+    ],
+    [
+      "^\"(.*)\": pattern is too slow .*$",
+      "« $1 » : le motif est trop lent et bloquerait le serveur à chaque message"
+    ],
+    [
+      "^\"(.*)\" may or may not have been sent$",
+      "« $1 » a peut-être été envoyé, peut-être pas"
     ]
   ]
 }

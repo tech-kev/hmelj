@@ -3264,7 +3264,9 @@ const Compose = (() => {
         // "Sending…" here would be a promise nothing is currently keeping — and
         // the Outbox row in the sidebar is where it can be seen, edited or
         // discarded until it goes.
-        else if (r?.queued) toast(I18n.t('No connection — queued in the Outbox and sent when it’s back'), 6000);
+        // `offline` and not `queued`: the server answers {queued: true} as well,
+        // for a message it has taken and is sending right now.
+        else if (r?.offline) toast(I18n.t('No connection — queued in the Outbox and sent when it’s back'), 6000);
         else toast(I18n.t('Sending…'));
         loadFolders();
       } catch (e) {
