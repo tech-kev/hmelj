@@ -59,6 +59,7 @@ const SHELL = [
   '/js/shortcuts.js',
   '/js/accountSwitcher.js',
   '/js/logout.js',
+  '/js/dragMove.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/app.js',

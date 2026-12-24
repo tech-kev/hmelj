@@ -1870,7 +1870,14 @@
     "Text size back to 100 %": "Taille du texte à 100 %",
     "Larger message text": "Texte du message plus grand",
     "Smaller message text": "Texte du message plus petit",
-    "Message text at 100 %": "Texte du message à 100 %"
+    "Message text at 100 %": "Texte du message à 100 %",
+    "{n} mails": "{n} mails",
+    "Drag onto a folder": "Glissez sur un dossier",
+    "Move to “{folder}”": "Déplacer vers « {folder} »",
+    "Already in this folder": "Déjà dans ce dossier",
+    "You can’t move mail here": "Impossible de déplacer des messages ici",
+    "Mail can only be moved within its own account": "Un message ne peut être déplacé qu’au sein de son propre compte",
+    "The selection spans several accounts – mail can only be moved within one": "La sélection couvre plusieurs comptes – le déplacement n’est possible qu’au sein d’un seul"
   },
   "prefixes": [
     [

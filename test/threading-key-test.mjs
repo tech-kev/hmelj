@@ -177,6 +177,15 @@ const rows = cache.queryUnified(U, [acct], { box: 'inbox', threaded: false, mute
   .messages.filter((m) => m.folder === 'Tickets');
 ok(rows.length === 0, 'a hidden/muted folder still contributes no rows of its own');
 
+// Answered last: the row is drawn from the reply in Sent, its uids are the
+// Inbox's — so the row says which folder those are in, apart from its own.
+{
+  cache.upsertMessages(U, A, 'Sent', null, [msg(4, 'Sent', 'Re: Račun', 'root@x', '2026-08-30T10:00:00Z')]);
+  const row = cache.queryFolder(U, A, 'INBOX', { threaded: true, threadFolders: ['Sent'] }).messages.find((m) => m.threadId === 'root@x');
+  ok(row.folder === 'Sent' && row.uid === 4, 'the row is the reply in Sent', `${row.folder}/${row.uid}`);
+  ok(row.threadFolder === 'INBOX' && !row.threadUids.includes(4), 'threadFolder names the folder of threadUids', `${row.threadFolder} ${row.threadUids}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 fs.rmSync(dir, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);

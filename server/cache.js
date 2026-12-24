@@ -2350,6 +2350,11 @@ function threadRowToMessage(r, homeFolders) {
   msg.threadUids = group
     .filter((m) => !homeFolders || homeFolders.has(m.folder))
     .map((m) => uidOut(m.uid));
+  // The folder those uids are in — NOT always `folder`, which is the newest
+  // message's: a conversation you answered last is drawn from the reply in
+  // Sent, while its threadUids are the messages in the Inbox. An action that
+  // paired the two would reach whatever carries those numbers in Sent.
+  if (homeFolders) [msg.threadFolder] = homeFolders;
   return msg;
 }
 

@@ -1870,7 +1870,14 @@
     "Text size back to 100 %": "Text size back to 100 %",
     "Larger message text": "Larger message text",
     "Smaller message text": "Smaller message text",
-    "Message text at 100 %": "Message text at 100 %"
+    "Message text at 100 %": "Message text at 100 %",
+    "{n} mails": "{n} mails",
+    "Drag onto a folder": "Drag onto a folder",
+    "Move to “{folder}”": "Move to “{folder}”",
+    "Already in this folder": "Already in this folder",
+    "You can’t move mail here": "You can’t move mail here",
+    "Mail can only be moved within its own account": "Mail can only be moved within its own account",
+    "The selection spans several accounts – mail can only be moved within one": "The selection spans several accounts – mail can only be moved within one"
   },
   "prefixes": [
     [
