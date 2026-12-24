@@ -85,12 +85,14 @@ const API = {
     // actually waiting for.
     const ctl = timeoutMs ? new AbortController() : null;
     const bail = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    // A large attachment in slices, so that the page goes on reacting (bigBody.js).
+    const json = !body ? undefined : typeof BigBody !== 'undefined' && !keepalive && BigBody.needs(body) ? await BigBody.build(body) : JSON.stringify(body);
     let res;
     try {
       res = await fetch(url, {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
-        body: body ? JSON.stringify(body) : undefined,
+        body: json,
         signal: ctl?.signal,
         keepalive, // outlives the page: the last write as it is being left
       });

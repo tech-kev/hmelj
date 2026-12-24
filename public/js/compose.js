@@ -407,7 +407,7 @@ const Compose = (() => {
     // itself always changes the payload (a different signature), which
     // would otherwise make this look like "real content was just added"
     // even when literally nothing but the From identity was touched.
-    const wasPristine = JSON.stringify(payload()) === pristinePayload;
+    const wasPristine = BigBody.fingerprint(payload()) === pristinePayload;
     const before = currentIdentity().id;
     putSender(next);
     // Swaps the signature for the newly-selected identity — see
@@ -424,7 +424,7 @@ const Compose = (() => {
     // silently creating a signature-only draft). If real content already
     // existed before this switch, leave the baseline alone — that's a
     // genuine, unrelated edit that still needs to be tracked as dirty.
-    if (wasPristine) pristinePayload = JSON.stringify(payload());
+    if (wasPristine) pristinePayload = BigBody.fingerprint(payload());
   }
 
   /** Sending adds new recipients to the address book ON THE SERVER, once the
@@ -1015,7 +1015,7 @@ const Compose = (() => {
     // inside open() itself would miss those fields and make an untouched
     // reply/forward always look "changed" relative to its own baseline.
     const mine = draft;
-    setTimeout(() => { if (draft === mine) pristinePayload = JSON.stringify(payload()); }, 0);
+    setTimeout(() => { if (draft === mine) pristinePayload = BigBody.fingerprint(payload()); }, 0);
     // After the body is populated, so the first check sees the real text — and
     // late enough that the signature is already in place to be skipped.
     Proofread.open({ plain });
@@ -1255,10 +1255,10 @@ const Compose = (() => {
       if (draft !== mine) return;
       // The files belong to what is being forwarded: an untouched forward stays
       // untouched when they arrive, and closes without a question.
-      const untouched = JSON.stringify(payload()) === pristinePayload;
+      const untouched = BigBody.fingerprint(payload()) === pristinePayload;
       attachments.push(...got.filter(Boolean));
       renderAttachments();
-      if (untouched) pristinePayload = JSON.stringify(payload());
+      if (untouched) pristinePayload = BigBody.fingerprint(payload());
     }));
   }
 
@@ -1359,7 +1359,7 @@ const Compose = (() => {
     setPriority(msg.priority || 'normal');
     document.getElementById('c-receipt').checked = !!msg.headers?.dispositionNotificationTo;
     const mine = draft;
-    setTimeout(() => { if (draft === mine) pristinePayload = JSON.stringify(payload()); }, 0);
+    setTimeout(() => { if (draft === mine) pristinePayload = BigBody.fingerprint(payload()); }, 0);
     restoreDraftParts(msg);
   }
 
@@ -1394,7 +1394,7 @@ const Compose = (() => {
   function blobToBase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onload = () => { const url = String(reader.result); resolve(url.includes(',') ? url.slice(url.indexOf(',') + 1) : ''); };
       reader.onerror = () => reject(reader.error || new Error('Could not read that file'));
       reader.readAsDataURL(blob);
     });
@@ -1476,14 +1476,14 @@ const Compose = (() => {
     // Restoring is not editing. Without this the freshly opened draft counts as
     // changed and the next autosave writes a second copy of it. Something typed
     // while the files were still loading is an edit, though.
-    const untouched = JSON.stringify(payload()) === pristinePayload;
+    const untouched = BigBody.fingerprint(payload()) === pristinePayload;
     // In the order they had, whichever arrived first.
     attachments.push(...loaded.sort((a, b) => a.index - b.index).map(({ index, ...a }) => a));
     restoreInlineImages();
     renderAttachments();
     if (!untouched) return;
     dirty = false;
-    pristinePayload = JSON.stringify(payload());
+    pristinePayload = BigBody.fingerprint(payload());
   }
 
   /**
@@ -2835,7 +2835,7 @@ const Compose = (() => {
     // reply, or forward never gets silently saved as a draft — only an
     // explicit "Save draft" click (silent=false) always saves regardless.
     const p = payload();
-    const snapshot = JSON.stringify(p);
+    const snapshot = BigBody.fingerprint(p);
     if (silent && snapshot === pristinePayload) return true;
     // Tracked so requestClose()/discardDraft() can wait for an already-in-
     // flight autosave to actually land before deciding what "close" means —
@@ -2972,7 +2972,7 @@ const Compose = (() => {
   /** Is there text in here that exists nowhere else yet — a minimized window
    *  counts, the draft in it is just as unsaved. Asked before logging out. */
   function hasUnsavedText() {
-    return !el().hidden && dirty && JSON.stringify(payload()) !== pristinePayload;
+    return !el().hidden && dirty && BigBody.fingerprint(payload()) !== pristinePayload;
   }
   /** Saves it to Drafts now. False when that did not reach the server: a draft
    *  only queued on this device would go with the rest of the offline store. */
@@ -3051,7 +3051,7 @@ const Compose = (() => {
       // deciding which wording below even applies, or which branch below can
       // react to a stale, about-to-change draft.uid.
       if (inFlightSave) await inFlightSave;
-      const unsaved = JSON.stringify(payload()) !== pristinePayload;
+      const unsaved = BigBody.fingerprint(payload()) !== pristinePayload;
       if (!unsaved) { close(); return; }
       const choice = await Dialog.choose(
         draft.uid
@@ -3679,7 +3679,7 @@ const Compose = (() => {
       if (inFlightSave) await inFlightSave;
       if (partsLoading) await partsLoading;
       const p = payload();
-      const lost = draft.uid || JSON.stringify(p) !== pristinePayload;
+      const lost = draft.uid || BigBody.fingerprint(p) !== pristinePayload;
       await discardDraft();
       // One tap next to nothing else that asks: it can be taken back.
       toast(I18n.t('Draft discarded'), 8000, lost ? () => reopen(p) : null, lost ? I18n.t('Undo') : '');

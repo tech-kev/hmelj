@@ -31,6 +31,7 @@ const SHELL = [
   '/i18n/de.json',
   '/i18n/fr.json',
   '/i18n/sl.json',
+  '/js/bigBody.js',
   '/js/api.js',
   '/js/dialog.js',
   '/js/timeField.js',
