@@ -2120,7 +2120,11 @@
     "No senders selected": "Keine Absender ausgewählt",
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google nimmt hier dein normales Passwort nicht mehr an. Aktiviere die Bestätigung in zwei Schritten, erstelle dann unter myaccount.google.com/apppasswords ein App-Passwort und füge den 16-stelligen Code unten als Passwort ein. Oder du sparst dir das alles: Wähle den Kontotyp „Gmail (mit Google anmelden)“ und melde dich einfach an – gleiche Server, kein App-Passwort (dafür muss einmalig unter Einstellungen → Admin ein OAuth-Client eingerichtet sein).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Der Benutzername ist deine vollständige E-Mail-Adresse (z. B. ime.priimek@t-2.net), das Passwort ist das für den T-2-Webmailer.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Der POP3/IMAP-Zugriff muss einmalig im GMX-Webmailer eingeschaltet werden (Einstellungen → POP3 & IMAP), bevor die Verbindung klappt. Der Benutzername ist deine vollständige GMX-Adresse."
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Der POP3/IMAP-Zugriff muss einmalig im GMX-Webmailer eingeschaltet werden (Einstellungen → POP3 & IMAP), bevor die Verbindung klappt. Der Benutzername ist deine vollständige GMX-Adresse.",
+    "Message failed to send": "Nachricht konnte nicht gesendet werden",
+    "Scheduled message failed": "Geplante Nachricht konnte nicht gesendet werden",
+    "A snoozed message could not come back": "Eine zurückgestellte Nachricht konnte nicht zurückgeholt werden",
+    "it is still in {folder}": "sie liegt noch in {folder}"
   },
   "prefixes": [
     [
