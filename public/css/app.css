@@ -4911,6 +4911,8 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 .logout-ask p { margin: 0 0 10px; font-size: calc(14.5px * var(--ui-scale)); line-height: 1.5; }
 .logout-ask p:last-child { margin-bottom: 0; }
 .logout-ask .logout-who { font-weight: 600; font-size: calc(14.5px * var(--ui-scale)); color: var(--text); }
+/* White on these two themes' light red is unreadable (2:1). */
+:is([data-theme="dark"], [data-theme="midnight"]) .send-btn.danger { color: var(--bg); }
 .logout-ask .logout-warn { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--danger); color: var(--danger); font-weight: 600; }
 @media (max-width: 900px) {
   #user-menu-sheet .sheet-sec-logout { margin-top: 28px; padding: 4px; border: 0; border-radius: 18px; background: var(--surface); }

@@ -7836,6 +7836,7 @@ function openUserMenu() {
   $('#user-menu-sub').textContent = state.isAdmin && !isMobileViewport()
     ? I18n.t('Signed in as admin')
     : I18n.t(n === 1 ? '1 account connected' : '{n} accounts connected').replace('{n}', n);
+  $('#logout-who').textContent = I18n.t('Signed in as {name}').replace('{name}', () => state.username || '');
   // The current theme, beside the entry that changes it.
   const theme = THEMES.find((t) => t.id === (state.settings?.theme || 'system'));
   $('#user-menu-theme').textContent = theme ? I18n.t(theme.label) : '';
@@ -10519,7 +10520,7 @@ function acceptSearchSuggestion() {
 }
 
 /** Paints every place the username appears: the sidebar footer, the user
- * menu's header, the avatar letters, and the line under Log out.
+ * menu's header and the avatar letters.
  *
  * A function rather than four lines inside boot() because a username can
  * change while the app is running — changing only its capitalization
@@ -10535,7 +10536,6 @@ function acceptSearchSuggestion() {
  * show the username itself. */
 function applyUsername() {
   const name = state.username || '';
-  $('#logout-who').textContent = I18n.t('Signed in as {name}').replace('{name}', () => name);
   const initial = ([...name][0] || '?').toUpperCase();
   $('#user-avatar').textContent = initial;
   $('#user-menu-avatar-lg').textContent = initial;
