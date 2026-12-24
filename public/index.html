@@ -245,6 +245,9 @@
               <button class="icon-btn small" id="btn-search-clear" title="Clear search" aria-label="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
             </div>
           </div>
+          <!-- Phone only, and only with several accounts: whose mail this is, and
+               the way to another one (js/accountSwitcher.js fills it). -->
+          <div class="acct-switch" id="acct-switch" hidden></div>
           <!-- Title row: where the list is, how much is unread, and the View
                menu. The connection dot and the refresh spinner only show up
                when there is something to say. -->
@@ -566,9 +569,9 @@
   </div>
 
   <!-- User menu: a popover beside the avatar on a desktop. On a phone it is the
-       More page (mobil-06) above the bottom bar: the profile head with Log out
-       in its corner, a field that narrows the page down, the menu's own tools
-       and then every Settings page, grouped as in Settings. The entries marked
+       More page (mobil-06) above the bottom bar: the profile head, a
+       field that narrows the page down, the menu's own tools, every Settings
+       page, grouped as in Settings, and Log out on its own at the end. The entries marked
        .more-dup step aside there, because the Settings groups below carry the
        same destinations (and click these very buttons — app.js#buildMorePage). -->
   <div class="sheet-backdrop" id="user-menu-backdrop">
@@ -604,7 +607,9 @@
         <button class="sheet-item more-only" id="btn-more-reload" role="menuitem"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span><span>Reload</span></button>
       </div>
       <div class="sheet-sec sheet-sec-logout">
-        <button class="sheet-item danger" id="btn-logout" role="menuitem" aria-label="Log out"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span>Log out</span></button>
+        <!-- Words, never the icon alone: a door with an arrow in a corner was
+             taken for "open" or "share". Asks first (js/logout.js). -->
+        <button class="sheet-item danger" id="btn-logout" role="menuitem"><span class="app-icon" style="--icon:url(/images/logout.svg)" aria-hidden="true"></span><span class="logout-label"><span>Log out</span><span class="logout-who" id="logout-who" data-no-i18n></span></span></button>
       </div>
       <p class="more-empty" id="more-empty" hidden>Nothing matches</p>
       <div class="user-menu-version" id="user-menu-version" data-no-i18n></div>
@@ -640,6 +645,7 @@
 <script src="/js/timeField.js"></script>
 <script src="/js/scheduleUtil.js"></script>
 <script src="/js/messageFrame.js"></script>
+<script src="/js/messageZoom.js"></script>
 <script src="/js/messageFind.js"></script>
 <script src="/js/attachmentViewer.js"></script>
 <script src="/js/oauth.js"></script>
@@ -654,6 +660,8 @@
 <script src="/js/fromAddress.js"></script>
 <script src="/js/calendar.js"></script>
 <script src="/js/shortcuts.js"></script>
+<script src="/js/accountSwitcher.js"></script>
+<script src="/js/logout.js"></script>
 <script src="/js/app.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
