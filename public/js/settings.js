@@ -3501,6 +3501,8 @@ const Settings = (() => {
         await API.patchAccount(a.id, { hiddenFolders: a.myHiddenFolders });
       }
       reloadFoldersOf(foldersAccountId);
+      // "All inboxes" leaves hidden folders out, so its list changes as well.
+      if (state.currentAccount === 'all') loadMessages();
     }));
   }
 
