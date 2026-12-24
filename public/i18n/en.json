@@ -1850,7 +1850,16 @@
     "Theme and fonts are kept on this device only.": "Theme and fonts are kept on this device only.",
     "Switch folder": "Switch folder",
     "Find a setting": "Find a setting",
-    "Nothing matches": "Nothing matches"
+    "Nothing matches": "Nothing matches",
+    "Views": "Views",
+    "Open messages": "Open messages",
+    "In place of the list": "In place of the list",
+    "Next to the list": "Next to the list",
+    "Below the list": "Below the list",
+    "In a new window": "In a new window",
+    "{i} of {n}": "{i} of {n}",
+    "This is the last message": "This is the last message",
+    "This is the first message": "This is the first message"
   },
   "prefixes": [
     [

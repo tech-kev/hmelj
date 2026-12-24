@@ -1850,7 +1850,16 @@
     "Theme and fonts are kept on this device only.": "Farbschema und Schrift gelten nur auf diesem Gerät.",
     "Switch folder": "Ordner wechseln",
     "Find a setting": "Einstellung suchen",
-    "Nothing matches": "Nichts gefunden"
+    "Nothing matches": "Nichts gefunden",
+    "Views": "Ansichten",
+    "Open messages": "E-Mails öffnen",
+    "In place of the list": "Im selben Fenster",
+    "Next to the list": "Rechts neben der Liste",
+    "Below the list": "Unter der Liste",
+    "In a new window": "In einem neuen Fenster",
+    "{i} of {n}": "{i} von {n}",
+    "This is the last message": "Das ist die letzte Nachricht",
+    "This is the first message": "Das ist die erste Nachricht"
   },
   "prefixes": [
     [

@@ -1850,7 +1850,16 @@
     "Theme and fonts are kept on this device only.": "Le thème et les polices ne s’appliquent qu’à cet appareil.",
     "Switch folder": "Changer de dossier",
     "Find a setting": "Rechercher un réglage",
-    "Nothing matches": "Aucun résultat"
+    "Nothing matches": "Aucun résultat",
+    "Views": "Vues",
+    "Open messages": "Ouvrir les messages",
+    "In place of the list": "À la place de la liste",
+    "Next to the list": "À côté de la liste",
+    "Below the list": "Sous la liste",
+    "In a new window": "Dans une nouvelle fenêtre",
+    "{i} of {n}": "{i} sur {n}",
+    "This is the last message": "C’est le dernier message",
+    "This is the first message": "C’est le premier message"
   },
   "prefixes": [
     [

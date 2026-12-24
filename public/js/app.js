@@ -265,13 +265,19 @@ async function saveServerSettings(patch) {
  * 'table' saved only because it was the old default, so it is switched once;
  * whoever picks a classic layout again afterwards keeps it, because the
  * revision is never lowered. A failed save just means trying again next load.
+ *
+ * 3 — one column: a message opens in place of the list ('off'). 'right' was
+ * the old default and is stored for everybody who ever saved a setting, so it
+ * says nothing about a choice; it is switched once. 'bottom' and 'window' were
+ * chosen by hand and stay.
  */
-const UI_REVISION = 2;
+const UI_REVISION = 3;
 async function migrateUiRevision() {
   const rev = Number(state.settings?.uiRevision) || 0;
   if (rev >= UI_REVISION) return;
   const patch = { uiRevision: UI_REVISION };
   if (rev < 2) patch.listLayout = 'preview';
+  if (rev < 3 && state.settings?.readingPane === 'right') patch.readingPane = 'off';
   try { await saveServerSettings(patch); } catch { /* offline — next time */ }
 }
 
@@ -858,13 +864,15 @@ function renderNoAccountState() {
 
 /* ---------- sidebar: fixed views, account stacks, folder tree ----------
  * Three parts, top to bottom:
- *   #folder-list   the fixed views — All inboxes, Starred, Snoozed, Scheduled,
- *                  then Today, All sent, Attachments, Follow up, Outbox
- *                  (renderSmartRows). The pseudo-folder rows keep their
- *                  data-path, which is how their own badge painters find them.
- *   #account-list  one stack per account: a card with the account's avatar,
- *                  name and address and, opened, its folders as a tree drawn
- *                  to any depth from f.parent (server/folderTree.js).
+ *   #account-list  one stack per account: the account's avatar, name and
+ *                  address and, opened, its folders as a tree drawn to any
+ *                  depth from f.parent (server/folderTree.js).
+ *   #folder-list   the fixed views — All inboxes, Snoozed, Scheduled, Today,
+ *                  All sent, Attachments, Follow up, Outbox (renderSmartRows),
+ *                  in a section that folds away. The pseudo-folder rows keep
+ *                  their data-path, which is how their own badge painters find
+ *                  them. Starred is not among them: it is one of the filters
+ *                  over the list, and works in every folder there.
  *   #saved-list    the saved searches, in a section that folds away.
  *
  * Only the CURRENT account's folders are state.folders, which is what the rest
@@ -879,6 +887,7 @@ function renderNoAccountState() {
  */
 const SIDEBAR_OPEN_KEY = 'hmelj-sidebar-open';
 const SAVED_OPEN_KEY = '\u0000saved';
+const VIEWS_OPEN_KEY = '\u0000views';
 let sidebarOpenState = null;
 const folderCache = new Map();    // accountId -> folder list, as /api/folders returns it
 const folderLoads = new Map();    // accountId -> the request in flight
@@ -1023,7 +1032,7 @@ function setCount(el, n, { roll = false } = {}) {
  *  language. */
 const folderLabel = (f) => (f.path.toUpperCase() === 'INBOX' ? I18n.t('Inbox') : f.name);
 
-/** One row of the fixed views at the top. */
+/** One row of the fixed views. */
 function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
   const li = document.createElement('li');
   li.className = 'tree-row smart-row';
@@ -1035,11 +1044,11 @@ function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
   return li;
 }
 
-/** The fixed rows' order, top to bottom (decision 9 of the design brief).
+/** The fixed rows' order, top to bottom.
  *  Rows that come and go (Follow up, Outbox) are inserted at their place by
  *  this rather than appended, so a reminder coming due mid-session doesn't
  *  land at the bottom. */
-const SMART_ORDER = ['inbox', 'starred', 'snoozed', 'scheduled', 'today', 'sent', 'attachments', 'followup', 'outbox', 'calendar'];
+const SMART_ORDER = ['inbox', 'snoozed', 'scheduled', 'today', 'sent', 'attachments', 'followup', 'outbox', 'calendar'];
 function placeSmartRow(ul, li) {
   const rank = SMART_ORDER.indexOf(li.dataset.smart);
   const before = [...ul.children].find((x) => SMART_ORDER.indexOf(x.dataset.smart) > rank);
@@ -1047,14 +1056,11 @@ function placeSmartRow(ul, li) {
   paintSidebarActive();
 }
 
-/** All inboxes (or, with one account, its Inbox), optionally narrowed to the
- *  starred messages — the sidebar's "Starred" is the list's own starred filter
- *  (state.starredOnly) over All inboxes, the same view the old ★ toolbar
- *  button gave there. */
-async function openSmartInbox(starred) {
+/** All inboxes — or, with one account, its Inbox — without the starred filter
+ *  left over from wherever the list was before. */
+async function openSmartInbox() {
   if (!requireAccount()) return;
-  state.starredOnly = starred;
-  if (starred) state.unreadOnly = false;
+  state.starredOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
@@ -1073,15 +1079,15 @@ function renderSmartRows() {
   ul.innerHTML = '';
   // The calendar is on the rail, reachable with no mailbox at all.
   if (hasNoAccounts()) return;
-  const single = singleAccount();
-  const inbox = smartRow('inbox', single ? 'inbox' : 'all-inboxes', single ? 'Inbox' : 'All inboxes',
-    () => openSmartInbox(false), { count: unreadTotal() });
-  // "Mark all as read" for every account, or for the only one.
-  const inboxMenu = (x, y) => showAccountMenu(single ? activeAccounts()[0].id : 'all', x, y);
-  inbox.addEventListener('contextmenu', (e) => { e.preventDefault(); inboxMenu(e.clientX, e.clientY); });
-  bindLongPress(inbox, inboxMenu);
-  ul.appendChild(inbox);
-  ul.appendChild(smartRow('starred', 'star', 'Starred', () => openSmartInbox(true)));
+  // With one account its Inbox is the first folder of its tree already.
+  if (!singleAccount()) {
+    const inbox = smartRow('inbox', 'all-inboxes', 'All inboxes', () => openSmartInbox(), { count: unreadTotal() });
+    // "Mark all as read" for every account.
+    const inboxMenu = (x, y) => showAccountMenu('all', x, y);
+    inbox.addEventListener('contextmenu', (e) => { e.preventDefault(); inboxMenu(e.clientX, e.clientY); });
+    bindLongPress(inbox, inboxMenu);
+    ul.appendChild(inbox);
+  }
   appendSnoozedRow(ul);
   appendScheduledRow(ul);
   appendTodayRow(ul);
@@ -1091,7 +1097,25 @@ function renderSmartRows() {
   appendAttachmentsRow(ul);
   appendFollowUpRow(ul);
   appendOutboxRow(ul);
+  paintViewsSection();
+}
+
+/** The section around the fixed views: open until somebody folds it. */
+function paintViewsSection() {
+  const btn = $('#btn-views-toggle');
+  if (!btn) return;
+  const stored = openMap()[VIEWS_OPEN_KEY];
+  const open = stored === undefined || !!stored;
+  btn.setAttribute('aria-expanded', String(open));
+  $('.saved-chev', btn).innerHTML = iconHtml(open ? 'chevron-down' : 'chevron-right');
+  $('#folder-list').hidden = !open;
+  paintViewsCount();
   paintSidebarActive();
+}
+
+/** Folded, its header carries what "All inboxes" would show. */
+function paintViewsCount() {
+  setCount($('#btn-views-toggle'), $('#folder-list').hidden && !singleAccount() ? unreadTotal() : 0, { roll: true });
 }
 
 /** Everything that decides what the account stacks LOOK like, apart from the
@@ -1170,7 +1194,7 @@ function buildAccountStacks(host) {
       + (single ? '' : `<span class="acct-chev" aria-hidden="true">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</span>`);
     const menuAt = (x, y) => showAccountMenu(a.id, x, y);
     $('.acct-toggle', head).addEventListener('click', () => {
-      if (single) { openSmartInbox(false); return; }
+      if (single) { openSmartInbox(); return; }
       setOpenFlags([[treeKey(a.id), !open]]);
       renderAccounts();
     });
@@ -1239,8 +1263,8 @@ function folderRow(a, n, depth) {
  *  through switchAccount with the folder as its target, so the click loads one
  *  list rather than that account's Inbox first and then the folder. */
 async function openAccountFolder(accountId, path) {
-  // "Starred" is a destination in the sidebar, so leaving it for a folder
-  // leaves its filter behind too — or the folder would look all but empty.
+  // The starred filter stays behind with the folder it was set in — the next
+  // one would look all but empty.
   if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
@@ -1267,6 +1291,7 @@ const viewingFolder = (accountId, path) => state.currentAccount === accountId &&
 /** Numbers only, on what is already drawn. */
 function paintSidebarCounts() {
   setCount($('#folder-list li[data-smart="inbox"]'), unreadTotal());
+  paintViewsCount();
   paintListTitle();
   for (const head of $$('#account-list .acct-head[data-acct]')) {
     const a = state.accounts.find((x) => x.id === head.dataset.acct);
@@ -1290,8 +1315,6 @@ function paintSidebarCounts() {
 /** Lights the row for what the list is showing — one row, wherever it is. */
 function paintSidebarActive() {
   const cur = state.currentAccount, folder = state.currentFolder, saved = state.savedSearchId;
-  const singleId = singleAccount() ? activeAccounts()[0]?.id : null;
-  const onInbox = !saved && folder === 'INBOX' && (cur === 'all' || (singleId && cur === singleId));
   const mark = (li, on) => {
     li.classList.toggle('active', !!on);
     const b = li.querySelector(':scope > .tree-main');
@@ -1299,15 +1322,12 @@ function paintSidebarActive() {
   };
   for (const li of $$('#folder-list > li')) {
     const k = li.dataset.smart;
-    if (k === 'inbox') mark(li, onInbox && !state.starredOnly);
-    else if (k === 'starred') mark(li, onInbox && state.starredOnly);
+    if (k === 'inbox') mark(li, !saved && cur === 'all' && folder === 'INBOX');
     else if (k === 'sent') mark(li, !saved && cur === 'all' && folder === '__SENT__');
     else mark(li, !saved && li.dataset.path === folder);
   }
   for (const li of $$('#account-list li.tree-row')) {
-    // With one account its Inbox is also the "Inbox" row at the top; that one
-    // carries the highlight, so there are never two.
-    mark(li, !saved && !onInbox && li.dataset.acct === cur && li.dataset.path === folder);
+    mark(li, !saved && li.dataset.acct === cur && li.dataset.path === folder);
   }
   for (const li of $$('#saved-list > li')) mark(li, saved && li.dataset.path === savedSearchPath(saved));
   paintRail();
@@ -1371,6 +1391,23 @@ const LIST_LAYOUTS = [
   ['comfort', 'Comfort', 'layout'], ['wide', 'Wide', 'layout'],
 ];
 
+/** Where a message opens (settings.readingPane), in the View menu's order —
+ *  the same four as in Settings › Reading. */
+const READING_PANES = [
+  ['off', 'In place of the list', 'list'], ['right', 'Next to the list', 'layout'],
+  ['bottom', 'Below the list', 'layout'], ['window', 'In a new window', 'open-with'],
+];
+
+async function setReadingPane(pane) {
+  try {
+    state.settings = await saveServerSettings({ readingPane: pane });
+  } catch (err) {
+    toast('Save failed: ' + err.message);
+    return;
+  }
+  applyReadingPane();
+}
+
 async function setListLayout(layout) {
   try {
     state.settings = await saveServerSettings({ listLayout: layout });
@@ -1414,6 +1451,19 @@ function showViewMenu(anchor) {
   const r = anchor.getBoundingClientRect();
   const chosen = state.settings?.listLayout || 'preview';
   const items = [];
+  // Where a message opens. Not on a phone, which only ever has one column.
+  if (!isMobileViewport()) {
+    const pane = state.settings?.readingPane || 'off';
+    const now = READING_PANES.find(([key]) => key === pane);
+    items.push({
+      label: 'Open messages', icon: 'layout', hint: now ? I18n.t(now[1]) : '',
+      submenu: () => ({
+        title: 'Open messages',
+        items: READING_PANES.map(([key, label, icon]) => ({ label, icon, selected: pane === key, onClick: () => setReadingPane(key) })),
+      }),
+    });
+    items.push({ divider: true });
+  }
   // The fixed views that are not mail lists (Scheduled, Snoozed, Today, …)
   // have nothing to lay out, order or select — see applyScheduledChrome.
   if (!state.listChromeOff) {
@@ -3432,10 +3482,17 @@ function waitedFor(sentAt) {
   return I18n.t(days === 1 ? 'No reply for 1 day' : 'No reply for {n} days').replace('{n}', days);
 }
 
+/** The key the message of a Follow up or Snoozed entry is open under — what
+ *  the row carries as data-open-key, so the arrows of an open message can step
+ *  through those lists too (see stepRows). Empty when there is none to open. */
+const openKeyOf = (item) => (item.folder && item.uid != null
+  ? makeRowKey(item.accountId, item.folder, item.uid) : '');
+
 function followUpRow(item, { waiting = false } = {}) {
   const li = document.createElement('li');
   li.className = 'msg-row mr mr-x' + (waiting ? ' fu-waiting' : '');
   li.dataset.key = item.id;
+  li.dataset.openKey = openKeyOf(item);
   const a = state.accounts.find((x) => x.id === item.accountId);
   li.innerHTML = specialRowHtml({
     lead: avatarLead(item.to || '', item.to || ''),
@@ -3547,9 +3604,10 @@ async function paintToday({ quiet = false } = {}) {
     for (const it of items) ul.appendChild(row(it));
   };
   // One row in the preview row's shape (see specialRowHtml).
-  const line = (parts, onClick) => {
+  const line = (parts, onClick, openKey = '') => {
     const li = document.createElement('li');
     li.className = 'msg-row mr mr-x today-row';
+    if (openKey) li.dataset.openKey = openKey;
     li.innerHTML = specialRowHtml(parts);
     li.addEventListener('click', onClick);
     return li;
@@ -3566,7 +3624,7 @@ async function paintToday({ quiet = false } = {}) {
     lead: avatarLead(it.to || '', it.to || ''),
     title: `${esc(I18n.t('To:'))} ${esc(it.to || '—')}`, time: esc(waitedFor(it.sentAt)),
     sub: esc(it.subject || I18n.t('(no subject)')), tag: tagOf(it.accountId),
-  }, () => openFollowUpMessage(it)));
+  }, () => openFollowUpMessage(it), openKeyOf(it)));
   section('snooze', 'Coming back from snooze', back, 'Nothing snoozed until today', (it) => line({
     lead: avatarLead(it.fromName, it.fromAddr),
     title: esc(it.fromName || it.fromAddr || '—'),
@@ -3578,7 +3636,7 @@ async function paintToday({ quiet = false } = {}) {
     title: esc(m.from?.name || m.from?.address || '—'), time: esc(timeOf(new Date(m.date).getTime())),
     sub: esc(m.subject || I18n.t('(no subject)')),
     snip: m.preview ? `<span data-no-i18n>${esc(m.preview)}</span>` : '', tag: tagOf(m.account?.id),
-  }, () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account })));
+  }, () => openMessage({ ...m, folder: m.folder || 'INBOX', account: m.account }), rowKey({ ...m, folder: m.folder || 'INBOX' })));
   if (quiet && scroller) scroller.scrollTop = keepScroll;
 }
 
@@ -3925,6 +3983,7 @@ function snoozedRow(item) {
   const li = document.createElement('li');
   li.className = 'msg-row mr mr-x';
   li.dataset.key = item.id;
+  li.dataset.openKey = openKeyOf(item);
   // Overdue means the runner is working on it (or is about to). Only a repeated
   // failure is worth colouring differently, which lastError shows.
   const late = item.wakeAt < Date.now() - 60e3;
@@ -4760,6 +4819,7 @@ function scheduledRow(item) {
   const li = document.createElement('li');
   li.className = 'msg-row mr mr-x' + (state.openKey === item.id ? ' selected' : '');
   li.dataset.key = item.id;
+  li.dataset.openKey = item.id;
   // "Due in the past" means the runner is working on it (or is about to) — not
   // that anything is wrong, unless it has been failing, which lastError shows.
   const late = item.sendAt < Date.now() - 60e3;
@@ -4790,21 +4850,19 @@ function scheduledRow(item) {
 /**
  * Reads a queued message in the reading pane before it goes out.
  *
- * Always the pane, whatever readingPane is set to: the 'window' and 'off' modes
- * both address a message by folder + UID through message.html, and a message
- * that has not been sent has neither.
+ * Always in this window, whatever readingPane is set to: the 'window' mode
+ * addresses a message by folder + UID through message.html, and a message that
+ * has not been sent has neither.
  */
 async function openScheduledPreview(item) {
   navPush(); // hardware back closes the preview instead of exiting
   state.openKey = item.id;
+  SinglePane.enter();
   paintScheduled();
+  state.openRowIndex = stepRows().findIndex((x) => x.key === state.openKey);
   const view = $('#message-view');
   $('#empty-state').hidden = true;
   view.hidden = false;
-  if (isMobileViewport()) {
-    mobileListScroll = $('#msg-list').scrollTop;
-    $('#content').classList.add('mobile-show-message');
-  }
   view.classList.add('mv-placeholder');
   view.innerHTML = `<p style="color:var(--text-dim)">${esc(I18n.t('Loading message…'))}</p>`;
   // The phone's star and ⋯ belong to the message that was here; the queue has
@@ -4860,9 +4918,10 @@ function renderScheduledPreview(view, data, item) {
   // Same chrome as a real message (mountReadingChrome) minus everything that
   // needs a message on a server: the toolbar holds only the queue's ⋯.
   view.__row = null;
+  const nav = readingNavHtml();
   view.innerHTML = `
     <div class="mv-toolbar mv-toolbar-queue mv-chrome" role="toolbar" aria-label="${escAttr(I18n.t('Message actions'))}">
-      <span class="mv-tb-gap"></span>
+      ${nav.back}<span class="mv-tb-gap"></span>${nav.steps}
       <button type="button" class="mv-tb-btn" id="mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
     </div>
     <h1 class="mv-title mv-chrome" data-no-i18n>${esc(data.subject || I18n.t('(no subject)'))}</h1>
@@ -4887,6 +4946,11 @@ function renderScheduledPreview(view, data, item) {
   const card = $('.mv-card', view);
   card.__frameOpts = { html: data.html || undefined, text: data.text, fontFamily, fontSize, fontOverride, fonts: state.customFonts, expandQuote: true };
   $('.mv-body-slot', view).appendChild(MessageFrame.create({ ...card.__frameOpts, ...themeColorsForFrame() }));
+  $('.mv-toolbar', view).addEventListener('click', (e) => {
+    const b = e.target.closest('.mv-tb-nav[data-act]');
+    if (b) readingAct(b.dataset.act, b);
+  });
+  syncReadingNav();
   $('#mv-more', view).addEventListener('click', (e) => {
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
@@ -5002,13 +5066,13 @@ function offlineScopes() {
  * is at the bottom of a full-screen list) looks like the tap did nothing.
  * Navigating starts at the top; a plain refresh of the same view deliberately
  * does NOT move, so nothing yanks the list out from under someone reading it.
- * mobileListScroll goes with it — it's the position closeMessage() restores,
+ * SinglePane's position goes with it — it's the one closeMessage() restores,
  * and it belongs to the page that just went away. */
 function scrollListToTopOnNavigation() {
   const key = messageViewKey();
   if (key === lastMessageViewKey) return;
   lastMessageViewKey = key;
-  mobileListScroll = 0;
+  SinglePane.resetScroll();
   const ul = $('#msg-list');
   if (ul) ul.scrollTop = 0;
 }
@@ -5035,6 +5099,9 @@ async function loadMessages() {
   // last word on which view is showing belongs here, next to the code that
   // fills it.
   if (Calendar.isOpen()) Calendar.close();
+  // A search or a filter while a message fills the area: its results are the
+  // answer, so the message makes room for them.
+  SinglePane.leaveIfListChanged();
   // No mailbox: there is nothing to list, and asking would only produce
   // "No mail account selected" from the server. The empty state stays put.
   if (hasNoAccounts()) { renderNoAccountState(); return; }
@@ -5100,6 +5167,7 @@ async function loadMessages() {
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   state.total = data.total;
+  state.pageSize = data.pageSize || 0;
   state.listLocal = !!data._local;
   state.searchScopeUsed = data.scope || null;
   // Accounts a filetype: search could not cover — see attachmentSearchGaps in
@@ -7243,7 +7311,7 @@ function applyListLayout() {
 }
 /** Set once a list has been drawn at all — see applyListLayout. */
 let listPainted = false;
-matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) applyListLayout(); });
+matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) { applyListLayout(); SinglePane.sync(); if (listPainted) placePagerRow(); } });
 
 /** Settings › accountColorStyle, as a data attribute app.css keys off. The
  *  colour itself rides on each row as --acct (see buildRow). */
@@ -7260,8 +7328,7 @@ function groupHeadRow(group) {
   return li;
 }
 
-/** Mirrors the per-tab list filters onto their buttons, and onto the
- *  sidebar, whose "Starred" row is the same filter seen from there. Needed
+/** Mirrors the per-tab list filters onto their buttons. Needed
  *  wherever the state changes without a click on the button itself (the
  *  sidebar rows, opening a saved search). */
 function syncFilterButtons() {
@@ -7374,11 +7441,22 @@ function pagerEl() {
 }
 
 /** Puts the pager row at the end of #msg-list (once), if there is anything to
- *  page — a list that fits on one page needs no "1–12 of 12". */
+ *  page — a list that fits on one page needs no "1–12 of 12". A list with the
+ *  whole width to itself has room for it in the header, where it can be
+ *  reached without scrolling to the end first. */
 function placePagerRow() {
   const ul = $('#msg-list');
   const pager = pagerEl();
   if (!ul) return;
+  const slot = $('#list-pager-slot');
+  if (slot && SinglePane.active() && !isMobileViewport()) {
+    const old = pager.closest('.list-pager-row');
+    if (pager.parentElement !== slot) slot.appendChild(pager);
+    old?.remove();
+    slot.hidden = !pager.dataset.show;
+    return;
+  }
+  if (slot) slot.hidden = true;
   let row = pager.parentElement?.classList.contains('list-pager-row') ? pager.parentElement : null;
   if (!row) {
     row = document.createElement('li');
@@ -7535,8 +7613,9 @@ function navCollapseOneLevel() {
 // those were allowed to use up an entry, the press after it would have none
 // left to land on and would leave the app. One entry always stays in place,
 // so the app is only ever left through the OS's own app switcher.
-window.addEventListener('popstate', () => {
-  if (!shouldTrapBackNav()) return;
+window.addEventListener('popstate', (e) => {
+  // On a desktop there is one entry to come back from: the open message.
+  if (SinglePane.onPopState(e) || !shouldTrapBackNav()) return;
   navCollapseOneLevel();
   navPush();
 });
@@ -7545,10 +7624,10 @@ window.addEventListener('popstate', () => {
  * Escape dismisses the topmost overlay — the keyboard's version of the back
  * key, and the same front-to-back order navCollapseOneLevel documents.
  *
- * Only the OVERLAY levels, deliberately: Escape stops at the last dialog and
- * does not carry on into in-page navigation the way back does. Closing the
- * message you are reading is arguable; switching account back to All inboxes,
- * which is where that chain ends, plainly is not what Escape means.
+ * The OVERLAY levels, and then a message that covers the list (it is one, in
+ * the one-column mode). It does not carry on into in-page navigation the way
+ * back does: switching account back to All inboxes, which is where that chain
+ * ends, plainly is not what Escape means.
  *
  * Everything above Settings owns its own Escape already (Dialog, the theme
  * picker, the attachment viewer, compose — each with its own close semantics,
@@ -7564,7 +7643,16 @@ document.addEventListener('keydown', (e) => {
   //  Settings collapses its inner levels first (the Filters tab's editor back
   //  to the filter list), exactly as the back key does.
   if (Settings.isOpen()) { if (!Settings.collapseOneLevel()) Settings.close(); return; }
-  if (Analytics.isOpen()) { Analytics.close(); }
+  if (Analytics.isOpen()) { Analytics.close(); return; }
+  if (isUserMenuOpen() || isSidebarSheetOpen()) return;
+  // Not out of a field: Escape there belongs to the field (the search box).
+  if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+  if (SinglePane.showing()) { e.preventDefault(); closeMessage(); }
+});
+// Escape pressed with the caret inside the message, whose frame has its own
+// document (messageFind.js passes it on when there is no find bar to close).
+document.addEventListener('hmelj:frame-escape', () => {
+  if (SinglePane.showing() && !ctxMenu && !document.querySelector('.dialog-backdrop')) closeMessage();
 });
 
 /** Native Android app shell's hardware back button hook (a separate project —
@@ -7587,7 +7675,6 @@ window.__hmeljHandleBack = () => navCollapseOneLevel();
 window.__hmailHandleBack = window.__hmeljHandleBack;
 
 /* ---------- message view ---------- */
-let mobileListScroll = 0;
 function isMobileViewport() { return matchMedia('(max-width: 900px)').matches; }
 
 /** The folder column on a phone: a sheet from the bottom edge (mobil-02),
@@ -7877,20 +7964,22 @@ function closeMessage() {
   // about to be gone.
   MessageFind.close();
   const hadOpen = state.openKey !== null;
+  const lastKey = state.openKey;
   state.openKey = null;
   $('#message-view').hidden = true;
   $('#empty-state').hidden = false;
-  if (isMobileViewport()) {
-    $('#content').classList.remove('mobile-show-message');
-    const list = $('#msg-list');
-    requestAnimationFrame(() => { list.scrollTop = mobileListScroll; });
-  }
+  const covered = SinglePane.leave();
+  // The list comes back with the mark on what was just read, and the keyboard
+  // carries on from there. Not on a phone, which has no such mark.
+  if (covered && !isMobileViewport() && state.messages.some((m) => rowKey(m) === lastKey)) state.cursorKey = lastKey;
   // Drop the "selected" highlight from whichever row was open — otherwise
   // it stays marked (buildRow keys it off state.openKey) even after the
   // mobile back button returns to the list, well past the point it means
   // anything. Callers that immediately reload the list anyway (loadMessages/
   // reconcileMessages) will just render again on top of this harmlessly.
   if (hadOpen) renderList();
+  // Exactly where it was scrolled to — after the repaint, which empties it.
+  if (covered) SinglePane.restoreList(lastKey);
 }
 
 /* ---------- swipe between messages (phone) ----------
@@ -7903,25 +7992,71 @@ function closeMessage() {
  * and a sideways drag there means panning a wide newsletter.
  */
 
-/** Open the row `delta` places from the one being read (+1 below, -1 above).
- *  Within the page on screen — at either end it says so instead of guessing. */
+/** The rows a message can be stepped through, as { key, open }: the message
+ *  list's own, or — in Today, Snoozed, Scheduled and Follow up, which are not
+ *  made of state.messages — whatever rows there open a message. */
+function stepRows() {
+  const special = $$('#msg-list .msg-row[data-open-key]:not([data-open-key=""])');
+  if (special.length) return special.map((li) => ({ key: li.dataset.openKey, open: () => li.click() }));
+  return renderedRows().map((m) => ({ key: rowKey(m), open: () => openMessage(m, { stepped: true }) }));
+}
+const listPaging = (count) => {
+  const paged = !$('#msg-list .msg-row[data-open-key]');
+  return { count, page: paged ? state.page : 1, pageSize: paged ? state.pageSize || 0 : 0, total: paged ? state.total : count };
+};
+
+/** Open the row `delta` places from the one being read (+1 below, -1 above),
+ *  going on to the next page of the list where this one ends. */
 function stepMessage(delta) {
-  const rows = renderedRows();
-  let at = rows.findIndex((x) => rowKey(x) === state.openKey);
-  let known = at >= 0;
+  const rows = stepRows();
+  let at = rows.findIndex((x) => x.key === state.openKey);
   // The open row has gone from the list (read, with "unread only" on): what
   // was below it has moved up into its place.
-  if (!known && Number.isInteger(state.openRowIndex) && state.openRowIndex >= 0) {
+  if (at < 0 && Number.isInteger(state.openRowIndex) && state.openRowIndex >= 0) {
     at = delta > 0 ? state.openRowIndex - 1 : state.openRowIndex;
-    known = true;
-  }
-  const next = known ? rows[at + delta] : null;
-  if (!next) {
-    toast(I18n.t(delta > 0 ? 'This is the last message on this page' : 'This is the first message on this page'));
+  } else if (at < 0) return false;
+  const to = SinglePane.stepTarget(at, delta, listPaging(rows.length));
+  if (!to) {
+    toast(I18n.t(delta > 0 ? 'This is the last message' : 'This is the first message'));
     return false;
   }
-  openMessage(next, { stepped: true });
+  if (to.page) stepToPage(to); else rows[to.index].open();
   return true;
+}
+
+async function stepToPage({ page, end }) {
+  const from = state.openKey;
+  state.page = page;
+  SinglePane.followList();
+  await loadMessages();
+  // Closed, or something else opened, while the page was on its way.
+  if (state.openKey !== from || state.page !== page) return;
+  const rows = stepRows();
+  (end === 'last' ? rows[rows.length - 1] : rows[0])?.open();
+}
+
+/** "3 of 120" and the two arrows beside it, in the toolbar of an open message
+ *  (they only show in the one-column mode, see app.css). */
+function readingNavHtml() {
+  const btn = (act, icon, label) => `<button type="button" class="mv-tb-btn mv-tb-nav" data-act="${act}" title="${escAttr(I18n.t(label))}" aria-label="${escAttr(I18n.t(label))}">${iconHtml(icon)}</button>`;
+  return {
+    back: btn('back', 'arrow-left', 'Back to the list') + '<span class="mv-tb-sep mv-tb-nav" aria-hidden="true"></span>',
+    steps: `<span class="mv-tb-pos mv-tb-nav" data-no-i18n></span>${btn('prev', 'chevron-left', 'Previous message')}${btn('next', 'chevron-right', 'Next message')}`,
+  };
+}
+function syncReadingNav() {
+  const pos = $('#message-view .mv-tb-pos');
+  if (!pos) return;
+  const rows = stepRows();
+  const at = rows.findIndex((x) => x.key === state.openKey);
+  const paging = listPaging(rows.length);
+  const p = SinglePane.position(at, paging);
+  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString()).replace('{n}', p.n.toLocaleString()) : '';
+  const known = at >= 0 || state.openRowIndex >= 0;
+  for (const [act, delta] of [['prev', -1], ['next', 1]]) {
+    const b = $(`#message-view .mv-tb-nav[data-act="${act}"]`);
+    if (b) b.disabled = !known || (at >= 0 && !SinglePane.stepTarget(at, delta, paging));
+  }
 }
 
 function bindMessageSwipe() {
@@ -7987,18 +8122,16 @@ async function openMessage(m, { stepped = false } = {}) {
   const s = state.settings;
   const msgFolder = m.folder || state.currentFolder;
   const msgAccount = m.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null);
-  if (s.readingPane === 'window') {
+  // Never on a phone: a window is a tab there, with no way back to the list.
+  if (s.readingPane === 'window' && !isMobileViewport()) {
     window.open(`/message.html#${encodeURIComponent(msgFolder)}/${encodeURIComponent(m.uid)}/${encodeURIComponent(msgAccount || '')}`, '_blank', 'width=860,height=720');
     scheduleMarkRead(m);
     return;
   }
-  if (s.readingPane === 'off') {
-    window.location.hash = `#msg/${encodeURIComponent(msgFolder)}/${encodeURIComponent(m.uid)}`;
-  }
   // A message reached by swiping from another (stepMessage) replaces it rather
   // than stacking on it: Back still goes straight to the list, however many
   // messages were swiped through on the way.
-  if (!stepped) navPush(); // hardware back closes this message instead of exiting — see the block above closeMessage()
+  if (!stepped && !(SinglePane.active() && SinglePane.showing())) navPush(); // hardware back closes this message instead of exiting — see the block above closeMessage()
   clearMarkReadTimers(); // whatever was open is being replaced — it no longer counts as "read for long enough"
   state.openKey = rowKey(m);
   // The message being left must not answer for this one: replyFromRow takes
@@ -8007,22 +8140,18 @@ async function openMessage(m, { stepped = false } = {}) {
   state.openMessage = null;
   // Unread first: hold this row in the unread half while it is being read.
   stickyOpen = unreadFirstActive() && rowUnread(m) ? { key: state.openKey, view: listView() } : null;
+  // One column (a phone, or the "in the same window" mode): the message takes
+  // the list's place, and Back returns to it exactly where it was scrolled to
+  // — which is why this comes before the list is painted again.
+  SinglePane.enter(m);
   renderList();
   // Where it sits in the list, for stepMessage: with "unread only" on, the row
   // being read can drop out of the list once it is marked read, and the swipe
   // has to carry on from where it was rather than from nowhere.
-  state.openRowIndex = renderedRows().findIndex((x) => rowKey(x) === state.openKey);
+  state.openRowIndex = stepRows().findIndex((x) => x.key === state.openKey);
   const view = $('#message-view');
   $('#empty-state').hidden = true;
   view.hidden = false;
-  // Mobile: switch from list to a full-screen message view (back button
-  // returns to the list, restoring exactly where it was scrolled to).
-  if (isMobileViewport()) {
-    // Not when stepping: the list is hidden behind the message then, and its
-    // scrollTop would overwrite where the person had actually scrolled it to.
-    if (!stepped) mobileListScroll = $('#msg-list').scrollTop;
-    $('#content').classList.add('mobile-show-message');
-  }
   // mv-placeholder makes the view fill the pane and centre its one child, the
   // way .empty-state next to it already does — a transient one-liner pinned to
   // the top-left corner of an otherwise empty pane reads as a rendering glitch.
@@ -9224,8 +9353,9 @@ function mountReadingChrome(view, row, subject) {
   bar.className = 'mv-toolbar mv-chrome';
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', I18n.t('Message actions'));
-  bar.innerHTML = `${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('read', 'mail', 'Mark as unread')}${btn('snooze', 'snooze', 'Snooze')}${btn('move', 'move', 'Move')}${btn('star', 'star', 'Star', ' aria-pressed="false"')}
-    <span class="mv-tb-gap"></span>${btn('more', 'more', 'More actions', ' aria-haspopup="menu"')}`;
+  const nav = readingNavHtml();
+  bar.innerHTML = `${nav.back}${btn('archive', 'archive', 'Move to Archive')}${btn('delete', 'trash', 'Delete')}${btn('read', 'mail', 'Mark as unread')}${btn('snooze', 'snooze', 'Snooze')}${btn('move', 'move', 'Move')}${btn('star', 'star', 'Star', ' aria-pressed="false"')}
+    <span class="mv-tb-gap"></span>${nav.steps}${btn('more', 'more', 'More actions', ' aria-haspopup="menu"')}`;
   const title = document.createElement('h1');
   title.className = 'mv-title mv-chrome';
   title.setAttribute('data-no-i18n', '');
@@ -9263,6 +9393,9 @@ async function readingAct(act, anchor) {
     if (listed && !state.messages.includes(row) && state.openKey === rowKey(row)) closeMessage();
   };
   switch (act) {
+    case 'back': closeMessage(); break;
+    case 'prev': stepMessage(-1); break;
+    case 'next': stepMessage(1); break;
     case 'archive': if (row) { quickRefile(row, 'archive'); closeIfGone(); } break;
     case 'delete': if (row) { await quickDelete(row); closeIfGone(); } break;
     case 'read': if (row) quickToggleRead(row); break;
@@ -9282,6 +9415,7 @@ function syncReadingChrome() {
   const top = $('#mv-top-actions');
   const open = view && !view.hidden && view.__row && view.querySelector(':scope > .mv-toolbar');
   if (top) top.hidden = !open;
+  if (view && !view.hidden) syncReadingNav();
   if (!open) return;
   const row = openRow(view);
   const card = primaryCard(view);
@@ -9346,6 +9480,8 @@ async function reloadCard(card, { allowImages = false } = {}) {
 function dropOpenCard(entry) {
   const cards = $$('#message-view .mv-card');
   if (cards.length < 2) return false;
+  // The list's row stands for all of them: with it, the whole pane goes.
+  if (entry.threadUids?.length > 1 && state.openKey === rowKey(entry)) return false;
   const card = cards.find((c) => c.__listEntry && rowKey(c.__listEntry) === rowKey(entry));
   if (!card) return false;
   card.remove();
@@ -10058,7 +10194,9 @@ function applyReadingPane() {
   // classList.add/remove (not className=) so it doesn't clobber the
   // mobile-show-message class toggled independently in openMessage/closeMessage.
   c.classList.remove('pane-right', 'pane-bottom', 'pane-window', 'pane-off');
-  c.classList.add('pane-' + (state.settings.readingPane || 'right'));
+  c.classList.add('pane-' + (state.settings.readingPane || 'off'));
+  SinglePane.sync();
+  if (listPainted) placePagerRow();
 }
 
 /* ---------- toolbar actions ---------- */
@@ -10380,6 +10518,15 @@ function bindToolbar() {
   $('#btn-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
   // Folds the whole sidebar open or shut in one go (see toggleWholeTree).
   $('#btn-tree-toggle')?.addEventListener('click', () => toggleWholeTree());
+  $('#btn-views-toggle')?.addEventListener('click', () => {
+    setOpenFlags([[VIEWS_OPEN_KEY, $('#folder-list').hidden]]);
+    paintViewsSection();
+  });
+  $('#btn-select-page')?.addEventListener('click', () => {
+    if (!requireAccount()) return;
+    setSelectMode(true);
+    selectWhere(null);
+  });
   $('#btn-saved-toggle')?.addEventListener('click', () => {
     setOpenFlags([[SAVED_OPEN_KEY, $('#saved-list').hidden]]);
     renderSavedSearches();

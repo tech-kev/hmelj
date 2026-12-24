@@ -115,7 +115,9 @@ export const DEFAULT_SETTINGS = {
   dateFormat: 'DD.MM.YYYY', // DD.MM.YYYY | MM/DD/YYYY | YYYY-MM-DD | D MMM YYYY
   autoMarkRead: 'delay', // never | immediate | delay | manual (icon click only)
   autoMarkReadDelay: 2, // seconds
-  readingPane: 'right', // right | bottom | window | off
+  // Where a message opens: 'off' = in place of the list (one column), or a
+  // pane to the right of / below it, or a window of its own.
+  readingPane: 'off', // off | right | bottom | window
   composeFormat: 'html', // html | plain
   composeFont: 'system-ui', // default font for the rich composer (Settings > Compose). One of compose.js's FONTS — SPECIFIC named faces, not the generic keywords uiFont/messageFont use: this one is written into mail somebody else's client renders. 'system-ui' means no font-family at all, i.e. the reader's own default.
   // Address-book upkeep, both opt-out — see server/contacts.js for why they are

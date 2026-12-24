@@ -504,7 +504,7 @@ const Settings = (() => {
 
   function readingHtml() {
     return `<div class="set-grid">
-      ${field('Reading pane', sel('s-pane', [['right', 'Right side'], ['bottom', 'Bottom'], ['window', 'New window'], ['off', 'List only']], draft.readingPane))}
+      ${field('Open messages', sel('s-pane', [['off', 'In place of the list'], ['right', 'Next to the list'], ['bottom', 'Below the list'], ['window', 'In a new window']], draft.readingPane))}
       ${field('Auto mark as read', sel('s-amr', [['immediate', 'Immediately on open'], ['delay', 'After a delay'], ['manual', 'Only via icon in list'], ['never', 'Never']], draft.autoMarkRead))}
       ${field('Mark-as-read delay (seconds)', num('s-amr-delay', draft.autoMarkReadDelay, 0, 120), 'Used when "After a delay" is selected.')}
       ${field('External images', sel('s-ext', [['always', 'Always load'], ['trusted', 'Only from trusted domains'], ['ask', 'Ask per message'], ['never', 'Never load']], draft.externalImages), '', { sub: 'Protects against tracking pixels' })}

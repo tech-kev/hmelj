@@ -1850,7 +1850,16 @@
     "Theme and fonts are kept on this device only.": "Tema in pisave veljajo samo za to napravo.",
     "Switch folder": "Zamenjaj mapo",
     "Find a setting": "Poišči nastavitev",
-    "Nothing matches": "Ni zadetkov"
+    "Nothing matches": "Ni zadetkov",
+    "Views": "Pogledi",
+    "Open messages": "Odpiranje sporočil",
+    "In place of the list": "Namesto seznama",
+    "Next to the list": "Poleg seznama",
+    "Below the list": "Pod seznamom",
+    "In a new window": "V novem oknu",
+    "{i} of {n}": "{i} od {n}",
+    "This is the last message": "To je zadnje sporočilo",
+    "This is the first message": "To je prvo sporočilo"
   },
   "prefixes": [
     [

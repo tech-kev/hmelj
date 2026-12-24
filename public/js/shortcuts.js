@@ -23,7 +23,7 @@
 //      its own document, so the keydown never reaches this listener at all.
 //      messageFrame.js forwards those out as a postMessage; see onFrameKey.
 /* global $, $$, state, quickToggleRead, quickDelete, quickRefile, refileFor,
-   openMessage, closeMessage, navCollapseOneLevel, renderedRows, snoozeRow,
+   openMessage, closeMessage, stepMessage, SinglePane, navCollapseOneLevel, renderedRows, snoozeRow,
    Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame,
    I18n, toast, esc, openFolder, rowUids, listedFolderFor, showMessageMenu */
 
@@ -85,17 +85,29 @@ const Shortcuts = (() => {
     return null;
   }
 
+  /** Is a message filling the area in place of the list (singlePane.js)? */
+  const reading = () => typeof SinglePane !== 'undefined' && state.openKey != null && SinglePane.showing();
+
   /** Where the keyboard is. Falls back to the OPEN message, so clicking a
    *  message and then pressing a key does the obvious thing without having to
    *  arrow onto it first, and to the first row when neither is set. */
   function current() {
     const all = rows();
     if (!all.length) return null;
+    // A message that covers the list is what every key means then: the cursor
+    // is on a row nobody can see.
+    if (reading()) return all.find((m) => rowKey(m) === String(state.openKey)) || null;
     const want = String(state.cursorKey ?? state.openKey ?? '');
     return all.find((m) => rowKey(m) === want) || all[0];
   }
 
-  function moveCursor(delta) {
+  function moveCursor(delta, desc = '') {
+    if (reading()) {
+      // Letters go to the next message; the arrows scroll the one being read.
+      if (desc.startsWith('arrow')) $('#reading-pane').scrollBy({ top: delta * 90 });
+      else stepMessage(delta);
+      return;
+    }
     const all = rows();
     if (!all.length) return;
     const want = String(state.cursorKey ?? state.openKey ?? '');
@@ -143,10 +155,10 @@ const Shortcuts = (() => {
    * "ctrl+q", "shift+/", "delete", "j". Every handler is a call into app.js.
    */
   const BINDINGS = [
-    { keys: ['j', 'arrowdown'], help: 'Next message', run: () => moveCursor(1) },
-    { keys: ['k', 'arrowup'], help: 'Previous message', run: () => moveCursor(-1) },
+    { keys: ['j', 'arrowdown'], help: 'Next message', run: (desc) => moveCursor(1, desc) },
+    { keys: ['k', 'arrowup'], help: 'Previous message', run: (desc) => moveCursor(-1, desc) },
     { keys: ['enter', 'o'], help: 'Open', run: () => actOnCursor((m) => openMessage(m), { advance: false }) },
-    { keys: ['u'], help: 'Back to the list', run: () => navCollapseOneLevel() },
+    { keys: ['u'], help: 'Back to the list', run: () => (reading() ? closeMessage() : navCollapseOneLevel()) },
     { keys: ['c'], help: 'Compose', run: () => Compose.open() },
     { keys: ['/'], help: 'Search', run: () => { const el = $('#search-input'); el?.focus(); el?.select(); } },
 
@@ -275,7 +287,7 @@ const Shortcuts = (() => {
     // Caught so one broken binding cannot wedge the keyboard — but logged
     // loudly, because a silently swallowed throw here is exactly what made a
     // whole broken cursor layer look like "the key does nothing".
-    try { binding.run(); } catch (err) { console.error(`Shortcut "${desc}" failed:`, err); }
+    try { binding.run(desc); } catch (err) { console.error(`Shortcut "${desc}" failed:`, err); }
     return true;
   }
 

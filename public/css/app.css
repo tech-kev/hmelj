@@ -515,7 +515,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
    almost touching. */
 .content { flex: 1; display: flex; min-width: 0; padding: 0 12px 12px 0; gap: 4px; }
 .content.pane-bottom { flex-direction: column; gap: 12px; }
-.content.pane-off .reading-pane { display: none; }
 
 .msg-list-pane {
   flex: 1; min-width: 320px; display: flex; flex-direction: column;
@@ -523,7 +522,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 }
 .content.pane-right .msg-list-pane { max-width: 46%; }
 .content.pane-off .msg-list-pane, .content.pane-window .msg-list-pane { max-width: none; }
-.content.pane-window .reading-pane { display: none; }
+/* pane-off and pane-window: "One column" at the end of the file. */
 
 .list-search-bar {
   display: flex; align-items: center; gap: 8px;
@@ -2976,14 +2975,12 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   .content { padding: 0; gap: 0; }
   #content.mobile-show-message .msg-list-pane { display: none; }
   #content:not(.mobile-show-message) .reading-pane { display: none; }
-  /* Beats .content.pane-off/.pane-window .reading-pane { display: none }
-     (both unconditional, desktop-oriented rules) — on mobile a message is
-     always shown full-screen when open, regardless of that desktop setting. */
+  /* On mobile a message is always shown full-screen when open, regardless of
+     the desktop setting. */
   #content.mobile-show-message .reading-pane { display: block; }
   /* #content (not .content) so this reliably beats .content.pane-right
      .msg-list-pane { flex: 0 0 var(--list-col) } further down — that rule's
-     3 classes still lose to an ID regardless of source order, which matters
-     here since the default readingPane setting is "right". */
+     3 classes still lose to an ID regardless of source order. */
   #content .msg-list-pane, #content .reading-pane { border-radius: 0; max-width: none; min-width: 0; flex: 1 1 auto; }
   /* Same story as .list-search-bar's inset below: with a message open the
      reading pane IS the screen, so this sticky row is what sits under the
@@ -3575,7 +3572,7 @@ body.no-accounts .col-head { display: none !important; }
 /* The account switcher has nothing to switch between, and the folder tree has
    no folders — leave the sidebar shell so the layout does not jump. */
 body.no-accounts #account-list,
-body.no-accounts #folder-list { display: none; }
+body.no-accounts #views-section { display: none; }
 
 /* Deliberately NOT .empty-state — that class already belongs to the reading
    pane's "Select a message to read it here" (see above), and reusing it here
@@ -4103,17 +4100,10 @@ body.calendar-mode .calendar-pane { display: flex; }
 .accounts-head .icon-btn { width: 32px; height: 32px; color: var(--text-dim); }
 .accounts-head .icon-btn .app-icon { font-size: calc(16px * var(--ui-scale)); }
 
-/* The stacks. Folded, two cards peek out underneath — the design's way of
-   saying "there is more in here" without a row of its own. */
-.account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; }
-.acct-stack { position: relative; margin-bottom: 10px; }
-.acct-stack.shut { margin-bottom: 18px; }
-.acct-stack.shut::before, .acct-stack.shut::after {
-  content: ''; position: absolute; box-sizing: border-box; border: 1px solid var(--border); pointer-events: none;
-}
-.acct-stack.shut::before { left: 7px; right: 7px; bottom: -5px; height: 20px; border-radius: 12px; background: var(--surface); }
-.acct-stack.shut::after { left: 15px; right: 15px; bottom: -9px; height: 16px; border-radius: 10px; background: var(--surface-2); clip-path: inset(11px 0 0 0); }
-.acct-card { position: relative; z-index: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 4px; }
+/* One section per account: its head, and under it — opened — its folders. */
+.account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
+.acct-stack { position: relative; }
+.acct-stack.open:not(:last-child) { margin-bottom: 8px; }
 .acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
@@ -4227,7 +4217,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 /* The calendar's own list takes the column while the calendar is open; the
    mail rows step aside (body.calendar-mode, set by calendar.js). */
 body.calendar-mode #folder-list, body.calendar-mode #accounts-head,
-body.calendar-mode #account-list, body.calendar-mode #saved-section { display: none; }
+body.calendar-mode #account-list, body.calendar-mode .saved-section { display: none; }
 
 /* --- the two cards --- */
 .content { padding: 14px 14px 14px 0; gap: 4px; }
@@ -4465,31 +4455,12 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .sidebar-actions, #accounts-head { display: none; }
   .sidebar-scroll { padding: 0 0 calc(28px + var(--sab)); overscroll-behavior: contain; }
 
-  /* The four fixed views as tiles, two by two; the further ones (Today, All
-     sent, Attachments, Follow up, Outbox) as full rows under them. */
-  #folder-list.smart-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
-  #folder-list > li { grid-column: 1 / -1; padding: 0; }
-  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) {
-    grid-column: auto; position: relative; min-height: 72px; padding: 0;
-    border-radius: 16px; background: var(--surface); color: var(--text);
-  }
-  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) .tree-main {
-    height: auto; min-height: 72px; flex-direction: column; align-items: flex-start; justify-content: space-between;
-    gap: 8px; padding: 12px 14px; border-radius: 16px; font-weight: 600;
-  }
-  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) .tree-main .f-icon { font-size: calc(20px * var(--ui-scale)); }
-  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) .tree-name { width: 100%; }
-  #folder-list > li:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) > .f-count {
-    position: absolute; top: 12px; right: 14px; margin: 0; padding: 0; height: 20px; line-height: 20px;
-    background: none; font-size: calc(18px * var(--ui-scale)); font-weight: 700; pointer-events: none;
-  }
-  #folder-list > li.active:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]) {
-    background: var(--accent-soft); color: var(--accent-ink);
-  }
-  #folder-list > li:not(:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"])) .tree-main { padding-left: 14px; }
-  /* The grid's gap is for the tiles; the rows under them sit flush. */
-  #folder-list > li:not(:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"]))
-    + li:not(:is([data-smart="inbox"], [data-smart="starred"], [data-smart="snoozed"], [data-smart="scheduled"])) { margin-top: -8px; }
+  /* The fixed views as tiles, two by two, under the accounts. */
+  #folder-list.smart-list:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
+  #folder-list > li { padding: 0 4px 0 0; border-radius: 14px; background: var(--surface); }
+  #folder-list > li.active { background: var(--accent-soft); }
+  #folder-list > li .tree-main { padding-left: 14px; font-size: calc(15px * var(--ui-scale)); }
+  .views-section { margin-top: 10px; }
 
   /* Rows 48px, the account head 56px with a 36px avatar (prototype .fr). */
   .sidebar .tree-row, .sidebar .tree-chev { min-height: 48px; }
@@ -4500,9 +4471,9 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .sidebar .tree-chev .app-icon { font-size: calc(18px * var(--ui-scale)); }
   .sidebar .tree-guide { width: 21px; }
   .sidebar .f-count { height: 24px; line-height: 24px; border-radius: 12px; padding: 0 9px; font-size: calc(14px * var(--ui-scale)); }
-  .acct-card { border-radius: 18px; }
-  .acct-stack.shut::before { left: 8px; right: 8px; bottom: -5px; height: 24px; border-radius: 16px; }
-  .acct-stack.shut::after { left: 16px; right: 16px; bottom: -10px; height: 24px; border-radius: 14px; clip-path: inset(14px 0 0 0); }
+  .acct-stack { background: var(--surface); border-radius: 18px; padding: 4px; }
+  .account-list { gap: 8px; }
+  .acct-stack.open:not(:last-child) { margin-bottom: 0; }
   .acct-head, .acct-toggle { min-height: 56px; }
   .acct-toggle { gap: 12px; padding-left: 8px; }
   .acct-avatar { width: 36px; height: 36px; border-radius: 12px; font-size: calc(15px * var(--ui-scale)); }
@@ -4857,4 +4828,180 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-theme-pv .pv-ln { height: 6px; }
   #settings-modal .set-theme-name { font-size: calc(15px * var(--ui-scale)); }
   #settings-modal .set-theme-note { margin: 0 4px 14px; }
+}
+
+/* ===== One column: the list, and a message in its place =====
+   settings.readingPane 'off' (the default) and 'window'. The list has the
+   whole width, under a search field of its own; an opened message replaces it
+   (#content.mobile-show-message, set by singlePane.js on every screen size).
+   Desktop only: up to 900px the phone rules above do the same job. */
+.list-check, .mv-tb-nav { display: none; }
+.list-pager-slot { display: contents; }
+.list-pager-slot[hidden] { display: none; }
+.reading-pane:focus { outline: none; } /* focused by singlePane.js, for the arrow keys */
+
+@media (min-width: 901px) {
+  .content:is(.pane-off, .pane-window) { --search-h: calc(46px * max(1, var(--ui-scale))); --search-gap: 12px; flex-direction: column; gap: 0; }
+
+  /* The search field stands on the page background, the card starts under it.
+     The pane itself cannot clip any more (the field's suggestions and its form
+     hang out of it), so the card is drawn behind the rest. */
+  .content:is(.pane-off, .pane-window) .msg-list-pane {
+    position: relative; isolation: isolate; min-height: 0; overflow: visible; background: none; border-radius: 0;
+  }
+  .content:is(.pane-off, .pane-window) .msg-list-pane::before {
+    content: ''; position: absolute; inset: calc(var(--search-h) + var(--search-gap)) 0 0; z-index: -1;
+    border-radius: 18px; background: var(--surface);
+  }
+  .content:is(.pane-off, .pane-window) .list-head {
+    flex-flow: row wrap; align-items: center; gap: 0 10px; padding: 0 12px 0 16px;
+  }
+  .content:is(.pane-off, .pane-window) .list-search-bar {
+    flex: 0 0 calc(100% + 28px); height: var(--search-h); margin: 0 -12px var(--search-gap) -16px; position: relative; z-index: 5;
+  }
+  .content:is(.pane-off, .pane-window) .list-head .search {
+    flex: 0 1 760px; height: 100%; border-radius: 14px; background: var(--surface); padding: 0 6px;
+  }
+  .content:is(.pane-off, .pane-window) #msg-list { border-radius: 0 0 18px 18px; }
+
+  /* Title, unread count, filters, pager and View in one line. */
+  .content:is(.pane-off, .pane-window) .msg-list-pane:not(.select-mode) .list-title-row { display: contents; }
+  .content:is(.pane-off, .pane-window) .list-head > :not(.list-search-bar),
+  .content:is(.pane-off, .pane-window) .list-title-row > * { order: 3; }
+  .content:is(.pane-off, .pane-window) .list-title-row > :is(.list-check, .list-title, .list-sub, .conn, #btn-refresh) { order: 1; }
+  .content:is(.pane-off, .pane-window) .list-head > .list-chips { order: 2; margin-left: 6px; padding: 0; }
+  .content:is(.pane-off, .pane-window) .list-chip { height: 30px; padding: 0 12px; }
+  .content:is(.pane-off, .pane-window) .list-title { line-height: 56px; }
+  .content:is(.pane-off, .pane-window) .list-title-row #btn-refresh { display: grid; width: 32px; height: 32px; border-radius: 10px; font-size: calc(16px * var(--ui-scale)); }
+  .content:is(.pane-off, .pane-window) .list-head .select-toolbar { flex: 1 1 100%; min-height: 56px; padding: 0; }
+  .content:is(.pane-off, .pane-window) .list-check:empty { display: block; }
+  #msg-list-pane:not([data-layout^="preview"]) .list-check:empty { display: none; }
+  .list-check { position: relative; flex: 0 0 18px; height: 18px; margin: 0 4px 0 12px; border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--text-dim) 70%, transparent); }
+  .list-check::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
+  .list-check:hover { border-color: var(--text); }
+  .list-check:hover::after { background: var(--hover); }
+  .list-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  .list-pager-slot .pager { display: flex; align-items: center; gap: 2px; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .list-pager-slot .pager-range { padding: 0 6px; white-space: nowrap; }
+  .list-pager-slot .pager .pager-btn {
+    width: 34px; height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center;
+    font-size: calc(18px * var(--ui-scale)); color: var(--text-dim);
+  }
+  .list-pager-slot .pager .pager-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  .list-pager-slot .pager .pager-btn:disabled { opacity: .35; cursor: default; }
+
+  /* The open message. The search field stays where it was. */
+  .content:is(.pane-off, .pane-window):not(.mobile-show-message) .reading-pane { display: none; }
+  .content.mobile-show-message:is(.pane-off, .pane-window) .msg-list-pane { flex: 0 0 auto; z-index: 5; }
+  .content.mobile-show-message:is(.pane-off, .pane-window) .msg-list-pane::before,
+  .content.mobile-show-message:is(.pane-off, .pane-window) .msg-list-pane > :not(.list-head),
+  .content.mobile-show-message:is(.pane-off, .pane-window) .list-head > :not(.list-search-bar) { display: none; }
+  .content.mobile-show-message:is(.pane-off, .pane-window) .reading-pane { min-height: 0; }
+  .content.mobile-show-message .mv-tb-nav { display: grid; }
+  .content.mobile-show-message .mv-tb-sep { width: 1px; height: 22px; margin: 0 8px; background: var(--border); }
+  .content.mobile-show-message .mv-tb-pos { padding: 0 6px; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .mv-tb-btn:disabled { opacity: .35; pointer-events: none; }
+  /* Loading, or it could not be loaded: no toolbar yet, but a way back. */
+  .content.mobile-show-message:is(.pane-off, .pane-window) .reading-pane:not(:has(.mv-toolbar)) .mv-top-row {
+    display: flex; position: absolute; top: 12px; left: 14px;
+  }
+  .content.mobile-show-message:is(.pane-off, .pane-window) .mv-back-btn {
+    display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; font-size: calc(19px * var(--ui-scale)); color: var(--text-dim);
+  }
+  .content.mobile-show-message:is(.pane-off, .pane-window) .mv-back-btn:hover { background: var(--hover); color: var(--text); }
+  /* A wider column than beside a list: newsletters are drawn for 600 to 800px. */
+  .content:is(.pane-off, .pane-window) #message-view:not(.message-popout) > :is(.mv-title, .mv-card, .mv-stub) { width: min(880px, calc(100% - 96px)); }
+  .content:is(.pane-off, .pane-window) .mv-replybar { padding: 14px max(48px, calc((100% - 880px) / 2)) 24px; }
+}
+@media (min-width: 901px) and (max-width: 1320px) {
+  /* Not enough room for the filters beside the title: a line of their own. */
+  .content:is(.pane-off, .pane-window) .list-head > .list-chips { order: 4; flex: 0 0 100%; margin: 0; padding: 0 0 10px 10px; }
+  .content:is(.pane-off, .pane-window) .list-title { line-height: 48px; }
+}
+
+/* A list wide enough for it shows one message per line: box, star, sender,
+   subject and the beginning of the text, account, time. By the list's own
+   width rather than the window's, so it also applies above a message
+   (pane-bottom) and gives way to the three-line rows when the folder column is
+   dragged wide. Same markup as the three-line row (app.js#fillPreviewRow):
+   its lines dissolve into the row and the cells are put in order. */
+@media (min-width: 901px) {
+  #msg-list { container: msglist / inline-size; }
+}
+@container msglist (min-width: 680px) {
+  #msg-list-pane[data-layout^="preview"] #msg-list .msg-row.mr {
+    align-items: center; gap: 0 10px; min-height: calc(44px * max(1, var(--ui-scale))); padding: 0 16px 0 18px; border-radius: 10px;
+  }
+  #msg-list-pane[data-layout="preview-compact"] #msg-list .msg-row.mr { min-height: calc(36px * max(1, var(--ui-scale))); }
+  /* Hairlines, not over the rounded ends of the rows next to a highlighted one. */
+  #msg-list .msg-row.mr + .msg-row.mr::before {
+    content: ''; position: absolute; top: 0; left: 18px; right: 16px; height: 1px; background: var(--border); opacity: .7; pointer-events: none;
+  }
+  #msg-list .msg-row.mr:is(:hover, .picked, .selected)::before,
+  #msg-list .msg-row.mr:is(:hover, .picked, .selected) + .msg-row.mr::before { opacity: 0; }
+
+  #msg-list .msg-row.mr :is(.mr-body, .mr-l1, .mr-l2, .mr-l3) { display: contents; }
+  #msg-list-pane[data-layout="preview-compact"] #msg-list .msg-row.mr:not(.mr-x) .mr-l3 { display: none; }
+  #msg-list .msg-row.mr .mr-dot, #msg-list-pane[data-layout="preview-compact"] #msg-list .msg-row.mr:not(.mr-x) .mr-dot { left: 5px; top: calc(50% - 4px); }
+
+  /* The avatar was the row's selection control; here it is a plain box. */
+  #msg-list .msg-row.mr button.mr-av {
+    order: 1; flex: 0 0 18px; width: 18px; height: 18px; border-radius: 5px; margin: 0 2px 0 4px;
+    background: none; border: 1.5px solid color-mix(in srgb, var(--text-dim) 70%, transparent); color: var(--on-accent);
+  }
+  #msg-list .msg-row.mr button.mr-av::after { content: ''; position: absolute; inset: -10px -7px; }
+  #msg-list .msg-row.mr button.mr-av:hover { filter: none; border-color: var(--text); }
+  #msg-list .msg-row.mr button.mr-av .mr-ini { display: none; }
+  #msg-list .msg-row.mr button.mr-av .mr-check { font-size: 13px; }
+  #msg-list .msg-row.mr.picked button.mr-av { background: var(--accent); border-color: var(--accent); }
+  /* Queue entries, events and files keep their icon or initials, smaller. */
+  #msg-list .msg-row.mr span.mr-av { order: 1; flex: 0 0 28px; width: 28px; height: 28px; font-size: 12px; }
+  #msg-list .msg-row.mr span.mr-av.mr-av-icon { font-size: 15px; }
+
+  #msg-list .msg-row.mr .m-star { order: 2; display: grid; width: 28px; height: 28px; margin: 0; color: color-mix(in srgb, var(--text-dim) 75%, transparent); font-size: calc(16px * var(--ui-scale)); }
+  #msg-list .msg-row.mr .m-star.on, #msg-list .msg-row.mr .m-star:hover { color: var(--star); }
+  #msg-list .msg-row.mr .mr-from { order: 3; flex: 0 0 clamp(150px, 19cqi, 240px); font-size: calc(14px * var(--ui-scale)); }
+  #msg-list .msg-row.mr .mr-stack { order: 4; box-shadow: none; }
+  #msg-list .msg-row.mr .mr-sub { order: 5; flex: 0 1 auto; font-size: calc(14px * var(--ui-scale)); }
+  /* The text runs on after the subject, separated by a dash. */
+  #msg-list .msg-row.mr .mr-snip { order: 6; flex: 1 1 0; font-size: calc(14px * var(--ui-scale)); margin-left: -4px; }
+  #msg-list .msg-row.mr .mr-snip::before { content: '– '; }
+  #msg-list .msg-row.mr .mr-clip { order: 7; margin-left: auto; font-size: calc(16px * var(--ui-scale)); }
+  #msg-list .msg-row.mr .mr-tag-inline { order: 8; margin-left: auto; }
+  #msg-list .msg-row.mr .mr-clip ~ .mr-tag-inline { margin-left: 0; }
+  #msg-list .msg-row.mr .mr-l3 .mr-tag { order: 8; }
+  #msg-list .msg-row.mr .mr-tag { flex: 0 0 104px; width: 104px; }
+  #msg-list .msg-row.mr .mr-time { order: 9; margin-left: auto; min-width: 62px; text-align: right; }
+  #msg-list .msg-row.mr:has(.mr-snip, .mr-clip, .mr-tag) .mr-time { margin-left: 0; }
+  #msg-list .msg-row.mr.unread .mr-time { color: var(--text); font-weight: 600; }
+
+  /* The quick actions lie over the end of the row, so nothing moves on hover. */
+  #msg-list .msg-row.mr .mr-l1:has(.mr-acts) .mr-time { display: block; }
+  #msg-list .msg-row.mr .mr-acts {
+    position: absolute; right: 8px; top: 0; bottom: 0; align-items: center; margin: 0; padding-left: 24px; border-radius: 10px;
+    background: linear-gradient(var(--hover), var(--hover)) var(--surface);
+  }
+  #msg-list .msg-row.mr:is(.picked, .selected) .mr-acts { background: linear-gradient(var(--hover), var(--hover)) var(--accent-soft); }
+
+  /* Where the keyboard is, and what was read last. */
+  #msg-list .msg-row.mr.cursor { outline: none; background-color: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+  #msg-list .msg-row.mr.cursor::after { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
+
+  #msg-list .msg-day-head h2, #msg-list-pane[data-layout^="preview"] #msg-list .msg-group-head { padding: 14px 18px 6px; font-size: calc(12px * var(--ui-scale)); }
+}
+
+/* --- folder column: accounts first, then the fixed views --- */
+@media (min-width: 901px) {
+  .sidebar { gap: 10px; }
+  .sidebar .tree-row { min-height: 32px; border-radius: 9px; }
+  .sidebar .tree-main { height: 32px; }
+  .sidebar .tree-chev { height: 32px; }
+  /* Over the count it replaces on hover, so that the counts line up. */
+  .sidebar .tree-row > .row-more { position: absolute; right: 4px; }
+  .accounts-head { margin-top: 0; }
+  .accounts-head .icon-btn { width: 28px; height: 28px; }
+  .views-section { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .saved-head { height: 32px; margin-top: 0; }
+  .views-section + .saved-section { margin-top: 6px; }
 }

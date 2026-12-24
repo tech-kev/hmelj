@@ -350,7 +350,7 @@ ${fontOverride ? `/* Settings > Reading > "Also use them for formatted mail".
    proportionally instead, per element, by the script at the end of this
    document. */
 *,*::before,*::after{font-family:${fontFamilyCss(fontFamily)},system-ui,sans-serif!important;}` : ''}
-pre{white-space:pre-wrap;font-family:inherit;}
+pre{white-space:pre-wrap;font-family:inherit;max-width:80ch;}
 /* pre-wrap breaks at whitespace only, so one long linkified URL (query
    strings in forum/reset mails run well past 80 chars) would push a
    plain-text body into the horizontal scroll meant for wide HTML layouts.
