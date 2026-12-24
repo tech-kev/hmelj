@@ -1926,6 +1926,7 @@ app.get('/api/sync/status', (req, res) => {
     syncing: sync.isSyncing(a.id),
     monitorMode: a.monitorMode === 'idle' ? 'idle' : 'poll',
     live: liveNow.has(a.id),
+    needsReauth: !!(a.graph || a.oauth)?.needsReauth,
   })));
 });
 

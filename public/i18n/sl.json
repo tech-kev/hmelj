@@ -2651,6 +2651,30 @@
     [
       "^Not found on the mail server: .*$",
       "Poštni strežnik ne pozna tega naslova. Preverite naslov strežnika."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "Prijavili ste se kot $1, ta račun pa se nastavlja za $2. Začnite znova in izberite pravi račun."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Ponudnik je zavrnil prijavo (HTTP $1). Poskusite znova."
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1: prijava je potekla. Odprite Nastavitve → Računi in se znova prijavite."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "Prijava je bila zavrnjena ($1). Če Google pokaže »Ta aplikacija ni preverjena«, nadaljujte prek »Napredno« → »Pojdi na … (ni varno)«."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft zavrača dostop do tega nabiralnika (403). Znova se prijavite ali prosite skrbnika, naj dovoli Hmelj."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft je zavrnil zahtevo ($1): $2"
     ]
   ]
 }

@@ -2651,6 +2651,30 @@
     [
       "^Not found on the mail server: .*$",
       "Der Mailserver kennt diese Adresse nicht. Prüfe die Serveradresse."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "Du hast dich als $1 angemeldet, dieses Konto wird aber für $2 eingerichtet. Melde dich noch einmal an und wähle das richtige Konto."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Der Anbieter hat die Anmeldung abgelehnt (HTTP $1). Versuche es noch einmal."
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1: Die Anmeldung ist abgelaufen. Öffne Einstellungen → Mailkonten und melde dich erneut an."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "Die Anmeldung wurde abgelehnt ($1). Zeigt Google „Diese App wurde nicht überprüft“, geht es über „Erweitert“ → „… öffnen (unsicher)“ weiter."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft verweigert den Zugriff auf dieses Postfach (403). Melde dich erneut an oder bitte deine Administration, Hmelj zuzulassen."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft hat die Anfrage abgelehnt ($1): $2"
     ]
   ]
 }

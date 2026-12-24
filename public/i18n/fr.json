@@ -2651,6 +2651,30 @@
     [
       "^Not found on the mail server: .*$",
       "Le serveur de messagerie ne connaît pas cette adresse. Vérifiez l'adresse du serveur."
+    ],
+    [
+      "^You signed in as (\\S+), but this account is being set up for (\\S+)\\. Start again and pick the right account\\.$",
+      "Vous vous êtes connecté en tant que $1, mais ce compte est configuré pour $2. Recommencez et choisissez le bon compte."
+    ],
+    [
+      "^Token endpoint returned HTTP (\\d+)$",
+      "Le fournisseur a refusé la connexion (HTTP $1). Réessayez."
+    ],
+    [
+      "^(.+): sign-in has expired\\. Open Settings → Accounts and sign in again\\.[\\s\\S]*$",
+      "$1 : la connexion a expiré. Ouvrez Paramètres → Comptes et reconnectez-vous."
+    ],
+    [
+      "^The sign-in was refused\\.[\\s\\S]*\\(Provider said: ([\\s\\S]*)\\)$",
+      "La connexion a été refusée ($1). Si Google affiche « Application non validée », continuez via « Paramètres avancés » → « Accéder à … (non sécurisé) »."
+    ],
+    [
+      "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
+      "Microsoft refuse l’accès à cette boîte (403). Reconnectez-vous ou demandez à votre administrateur d’autoriser Hmelj."
+    ],
+    [
+      "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
+      "Microsoft a refusé la requête ($1) : $2"
     ]
   ]
 }

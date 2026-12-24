@@ -714,6 +714,7 @@ const Settings = (() => {
   function accountStatusHtml(accountId) {
     const s = accountStatuses[accountId];
     if (!s) return `<span class="set-hint" style="margin:0">…</span>`;
+    if (s.needsReauth) return ''; // the card says so in full, with its button
     if (s.syncing) return `<span class="conn ok">●</span><span class="set-hint" style="margin:0">${I18n.t('Syncing…')}</span>`;
     if (s.lastError) return `<span class="conn" title="${escAttr(s.lastError)}">●</span><span class="set-hint" style="margin:0;color:var(--danger)">${esc(s.lastError)}</span>`;
     if (!s.lastSyncedAt) return `<span class="set-hint" style="margin:0">${I18n.t('Not synced yet')}</span>`;
@@ -733,6 +734,12 @@ const Settings = (() => {
     try {
       accountStatuses = Object.fromEntries((await API.syncStatus()).map((s) => [s.accountId, s]));
     } catch { return; }
+    // A sign-in that expired (or was renewed) meanwhile changes more than the
+    // status line: the card gains or loses its "Sign in again" button.
+    if (body().querySelector('.ac-status') && state.accounts.some((a) => {
+      const s = accountStatuses[a.id];
+      return s && !!s.needsReauth !== !!(a.graph || a.oauth)?.needsReauth;
+    })) return reloadAccounts();
     for (const a of state.accounts) {
       const el = body().querySelector(`.ac-status[data-status-for="${a.id}"]`);
       if (el) el.innerHTML = accountStatusHtml(a.id);
