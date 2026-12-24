@@ -899,6 +899,7 @@ const Compose = (() => {
   }
 
   function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '' } = {}) {
+    if (!requireAccount()) return; // the `c` key, a mailto: link, /?compose=1
     const w = el();
     w.hidden = false;
     w.classList.remove('minimized');

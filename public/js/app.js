@@ -821,21 +821,40 @@ function requireAccount() {
   return false;
 }
 
-/** Opens the wizard and, if a mailbox actually gets added, brings the app the
- *  rest of the way up — the same steps init() does after its own wizard. */
-async function addFirstAccount() {
-  const added = await Settings.accountWizard();
-  if (!added) return false;
-  state.accounts = await API.accounts();
-  state.identities = await API.identities();
+/** Opens the account form. Saving it runs accountsChanged(), which brings the
+ *  rest of the app up. */
+function addFirstAccount() { Settings.accountWizard(); }
+
+/**
+ * Catches the screen up with the list of accounts after one was added, removed
+ * or switched off here, or shared by (or taken back from) somebody else.
+ *
+ * Every way of getting a first mailbox ends up here, so it is also what
+ * finishes boot(): without that, an account added after the first form was
+ * closed showed its mail but got no live updates until the page was reloaded.
+ */
+async function accountsChanged() {
+  const had = !document.body.classList.contains('no-accounts');
+  [state.accounts, state.identities] = await Promise.all([API.accounts(), API.identities()]);
   Compose.setIdentities(state.identities);
-  const active = activeAccounts();
-  state.currentAccount = active.length > 1 ? 'all' : (active[0]?.id || 'all');
   applyAccountGate();
   renderAccounts();
-  await loadFolders();
-  await loadMessages();
-  return true;
+  if (hasNoAccounts()) {
+    state.currentAccount = 'all';
+    API.account = null;
+    state.messages = [];
+    if (!inCalendar()) closeMessage();
+    return;
+  }
+  if (!state.mailStarted) { await startMail(); return; }
+  if (!had) { await switchAccount(AccountSwitcher.home()); return; }
+  // The account being viewed was deleted, OR just disabled (it is about to
+  // disappear from the sidebar either way).
+  if (state.currentAccount !== 'all' && !activeAccounts().some((a) => a.id === state.currentAccount)) {
+    await switchAccount(activeAccounts()[0]?.id || 'all');
+    return;
+  }
+  scheduleReconcile();
 }
 
 /**
@@ -5929,6 +5948,8 @@ function connectEvents() {
       if (mutedChanged) { state.page = 1; loadMessages(); refreshUnread(); }
     } catch { /* offline or logged out — next boot picks it up */ }
   });
+  // Somebody shared an account with this user, or took one back.
+  eventSource.addEventListener('accounts-changed', () => { accountsChanged().catch(() => { /* offline — next boot picks it up */ }); });
   // EventSource retries a dropped connection on its own, but ONLY for a
   // transport-level drop. A non-2xx response or a wrong Content-Type — an
   // expired session answering 401, a proxy 502, a login redirect serving
@@ -10760,20 +10781,22 @@ async function boot() {
   state.accounts = await API.accounts();
   applyAccountGate();
   if (!state.accounts.length) {
-    // First run for this user: offer the wizard straight away.
+    // First run for this user: offer the wizard straight away. Cancelling it is
+    // allowed — applyAccountGate() has already put the app in its no-mailbox
+    // state, which offers the wizard again. Either way there is no mail to load
+    // yet: accountsChanged() goes on from here once there is a mailbox, be it
+    // added here or shared by somebody else (hence the live connection).
     renderAccounts();
-    const added = await Settings.accountWizard();
-    if (!added) {
-      // Cancelled — which is allowed. applyAccountGate() has already put the app
-      // in its no-mailbox state: the list explains what is missing and offers the
-      // wizard again, and every mail action does the same. Stop here rather than
-      // loading mail there is none of.
-      return;
-    }
-    state.accounts = await API.accounts();
-    state.identities = await API.identities();
-    applyAccountGate();
+    connectEvents();
+    addFirstAccount();
+    return;
   }
+  await startMail();
+}
+
+/** The second half of boot(): everything that needs a mailbox. Runs once. */
+async function startMail() {
+  state.mailStarted = true;
   // After state.accounts resolves either way (not before — see the
   // reported bug) — Compose.setIdentities groups the From dropdown by
   // account (an <optgroup> per account, matched via each identity's own

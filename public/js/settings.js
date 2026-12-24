@@ -667,12 +667,6 @@ const Settings = (() => {
   let wizardSwitch = null;
   let accountStatuses = {}; // accountId -> {lastSyncedAt, syncing, lastError} — from /api/sync/status
   let statusPollTimer = null;
-  // Resolved by the inline wizard (save -> the account, cancel/back -> null)
-  // only when Settings.accountWizard() (below) is the one driving it — i.e.
-  // the first-run "you have zero accounts, add one" bootstrap in app.js.
-  // Null the rest of the time, when the wizard was opened by clicking
-  // Add/Edit from an already-open Accounts tab.
-  let wizardDoneResolver = null;
 
   function fmtRelativeTime(ms) {
     const diff = Date.now() - ms;
@@ -1126,16 +1120,19 @@ const Settings = (() => {
   }
 
   async function reloadAccounts() {
-    state.accounts = await API.accounts();
+    const before = new Set(state.accounts.map((a) => a.id));
+    [state.accounts, state.identities] = await Promise.all([API.accounts(), API.identities()]);
+    // The server gives a new account its first identity, and a removed one takes
+    // its own along. The Identities page saves the whole list, so its draft has
+    // to follow, or saving it would undo both.
+    const dirty = editorDirty('identities');
+    const now = new Set(state.accounts.map((a) => a.id));
+    identities = identities.filter((i) => !before.has(i.accountId) || now.has(i.accountId))
+      .concat(structuredClone(state.identities.filter((i) => now.has(i.accountId) && !before.has(i.accountId))));
+    if (!dirty) delete pristine.identities; // noted afresh when the page is next shown
     renderAccountsTab();
-    renderAccounts();
-    // Switch away if the account being viewed was deleted, OR just disabled
-    // (it's about to disappear from the sidebar either way).
-    const stillActive = state.accounts.some((a) => a.id === state.currentAccount && !a.disabled);
-    if (!stillActive && state.currentAccount !== 'all') {
-      const active = activeAccounts();
-      switchAccount(active.length ? active[0].id : 'all');
-    }
+    // The mail behind the dialog follows on its own time (see app.js).
+    accountsChanged().catch((e) => toast(e.message, 6000));
   }
 
   /**
@@ -1308,21 +1305,14 @@ const Settings = (() => {
         <div class="full">
           <label>${I18n.t('Check for new mail')}</label>
           <select id="w-monitor">
-            <option value="idle" ${monitorValue === 'idle' ? 'selected' : ''}>${I18n.t('Live — as it arrives')}${type === 'ews' ? ' (~15s)' : (type === 'graph' ? ' (~30s)' : (type === 'jmap' ? ' (~1s)' : ''))}</option>
+            <option value="idle" ${monitorValue === 'idle' ? 'selected' : ''}></option>
             <option value="30000" ${monitorValue === '30000' ? 'selected' : ''}>${I18n.t('Every 30 seconds')}</option>
             <option value="60000" ${monitorValue === '60000' ? 'selected' : ''}>${I18n.t('Every minute')}</option>
             <option value="120000" ${monitorValue === '120000' ? 'selected' : ''}>${I18n.t('Every 2 minutes')}</option>
             <option value="300000" ${monitorValue === '300000' ? 'selected' : ''}>${I18n.t('Every 5 minutes')}</option>
             <option value="900000" ${monitorValue === '900000' ? 'selected' : ''}>${I18n.t('Every 15 minutes')}</option>
           </select>
-          <div class="set-hint" style="margin-top:4px">${type === 'ews'
-            ? I18n.t('Live asks Exchange every 15 seconds what has actually changed (a pull subscription) — more accurate than a plain timer, which can miss mail on a busy mailbox. True push is not possible over this Exchange connection. Everything else checks on a fixed timer.')
-            : type === 'graph'
-              ? I18n.t('Live checks your Inbox at Microsoft every 30 seconds — one tiny request per check, well within what Microsoft allows. True push would need this Hmelj to be reachable from the public internet, so it is not used. Everything else checks on a slower fixed timer.')
-            : type === 'jmap'
-              ? I18n.t('Live keeps the server\'s JMAP push channel open and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')
-              : I18n.t('Live keeps one extra connection open to this server (IMAP IDLE) and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')}
-            ${I18n.t('Live accounts still run a slow background check as a safety net.')}</div>
+          <div class="set-hint" id="w-live-hint" style="margin-top:4px"></div>
         </div>
 
         <div class="wiz-status" id="w-status"></div>
@@ -1348,7 +1338,6 @@ const Settings = (() => {
       accountsView = 'list';
       renderAccountsTab();
       body().scrollTop = accountsListScrollTop;
-      if (wizardDoneResolver) { wizardDoneResolver(null); wizardDoneResolver = null; }
     };
     document.getElementById('w-back').addEventListener('click', leave);
     document.getElementById('w-cancel').addEventListener('click', leave);
@@ -1374,8 +1363,22 @@ const Settings = (() => {
     const currentType = () => (wizardRevert ? 'imap' : wizardSwitch || (typeSel ? typeSel.value : type));
     // 'graph' and 'gmail' both sign in; they differ in which providers apply.
     const oauthKind = (t) => (t === 'graph' ? 'graph' : t === 'gmail' ? 'imap' : '');
+    // What "Live" means, and how fast it is, depends on the type picked above.
+    const syncLiveHint = (t) => {
+      const every = { ews: ' (~15s)', graph: ' (~30s)', jmap: ' (~1s)' }[t] || '';
+      g('w-monitor').options[0].textContent = I18n.t('Live — as it arrives') + every;
+      const how = t === 'ews'
+        ? I18n.t('Live asks Exchange every 15 seconds what has actually changed (a pull subscription) — more accurate than a plain timer, which can miss mail on a busy mailbox. True push is not possible over this Exchange connection. Everything else checks on a fixed timer.')
+        : t === 'graph'
+          ? I18n.t('Live checks your Inbox at Microsoft every 30 seconds — one tiny request per check, well within what Microsoft allows. True push would need this Hmelj to be reachable from the public internet, so it is not used. Everything else checks on a slower fixed timer.')
+          : t === 'jmap'
+            ? I18n.t('Live keeps the server\'s JMAP push channel open and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.')
+            : I18n.t('Live keeps one extra connection open to this server (IMAP IDLE) and notifies you within about a second. Everything else checks on a timer — pick a longer one for mailboxes you do not need to hear about immediately.');
+      g('w-live-hint').textContent = `${how} ${I18n.t('Live accounts still run a slow background check as a safety net.')}`;
+    };
     const syncType = () => {
       const t = currentType();
+      syncLiveHint(t);
       const kind = oauthKind(t);
       const showsImapFields = t === 'imap';
       imapFields.hidden = !showsImapFields;
@@ -1385,12 +1388,11 @@ const Settings = (() => {
       graphOnlyFields.forEach((f) => { f.hidden = t !== 'graph'; });
       gmailOnlyFields.forEach((f) => { f.hidden = t !== 'gmail'; });
       imapOnlyFields.forEach((f) => { f.hidden = !showsImapFields; }); // the provider preset picker
+      passOnlyFields.forEach((f) => { f.hidden = !showsImapFields; });
+      // After it: the SMTP username/password are in both sets, and "same
+      // credentials" is what hides them on an IMAP account.
       syncHost();
       syncCreds();
-      // Runs last: it has to win over syncCreds(), which would otherwise
-      // reveal the SMTP username/password it just unchecked "same credentials"
-      // for.
-      passOnlyFields.forEach((f) => { f.hidden = !showsImapFields; });
       // Only the providers that belong to this type, and never a stale
       // selection left behind by switching between the two sign-in types.
       const provSel = g('w-oauth-provider');
@@ -1566,7 +1568,7 @@ const Settings = (() => {
       g('w-stls').checked = p.smtpTls !== false;
       if (p.helpText || p.helpUrl) {
         help.style.display = '';
-        help.innerHTML = esc(p.helpText || '') + (p.helpUrl ? ` <a href="${escAttr(p.helpUrl)}" target="_blank" rel="noopener">${esc(p.helpUrl)}</a>` : '');
+        help.innerHTML = esc(I18n.t(p.helpText || '')) + (p.helpUrl ? ` <a href="${escAttr(p.helpUrl)}" target="_blank" rel="noopener">${esc(p.helpUrl)}</a>` : '');
       } else {
         help.style.display = 'none';
       }
@@ -1578,6 +1580,7 @@ const Settings = (() => {
   async function submitWizard(existingAcc) {
     const g = (id) => document.getElementById(id);
     const status = g('w-status');
+    const submit = g('w-submit');
     // An account's type never changes after creation (see renderAccountWizard) —
     // the existing account is authoritative on edit; the selector only exists
     // when adding new.
@@ -1700,6 +1703,7 @@ const Settings = (() => {
     }
     status.className = 'wiz-status';
     status.textContent = I18n.t('Testing connection… this can take a while for a large mailbox.');
+    submit.disabled = true; // a second press would add the account twice
     try {
       // for edits with unchanged password we can't test — skip test, just save
       let detected = {};
@@ -1710,38 +1714,28 @@ const Settings = (() => {
         ? true
         : (type === 'ews' ? !!input.ews.pass : type === 'jmap' ? !!input.jmap.pass : !!input.imap.pass);
       if (canTest) detected = await API.testAccount(input);
-      const saved = await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
+      if (!submit.isConnected) return; // cancelled while the test was running
+      await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
       toast(I18n.t('Mail account saved') + ' ✓');
-      // The server guarantees a new account gets an identity (accounts.js#saveAccount);
-      // just pull the fresh list so Compose's dropdown picks it up right away.
-      if (!existingAcc) {
-        state.identities = await API.identities();
-        Compose.setIdentities(state.identities);
-      }
       accountsView = 'list';
       await reloadAccounts();
       body().scrollTop = accountsListScrollTop;
-      if (wizardDoneResolver) { wizardDoneResolver(saved); wizardDoneResolver = null; }
     } catch (err) {
       // Inline error, form left exactly as typed — unlike the old
       // Dialog.form version, nothing here needs to close/rebuild to show it.
       status.className = 'wiz-status err';
       status.textContent = I18n.t('Connection test failed: ') + err.message;
+      submit.disabled = false;
     }
   }
 
   /** Public entry point (see the returned object below) — used by app.js for
-   * the first-run "you have zero mail accounts yet" bootstrap, the one
-   * caller that needs the wizard before the Settings modal would otherwise
-   * be open. Opens the modal straight to the inline wizard and resolves
-   * once the user saves or backs out. */
+   * "you have zero mail accounts yet", the one caller that needs the wizard
+   * before the Settings modal would otherwise be open. */
   function accountWizard() {
-    return new Promise((resolve) => {
-      wizardDoneResolver = resolve;
-      wizardTarget = null;
-      accountsView = 'wizard';
-      open('accounts');
-    });
+    wizardTarget = null;
+    accountsListScrollTop = 0;
+    return open('accounts', { wizard: true });
   }
 
   /* ---------- identities ---------- */
@@ -1831,6 +1825,8 @@ const Settings = (() => {
       </div>`;
   }
 
+  // The organization label is data-no-i18n: its German, "Organisation", is also
+  // the English key of a group of pages and would be translated once more.
   function identityCard(id, i, indented) {
     const expanded = expandedIdentities.has(i);
     return `<div class="card${indented ? ' id-alias' : ''}" data-i="${i}">
@@ -1844,7 +1840,7 @@ const Settings = (() => {
       </div>
       ${expanded ? `
       <div class="row">
-        <div class="grow"><label>Organization</label><br>${txt(`id-org-${i}`, id.organization)}</div>
+        <div class="grow"><label data-no-i18n>${I18n.t('Organization')}</label><br>${txt(`id-org-${i}`, id.organization)}</div>
         <div><label>Send via account</label><br>${sel(`id-acct-${i}`, allAccounts().map((a) => [a.id, a.label]), id.accountId || allAccounts()[0]?.id)}</div>
         <div><label>Signature used</label><br>${sel(`id-sigon-${i}`, [['new', 'On new messages'], ['new-reply', 'On new & replies'], ['always', 'Every time'], ['never', 'Never']], id.signatureOn || 'new-reply')}</div>
         <div><label>&nbsp;</label><br><label class="mini-toggle">${chk(`id-sigdelim-${i}`, id.signatureDelimiter !== false)} ${I18n.t('Include "-- " delimiter')}</label></div>
@@ -6925,7 +6921,7 @@ const Settings = (() => {
     return ok;
   }
 
-  async function open(startTab) {
+  async function open(startTab, { wizard = false } = {}) {
     draft = { ...state.settings };
     identities = structuredClone(state.identities);
     filters = await API.filters();
@@ -6968,8 +6964,9 @@ const Settings = (() => {
     // uploaded from another session without needing a full reload here too.
     await refreshCustomFonts();
     // A wizard abandoned by closing the dialog is not somewhere to reopen into
-    // — its draft is long gone. The Accounts tab always comes back as the list.
-    accountsView = 'list';
+    // — its draft is long gone. The Accounts tab comes back as the list, unless
+    // accountWizard() asks for the form itself.
+    accountsView = wizard ? 'wizard' : 'list';
     // Refetched per open rather than per page load: mail arrives, and so do new
     // people to suggest. Within one open it's cached (the Contacts tab
     // re-renders on every add/delete, and each rescan is a full cache scan).

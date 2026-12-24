@@ -1167,6 +1167,8 @@ function refileFolderFor(acc, box, ownerKey) {
   return folders.find((f) => f.specialUse === (box === 'junk' ? '\\Junk' : '\\Archive'))?.path || '';
 }
 
+/** Logins an account of the current user is shared with. */
+const granteesOf = (id) => accounts.accessorKeysFor(currentUser().viewerKey, id).filter((k) => k !== currentUser().viewerKey);
 app.get('/api/accounts', (req, res) => res.json(accounts.listAccounts().map(withRefileBoxes)));
 // ALLOWED_MAIL_HOSTS, for the account wizard to say so up front (null = any).
 app.get('/api/accounts/allowed-hosts', (req, res) => res.json({ hosts: allowedMailHosts() }));
@@ -1193,7 +1195,13 @@ app.put('/api/accounts/:id', requireOwnAccount, wrap(async (req, res) => {
   sync.reschedule();
   res.json(a);
 }));
-app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => { accounts.deleteAccount(req.params.id); sync.reschedule(); res.json({ ok: true }); });
+app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => {
+  const others = granteesOf(req.params.id);
+  accounts.deleteAccount(req.params.id);
+  sync.reschedule();
+  others.forEach(events.broadcastAccounts);
+  res.json({ ok: true });
+});
 // Owner writes go straight to the account record, same as always. A
 // non-owner who's actually been granted access instead writes to their own
 // personalization (server/accountOverrides.js):
@@ -1223,6 +1231,7 @@ app.patch('/api/accounts/:id', (req, res) => {
     // timer/watcher now instead of letting the change take effect only after
     // the current interval happens to elapse.
     if ('monitorMode' in patch || 'pollIntervalMs' in patch || 'disabled' in patch) sync.reschedule();
+    if ('disabled' in patch) granteesOf(id).forEach(events.broadcastAccounts);
     // hiddenFolders otherwise only takes effect in the folder list on the
     // next background sync tick (see cache.js#setFoldersHidden) — apply it to
     // the cache immediately so "Show in sidebar" reflects instantly.
@@ -1298,10 +1307,13 @@ app.post('/api/accounts/:id/folder-mute', requireOwnAccount, (req, res) => {
 // ---------- account sharing ----------
 app.post('/api/accounts/:id/share', requireOwnAccount, wrap(async (req, res) => {
   const sharedWith = accounts.shareAccount(currentUser().viewerKey, req.params.id, req.body.username);
+  granteesOf(req.params.id).forEach(events.broadcastAccounts);
   res.json({ sharedWith });
 }));
 app.delete('/api/accounts/:id/share/:userId', requireOwnAccount, (req, res) => {
+  const before = granteesOf(req.params.id);
   const sharedWith = accounts.unshareAccount(currentUser().viewerKey, req.params.id, req.params.userId);
+  before.forEach(events.broadcastAccounts);
   res.json({ sharedWith });
 });
 // Grantee-initiated, not owner-only (deliberately no requireOwnAccount here

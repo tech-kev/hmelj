@@ -2105,7 +2105,13 @@
     "This is the first message": "To je prvo sporočilo",
     "No contact with an e-mail address in that file": "V tej datoteki ni stika z e-poštnim naslovom",
     "1 row": "1 vrstica",
-    "Stop syncing {name}?": "Ustaviti sinhronizacijo za {name}?"
+    "Stop syncing {name}?": "Ustaviti sinhronizacijo za {name}?",
+    "Invalid URL": "To ni veljaven naslov",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več vašega običajnega gesla. Vklopite preverjanje v dveh korakih, na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in 16-mestno kodo prilepite spodaj kot geslo. Ali preprosteje: izberite vrsto računa »Gmail (prijava z Googlom)« in se prijavite (odjemalca OAuth je treba enkrat nastaviti v Nastavitve → Admin).",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), sicer povezava ne bo delovala. Uporabniško ime je vaš celoten naslov GMX.",
+    "Generic IMAP server": "Drug strežnik IMAP",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail."
   },
   "prefixes": [
     [
@@ -2167,6 +2173,10 @@
     [
       "Microsoft import failed: ",
       "Uvoz iz Microsofta ni uspel: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "Povezava SMTP ni uspela: "
     ],
     [
       "IMAP connection failed: ",
@@ -2545,6 +2555,78 @@
     [
       "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
       "Manjka uporabniško ime ali geslo"
+    ],
+    [
+      "^getaddrinfo (?:ENOTFOUND|EAI_AGAIN) (.*)$",
+      "Strežnika »$1« ni mogoče najti. Preverite naslov."
+    ],
+    [
+      "^connect ECONNREFUSED (\\S+)$",
+      "$1 zavrača povezavo. Preverite strežnik in vrata."
+    ],
+    [
+      "^connect (?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH) (\\S+).*$",
+      "$1 ni dosegljiv. Preverite strežnik in vrata."
+    ],
+    [
+      "^[0-9A-F]+:error:[\\s\\S]*(?:packet length too long|wrong version number|unknown protocol|record layer failure)[\\s\\S]*$",
+      "Strežnik na teh vratih ne uporablja TLS. Uporabite vrata za TLS ali izklopite »Uporabi TLS«."
+    ],
+    [
+      "^(?:self[- ]signed certificate.*|unable to verify the first certificate|unable to get local issuer certificate)$",
+      "Potrdilo strežnika ni zaupanja vredno. Če je to vaš strežnik, vklopite »Dovoli samopodpisano potrdilo«."
+    ],
+    [
+      "^Hostname/IP does not match certificate's altnames: .*$",
+      "Potrdilo pripada drugemu imenu strežnika. Preverite naslov strežnika."
+    ],
+    [
+      "^(?:Failed to receive greeting from server in required time\\..*|Greeting never received|Connection timeout|Invalid greeting[\\s\\S]*)$",
+      "Na teh vratih se ne odziva noben poštni strežnik. Preverite vrata in TLS."
+    ],
+    [
+      "^The mail server rejected these credentials \\(([\\s\\S]*)\\)\\.$",
+      "Poštni strežnik je zavrnil te prijavne podatke ($1). Preverite uporabniško ime in geslo."
+    ],
+    [
+      "^This address does not offer Exchange sign-in \\(NTLM\\)\\..*$",
+      "Ta naslov ne ponuja prijave v Exchange (NTLM). Preverite URL strežnika, običajno se konča z /EWS/Exchange.asmx."
+    ],
+    [
+      "^Exchange HTTP (\\d+): [\\s\\S]*$",
+      "Exchange je odgovoril z napako $1. Preverite URL strežnika, običajno se konča z /EWS/Exchange.asmx."
+    ],
+    [
+      "^Cannot find (.*) — check the server address\\.$",
+      "Strežnika »$1« ni mogoče najti. Preverite naslov."
+    ],
+    [
+      "^(\\S+) refused the connection — check the address and port\\.$",
+      "$1 zavrača povezavo. Preverite strežnik in vrata."
+    ],
+    [
+      "^(\\S+) presented a certificate that is not trusted \\((.*?)\\)\\..*$",
+      "Potrdilo strežnika $1 ni zaupanja vredno. Če je to vaš strežnik, vklopite »Dovoli samopodpisano potrdilo«."
+    ],
+    [
+      "^Cannot reach (\\S+): (.*)$",
+      "$1 ni dosegljiv ($2)"
+    ],
+    [
+      "^Not a valid JMAP URL: (.*)$",
+      "»$1« ni veljaven naslov"
+    ],
+    [
+      "^(\\S+) did not return a JMAP session\\..*$",
+      "Na naslovu $1 ni strežnika JMAP. Preverite naslov strežnika."
+    ],
+    [
+      "^JMAP .* failed: HTTP (\\d+) — [\\s\\S]*$",
+      "Strežnik JMAP je odgovoril z napako $1"
+    ],
+    [
+      "^Not found on the mail server: .*$",
+      "Poštni strežnik ne pozna tega naslova. Preverite naslov strežnika."
     ]
   ]
 }

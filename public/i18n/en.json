@@ -2105,7 +2105,13 @@
     "This is the first message": "This is the first message",
     "No contact with an e-mail address in that file": "No contact with an e-mail address in that file",
     "1 row": "1 row",
-    "Stop syncing {name}?": "Stop syncing {name}?"
+    "Stop syncing {name}?": "Stop syncing {name}?",
+    "Invalid URL": "Invalid URL",
+    "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).",
+    "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.",
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
+    "Generic IMAP server": "Generic IMAP server",
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail."
   },
   "prefixes": [
     [
@@ -2167,6 +2173,10 @@
     [
       "Microsoft import failed: ",
       "Microsoft import failed: "
+    ],
+    [
+      "SMTP connection failed: ",
+      "SMTP connection failed: "
     ],
     [
       "IMAP connection failed: ",
@@ -2545,6 +2555,78 @@
     [
       "^.*: no username or password stored — open Settings → (?:Contacts|Calendars?) and enter them again\\.$",
       "Username or password is missing"
+    ],
+    [
+      "^getaddrinfo (?:ENOTFOUND|EAI_AGAIN) (.*)$",
+      "Server $1 not found. Check the address."
+    ],
+    [
+      "^connect ECONNREFUSED (\\S+)$",
+      "$1 refuses the connection. Check the server and port."
+    ],
+    [
+      "^connect (?:ETIMEDOUT|EHOSTUNREACH|ENETUNREACH) (\\S+).*$",
+      "$1 cannot be reached. Check the server and port."
+    ],
+    [
+      "^[0-9A-F]+:error:[\\s\\S]*(?:packet length too long|wrong version number|unknown protocol|record layer failure)[\\s\\S]*$",
+      "The server does not speak TLS on this port. Use the TLS port, or switch off \"Use TLS\"."
+    ],
+    [
+      "^(?:self[- ]signed certificate.*|unable to verify the first certificate|unable to get local issuer certificate)$",
+      "The server's certificate is not trusted. If this is your own server, turn on \"Allow self-signed certificate\"."
+    ],
+    [
+      "^Hostname/IP does not match certificate's altnames: .*$",
+      "The certificate belongs to a different server name. Check the server address."
+    ],
+    [
+      "^(?:Failed to receive greeting from server in required time\\..*|Greeting never received|Connection timeout|Invalid greeting[\\s\\S]*)$",
+      "No mail server answers on this port. Check the port and the TLS setting."
+    ],
+    [
+      "^The mail server rejected these credentials \\(([\\s\\S]*)\\)\\.$",
+      "The mail server rejected these credentials ($1). Check the username and password."
+    ],
+    [
+      "^This address does not offer Exchange sign-in \\(NTLM\\)\\..*$",
+      "This address does not offer Exchange sign-in (NTLM). Check the server URL, it usually ends in /EWS/Exchange.asmx."
+    ],
+    [
+      "^Exchange HTTP (\\d+): [\\s\\S]*$",
+      "Exchange answered with error $1. Check the server URL, it usually ends in /EWS/Exchange.asmx."
+    ],
+    [
+      "^Cannot find (.*) — check the server address\\.$",
+      "Server $1 not found. Check the address."
+    ],
+    [
+      "^(\\S+) refused the connection — check the address and port\\.$",
+      "$1 refuses the connection. Check the server and port."
+    ],
+    [
+      "^(\\S+) presented a certificate that is not trusted \\((.*?)\\)\\..*$",
+      "The certificate of $1 is not trusted. If this is your own server, turn on \"Allow self-signed certificate\"."
+    ],
+    [
+      "^Cannot reach (\\S+): (.*)$",
+      "$1 cannot be reached ($2)"
+    ],
+    [
+      "^Not a valid JMAP URL: (.*)$",
+      "$1 is not a valid address"
+    ],
+    [
+      "^(\\S+) did not return a JMAP session\\..*$",
+      "There is no JMAP server at $1. Check the server address."
+    ],
+    [
+      "^JMAP .* failed: HTTP (\\d+) — [\\s\\S]*$",
+      "The JMAP server answered with error $1"
+    ],
+    [
+      "^Not found on the mail server: .*$",
+      "The mail server does not know this address. Check the server address."
     ]
   ]
 }
