@@ -5676,6 +5676,9 @@ async function runReconnectRefresh() {
     // settles down five seconds from now still gets its one refresh.
     clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(runReconnectRefresh, RECONNECT_MIN_GAP_MS - since);
+    // What the user did meanwhile does not wait for that: it is a handful of
+    // small requests, not a full sync of every account.
+    await flushOutbox().catch((e) => console.error('outbox flush failed', e));
     return;
   }
   reconnectRunning = true;
