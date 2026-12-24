@@ -14,6 +14,7 @@ import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
 import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
+import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
 import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
@@ -136,8 +137,10 @@ app.use((req, res, next) => {
  * - Referrer-Policy same-origin: a remote image a user DOES allow in a
  *   message is still not told which Hmelj server, or which page of it, it was
  *   opened from.
- * - object-src / base-uri: plugins and a <base href> that would re-point
- *   every relative URL — neither is used anywhere.
+ * - object-src: plugins, with one exception — the attachment viewer shows a
+ *   PDF in an <embed> of a blob: URL it made itself (attachmentViewer.js), and
+ *   'none' left that preview a blank white page.
+ * - base-uri: a <base href> that would re-point every relative URL.
  *
  * Deliberately NOT a script-src. The pages carry inline scripts and on*=
  * handlers, and the message frame is srcdoc, which INHERITS this policy — a
@@ -146,7 +149,7 @@ app.use((req, res, next) => {
  */
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    'Content-Security-Policy': "frame-ancestors 'self'; object-src blob:; base-uri 'self'",
     'X-Frame-Options': 'SAMEORIGIN',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
@@ -1409,7 +1412,7 @@ function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flagg
   const groupResults = [];
   for (const [groupKey, groupAccounts] of groups) {
     groupResults.push(
-      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst })
+      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted })
     );
   }
   return mergeGroupResults(groupResults, page, pageSize, { unreadFirst });
@@ -4266,7 +4269,7 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   }
 
   let allowRemote;
-  const senderDomain = msg.from?.[0]?.address?.split('@')[1] || '';
+  const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
   if (allowImages || settings.externalImages === 'always') allowRemote = true;
   else if (settings.externalImages === 'never') allowRemote = false;
   else {
@@ -4274,7 +4277,7 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
     // ("Always trust garmin.com" → all images in mail from garmin.com load,
     // wherever they're hosted — newsletters use CDNs) or an image-host domain
     // (matched per image below).
-    const trusted = settings.trustedDomains || [];
+    const trusted = trustedDomains(settings.trustedDomains);
     const senderTrusted = senderDomain &&
       trusted.some((d) => senderDomain === d || senderDomain.endsWith('.' + d));
     allowRemote = senderTrusted ? true : trusted;
@@ -4591,6 +4594,9 @@ app.post('/api/message/:folder/:uid/receipt', wrap(async (req, res) => {
   } catch (e) {
     log.scope('receipt').debug(`Could not set $MDNSent on ${folder}/${uid}: ${e.message}`);
   }
+  // The cached copy was parsed before the receipt went out and nothing ever
+  // refreshes its flags, so the next open would ask for a second one.
+  contentCache.addCachedFlag(currentUser().userKey, acc.id, folder, uid, '$MDNSent');
   userLog.record(currentUser().viewerKey, {
     level: 'info', category: 'send', message: `Read receipt sent to ${to}`,
     detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
