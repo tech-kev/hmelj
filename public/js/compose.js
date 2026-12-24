@@ -1070,7 +1070,14 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    return MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n')).textContent;
+    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&')
+      .replace(/<\/t[dh]>(?=\s*<t[dh]\b)/gi, ' $&'));
+    // Quoted text says so in plain text the way it always has: "> ". Innermost
+    // first, so an older reply inside a reply ends up as ">> ".
+    for (const q of [...box.querySelectorAll('blockquote')].reverse()) {
+      q.textContent = q.textContent.replace(/\n+$/, '').split('\n').map((l) => (l.startsWith('>') ? '>' : '> ') + l).join('\n') + '\n';
+    }
+    return box.textContent;
   }
 
   function quoteBlock(msg) {
