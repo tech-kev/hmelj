@@ -2145,7 +2145,8 @@
     "Unknown time zone": "Unknown time zone",
     "Delete “{title}”?": "Delete “{title}”?",
     "Stop sharing {name}?": "Stop sharing “{name}”?",
-    "A merged collection is always read-only.": "A merged collection is always read-only."
+    "A merged collection is always read-only.": "A merged collection is always read-only.",
+    "Every identity needs an email address": "Every identity needs an email address"
   },
   "prefixes": [
     [

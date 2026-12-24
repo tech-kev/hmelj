@@ -1872,7 +1872,7 @@ const Settings = (() => {
       </div>
       ${expanded ? `
       <div class="row">
-        <div class="grow"><label>Organization</label><br>${txt(`id-org-${i}`, id.organization)}</div>
+        <div class="grow"><label data-no-i18n>${esc(I18n.t('Organization'))}</label><br>${txt(`id-org-${i}`, id.organization)}</div>
         <div><label>Send via account</label><br>${sel(`id-acct-${i}`, allAccounts().map((a) => [a.id, a.label]), id.accountId || allAccounts()[0]?.id)}</div>
         <div><label>Signature used</label><br>${sel(`id-sigon-${i}`, [['new', 'On new messages'], ['new-reply', 'On new & replies'], ['always', 'Every time'], ['never', 'Never']], id.signatureOn || 'new-reply')}</div>
         <div><label>&nbsp;</label><br><label class="mini-toggle">${chk(`id-sigdelim-${i}`, id.signatureDelimiter !== false)} ${I18n.t('Include "-- " delimiter')}</label></div>
@@ -6913,7 +6913,7 @@ const Settings = (() => {
       markEditorDirty();
       toast(I18n.t('Identities saved') + ' ✓');
       return true;
-    } catch (e) { toast(I18n.t('Could not save that') + ': ' + e.message, 6000); return false; }
+    } catch (e) { toast(I18n.t('Could not save that') + ': ' + I18n.t(e.message), 6000); return false; }
     finally { if (btn) btn.disabled = false; }
   }
 

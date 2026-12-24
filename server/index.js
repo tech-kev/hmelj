@@ -2100,7 +2100,23 @@ app.get('/api/identities', (req, res) => {
   const { ids, changed } = reconcileIdentities(store.getIdentities(), accounts.listAccounts());
   res.json(changed ? store.saveIdentities(ids) : ids);
 });
-app.put('/api/identities', (req, res) => res.json(store.saveIdentities(req.body || [])));
+app.put('/api/identities', (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : [];
+  // An identity without a usable address cannot send, and every mail written as
+  // it would fail. What is already stored passes, so an old entry does not
+  // block saving the others.
+  const stored = new Map(store.getIdentities().map((i) => [i.id, i]));
+  for (const i of list) {
+    const before = stored.get(i?.id);
+    const email = String(i?.email || '').trim();
+    if (!email && i?.accountId && before?.email !== i.email) return res.status(400).json({ error: 'Every identity needs an email address' });
+    const reply = String(i?.replyTo || '').trim();
+    const wrong = email !== before?.email && email && !/^[^\s@"<>(),;]+@[^\s@"<>(),;]+$/.test(email) ? email
+      : reply !== before?.replyTo && invalidRecipients(reply).length ? reply : '';
+    if (wrong) return res.status(400).json({ error: `Not a valid email address: ${wrong}` });
+  }
+  res.json(store.saveIdentities(list));
+});
 
 // ---------- contacts ----------
 /**
