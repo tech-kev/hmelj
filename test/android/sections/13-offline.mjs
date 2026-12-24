@@ -17,7 +17,7 @@ export default {
       const what = await t.until('Liste oder Offline-Seite', async () => ((await web.visible(WEB.row)) ? 'Liste' : (await web.visible(WEB.offlineRetry)) ? 'Offline-Seite' : ''), { timeout: 30000 });
       t.equal(what, 'Liste', 'Anzeige');
     });
-    const german = async () => { const s = await web.text(WEB.navMore); t.assert(/Mehr/.test(s), `untere Leiste sagt „${s.trim()}“`); };
+    const german = async () => { await web.waitVisible(WEB.navMore, null, { timeout: 20000 }); const s = await web.text(WEB.navMore); t.assert(/Mehr/.test(s), `untere Leiste sagt „${s.trim()}“`); };
     await t.step('… und bleibt dabei deutsch', german);
     await t.step('Netz zurück: App ist wieder verbunden', async () => { await D.network(true); await web.waitVisible(WEB.row, null, { timeout: 30000 }); await web.waitHidden(WEB.offlineBanner, { timeout: 60000 }); });
     await t.step('… danach wieder deutsch', german);

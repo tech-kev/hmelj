@@ -11,7 +11,8 @@ export default {
     await app.toLogin(); await app.quickLogin();
     await t.must('Dienst verbindet sich', async () => { await web.eval('Notifications.turnOn()'); return app.pushConnected(); });
     await t.step('Läuft als Vordergrunddienst mit eigener, leiser Benachrichtigung', async () => {
-      t.assert(app.pushService(), 'kein Vordergrunddienst'); const n = D.notifications(app.pkg).find((x) => x.channel === 'hmelj_connection'); t.assert(n, 'Kanal hmelj_connection fehlt'); return `${n.title} ${n.text}`;
+      t.assert(app.pushService(), 'kein Vordergrunddienst'); // Android zeigt sie absichtlich erst nach rund 10 s (FOREGROUND_SERVICE_DEFERRED).
+      const n = await t.until('Benachrichtigung im Kanal hmelj_connection', () => D.notifications(app.pkg).find((x) => x.channel === 'hmelj_connection'), { timeout: 25000, every: 1000 }); return `${n.title} ${n.text}`;
     });
     D.home(); await t.sleep(2000);
     let last;

@@ -258,7 +258,7 @@ export function notifications(pkg) {
     if (!b.slice(0, 200).includes(`pkg=${pkg}`) || !/android\.title=/.test(b) || seen.has(key)) return false;
     return seen.add(key);
   }).map((b) => {
-    const s = (k) => (new RegExp(`${k}=(?:String|SpannableString) \\((.*)\\)`).exec(b) || [])[1] || '';
+    const s = (k) => (new RegExp(`${k}=(?:String|SpannableString) \\(([\\s\\S]*?)\\)\\n`).exec(b) || [])[1] || '';
     return {
       id: /\bid=(-?\d+)/.exec(b)?.[1], channel: /channel=(\S+?)[ ,)]/.exec(b)?.[1] || '',
       title: s('android.title'), text: s('android.text'),
