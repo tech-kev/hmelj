@@ -2760,7 +2760,7 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
           I18n.t('Delete the folder “{name}” and every message in it?').replace('{name}', () => path),
           { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
         try {
-          await API.deleteFolder(path, accountId);
+          Object.assign(account, (await API.deleteFolder(path, accountId))?.account);
           toast(I18n.t('Folder deleted'));
           await reloadFoldersOf(accountId);
           if (viewingFolder(accountId, path)) openFolder('INBOX');

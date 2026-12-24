@@ -3427,7 +3427,7 @@ const Settings = (() => {
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-        try { await withPickedAccount((acct) => API.deleteFolder(b.dataset.path, acct)); toast('Folder deleted'); }
+        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct))?.account); }); toast('Folder deleted'); }
         catch (e) { toast('Delete failed: ' + e.message); }
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {

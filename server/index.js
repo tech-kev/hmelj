@@ -22,7 +22,7 @@ import { isActionable } from './icalendar.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
-import { followRename } from './folderRename.js';
+import { followRename, forgetFolder } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
@@ -3211,8 +3211,9 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
   // Otherwise the deleted folder lingers in the sidebar/settings as a ghost
   // entry (and its cached messages with it) until the next background sync.
   if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
+  const account = forgetFolder(currentUserAccountId(), path);
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
+  res.json({ ...result, account });
 }));
 app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);

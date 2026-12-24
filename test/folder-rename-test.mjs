@@ -70,6 +70,10 @@ try {
   await call('POST', `/api/snoozed/${sleeping.id}/wake`);
   await call('POST', '/api/sync-now' + q);
   ok((await call('GET', `/api/messages/${encodeURIComponent('Neu.Tief')}${q}`)).messages.some((m) => m.subject === 'Schläft'), 'and does');
+
+  console.log('deleting');
+  const gone = await call('DELETE', `/api/folders/${encodeURIComponent('Neu.Tief')}${q}`);
+  ok(Object.keys(gone.account?.folderMutes || { x: 1 }).length === 0, 'the mute goes with the folder', gone);
 } finally {
   try { await c?.logout(); } catch { /* gone */ }
   app?.close?.(); await imap?.close?.(); await smtp?.close?.();

@@ -1,4 +1,4 @@
-// Hmelj — what else has to change when a folder gets a new path.
+// Hmelj — what else has to change when a folder gets a new path, or goes.
 //
 // A folder is known by its path everywhere: in the account's special folders,
 // its hidden folders, mutes and notification schedules, in the filters that
@@ -48,6 +48,24 @@ export function movedFilters(filters, accountId, move, { onlyAccount = false } =
     return { ...f, actions: f.actions.map((a) => (['move', 'copy'].includes(a.type) && a.value ? { ...a, value: move(a.value) } : a)) };
   });
   return changed ? next : null;
+}
+
+/** A deleted folder takes its mute, its schedule and its place among the hidden
+ *  ones with it: they would mark the account as partly silenced with no folder
+ *  left to lift that on. Returns the changed account fields, as below. */
+export function forgetFolder(accountId, path) {
+  const viewerKey = currentUser().viewerKey || currentUser().userKey;
+  if (!accounts.isOwnAccount(viewerKey, accountId)) return {};
+  const account = accounts.getAccount(accountId) || {};
+  const patch = {};
+  if ((account.hiddenFolders || []).includes(path)) patch.hiddenFolders = account.hiddenFolders.filter((p) => p !== path);
+  for (const k of FOLDER_MAPS) {
+    if (account[k]?.[path] === undefined) continue;
+    const { [path]: _gone, ...rest } = account[k];
+    patch[k] = rest;
+  }
+  if (Object.keys(patch).length) accounts.updateAccountFields(accountId, patch);
+  return patch;
 }
 
 /** Runs all of it for the current request's account. Returns the account
