@@ -695,7 +695,7 @@
     "Account-wide notifications": "Kontoweite Benachrichtigungen",
     "Applies to every folder in this account, unless a specific folder below has its own override.": "Gilt für jeden Ordner dieses Kontos, sofern ein Ordner unten keine eigene Einstellung hat.",
     "Per-folder overrides": "Einstellungen pro Ordner",
-    "Inherit": "Übernehmen",
+    "Inherit": "Wie Konto",
     "Always": "Immer",
     "Scheduled": "Nach Zeitplan",
     "Reschedule…": "Neu planen…",
@@ -2124,7 +2124,8 @@
     "Message failed to send": "Nachricht konnte nicht gesendet werden",
     "Scheduled message failed": "Geplante Nachricht konnte nicht gesendet werden",
     "A snoozed message could not come back": "Eine zurückgestellte Nachricht konnte nicht zurückgeholt werden",
-    "it is still in {folder}": "sie liegt noch in {folder}"
+    "it is still in {folder}": "sie liegt noch in {folder}",
+    "This date does not exist": "Dieses Datum gibt es nicht"
   },
   "prefixes": [
     [

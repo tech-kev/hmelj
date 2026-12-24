@@ -3013,14 +3013,20 @@ app.get('/api/holidays', (req, res) => {
   }));
   res.json(list);
 });
-app.patch('/api/holidays', (req, res) => res.json(store.saveHolidayOverrides(req.body || {})));
+// The map is complete for ONE year, the one Settings has on screen; what was
+// chosen for the others stays.
+app.patch('/api/holidays', (req, res) => {
+  const year = String(+req.query.year || '');
+  const others = year ? Object.entries(store.getHolidayOverrides()).filter(([date]) => !date.startsWith(`${year}-`)) : [];
+  res.json(store.saveHolidayOverrides({ ...Object.fromEntries(others), ...(req.body || {}) }));
+});
 
 // Custom (user-added, non-Slovenian-specific) holidays — {month, day, name, workFree},
 // no year: recurs every year automatically, same as the built-in entries.
 app.post('/api/holidays/custom', (req, res) => {
   const { month, day, name, workFree } = req.body || {};
   const m = +month, d = +day;
-  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31) || !String(name || '').trim()) {
+  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= new Date(2024, m, 0).getDate()) || !String(name || '').trim()) {
     return res.status(400).json({ error: 'A valid month, day and name are required' });
   }
   const list = store.getCustomHolidays();

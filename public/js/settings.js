@@ -3585,7 +3585,16 @@ const Settings = (() => {
         cb.checked = preset === 'all' ? true : preset === 'none' ? false : preset === 'weekdays' ? weekdays.has(day) : weekend.has(day);
         cb.dispatchEvent(new Event('change'));
       });
+      // Once for all seven days, and this one bubbles: the inline editor saves
+      // on the change it hears about.
+      gridWrap.dispatchEvent(new Event('change', { bubbles: true }));
     }));
+    // A schedule has no "no time": an emptied field gets back what it said,
+    // instead of being saved as the 08:00/18:00 fallback while it looks empty.
+    container.addEventListener('focusin', (e) => { if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target)) e.target.dataset.last = e.target.value; });
+    container.addEventListener('change', (e) => {
+      if (e.target.matches('input[data-hm-time]') && TimeField.read(e.target) === '') { e.target.value = e.target.dataset.last || e.target.defaultValue; e.stopPropagation(); }
+    });
   }
 
   /** Reads a schedule editor instance's current DOM state back into the
@@ -3717,7 +3726,7 @@ const Settings = (() => {
         const h = schedulerHolidayList.find((x) => x.date === c.dataset.date);
         if (h && c.checked !== h.workFreeDefault) overrides[c.dataset.date] = c.checked;
       });
-      try { await API.saveHolidayOverrides(overrides); toast('Saved'); }
+      try { await API.saveHolidayOverrides(overrides, schedulerHolidayYear); toast('Saved'); }
       catch (e) { toast('Save failed: ' + e.message); }
     }));
 
@@ -3736,6 +3745,10 @@ const Settings = (() => {
     document.getElementById('sch-hol-add').addEventListener('click', async () => {
       const name = document.getElementById('sch-hol-new-name').value.trim();
       if (!name) { toast(I18n.t('Enter a name for the holiday')); return; }
+      // 29 February counts: it is a holiday in the years that have one.
+      const lastDay = new Date(2024, +document.getElementById('sch-hol-new-month').value, 0).getDate();
+      const day = +document.getElementById('sch-hol-new-day').value;
+      if (!(Number.isInteger(day) && day >= 1 && day <= lastDay)) { toast(I18n.t('This date does not exist')); return; }
       const data = {
         month: +document.getElementById('sch-hol-new-month').value,
         day: +document.getElementById('sch-hol-new-day').value,

@@ -435,7 +435,7 @@ const API = {
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
-  saveHolidayOverrides: (map) => API._req('PATCH', '/api/holidays', map),
+  saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),

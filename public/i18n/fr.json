@@ -2124,7 +2124,8 @@
     "Message failed to send": "Échec de l’envoi du message",
     "Scheduled message failed": "Échec du message programmé",
     "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
-    "it is still in {folder}": "il se trouve toujours dans {folder}"
+    "it is still in {folder}": "il se trouve toujours dans {folder}",
+    "This date does not exist": "Cette date n’existe pas"
   },
   "prefixes": [
     [

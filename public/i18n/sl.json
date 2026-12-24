@@ -2124,7 +2124,8 @@
     "Message failed to send": "Sporočila ni bilo mogoče poslati",
     "Scheduled message failed": "Načrtovanega sporočila ni bilo mogoče poslati",
     "A snoozed message could not come back": "Odloženega sporočila ni bilo mogoče vrniti",
-    "it is still in {folder}": "še vedno je v mapi {folder}"
+    "it is still in {folder}": "še vedno je v mapi {folder}",
+    "This date does not exist": "Ta datum ne obstaja"
   },
   "prefixes": [
     [

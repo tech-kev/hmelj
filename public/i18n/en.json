@@ -2124,7 +2124,8 @@
     "Message failed to send": "Message failed to send",
     "Scheduled message failed": "Scheduled message failed",
     "A snoozed message could not come back": "A snoozed message could not come back",
-    "it is still in {folder}": "it is still in {folder}"
+    "it is still in {folder}": "it is still in {folder}",
+    "This date does not exist": "This date does not exist"
   },
   "prefixes": [
     [
