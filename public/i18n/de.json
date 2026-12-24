@@ -2102,7 +2102,10 @@
     "In a new window": "In einem neuen Fenster",
     "{i} of {n}": "{i} von {n}",
     "This is the last message": "Das ist die letzte Nachricht",
-    "This is the first message": "Das ist die erste Nachricht"
+    "This is the first message": "Das ist die erste Nachricht",
+    "That is not a valid folder name": "Das ist kein gültiger Ordnername",
+    "Delete the folder “{name}” and every message in it?": "Den Ordner „{name}“ mit allen Nachrichten darin löschen?",
+    "This cannot be empty": "Das darf nicht leer sein"
   },
   "prefixes": [
     [

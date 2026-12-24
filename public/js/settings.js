@@ -3422,8 +3422,8 @@ const Settings = (() => {
       document.getElementById('fo-add').addEventListener('click', async () => {
         const name = await Dialog.prompt(I18n.t('Create folder'), { label: I18n.t('New folder path (use / for subfolders, e.g. Work/Invoices):') });
         if (!name) return;
-        try { await withPickedAccount((acct) => API.createFolder(name, acct)); toast('Folder created'); }
-        catch (e) { toast('Create failed: ' + e.message); }
+        try { await withPickedAccount((acct) => API.createFolder(name.split('/').join(folderList.find((f) => f.delimiter)?.delimiter || '/'), acct)); toast('Folder created'); }
+        catch (e) { toast('Create failed: ' + I18n.t(e.message)); }
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
@@ -3439,8 +3439,11 @@ const Settings = (() => {
       body().querySelectorAll('.fo-rename').forEach((b) => b.addEventListener('click', async () => {
         const np = await Dialog.prompt(I18n.t('Rename'), { label: I18n.t('New path:'), value: b.dataset.path });
         if (!np || np === b.dataset.path) return;
-        try { await withPickedAccount((acct) => API.renameFolder(b.dataset.path, np, acct)); toast('Renamed'); }
-        catch (e) { toast('Rename failed: ' + e.message); }
+        try {
+          // The account's mutes and special folders follow the new path.
+          await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.renameFolder(b.dataset.path, np, acct))?.account); });
+          toast('Renamed');
+        } catch (e) { toast('Rename failed: ' + I18n.t(e.message)); }
       }));
     }
     body().querySelectorAll('.fo-show').forEach((cb) => cb.addEventListener('change', async () => {

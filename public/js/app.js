@@ -2563,7 +2563,23 @@ async function createFolderAt(fullPath, accountId = state.currentAccount) {
     await API.createFolder(fullPath, accountId);
     toast(`${I18n.t('Folder created')}: ${fullPath}`);
     await reloadFoldersOf(accountId);
-  } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + e.message, 6000); }
+    revealInSidebar(accountId, fullPath);
+    renderAccounts();
+  } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + I18n.t(e.message), 6000); }
+}
+
+/** Gives a folder a new path: Rename with another name, Move with another
+ *  parent. The server takes mutes, filters and the rest along and answers with
+ *  the account fields that changed. The list follows it as well: the old path
+ *  is gone, so a list still pointed at it, or at a folder inside it, would sit
+ *  there empty with no explanation. Throws what the server refused. */
+async function renameFolderPath(accountId, path, target, d) {
+  const res = await API.renameFolder(path, target, accountId);
+  Object.assign(acctById(accountId) || {}, res?.account);
+  await reloadFoldersOf(accountId);
+  if (state.currentAccount !== accountId) return;
+  const cur = String(state.currentFolder);
+  if (cur === path || cur.startsWith(path + d)) await openFolder(target + cur.slice(path.length));
 }
 
 /** Folders a date sweep may run on: not the ones with a job of their own.
@@ -2676,14 +2692,9 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
           if (!next || next === leaf) return;
           const target = parent + next.split(d).join(' ').trim();
           try {
-            await API.renameFolder(path, target, accountId);
+            await renameFolderPath(accountId, path, target, d);
             toast(I18n.t('Renamed'));
-            await reloadFoldersOf(accountId);
-            // Following it matters more than it sounds: the old path is gone,
-            // so a list still pointed at it would sit there empty with no
-            // explanation.
-            if (viewingFolder(accountId, path)) openFolder(target);
-          } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + e.message, 6000); }
+          } catch (e) { toast(I18n.t('Could not rename the folder') + ': ' + I18n.t(e.message), 6000); }
         },
       });
       // A new parent, same rules as Rename (it IS a rename, to another path).
@@ -2746,7 +2757,7 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       label: 'Delete folder', danger: true,
       onClick: async () => {
         if (!await Dialog.confirm(
-          `${I18n.t('Delete the folder')} "${path}" ${I18n.t('and every message in it?')}`,
+          I18n.t('Delete the folder “{name}” and every message in it?').replace('{name}', () => path),
           { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
         try {
           await API.deleteFolder(path, accountId);
@@ -9911,16 +9922,9 @@ async function moveFolderTo(path, newParent, d, leaf, accountId = state.currentA
     return;
   }
   try {
-    await API.renameFolder(path, target, accountId);
-  } catch (e) { toast(I18n.t('Could not move the folder') + ': ' + e.message, 6000); return; }
-  toast(`${I18n.t('Moved to')} ${newParent || I18n.t('Top level')}`);
-  await reloadFoldersOf(accountId);
-  if (accountId !== state.currentAccount) return;
-  // Same reason Rename follows the folder: the old path is gone, and a list
-  // still pointed at it (or at a folder inside it) would sit there empty.
-  const cur = state.currentFolder;
-  if (cur === path) openFolder(target);
-  else if (String(cur).startsWith(path + d)) openFolder(target + cur.slice(path.length));
+    await renameFolderPath(accountId, path, target, d);
+    toast(`${I18n.t('Moved to')} ${newParent || I18n.t('Top level')}`);
+  } catch (e) { toast(I18n.t('Could not move the folder') + ': ' + I18n.t(e.message), 6000); }
 }
 
 /* ---------- view headers dialog ---------- */

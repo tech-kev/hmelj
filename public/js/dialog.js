@@ -98,13 +98,27 @@ const Dialog = (() => {
       };
       document.addEventListener('keydown', onDocEscape);
 
+      // A text prompt without a text stays open and says so, instead of
+      // vanishing as if it had done something.
+      const ok = () => {
+        const empty = [...backdrop.querySelectorAll('.dialog-input[required]')].find((el) => !el.value.trim());
+        if (empty) {
+          empty.focus();
+          empty.setCustomValidity(I18n.t('This cannot be empty'));
+          empty.addEventListener('input', () => empty.setCustomValidity(''), { once: true });
+          empty.reportValidity();
+          return;
+        }
+        finish(opts.getValue ? opts.getValue(backdrop) : true);
+      };
+
       // 'ok' resolves the dialog's own value (getValue / true), 'cancel'
       // resolves null; any other value resolves as itself, which is what lets
       // choose() below offer more than the two standard outcomes.
       backdrop.querySelectorAll('.dialog-buttons button').forEach((b) =>
         b.addEventListener('click', () => {
           const v = b.dataset.value;
-          if (v === 'ok') finish(opts.getValue ? opts.getValue(backdrop) : true);
+          if (v === 'ok') ok();
           else if (v === 'cancel') finish(null);
           else finish(v);
         }));
@@ -128,8 +142,10 @@ const Dialog = (() => {
         // reopened it.
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
         if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
-          e.preventDefault();
-          finish(opts.getValue ? opts.getValue(backdrop) : true);
+          // Spent as well: with the dialog gone the same key would go on to
+          // the list underneath, where Enter opens a message.
+          e.preventDefault(); e.stopPropagation();
+          ok();
         }
       });
       // After the DOM is in place and before focus: a form whose fields depend
@@ -143,13 +159,13 @@ const Dialog = (() => {
     });
   }
 
-  /** Text input. Resolves with the string, or null when cancelled/empty. */
+  /** Text input. Resolves with the string, or null when cancelled. */
   function prompt(title, { label = '', value = '', placeholder = '', hint = '' } = {}) {
     return run({
       title,
       bodyHtml: `
         ${label ? `<label class="dialog-label">${label}</label>` : ''}
-        <input class="dialog-input" type="text" value="${esc(value)}" placeholder="${esc(placeholder)}">
+        <input class="dialog-input" type="text" required value="${esc(value)}" placeholder="${esc(placeholder)}">
         ${hint ? `<div class="set-hint">${hint}</div>` : ''}`,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }],
       getValue: (root) => root.querySelector('.dialog-input').value.trim() || null,

@@ -1,0 +1,67 @@
+// Hmelj — what else has to change when a folder gets a new path.
+//
+// A folder is known by its path everywhere: in the account's special folders,
+// its hidden folders, mutes and notification schedules, in the filters that
+// move mail into it, and in the snoozes that will bring mail back to it. The
+// mail server knows about none of that, so after a rename (or a move, which is
+// a rename to another parent) every one of them would go on naming a folder
+// that no longer exists: filters fail, a mute is lost, and a snoozed message
+// cannot find its way home.
+import * as accounts from './accounts.js';
+import * as snooze from './snooze.js';
+import { store } from './store.js';
+import { currentUser } from './session.js';
+
+/** `path` as it reads after `from` became `to` — for the folder itself and for
+ *  everything below it. Anything else comes back unchanged. */
+export function movedPath(path, from, to, delimiter = '/') {
+  if (path === from) return to;
+  if (delimiter && String(path).startsWith(from + delimiter)) return to + String(path).slice(from.length);
+  return path;
+}
+
+const FOLDER_FIELDS = ['sentFolder', 'draftsFolder', 'trashFolder', 'junkFolder', 'archiveFolder', 'snoozeFolder'];
+const FOLDER_MAPS = ['folderMutes', 'folderNotificationSchedules'];
+
+/** The account fields that name the renamed folder, with their new values.
+ *  Empty when none does. */
+export function accountPatch(account, move) {
+  const patch = {};
+  for (const k of FOLDER_FIELDS) if (account[k] && move(account[k]) !== account[k]) patch[k] = move(account[k]);
+  if ((account.hiddenFolders || []).some((p) => move(p) !== p)) patch.hiddenFolders = account.hiddenFolders.map(move);
+  for (const k of FOLDER_MAPS) {
+    const old = account[k] || {};
+    if (Object.keys(old).some((p) => move(p) !== p)) patch[k] = Object.fromEntries(Object.entries(old).map(([p, v]) => [move(p), v]));
+  }
+  return patch;
+}
+
+/** The filters with their move and copy targets followed, or null when nothing
+ *  changed. A filter for every account only counts when this is the only one:
+ *  its folder may just as well be meant in another mailbox. */
+export function movedFilters(filters, accountId, move, { onlyAccount = false } = {}) {
+  let changed = false;
+  const next = (filters || []).map((f) => {
+    if (f.accountId ? f.accountId !== accountId : !onlyAccount) return f;
+    if (!(f.actions || []).some((a) => ['move', 'copy'].includes(a.type) && a.value && move(a.value) !== a.value)) return f;
+    changed = true;
+    return { ...f, actions: f.actions.map((a) => (['move', 'copy'].includes(a.type) && a.value ? { ...a, value: move(a.value) } : a)) };
+  });
+  return changed ? next : null;
+}
+
+/** Runs all of it for the current request's account. Returns the account
+ *  fields that changed, for the page's own copy of the account. */
+export function followRename(accountId, from, to, delimiter) {
+  const move = (p) => movedPath(p, from, to, delimiter);
+  const viewerKey = currentUser().viewerKey || currentUser().userKey;
+  snooze.folderMoved(accountId, move);
+  // The rest belongs to the account's owner, who is also the only one the app
+  // lets rename a folder.
+  if (!accounts.isOwnAccount(viewerKey, accountId)) return {};
+  const patch = accountPatch(accounts.getAccount(accountId) || {}, move);
+  if (Object.keys(patch).length) accounts.updateAccountFields(accountId, patch);
+  const filters = movedFilters(store.getFilters(), accountId, move, { onlyAccount: accounts.listAccounts().length === 1 });
+  if (filters) store.saveFilters(filters);
+  return patch;
+}

@@ -2102,7 +2102,10 @@
     "In a new window": "V novem oknu",
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
-    "This is the first message": "To je prvo sporočilo"
+    "This is the first message": "To je prvo sporočilo",
+    "That is not a valid folder name": "To ni veljavno ime mape",
+    "Delete the folder “{name}” and every message in it?": "Izbrišem mapo »{name}« in vsa sporočila v njej?",
+    "This cannot be empty": "To ne sme biti prazno"
   },
   "prefixes": [
     [
