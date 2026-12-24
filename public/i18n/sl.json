@@ -2125,7 +2125,19 @@
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
     "Your mailbox password": "Vaše geslo poštnega predala",
-    "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili"
+    "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili",
+    "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena",
+    "Choose a folder": "Izberite mapo",
+    "Fill in at least one rule, or choose “All messages”.": "Izpolnite vsaj eno pravilo ali izberite »Vsa sporočila«.",
+    "Add at least one action.": "Dodajte vsaj eno dejanje.",
+    "Choose a folder for the action.": "Izberite mapo za dejanje.",
+    "Enter a valid email address to redirect to.": "Vnesite veljaven e-poštni naslov za preusmeritev.",
+    "Write the text of the automatic reply.": "Napišite besedilo samodejnega odgovora.",
+    "Not a valid regular expression": "Neveljaven regularni izraz",
+    "not a valid regular expression": "neveljaven regularni izraz",
+    "nothing to find": "manjka iskano besedilo",
+    "Rule {n}": "Pravilo {n}",
+    "What is in Trash already is deleted permanently.": "Kar je že v košu, bo trajno izbrisano."
   },
   "prefixes": [
     [
@@ -2359,6 +2371,10 @@
     [
       "To: ",
       "Za: "
+    ],
+    [
+      "The mail server refused: ",
+      "Poštni strežnik je zavrnil: "
     ]
   ],
   "regexes": [
@@ -2553,6 +2569,14 @@
     [
       "^\"(.*)\" may or may not have been sent$",
       "»$1« je bilo morda poslano, morda pa ne"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "izraz je prepočasen in bi ob vsakem sporočilu zaustavil strežnik"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "iskano besedilo je daljše od $1 znakov"
     ]
   ]
 }

@@ -2185,7 +2185,9 @@ const Settings = (() => {
     // deleted, or one typed in another client) is carried as its own option
     // rather than left unmatched — an unmatched <select> silently reports the
     // FIRST option instead, quietly retargeting the filter on the next save.
-    const missing = value && !known ? `<option value="${escAttr(value)}" selected>${esc(value)}</option>` : '';
+    // Likewise nothing chosen yet: say so, instead of showing the first folder.
+    const missing = !value ? `<option value="" selected>${esc(I18n.t('Choose a folder'))}</option>`
+      : known ? '' : `<option value="${escAttr(value)}" selected>${esc(value)}</option>`;
     return `<select class="fa-value-folder">` + missing + folders.map((f) =>
       `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(f.path)}</option>`).join('') + '</select>';
   }
@@ -2562,6 +2564,8 @@ const Settings = (() => {
    * Settings with filters unsaved asks first (see close()). */
   async function saveFiltersNow(btn) {
     collectFilters();
+    const problem = filtersView === 'edit' && filterProblem(filters.find((f) => f.id === editingFilterId));
+    if (problem) { toast(I18n.t(problem), 5000); return false; }
     if (btn) btn.disabled = true;
     try {
       const saved = await API.saveFilters(filters);
@@ -2580,6 +2584,20 @@ const Settings = (() => {
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  /** Why the filter in the editor cannot do anything useful yet, or ''. */
+  function filterProblem(f) {
+    if (!f) return '';
+    if (f.match !== 'always' && !f.rules.some((r) => String(r.value ?? '').trim())) return 'Fill in at least one rule, or choose “All messages”.';
+    if (!f.actions.length) return 'Add at least one action.';
+    for (const a of f.actions) {
+      const v = String(a.value || '').trim();
+      if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
+      if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
+      if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
+    }
+    return '';
   }
 
   function filterEditor(f) {
@@ -2607,11 +2625,26 @@ const Settings = (() => {
     </div>`;
   }
 
+  /** Only comparisons that can come true for the field: "size contains" and
+   *  "subject is greater than" never matched anything. One already saved stays. */
+  function ruleOps({ field, op }) {
+    const numeric = field === 'size' || field === 'date';
+    const fits = ([k]) => k === 'is' || k === op || numeric === (k === 'greater' || k === 'less');
+    return sel('', RULE_OPS.filter(fits), op).replace('<select', '<select class="fr-op"');
+  }
+  /** A date is picked, not typed: "20.12.2026" is no date to the server, and
+   *  "10.12.2026" is one in October. */
+  function ruleValue({ field, value = '' }) {
+    const type = field === 'date' && (!value || /^\d{4}-\d\d-\d\d$/.test(value)) ? 'type="date"'
+      : field === 'size' && (!value || /^\d+$/.test(value)) ? 'type="number" min="0" step="1" inputmode="numeric"' : '';
+    return `<input class="fr-value grow" ${type} value="${escAttr(value)}" placeholder="value">`;
+  }
+
   function ruleRow(r = { field: 'subject', op: 'contains', value: '' }) {
     return `<div class="rule-row">
       ${sel('', RULE_FIELDS, r.field).replace('<select', '<select class="fr-field"')}
-      ${sel('', RULE_OPS, r.op).replace('<select', '<select class="fr-op"')}
-      <input class="fr-value grow" value="${escAttr(r.value)}" placeholder="value">
+      ${ruleOps(r)}
+      ${ruleValue(r)}
       <button class="link-btn fr-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
@@ -2691,6 +2724,17 @@ const Settings = (() => {
   }
   function bindRowDeletes() {
     body().querySelectorAll('.fr-del, .fa-del').forEach((b) => (b.onclick = () => b.parentElement.remove()));
+    body().querySelectorAll('.fr-field').forEach((s) => (s.onchange = () => {
+      const row = s.parentElement;
+      const kind = (f) => (f === 'size' || f === 'date' ? f : 'text');
+      const op = row.querySelector('.fr-op').value, value = row.querySelector('.fr-value').value;
+      const same = kind(s.value) === kind(s.dataset.was || 'subject');
+      s.dataset.was = s.value;
+      if (same) return;
+      row.querySelector('.fr-op').outerHTML = ruleOps({ field: s.value, op: op === 'is' ? op : kind(s.value) === 'text' ? 'contains' : 'greater' });
+      row.querySelector('.fr-value').outerHTML = ruleValue({ field: s.value, value: kind(s.value) === 'text' ? value : '' });
+    }));
+    body().querySelectorAll('.fr-field').forEach((s) => { s.dataset.was ||= s.value; });
   }
   function bindActionTypeSwaps() {
     body().querySelectorAll('.fa-type').forEach((s) => (s.onchange = () => {
@@ -2789,7 +2833,17 @@ const Settings = (() => {
   function subjectRuleError(r) {
     if (!r.find) return '';
     if (r.mode !== 'regex') return '';
-    try { new RegExp(r.find); return ''; } catch (e) { return e.message; }
+    // The engine's own reason ("Unterminated group") is English in every
+    // browser, so it goes in brackets behind a sentence that isn't.
+    try { new RegExp(r.find); return ''; } catch (e) { return `${I18n.t('Not a valid regular expression')} (${e.message.split(': ').pop()})`; }
+  }
+
+  /** The server's refusal, `"rule name": reason`, in the user's language. */
+  function subjectSaveError(message) {
+    const [, name, reason] = /^"(.*)": (.*)$/s.exec(message) || [];
+    if (!reason) return I18n.t(message);
+    const shown = name.replace(/^rule (\d+)$/, (_, n) => I18n.t('Rule {n}').replace('{n}', n));
+    return `${shown}: ${I18n.t(reason)}`;
   }
 
   /**
@@ -3203,6 +3257,11 @@ const Settings = (() => {
           if (err && errBox) { errBox.textContent = err; }
           else if (err) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-err" data-no-i18n>${esc(err)}</div>`);
           else if (errBox) errBox.remove();
+          // Same for the "this looks like a regex" hint: it depends on both the
+          // mode and the pattern, so it comes and goes with them.
+          card.querySelector('.sr-warn')?.remove();
+          const hint = r && !err ? subjectRuleModeHint(r) : '';
+          if (hint) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-warn">${esc(hint)}</div>`);
           // The collapsed line is what this rule will be FOUND by once it is
           // closed again, so keep it in step with the fields being typed rather
           // than letting it go stale until the next re-render.
@@ -3294,7 +3353,7 @@ const Settings = (() => {
       toast(I18n.t('Subject rules saved'));
       return true;
     } catch (e) {
-      toast(I18n.t('Could not save the subject rules') + ': ' + e.message, 5000);
+      toast(I18n.t('Could not save the subject rules') + ': ' + subjectSaveError(e.message), 5000);
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -3403,7 +3462,7 @@ const Settings = (() => {
       // `input` — a number field fires input on every keystroke, and "9" on
       // the way to "90" is a setting that would archive most of the mailbox.
       document.getElementById('fo-autoarchive')?.addEventListener('change', async (e) => {
-        const days = Math.max(0, Math.min(3650, Number(e.target.value) || 0));
+        const days = Math.max(0, Math.min(3650, Math.trunc(Number(e.target.value)) || 0));
         e.target.value = String(days);
         const a = state.accounts.find((x) => x.id === foldersAccountId);
         if (days > 0 && !a?.archiveFolder) {

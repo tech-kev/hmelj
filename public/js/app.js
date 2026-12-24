@@ -6175,8 +6175,7 @@ function rowKey(m) {
 /** Every key a row's actions may touch — one per message of a conversation,
  *  all in the row's own folder (see rowUids on why the thread's uids are the
  *  ones listed in THIS folder). */
-function rowKeys(m) {
-  const fb = rowFallback();
+function rowKeys(m, fb = rowFallback()) {
   const account = m?.account?.id || fb.account;
   const folder = (m?.threadUids?.length && m.threadFolder) || m?.folder || fb.folder;
   return rowUids(m).map((u) => makeRowKey(account, folder, u));
@@ -6427,8 +6426,10 @@ async function collectListKeys(request, total, { onPage = null, stopped = () => 
     if (data._local) throw new Error(I18n.t('Not available offline'));
     for (const m of data.messages || []) {
       // The rows of a single folder name neither account nor folder; the ones
-      // on screen by now may belong to another.
-      for (const u of rowUids(m)) keys.add(makeRowKey(m.account?.id || fallback.account, m.folder || fallback.folder, u));
+      // on screen by now may belong to another. The keys are rowKeys', as for
+      // a ticked row: a conversation answered last is drawn from Sent while
+      // its uids are the Inbox's, and pairing the two would hit other mail.
+      for (const k of rowKeys(m, fallback)) keys.add(k);
     }
     if (!(data.messages || []).length) break;
   }
@@ -10476,7 +10477,7 @@ function bindToolbar() {
         try { matched += (await API.runFilters('INBOX', a.id)).matched; } catch { /* skip unreachable */ }
       }
     } else {
-      matched = (await API.runFilters(state.currentFolder)).matched;
+      try { matched = (await API.runFilters(state.currentFolder)).matched; } catch (e) { return toast(e.message); }
     }
     toast(`Filters matched ${matched} message(s)`);
     loadMessages(); loadFolders();
