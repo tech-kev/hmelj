@@ -7473,10 +7473,11 @@ function navCollapseOneLevel() {
   //     an overlay anyone can back out of.
   if (isSidebarSheetOpen()) { setSidebarOpen(false); return true; }
   //  7. …then in-page navigation proper: the open message, then a selection,
-  //     then the calendar (back to the mail it was opened from, the bottom
+  //     then a search (back to the list it was asked over), then the calendar (back to the mail it was opened from, the bottom
   //     bar's other area), then back to where the app starts.
   if (state.openKey) { closeMessage(); return true; }
   if (state.selectMode) { setSelectMode(false); return true; }
+  if (state.query) { endSearch(); return true; }
   if (inCalendar()) { openFolder('INBOX'); return true; }
   //     The last stop is the view the app starts with: All inboxes, or the
   //     account chosen in the switcher, whose own Inbox comes first.
@@ -7556,6 +7557,20 @@ window.__hmailHandleBack = window.__hmeljHandleBack;
 
 /* ---------- message view ---------- */
 function isMobileViewport() { return matchMedia('(max-width: 900px)').matches; }
+
+/** Back out of a search. No focus on the field, unlike its X: on a phone that
+ *  would bring the keyboard up over the list just returned to. */
+function endSearch() {
+  $('#search-input').value = '';
+  $('#search-input').blur();
+  updateSearchClearBtn();
+  state.query = '';
+  state.savedSearchId = null;
+  state.searchScope = 'folder';
+  state.searchScopeUsed = null;
+  state.page = 1;
+  loadMessages();
+}
 
 /** The folder column on a phone: a sheet from the bottom edge (mobil-02),
  * opened from the bottom bar's Folders or the list's title, closed by the
@@ -10392,10 +10407,15 @@ function bindToolbar() {
   // whole thing slower still rather than faster. loadMessages()'s own seq guard
   // already makes a stale response harmless if this is ever bypassed some other way;
   // this stops the redundant fetch from being fired in the first place.
+  // Only the SAME question again, though: clearing the field or asking for
+  // something else has to win over a search still running. Dropping those left
+  // an empty field above the old results.
   let searchInFlight = false;
+  let searchSeq = 0;
   const doSearch = async () => {
-    if (searchInFlight) return;
+    if (searchInFlight && $('#search-input').value.trim() === state.query) return;
     searchInFlight = true;
+    const seq = ++searchSeq;
     const btn = $('#btn-search');
     btn.classList.add('spinning');
     try {
@@ -10406,9 +10426,17 @@ function bindToolbar() {
       state.page = 1;
       await loadMessages();
     } finally {
-      searchInFlight = false;
-      btn.classList.remove('spinning');
+      if (seq === searchSeq) {
+        searchInFlight = false;
+        btn.classList.remove('spinning');
+      }
     }
+  };
+  const clearSearch = () => {
+    $('#search-input').value = '';
+    updateSearchClearBtn();
+    doSearch();
+    $('#search-input').focus();
   };
   $('#btn-search').addEventListener('click', () => { if (requireAccount()) doSearch(); });
   AdvancedSearch.init({
@@ -10418,7 +10446,12 @@ function bindToolbar() {
   });
   $('#search-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { if (requireAccount()) doSearch(); }
-    else if (e.key === 'Escape') rejectSearchSuggestion();
+    // Left to itself, Escape empties a search field (Chrome, Safari) without
+    // the list hearing of it. It drops a suggestion first, then the search.
+    else if (e.key === 'Escape') {
+      if (rejectSearchSuggestion()) e.preventDefault();
+      else if (state.query) { e.preventDefault(); clearSearch(); }
+    }
     else if (e.key === 'Tab' && acceptSearchSuggestion()) e.preventDefault(); // only swallow Tab's normal focus-move when there's actually a suggestion to accept
     // First Backspace while a suggestion is showing just dismisses it (back
     // to exactly what was typed) rather than also deleting a real character
@@ -10430,12 +10463,7 @@ function bindToolbar() {
     else if (e.key === 'Backspace' && rejectSearchSuggestion()) e.preventDefault();
   });
   $('#search-input').addEventListener('input', (e) => { onSearchInput(e); updateSearchClearBtn(); });
-  $('#btn-search-clear').addEventListener('click', () => {
-    $('#search-input').value = '';
-    updateSearchClearBtn();
-    doSearch();
-    $('#search-input').focus();
-  });
+  $('#btn-search-clear').addEventListener('click', clearSearch);
   $('#btn-menu').addEventListener('click', () => setSidebarOpen($('#sidebar').classList.contains('collapsed')));
   $('#sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false));
   $('#btn-mv-back').addEventListener('click', () => closeMessage());
@@ -10547,8 +10575,7 @@ function bindToolbar() {
  * holds, selected tail included. Tab and Escape both need an explicit
  * handler though (acceptSearchSuggestion/rejectSearchSuggestion, wired
  * above) — Tab's own default action is "move focus to the next element,"
- * not collapse the selection, and Escape isn't bound to anything here by
- * default at all. */
+ * not collapse the selection, and Escape's is to empty the whole field. */
 let searchSuggestTimer = null;
 
 /* The scope prefix of one search term — an optional +/- sign, an optional
@@ -10576,6 +10603,8 @@ function updateSearchClearBtn() {
 function onSearchInput(e) {
   clearTimeout(searchSuggestTimer);
   if (!state.settings.searchAutocomplete) return;
+  // Deleting is not asking: completing here put back what was just taken away.
+  if (e.inputType?.startsWith('delete')) return;
   const input = e.target;
   const val = input.value;
   // Only when the cursor is collapsed at the very end — editing back inside
@@ -10604,6 +10633,12 @@ async function applySearchSuggestion(input, val, stem) {
   input.setSelectionRange(val.length, fullValue.length);
 }
 
+/** A suggestion is the selected tail of the field. A selection ending earlier is
+ * the user's own: Backspace on it must not take the rest of the text along. */
+function suggestionShown(input) {
+  return input.selectionStart !== input.selectionEnd && input.selectionEnd === input.value.length;
+}
+
 /** Escape/Backspace: drop a currently-shown suggestion back to just what was
  * typed — returns whether there actually was one to drop, same reasoning as
  * acceptSearchSuggestion below (Backspace needs to know whether it should
@@ -10611,7 +10646,7 @@ async function applySearchSuggestion(input, val, stem) {
  * its normal behavior). A no-op, returning false, if nothing's selected. */
 function rejectSearchSuggestion() {
   const input = $('#search-input');
-  if (input.selectionStart === input.selectionEnd) return false;
+  if (!suggestionShown(input)) return false;
   const typed = input.value.slice(0, input.selectionStart);
   input.value = typed;
   input.setSelectionRange(typed.length, typed.length);
@@ -10628,7 +10663,7 @@ function rejectSearchSuggestion() {
  * was one — with nothing showing, Tab still moves focus onward as usual. */
 function acceptSearchSuggestion() {
   const input = $('#search-input');
-  if (input.selectionStart === input.selectionEnd) return false;
+  if (!suggestionShown(input)) return false;
   input.setSelectionRange(input.value.length, input.value.length);
   return true;
 }
