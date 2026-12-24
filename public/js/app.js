@@ -314,6 +314,9 @@ function deriveCustomTheme(bg, fg) {
   // The light and the dark theme's own accent: one blue for both would be
   // unreadable as text on one of them.
   const light = isLightColor(bg);
+  // Two (almost) equal colours would make every word in the app invisible,
+  // including the way back to another theme.
+  if (contrastRatio(bg, fg) < 1.8) fg = light ? '#1f1f1f' : '#f1f3f7';
   const accent = light ? '#3157d5' : '#8fabff';
   return {
     '--bg': bg,
@@ -340,6 +343,9 @@ function applyCustomTheme() {
   const vars = deriveCustomTheme(state.settings?.customThemeBg || '#1b1f24', state.settings?.customThemeFg || '#e3e6ea');
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+  // For the pages' head scripts (index.html, message.html): they paint before
+  // this file has loaded, or without it, and cannot derive the palette.
+  try { localStorage.setItem('hmelj-custom-theme', JSON.stringify(vars)); } catch { /* only costs a flash */ }
 }
 /** Inline style always wins over a stylesheet rule at equal specificity —
  * switching away from 'custom' to any other theme must explicitly drop these
@@ -392,7 +398,20 @@ function isLightColor(hex) {
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 140;
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+/** WCAG contrast of two '#rrggbb' colours, 1 (the same) to 21. */
+function contrastRatio(a, b) {
+  const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  applyTheme();
+  // The System preview on the Appearance page follows too.
+  const tile = $('.set-theme[data-theme-value="system"] .set-theme-pv');
+  if (tile) tile.dataset.theme = resolveTheme('system');
+});
 
 /** A message body's iframe bakes its colors into a static srcdoc at render
  * time (see MessageFrame.create in buildMessageCard) — changing the theme

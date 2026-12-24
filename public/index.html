@@ -48,6 +48,11 @@
       ? theme
       : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     var root = document.documentElement.style;
+    // 'custom' has no block in app.css; app.js leaves its derived colours here.
+    if (theme === 'custom') {
+      var c = JSON.parse(localStorage.getItem('hmelj-custom-theme') || '{}');
+      for (var k in c) root.setProperty(k, c[k]);
+    }
     // Mirrors uiFontCss() in app.js: 'system-ui' is the bundled Instrument Sans,
     // 'os-ui' the real OS font, generic keywords stay unquoted.
     var GEN = { serif: 1, 'sans-serif': 1, monospace: 1, cursive: 1 };

@@ -16,9 +16,24 @@
     // than flashing the default (app.js migrates it to the new name on boot).
     var d = JSON.parse(localStorage.getItem('hmelj-device-settings')
       || localStorage.getItem('hmail-device-settings') || '{}');
-    document.documentElement.dataset.theme = (d.theme && d.theme !== 'system')
-      ? d.theme
+    var theme = d.theme;
+    document.documentElement.dataset.theme = (theme && theme !== 'system')
+      ? theme
       : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var root = document.documentElement.style;
+    // 'custom' has no block in app.css; app.js leaves its derived colours here.
+    if (theme === 'custom') {
+      var c = JSON.parse(localStorage.getItem('hmelj-custom-theme') || '{}');
+      for (var k in c) root.setProperty(k, c[k]);
+    }
+    // Mirrors uiFontCss() in app.js: 'system-ui' is the bundled Instrument Sans,
+    // 'os-ui' the real OS font, generic keywords stay unquoted.
+    var GEN = { serif: 1, 'sans-serif': 1, monospace: 1, cursive: 1 };
+    if (d.uiFont) root.setProperty('--ui-font', d.uiFont === 'system-ui' ? "'Instrument Sans', system-ui, sans-serif"
+      : d.uiFont === 'os-ui' ? "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+      : GEN[d.uiFont] ? d.uiFont : ("'" + d.uiFont + "', system-ui, sans-serif"));
+    if (d.uiFontSize) root.setProperty('--ui-scale', d.uiFontSize / 14);
+    if (d.uiFontWeight) root.setProperty('--ui-weight', d.uiFontWeight);
   } catch (e) { /* ignore — the script below applies a fallback regardless */ }
 })();
 </script>
@@ -133,6 +148,16 @@
       : (words[0] || String(from.address || '?').split('@')[0]).slice(0, words.length ? 1 : 2)).toUpperCase();
     const icon = (n) => `<span class="app-icon" style="--icon:url(/images/${n}.svg)" aria-hidden="true"></span>`;
     const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    // app.js#fmtDate({ long: true }): the chosen date and time format.
+    const pad = (n) => String(n).padStart(2, '0');
+    const when = (d) => {
+      const [y, mo, da, h] = [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate()), d.getHours()];
+      const time = settings.timeFormat === '12' ? `${h % 12 || 12}:${pad(d.getMinutes())} ${h < 12 ? 'AM' : 'PM'}` : `${pad(h)}:${pad(d.getMinutes())}`;
+      const date = { 'MM/DD/YYYY': `${mo}/${da}/${y}`, 'YYYY-MM-DD': `${y}-${mo}-${da}`,
+        'D MMM YYYY': `${d.getDate()} ${I18n.months()[d.getMonth()]} ${y}` }[settings.dateFormat] || `${da}.${mo}.${y}`;
+      return `${date} ${time}`;
+    };
+    const date = msg.date ? when(new Date(msg.date)) : '';
     view.innerHTML = `
       <h1 class="mv-title" data-no-i18n>${esc(msg.subject)}</h1>
       <article class="mv-card">
@@ -142,9 +167,9 @@
             <div class="mv-sender-main">
               <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${esc(from.name || from.address || '')}</span></div>
               <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}</span></div>
-              <div class="mv-date mv-date-under">${esc(new Date(msg.date).toLocaleString())}</div>
+              <div class="mv-date mv-date-under">${esc(date)}</div>
             </div>
-            <div class="mv-sender-side"><span class="mv-date">${esc(new Date(msg.date).toLocaleString())}</span>
+            <div class="mv-sender-side"><span class="mv-date">${esc(date)}</span>
               <button type="button" class="icon-btn mv-popout-zoom" id="btn-text-size" title="${escAttr(I18n.t('Text size'))}" aria-label="${escAttr(I18n.t('Text size'))}">${icon('text-size')}</button></div>
           </div>
         </div>
@@ -170,7 +195,7 @@
       || settings.messageFont === 'sans-serif' || settings.messageFont === 'monospace' || settings.messageFont === 'cursive'
       || customFonts.some((f) => f.family === settings.messageFont);
     document.getElementById('mv-body-slot').appendChild(MessageFrame.create({
-      html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize,
+      html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize, fontOverride: settings.messageFontOverride,
       bg: v('--surface', '#ffffff'), fg: v('--text', '#1f1f1f'), link: v('--accent', '#3157d5'), dim: v('--text-dim', '#888888'),
       fonts: customFonts,
       // A popout is one message on its own: nothing above it, so the quoted
