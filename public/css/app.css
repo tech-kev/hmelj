@@ -5506,4 +5506,6 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   /* A folder's name has the line to itself: beside its numbers it was squeezed
      down to a letter or two. */
   #analytics-modal .an-table .an-c-name { flex: 1 0 100%; }
+  /* A filter's name before its buttons, which then share the next line. */
+  .f-row .row > b.grow { flex: 1 1 60%; }
 }
