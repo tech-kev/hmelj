@@ -14,6 +14,7 @@ import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
 import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
+import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
 import { pickUnsubscribeAnchor } from './unsubscribe.js';
 import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
@@ -4226,7 +4227,7 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   }
 
   let allowRemote;
-  const senderDomain = msg.from?.[0]?.address?.split('@')[1] || '';
+  const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
   if (allowImages || settings.externalImages === 'always') allowRemote = true;
   else if (settings.externalImages === 'never') allowRemote = false;
   else {
@@ -4234,7 +4235,7 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
     // ("Always trust garmin.com" → all images in mail from garmin.com load,
     // wherever they're hosted — newsletters use CDNs) or an image-host domain
     // (matched per image below).
-    const trusted = settings.trustedDomains || [];
+    const trusted = trustedDomains(settings.trustedDomains);
     const senderTrusted = senderDomain &&
       trusted.some((d) => senderDomain === d || senderDomain.endsWith('.' + d));
     allowRemote = senderTrusted ? true : trusted;

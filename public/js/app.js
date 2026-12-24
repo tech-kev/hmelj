@@ -8859,9 +8859,12 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
 
   let banner = authBanner(msg);
   if (msg.blockedRemote > 0) {
+    // "Never load" overrides the list of trusted domains, so adding to it from
+    // here would do nothing at all.
+    const canTrust = msg.senderDomain && state.settings.externalImages !== 'never';
     banner += `<div class="mv-banner">${iconHtml('image', 'mv-banner-icon')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
       <span class="mv-banner-acts"><button class="btn-sm mv-show-images">${esc(I18n.t('Show images'))}</button>
-      <button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain || ''))}</button></span></div>`;
+      ${canTrust ? `<button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain))}</button>` : ''}</span></div>`;
   }
   // A read receipt is never sent automatically or silently (see the route in
   // server/index.js for why) — the banner says who asked, and the button is the
