@@ -2805,7 +2805,17 @@ const Settings = (() => {
   function subjectRuleError(r) {
     if (!r.find) return '';
     if (r.mode !== 'regex') return '';
-    try { new RegExp(r.find); return ''; } catch (e) { return e.message; }
+    // The engine's own reason ("Unterminated group") is English in every
+    // browser, so it goes in brackets behind a sentence that isn't.
+    try { new RegExp(r.find); return ''; } catch (e) { return `${I18n.t('Not a valid regular expression')} (${e.message.split(': ').pop()})`; }
+  }
+
+  /** The server's refusal, `"rule name": reason`, in the user's language. */
+  function subjectSaveError(message) {
+    const [, name, reason] = /^"(.*)": (.*)$/s.exec(message) || [];
+    if (!reason) return I18n.t(message);
+    const shown = name.replace(/^rule (\d+)$/, (_, n) => I18n.t('Rule {n}').replace('{n}', n));
+    return `${shown}: ${I18n.t(reason)}`;
   }
 
   /**
@@ -3219,6 +3229,11 @@ const Settings = (() => {
           if (err && errBox) { errBox.textContent = err; }
           else if (err) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-err" data-no-i18n>${esc(err)}</div>`);
           else if (errBox) errBox.remove();
+          // Same for the "this looks like a regex" hint: it depends on both the
+          // mode and the pattern, so it comes and goes with them.
+          card.querySelector('.sr-warn')?.remove();
+          const hint = r && !err ? subjectRuleModeHint(r) : '';
+          if (hint) card.querySelector('.sr-find').closest('.row').insertAdjacentHTML('afterend', `<div class="set-hint sr-warn">${esc(hint)}</div>`);
           // The collapsed line is what this rule will be FOUND by once it is
           // closed again, so keep it in step with the fields being typed rather
           // than letting it go stale until the next re-render.
@@ -3310,7 +3325,7 @@ const Settings = (() => {
       toast(I18n.t('Subject rules saved'));
       return true;
     } catch (e) {
-      toast(I18n.t('Could not save the subject rules') + ': ' + e.message, 5000);
+      toast(I18n.t('Could not save the subject rules') + ': ' + subjectSaveError(e.message), 5000);
       return false;
     } finally {
       if (btn) btn.disabled = false;

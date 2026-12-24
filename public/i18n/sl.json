@@ -2109,7 +2109,11 @@
     "Add at least one action.": "Dodajte vsaj eno dejanje.",
     "Choose a folder for the action.": "Izberite mapo za dejanje.",
     "Enter a valid email address to redirect to.": "Vnesite veljaven e-poštni naslov za preusmeritev.",
-    "Write the text of the automatic reply.": "Napišite besedilo samodejnega odgovora."
+    "Write the text of the automatic reply.": "Napišite besedilo samodejnega odgovora.",
+    "Not a valid regular expression": "Neveljaven regularni izraz",
+    "not a valid regular expression": "neveljaven regularni izraz",
+    "nothing to find": "manjka iskano besedilo",
+    "Rule {n}": "Pravilo {n}"
   },
   "prefixes": [
     [
@@ -2517,6 +2521,14 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Odgovor o odsotnosti za $1 ni uspel"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "izraz je prepočasen in bi ob vsakem sporočilu zaustavil strežnik"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "iskano besedilo je daljše od $1 znakov"
     ]
   ]
 }

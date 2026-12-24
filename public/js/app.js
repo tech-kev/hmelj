@@ -10461,7 +10461,7 @@ function bindToolbar() {
         try { matched += (await API.runFilters('INBOX', a.id)).matched; } catch { /* skip unreachable */ }
       }
     } else {
-      matched = (await API.runFilters(state.currentFolder)).matched;
+      try { matched = (await API.runFilters(state.currentFolder)).matched; } catch (e) { return toast(e.message); }
     }
     toast(`Filters matched ${matched} message(s)`);
     loadMessages(); loadFolders();

@@ -2109,7 +2109,11 @@
     "Add at least one action.": "Ajoutez au moins une action.",
     "Choose a folder for the action.": "Choisissez un dossier pour l’action.",
     "Enter a valid email address to redirect to.": "Saisissez une adresse e-mail valide pour la redirection.",
-    "Write the text of the automatic reply.": "Rédigez le texte de la réponse automatique."
+    "Write the text of the automatic reply.": "Rédigez le texte de la réponse automatique.",
+    "Not a valid regular expression": "Expression régulière non valide",
+    "not a valid regular expression": "expression régulière non valide",
+    "nothing to find": "le texte à rechercher manque",
+    "Rule {n}": "Règle {n}"
   },
   "prefixes": [
     [
@@ -2517,6 +2521,14 @@
     [
       "^Out-of-office reply to (.*) failed$",
       "Échec de la réponse d'absence à $1"
+    ],
+    [
+      "^pattern is too slow \\(.*$",
+      "l'expression est trop lente et bloquerait le serveur à chaque message"
+    ],
+    [
+      "^the text to find is longer than (\\d+) characters$",
+      "le texte à rechercher dépasse $1 caractères"
     ]
   ]
 }
