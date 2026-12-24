@@ -62,5 +62,16 @@ ok(!r.below.includes(body), 'the visible half is not repeated inside the collaps
 ok(r.above.split('\n').length === 4, 'the blank line before the marker stays with the visible half',
   JSON.stringify(r.above.split('\n')));
 
+console.log('mailto: links');
+const { parseMailto } = ctx.MessageFrame;
+const same = (url, want, name) => { const got = parseMailto(url); ok(Object.entries({ to: '', cc: '', bcc: '', subject: '', text: '', ...want }).every(([k, v]) => got[k] === v), name, JSON.stringify(got)); };
+same('mailto:erika@example.com', { to: 'erika@example.com' }, 'a bare address');
+same('mailto:a%2Bb@example.com?subject=Gr%C3%BC%C3%9Fe%20%26%20mehr&body=Zeile%201%0D%0AZeile%202',
+  { to: 'a+b@example.com', subject: 'Grüße & mehr', text: 'Zeile 1\nZeile 2' }, 'subject and text, decoded');
+same('MAILTO:?to=a@example.com&CC=b@example.com&bcc=c@example.com&subject=1+1', { to: 'a@example.com', cc: 'b@example.com', bcc: 'c@example.com', subject: '1+1' },
+  'recipients in the query, a plus stays a plus');
+same('mailto:a@example.com?subject=100%&body=x=y', { to: 'a@example.com', subject: '100%', text: 'x=y' }, 'broken escapes and "=" in the text');
+same('mailto:a@example.com?subject=x%0D%0ABcc:%20evil@example.com', { to: 'a@example.com', subject: 'x Bcc: evil@example.com' }, 'no line break in the subject');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

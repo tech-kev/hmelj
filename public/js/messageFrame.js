@@ -1405,6 +1405,24 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     });
   }
 
+  /** A mailto: link's recipients, subject and text (RFC 6068). Not
+   *  URLSearchParams: there a "+" would turn into a space. */
+  function parseMailto(url) {
+    const dec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+    const [to, query = ''] = String(url).replace(/^mailto:/i, '').split(/\?(.*)/s);
+    const out = { to: dec(to), cc: '', bcc: '', subject: '', text: '' };
+    for (const part of query.split('&')) {
+      const at = part.indexOf('=');
+      if (at < 0) continue;
+      const key = dec(part.slice(0, at)).toLowerCase();
+      const value = dec(part.slice(at + 1));
+      if (key === 'body') out.text = value.replace(/\r\n?/g, '\n');
+      else if (key === 'subject') out.subject = value.replace(/[\r\n]+/g, ' ');
+      else if (key === 'to' || key === 'cc' || key === 'bcc') out[key] = [out[key], value].filter(Boolean).join(', ');
+    }
+    return out;
+  }
+
   /**
    * Opens a link from a message OUTSIDE this app.
    *
@@ -1427,6 +1445,13 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
    */
   function openLink(href) {
     const url = String(href || '');
+    // An address is for writing to, and this IS a mail program. The popout
+    // (message.html) has no composer and leaves it to the system.
+    if (/^mailto:/i.test(url) && typeof Compose !== 'undefined') {
+      const { text, ...fields } = parseMailto(url);
+      Compose.open({ ...fields, bodyHtml: text ? esc(text).split('\n').map((l) => `<div>${l || '<br>'}</div>`).join('') : '' });
+      return;
+    }
     if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     const bridge = window.AndroidApp || window.AndroidCodexa;
     try {
@@ -1480,6 +1505,6 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     return iframe;
   }
 
-  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, scrollerFor: verticalScrollerFor };
+  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, scrollerFor: verticalScrollerFor };
 })();
 if (typeof window !== 'undefined') window.MessageFrame = MessageFrame;
