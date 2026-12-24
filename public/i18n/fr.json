@@ -814,7 +814,7 @@
     "Pick the Regular style file next — the family is created once that upload finishes.": "Choisissez ensuite le fichier du style Regular — la famille est créée une fois cet envoi terminé.",
     "Remove family": "Supprimer la famille",
     "Remove this font family? It will no longer be selectable by any user.": "Supprimer cette famille de polices ? Elle ne pourra plus être choisie par aucun utilisateur.",
-    "Regular": "Regular",
+    "Regular": "Normal",
     "Bold Italic": "Gras italique",
     "Available to every user in the App font / Message font pickers. Select multiple TTF/OTF/WOFF/WOFF2 files at once (e.g. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — family name and style are detected from each filename automatically.": "Disponibles pour tous les utilisateurs dans les choix Police de l'application / Police des messages. Sélectionnez plusieurs fichiers TTF/OTF/WOFF/WOFF2 à la fois (par ex. Bookerly-Regular.ttf, Bookerly-Bold.ttf) — le nom de famille et le style sont détectés automatiquement d'après chaque nom de fichier.",
     "Font(s) added": "Police(s) ajoutée(s)",
@@ -2126,7 +2126,11 @@
     "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
     "it is still in {folder}": "il se trouve toujours dans {folder}",
     "This date does not exist": "Cette date n’existe pas",
-    "First turn on “Keep mail available offline”": "Active d’abord « Garder les messages disponibles hors ligne »"
+    "First turn on “Keep mail available offline”": "Active d’abord « Garder les messages disponibles hors ligne »",
+    "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
+    "Device": "Appareil",
+    "This file is not a font": "Ce fichier n'est pas une police",
+    "Your mailbox password": "Votre mot de passe de messagerie"
   },
   "prefixes": [
     [

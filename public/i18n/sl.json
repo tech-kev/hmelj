@@ -2126,7 +2126,11 @@
     "A snoozed message could not come back": "Odloženega sporočila ni bilo mogoče vrniti",
     "it is still in {folder}": "še vedno je v mapi {folder}",
     "This date does not exist": "Ta datum ne obstaja",
-    "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«"
+    "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«",
+    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
+    "Device": "Naprava",
+    "This file is not a font": "Ta datoteka ni pisava",
+    "Your mailbox password": "Vaše geslo poštnega predala"
   },
   "prefixes": [
     [

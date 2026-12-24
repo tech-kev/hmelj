@@ -2126,7 +2126,11 @@
     "A snoozed message could not come back": "A snoozed message could not come back",
     "it is still in {folder}": "it is still in {folder}",
     "This date does not exist": "This date does not exist",
-    "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”"
+    "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
+    "That code was already used — wait for the next one": "That code was already used — wait for the next one",
+    "Device": "Device",
+    "This file is not a font": "This file is not a font",
+    "Your mailbox password": "Your mailbox password"
   },
   "prefixes": [
     [
