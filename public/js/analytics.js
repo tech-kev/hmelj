@@ -627,7 +627,7 @@ const Analytics = (() => {
         <input id="an-q" placeholder="${escAttr(I18n.t('e.g. +aliexpress -invoice -"order successful"'))}" value="${escAttr(queryText)}">
         <button class="btn-sm" id="btn-an-search">${I18n.t('Search')}</button>
       </div>
-      <p class="set-hint">${I18n.t('A bare word or +word must appear; -word must not. Use quotes for phrases. Terms are matched against subject and sender; from:address matches exactly that sender. Nothing is deleted until you confirm, and the confirmation shows the server\'s own count.')}</p>
+      <p class="set-hint">${I18n.t('A bare word or +word must appear; -word must not. Use quotes for phrases. Terms are matched against subject and sender; from:address matches exactly that sender. subject:, larger:, smaller:, before:, after:, newer_than:, older_than: and is:unread work as in the search box. Nothing is deleted until you confirm, and the confirmation shows the server\'s own count.')}</p>
       <div id="an-results"></div>`;
     document.getElementById('btn-an-search').addEventListener('click', () => {
       queryText = document.getElementById('an-q').value;

@@ -22,6 +22,7 @@ const SHELL = [
   // Offline mode's three modules. They must be in the shell cache for the same
   // reason connection.js is: without them the app loads and then cannot read a
   // single cached message, which is precisely the situation they exist for.
+  '/js/searchSyntax.js',
   '/js/offlineDb.js',
   '/js/offline.js',
   '/js/outbox.js',
@@ -64,6 +65,7 @@ const SHELL = [
   '/js/dragMove.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
+  '/js/advancedSearch.js',
   '/js/app.js',
   // Every icon in public/images. They are in the shell rather than left to
   // runtime caching because a runtime-cached file is only there after it has
@@ -83,7 +85,7 @@ const SHELL = [
      'minimize', 'minus', 'more', 'move', 'mute', 'offline', 'open-with', 'outbox', 'outdent', 'plain-text',
      'plus', 'quote', 'read', 'reading', 'receipt', 'refresh', 'reply', 'reply-all', 'restore', 'save',
      'search', 'select', 'send', 'settings', 'shield', 'sidebar', 'signature', 'smile', 'snooze', 'spam',
-     'star', 'star-filled', 'storage', 'subject-rules', 'sun', 'text-size', 'theme', 'trash', 'unread',
+     'star', 'star-filled', 'storage', 'subject-rules', 'sun', 'text-size', 'theme', 'trash', 'tune', 'unread',
      'unread-first', 'user', 'user-plus', 'view', 'warning', 'wifi-off',
   ].map((n) => `/images/${n}.svg`),
   // The bundled UI font. Without it an offline start falls back to the OS

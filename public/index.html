@@ -241,8 +241,9 @@
             <button class="icon-btn" id="btn-menu" title="Toggle sidebar" aria-label="Toggle sidebar"><span class="app-icon" style="--icon:url(/images/sidebar.svg)" aria-hidden="true"></span></button>
             <div class="search">
               <button class="icon-btn" id="btn-search" title="Search" aria-label="Search"><span class="app-icon" style="--icon:url(/images/search.svg)" aria-hidden="true"></span></button>
-              <input id="search-input" type="search" placeholder="Search mail" aria-label="Search mail" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
+              <input id="search-input" type="search" placeholder="Search mail" aria-label="Search mail" title="hello world → both words (subject, from, to)&#10;&quot;hello world&quot; → exact phrase&#10;+hello -world → require / exclude a word&#10;from:alice  to:bob  subject:&quot;weekly report&quot;&#10;body:word → also search message text (slower)&#10;is:starred → every starred message, all folders (live)&#10;filetype:pdf  filetype:xlsx → by attachment type&#10;has:attachment → anything with a file on it&#10;larger:5M  smaller:500K → by size&#10;after:2026-12-01  before:2026-12-24 → both days included&#10;newer_than:7d  older_than:1y → d, w, m, y&#10;in:sent  in:&quot;Folder name&quot;  in:all → in these folders&#10;is:unread  is:read&#10;-from:newsletter" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other">
               <button class="icon-btn small" id="btn-search-clear" title="Clear search" aria-label="Clear search" hidden><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
+              <button type="button" class="icon-btn" id="btn-search-filters" title="Search options" aria-label="Search options" aria-haspopup="dialog" aria-expanded="false"><span class="app-icon" style="--icon:url(/images/tune.svg)" aria-hidden="true"></span></button>
             </div>
           </div>
           <!-- Phone only, and only with several accounts: whose mail this is, and
@@ -632,6 +633,7 @@
 
 <script src="/js/i18n.js"></script>
 <script src="/js/connection.js"></script>
+<script src="/js/searchSyntax.js"></script>
 <!-- Offline mode, before api.js: it is api.js that reads and writes this
      cache on every request (see public/js/offline.js). -->
 <script src="/js/offlineDb.js"></script>
@@ -662,6 +664,7 @@
 <script src="/js/accountSwitcher.js"></script>
 <script src="/js/logout.js"></script>
 <script src="/js/dragMove.js"></script>
+<script src="/js/advancedSearch.js"></script>
 <script src="/js/app.js"></script>
 <script>
 if ('serviceWorker' in navigator) {

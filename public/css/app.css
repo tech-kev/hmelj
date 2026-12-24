@@ -5100,3 +5100,62 @@ html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
   .compose-window.large .c-from-addr { grid-area: 2 / 2; font-size: calc(13px * var(--ui-scale)); }
   .compose-window.large .c-from-name:has(+ .c-from-addr:empty) { grid-row: 1 / 3; }
 }
+/* ---------- Search options (advancedSearch.js, SOF-200) ----------
+   A card under the search field; on a phone a sheet from the bottom edge, in
+   the shape of the menus' own sheets (.ctx-sheet). left/top/width/max-height
+   are set by place(), from where the search field really is. */
+.list-head .search #btn-search-filters { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
+#btn-search-filters[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.as-panel {
+  position: fixed; z-index: 240; display: flex; flex-direction: column; box-sizing: border-box;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-pop); font-size: calc(14px * var(--ui-scale));
+}
+.as-panel:focus { outline: none; }
+.as-head { display: none; align-items: center; justify-content: space-between; }
+.as-head h2 { margin: 0; font-size: calc(18px * var(--ui-scale)); font-weight: 700; }
+.as-fields {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 18px 20px 6px;
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 18px; align-items: center;
+}
+.as-label { color: var(--text-dim); }
+.as-fields input:not([type="checkbox"]), .as-fields select {
+  box-sizing: border-box; min-width: 0; min-height: 38px; border-radius: 10px; background: var(--surface-2);
+}
+.as-fields input[aria-invalid="true"] { border-color: var(--danger); }
+.as-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.as-row > select { flex: 0 1 auto; }
+#as-size { flex: 1 1 60px; }
+#as-around, #as-range { flex: 1 1 auto; }
+#as-around input, #as-range input { flex: 1 1 0; }
+.as-between { color: var(--text-dim); white-space: nowrap; }
+.as-note { grid-column: 2; margin: -4px 0 0; color: var(--text-dim); font-size: calc(12.5px * var(--ui-scale)); }
+.as-error { color: var(--danger); }
+.as-checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 4px; }
+.as-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.as-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
+.as-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--border); }
+.as-foot .link-btn, .as-foot .send-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; font-weight: 600; }
+.as-foot .send-btn { padding: 0 22px; }
+.as-foot .link-btn { color: var(--accent-ink); }
+.as-foot .link-btn:disabled { color: var(--text-dim); opacity: .6; cursor: default; }
+.as-scrim { position: fixed; inset: 0; z-index: 239; background: var(--scrim); }
+.as-panel.as-sheet {
+  left: 0; right: 0; bottom: 0; max-height: calc(100% - var(--sat) - 32px);
+  border: 0; border-radius: 26px 26px 0 0; animation: ctx-sheet-in .2s ease-out;
+  padding: 0 var(--sar) var(--sab) var(--sal);
+}
+@media (prefers-reduced-motion: reduce) { .as-panel.as-sheet { animation: none; } }
+.as-sheet .as-head { display: flex; padding: 14px 10px 4px 20px; }
+.as-sheet .as-head .icon-btn { width: 44px; height: 44px; }
+.as-sheet .as-fields { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 4px 20px 6px; }
+.as-sheet .as-label { margin-top: 8px; font-size: calc(13px * var(--ui-scale)); }
+/* 16px: below that iOS zooms the page into the field it focuses. */
+.as-sheet .as-fields input:not([type="checkbox"]), .as-sheet .as-fields select { min-height: 46px; font-size: max(16px, calc(15px * var(--ui-scale))); }
+.as-sheet .as-note { grid-column: 1; margin: 2px 0 0; }
+.as-sheet .as-row { flex-wrap: wrap; }
+.as-sheet .as-check { min-height: 44px; font-size: calc(15px * var(--ui-scale)); }
+.as-sheet .as-checks { gap: 0 20px; }
+.as-sheet .as-foot { margin-top: 0; padding: 8px 12px 14px; }
+.as-sheet .as-foot .link-btn, .as-sheet .as-foot .send-btn { min-height: 46px; }
+@media (max-width: 900px) { .list-head .search #btn-search-filters { width: 44px; height: 44px; } }

@@ -143,6 +143,7 @@
 <a data-section="search" href="#search">Search</a>
 <ul class="nav-sub">
 <li><a data-scroll="search-syntax" data-section="search" href="#search-syntax">Syntax</a></li>
+<li><a data-scroll="search-options" data-section="search" href="#search-options">Search options</a></li>
 <li><a data-scroll="search-scope" data-section="search" href="#search-scope">What actually gets searched</a></li>
 <li><a data-scroll="search-index" data-section="search" href="#search-index">Searching inside messages</a></li>
 <li><a data-scroll="search-saved" data-section="search" href="#search-saved">Saved searches</a></li>
@@ -2487,24 +2488,36 @@ one timestamp risks the message coming back subtly different from the one you ap
 <tr><td><code>subject:"weekly report"</code></td><td>A scoped phrase</td></tr>
 <tr><td><code>is:starred</code></td><td>Starred mail only — a flag, not text, and searched live across every folder</td></tr>
 <tr><td><code>filetype:pdf</code></td><td>Messages with an attachment of that type — <code>pdf</code>, <code>docx</code>, <code>xlsx</code>, anything. Matched on the extension, so <code>filetype:doc</code> does not also find <code>.docx</code></td></tr>
+<tr><td><code>filename:invoice</code></td><td>Messages with an attachment whose name contains this</td></tr>
 <tr><td><code>has:attachment</code></td><td>Messages with any attachment at all</td></tr>
+<tr><td><code>larger:5M</code>, <code>smaller:500K</code></td><td>By size of the whole message, attachments included: <code>K</code>, <code>M</code>, <code>G</code>, or plain bytes. Decimals are fine (<code>larger:1.5M</code>)</td></tr>
+<tr><td><code>after:2026-12-01</code>, <code>before:2026-12-24</code></td><td>By date. <strong>Both days are included</strong>, so the two together mean the 1st through the whole of the 24th, in your time zone. <code>24.12.2026</code> and <code>2026/12/24</code> work too</td></tr>
+<tr><td><code>newer_than:7d</code>, <code>older_than:1y</code></td><td>Counted back from now: <code>d</code> days, <code>w</code> weeks, <code>m</code> months, <code>y</code> years</td></tr>
+<tr><td><code>is:unread</code>, <code>is:read</code></td><td>By read state</td></tr>
+<tr><td><code>in:sent</code></td><td>Search there instead of in the folder on screen: <code>inbox</code>, <code>sent</code>, <code>drafts</code>, <code>archive</code>, <code>spam</code>, <code>trash</code>, <code>all</code> (everything except spam and trash) or <code>anywhere</code></td></tr>
+<tr><td><code>in:"Invoices/2026"</code></td><td>A folder by its name or path. In quotes it is always a folder of yours, never one of the words above. Subfolders are not included; several <code>in:</code> are alternatives</td></tr>
 </tbody>
 </table>
 <p>
-  <code>filetype:</code> and <code>has:attachment</code> are answered from the local cache —
-  the exact opposite of <code>is:starred</code>, which is always answered live. No mail
-  server can be asked what an attachment is called: IMAP's search has no key for it, and
+  Every operator can be excluded with <code>-</code> (<code>-in:archive</code>,
+  <code>-has:attachment</code>) and combined with every other. One whose value makes no sense,
+  such as <code>larger:big</code>, is searched for as plain text.
+</p>
+<p>
+  <code>filetype:</code>, <code>filename:</code> and <code>has:attachment</code> are answered
+  from the local cache where possible — the exact opposite of <code>is:starred</code>, which is
+  always answered live. No mail server can be asked what an attachment is called: IMAP's search has no key for it, and
   matching the word "pdf" anywhere in a message would find far more than you meant. Hmelj can
   answer it because the filenames arrive with the message summary it already fetches.
 </p>
 <p>
-  Two consequences. <strong>Combining <code>filetype:</code> with <code>is:starred</code></strong>
-  — or with <code>body:</code> on an account that has no search index — is refused with an
-  explanation, since one of the two would have to be ignored. And <strong>Microsoft and
-  Exchange accounts cannot contribute</strong>: those report only <em>that</em> a message has
-  attachments, never their names, so a <code>filetype:</code> search names them under the
-  results rather than leaving them out silently. <code>has:attachment</code> works
-  everywhere.
+  In a live search Hmelj checks attachments itself, on the newest 1,000 matches of each
+  folder, and says so if there were more. <strong>Microsoft and Exchange accounts cannot
+  contribute filenames</strong>: those report only <em>that</em> a message has attachments, never
+  their names, so a <code>filetype:</code> or <code>filename:</code> search names them under the
+  results rather than leaving them out silently. Microsoft accounts likewise report no sizes in
+  the list; <code>larger:</code> and <code>smaller:</code> reach them through the search on the
+  server. <code>has:attachment</code> works everywhere.
 </p>
 </div>
 
@@ -2517,6 +2530,22 @@ change: bodies are searched locally, instantly, and a bare word covers them too.
 <a data-scroll="search-index" data-section="search" href="#search-index">Searching inside
 messages</a>.
 </div>
+<h2 id="search-options">Search options</h2>
+<p>
+  The sliders at the right end of the search field open the same syntax as a form: from, to,
+  subject, words to find and to leave out, size, period, account, folder, attachments, unread and
+  starred. Searching writes the matching query into the search field, where you can read it, change
+  it by hand or save it — and opening the form again fills it from what the field says. Anything
+  the form has no field for stays, as typed, under <strong>Has the words</strong>.
+</p>
+<p>
+  A period with a date means that long before <em>and</em> after it, both ends included; without
+  one, that long back from now. The account is a choice of view rather than part of the query.
+  <strong>Create filter</strong> carries the criteria over into a new
+  mail filter and tells you which ones a filter has no condition for (a period, a folder,
+  attachments, stars).
+</p>
+
 <p>
   An unrecognised <code>word:</code> prefix — a URL like <code>http://example.com</code>,
   or a time like <code>10:30</code> — is not treated as a field scope at all. It is kept as
@@ -4136,10 +4165,10 @@ over plain HTTP on a LAN address will not offer to install.
 <h2 id="offline-search">Searching offline</h2>
 <p>
   The search box keeps working; it searches what is saved on the device rather than asking
-  the server, and the results say so. <code>from:</code>, <code>to:</code>,
-  <code>subject:</code>, <code>is:unread</code>, <code>is:starred</code> and
-  <code>has:attachment</code> all work, as do plain words, which also match the text of
-  any message whose body is saved.
+  the server, and the results say so. The <a data-scroll="search-syntax" data-section="search"
+  href="#search-syntax">whole syntax</a> works, sizes, dates and <code>in:</code> folders included,
+  as far as the saved messages go; plain words also match the text of any message whose body is
+  saved.
 </p>
 
 <h2 id="offline-outbox">The Outbox</h2>

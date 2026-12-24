@@ -5114,9 +5114,11 @@ async function loadMessages() {
   state.total = data.total;
   state.listLocal = !!data._local;
   state.searchScopeUsed = data.scope || null;
-  // Accounts a filetype: search could not cover — see attachmentSearchGaps in
-  // server/index.js. Absent on every ordinary search.
-  state.searchNotSearched = data.notSearched || null;
+  // What the search could not cover — see searchGaps and searchFolders in
+  // server/index.js. Empty on every ordinary search.
+  state.searchGaps = {
+    filenames: data.notSearched, sizes: data.notSearchedSize, folders: data.unknownFolders, incomplete: data.incomplete,
+  };
   // Before the first paint, so a row's ✎ is there from the start rather than
   // appearing a moment later — it is one small request against a table with one
   // entry per open draft.
@@ -5243,7 +5245,11 @@ let reconcileMessagesSeq = 0;
  * event would mean re-sweeping the whole mailbox each time a star is toggled in the
  * results. Kept in sync by hand with searchQuery.js#STARRED_TERM_RE — the client only
  * needs to recognize the term, never to parse it. */
-function queryIsLiveSweep(q) { return /(^|\s)is:(starred|flagged)(?=\s|$)/i.test(q || ''); }
+function queryIsLiveSweep(q) { return /(^|\s)is:(starred|flagged)(?=\s|$)/i.test(q || '') || queryNamesFolders(q); }
+
+/** `in:` looks at folders of its own choosing, some of which (Archive, Spam, Trash)
+ * only the server holds — the same two reasons not to repeat it in the background. */
+function queryNamesFolders(q) { return SearchSyntax.splitFolderTerms(q).terms.length > 0; }
 
 async function reconcileMessages() {
   // The Scheduled view isn't a mailbox — it holds no state.messages, so letting
@@ -7112,6 +7118,9 @@ const SEARCH_SCOPE_TEXT = {
   starred: 'Searched every folder on the server for starred mail.',
   folder: 'Searched this whole folder on the server, not just cached mail.',
   inboxes: "Searched each account's inbox on the server, not just cached mail.",
+  // in: — the folders the query names, whatever view it was typed in.
+  folders: 'Searched the chosen folders, by subject, sender and recipients.',
+  'folders-live': 'Searched the chosen folders on the server, including message text.',
   cache: 'Only recently cached mail was searched, by subject and sender.',
   // The index covers whole messages, but only the ones whose content is cached
   // — a shallower window than the envelope cache above, not a deeper one. So
@@ -7124,25 +7133,30 @@ function searchScopeRow() {
   if (!state.query) return null;
   const li = document.createElement('li');
   li.className = 'search-scope-row';
+  const { filenames = [], sizes = [], folders = [], incomplete = false } = state.searchGaps || {};
+  const gap = (text, names = [], tip = '') => `<span class="search-scope-gap"${tip ? ` title="${escAttr(I18n.t(tip))}"` : ''}>${
+    esc(I18n.t(text))}${names.length ? ` <span data-no-i18n>${esc(names.join(', '))}</span>` : ''}</span>`;
   // A filetype: search cannot reach a Microsoft or Exchange account — those
   // backends report only whether a message HAS attachments, never their names
   // (server/searchQuery.js#ATTACHMENT_FIELDS). Saying which ones were left out
   // is the difference between an incomplete answer and a misleading one.
-  const gaps = state.searchNotSearched?.length
-    ? `<span class="search-scope-gap" title="${escAttr(I18n.t('These accounts report only that a message has attachments, never their filenames.'))}">${
-      esc(I18n.t('Not searched by filename:'))} ${esc(state.searchNotSearched.join(', '))}</span>`
-    : '';
+  const gaps = [
+    folders.length ? gap('No such folder:', folders) : '',
+    filenames.length ? gap('Not searched by filename:', filenames, state.listLocal ? '' : 'These accounts report only that a message has attachments, never their filenames.') : '',
+    sizes.length ? gap('Not searched by size:', sizes, state.listLocal ? '' : 'These accounts do not report the size of a message in the list. Searching on the server covers them.') : '',
+    incomplete ? gap('Only the newest 1,000 messages of each folder were checked.') : '',
+  ].join('');
   // 'account' and 'starred' already span every folder there is to span — there
   // is nothing left to escalate to, so they get the line without the button.
   const used = state.searchScopeUsed || 'cache';
-  if (used === 'account' || used === 'starred') {
+  if (used === 'account' || used === 'starred' || used === 'folders-live') {
     li.innerHTML = `<span>${esc(I18n.t(SEARCH_SCOPE_TEXT[used]))}</span>${gaps}
       <button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
     $('#search-save', li).addEventListener('click', saveCurrentSearch);
     return li;
   }
   li.innerHTML = `<span>${esc(I18n.t(SEARCH_SCOPE_TEXT[used] || SEARCH_SCOPE_TEXT.cache))}</span>${gaps}
-    <button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t('Search everywhere'))}</button>
+    <button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>
     <button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
   $('#search-save', li).addEventListener('click', saveCurrentSearch);
   $('#search-everywhere', li).addEventListener('click', () => {
@@ -7523,6 +7537,8 @@ function navCollapseOneLevel() {
   //     Also covers compose's own close prompt, which is why compose sits
   //     below this: back opens that prompt, and back again cancels it.
   if (Dialog.cancelTop()) return true;
+  //  1a. The search options, which lie over the list and nothing else.
+  if (AdvancedSearch.isOpen()) { AdvancedSearch.close(); return true; }
   //  1b. The theme picker — same look as a Dialog.* one, but built by hand
   //     (see showThemePicker), so Dialog's own stack doesn't know about it.
   //     It has no "apply" step to abandon: every swatch/color change is
@@ -10349,6 +10365,11 @@ function bindToolbar() {
     }
   };
   $('#btn-search').addEventListener('click', () => { if (requireAccount()) doSearch(); });
+  AdvancedSearch.init({
+    // Unlike an impatient second Enter, this is a different question: it waits
+    // its turn instead of being dropped.
+    search: async () => { while (searchInFlight) await new Promise((r) => { setTimeout(r, 100); }); await doSearch(); },
+  });
   $('#search-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { if (requireAccount()) doSearch(); }
     else if (e.key === 'Escape') rejectSearchSuggestion();

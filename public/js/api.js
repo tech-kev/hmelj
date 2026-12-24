@@ -255,6 +255,13 @@ const API = {
   // login can see, which is what the sidebar total, the tab title and both
   // app badges need (see server/unread.js).
   unread: () => API.get('/api/unread'),
+  /** before:/after: name calendar days, and whose day it is depends on where the
+   *  reader sits. Sent only with a search that has such a term, so every other
+   *  request keeps the URL the offline cache already knows it by. */
+  _searchZone: (params, q) => {
+    if (/\b(before|after):/i.test(q || '')) params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+    return params;
+  },
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
@@ -267,6 +274,7 @@ const API = {
     // "Search everywhere" — every folder of every account, asked live, header and
     // body (see server/index.js). Only ever set from the search footer's link.
     if (opts.scope) q.set('scope', opts.scope);
+    API._searchZone(q, opts.q);
     return API.get('/api/unified/' + box + '?' + q);
   },
   // Composer spell checking (server/proofread.js). Word-level, not
@@ -459,8 +467,8 @@ const API = {
   anScanCancel: (accountId) => API.post(API._acct('/api/analytics/scan-cancel', accountId)),
   anSenders: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/senders?sort=' + encodeURIComponent(sort || 'bytes') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 100) + '&offset=' + (offset || 0), accountId)),
   anLargest: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/largest?sort=' + encodeURIComponent(sort || 'size') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 200) + '&offset=' + (offset || 0), accountId)),
-  anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query', accountId), body),
-  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete', accountId), body),
+  anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
   anClear: (accountId) => API.post(API._acct('/api/analytics/clear', accountId)),
   anSubscriptions: (accountId) => API.get(API._acct('/api/analytics/subscriptions', accountId)),
 
@@ -475,6 +483,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
   },
   /** Unfinished mail, both halves at once: `links` — every message with an
