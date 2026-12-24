@@ -2007,7 +2007,7 @@ app.post('/api/proofread', wrap(async (req, res) => {
   // express.json's limit is 50mb, which is nowhere near a sane bound for this.
   const list = words.slice(0, PROOFREAD_MAX_WORDS).filter((w) => typeof w === 'string' && w);
   const custom = new Set((store.getSettings().customDictionary || []).map((w) => String(w).toLowerCase()));
-  res.json(await proofread.check(list, language, custom));
+  res.json(await proofread.check(list, language, custom, store.getSettings().language));
 }));
 
 // ---------- the user's own log (see server/userLog.js) ----------
