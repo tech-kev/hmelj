@@ -1877,7 +1877,13 @@
     "Already in this folder": "Liegt schon in diesem Ordner",
     "You can’t move mail here": "Hierhin kannst du nichts verschieben",
     "Mail can only be moved within its own account": "Mails lassen sich nur innerhalb ihres Kontos verschieben",
-    "The selection spans several accounts – mail can only be moved within one": "Die Auswahl enthält Mails aus mehreren Konten – verschieben geht nur innerhalb eines Kontos"
+    "The selection spans several accounts – mail can only be moved within one": "Die Auswahl enthält Mails aus mehreren Konten – verschieben geht nur innerhalb eines Kontos",
+    "Back to the app": "Zurück zur App",
+    "Almost done": "Fast fertig",
+    "Sign-in not finished": "Anmeldung nicht abgeschlossen",
+    "The Hmelj app opens by itself. If it does not, tap the button within a minute.": "Die Hmelj-App öffnet sich von selbst. Falls nicht, tippe innerhalb einer Minute auf den Knopf.",
+    "Go back to the Hmelj app — it tells you what happened, and you can try again there.": "Geh zurück zur Hmelj-App. Dort steht, was passiert ist, und du kannst es noch einmal versuchen.",
+    "Nothing happens? Try this link": "Es passiert nichts? Versuch diesen Link"
   },
   "prefixes": [
     [

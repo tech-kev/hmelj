@@ -15,6 +15,9 @@
     <string name="attachment_saved">Guardado en Descargas</string>
     <string name="attachment_no_app">Ninguna aplicación puede abrir este archivo</string>
     <string name="no_browser_for_signin">No hay ningún navegador disponible para iniciar sesión</string>
+    <string name="sso_not_started_here">Este inicio de sesión ha caducado o no se inició en esta aplicación. Inténtalo de nuevo.</string>
+    <string name="sso_server_unreachable">No se puede acceder al servidor de Hmelj y no se pudo completar el inicio de sesión. Inténtalo de nuevo.</string>
+    <string name="sso_failed">El inicio de sesión único ha fallado. Inténtalo de nuevo.</string>
     <string name="notification_action_mark_read">Marcar como leído</string>
     <string name="notification_action_delete">Eliminar</string>
     <string name="notification_action_read_failed">No se pudo marcar el mensaje como leído — no ha cambiado</string>

@@ -15,6 +15,9 @@
     <string name="attachment_saved">In Downloads gespeichert</string>
     <string name="attachment_no_app">Keine App kann diese Datei öffnen</string>
     <string name="no_browser_for_signin">Kein Browser für die Anmeldung verfügbar</string>
+    <string name="sso_not_started_here">Diese Anmeldung ist abgelaufen oder wurde nicht in dieser App gestartet. Bitte versuch es noch einmal.</string>
+    <string name="sso_server_unreachable">Der Hmelj-Server ist nicht erreichbar, die Anmeldung konnte nicht abgeschlossen werden. Bitte versuch es noch einmal.</string>
+    <string name="sso_failed">Die SSO-Anmeldung ist fehlgeschlagen. Bitte versuch es noch einmal.</string>
     <string name="notification_action_mark_read">Als gelesen markieren</string>
     <string name="notification_action_delete">Löschen</string>
     <string name="notification_action_read_failed">Nachricht konnte nicht als gelesen markiert werden — sie ist unverändert</string>

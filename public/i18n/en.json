@@ -1877,7 +1877,13 @@
     "Already in this folder": "Already in this folder",
     "You can’t move mail here": "You can’t move mail here",
     "Mail can only be moved within its own account": "Mail can only be moved within its own account",
-    "The selection spans several accounts – mail can only be moved within one": "The selection spans several accounts – mail can only be moved within one"
+    "The selection spans several accounts – mail can only be moved within one": "The selection spans several accounts – mail can only be moved within one",
+    "Back to the app": "Back to the app",
+    "Almost done": "Almost done",
+    "Sign-in not finished": "Sign-in not finished",
+    "The Hmelj app opens by itself. If it does not, tap the button within a minute.": "The Hmelj app opens by itself. If it does not, tap the button within a minute.",
+    "Go back to the Hmelj app — it tells you what happened, and you can try again there.": "Go back to the Hmelj app — it tells you what happened, and you can try again there.",
+    "Nothing happens? Try this link": "Nothing happens? Try this link"
   },
   "prefixes": [
     [

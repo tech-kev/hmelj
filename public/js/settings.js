@@ -4165,7 +4165,10 @@ const Settings = (() => {
         <span class="set-hint" id="sso-status" style="margin:0"></span></p>`;
     card.querySelector('#sso-link')?.addEventListener('click', async () => {
       try {
-        const { url } = await API.post('/api/oidc/link', {});
+        // The Android app catches this URL and runs the sign-in in a real
+        // browser tab (server/oidcApp.js); an older one gets the plain flow.
+        const app = typeof window.AndroidApp?.supportsSso === 'function';
+        const { url } = await API.post('/api/oidc/link', app ? { app: true } : {});
         location.assign(url);
       } catch (e) { card.querySelector('#sso-status').textContent = e.message; }
     });

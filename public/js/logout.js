@@ -83,7 +83,17 @@ const Logout = (() => {
     // session that merely expired does not wipe it (see api.js's 401 path),
     // because re-logging in as the same user should not cost a re-download.
     await Offline.wipe();
-    location.replace(/^https?:\/\//.test(out.redirect || '') ? out.redirect : '/login.html');
+    const idpLogout = /^https?:\/\//.test(out.redirect || '') ? out.redirect : null;
+    // In the Android app that page belongs in the browser, where the provider's
+    // session is. Navigating there would open it, too, but leave this view
+    // standing behind it, still showing the mail of somebody who logged out.
+    const bridge = globalThis.AndroidApp || globalThis.AndroidCodexa;
+    if (idpLogout && bridge?.openExternal) {
+      bridge.openExternal(idpLogout);
+      location.replace('/login.html');
+      return;
+    }
+    location.replace(idpLogout || '/login.html');
   }
 
   return { ask, lines };

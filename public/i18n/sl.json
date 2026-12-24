@@ -1877,7 +1877,13 @@
     "Already in this folder": "Je že v tej mapi",
     "You can’t move mail here": "Sem ni mogoče premakniti pošte",
     "Mail can only be moved within its own account": "Sporočilo lahko premaknete samo znotraj njegovega računa",
-    "The selection spans several accounts – mail can only be moved within one": "Izbor zajema več računov – premikanje je mogoče samo znotraj enega"
+    "The selection spans several accounts – mail can only be moved within one": "Izbor zajema več računov – premikanje je mogoče samo znotraj enega",
+    "Back to the app": "Nazaj v aplikacijo",
+    "Almost done": "Skoraj končano",
+    "Sign-in not finished": "Prijava ni dokončana",
+    "The Hmelj app opens by itself. If it does not, tap the button within a minute.": "Aplikacija Hmelj se odpre sama. Če se ne, v eni minuti tapnite gumb.",
+    "Go back to the Hmelj app — it tells you what happened, and you can try again there.": "Vrnite se v aplikacijo Hmelj — tam piše, kaj se je zgodilo, in lahko poskusite znova.",
+    "Nothing happens? Try this link": "Se nič ne zgodi? Poskusite s to povezavo"
   },
   "prefixes": [
     [
