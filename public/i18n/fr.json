@@ -2184,7 +2184,9 @@
     "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
     "[blocked image]": "[image bloquée]",
-    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons.",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Le serveur de messagerie a renuméroté ce dossier, rien n’a donc été modifié. Il est en cours de relecture. Réessayez dans un instant.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Le dossier est relu. L’analyse de la boîte doit le parcourir encore une fois."
   },
   "prefixes": [
     [
@@ -2748,6 +2750,10 @@
     [
       "^Filter \"(.*)\": (\\w+) failed$",
       "Filtre « $1 » : échec de l’action ($2)"
+    ],
+    [
+      "^The mail server has renumbered \"(.*)\"$",
+      "Le serveur de messagerie a renuméroté « $1 »"
     ]
   ]
 }

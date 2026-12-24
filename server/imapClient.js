@@ -12,6 +12,7 @@ import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse
 import { threadKeyFrom, firstReference, normalizeId } from './threading.js';
 import { sortFolderTree } from './folderTree.js';
 import { splitBySupport, dateWindow, parseSize } from './searchQuery.js';
+import * as uidValidity from './uidValidity.js';
 
 const ilog = log.scope('imap');
 
@@ -242,7 +243,7 @@ const refusals = new WeakMap(); // ImapFlow -> { err }: the last command it saw 
  * was reported as done and its messages vanished from the list until the next
  * full sync, and a filter that could not file a message said nothing at all.
  */
-const WRITES = /\b(MOVE|COPY|STORE|EXPUNGE|SEARCH)\b/i;
+const WRITES = /\b(MOVE|COPY|STORE|EXPUNGE|SEARCH|FETCH)\b/i;
 async function changing(c, fn) {
   const seen = refusals.get(c) || { err: null };
   seen.err = null;
@@ -455,7 +456,11 @@ function yieldToInteractive(key) {
   });
 }
 
-async function withMailbox(path, fn, readOnly = false) {
+/** `GIVEN` marks an operation on uids the caller wrote down earlier: it must not
+ *  run once the folder has been renumbered (server/uidValidity.js). */
+const GIVEN = { given: true };
+
+async function withMailbox(path, fn, readOnly = false, { given = false } = {}) {
   // 'sync' is the background poller and the on-demand refresh (see
   // session.js#runAsAccount); anything without it is somebody waiting at a
   // screen. An account on its own sync connection registers nothing and waits
@@ -463,10 +468,18 @@ async function withMailbox(path, fn, readOnly = false) {
   const { purpose, accountId } = currentUser();
   const contended = !!accountId && !(purpose === 'sync' && currentAccount().allowSecondConnection);
   const key = contended ? sharedKey() : null;
+  // As it stands NOW, before queueing for the connection: these uids belong to it.
+  const { userKey } = currentUser();
+  const expected = given && accountId ? uidValidity.expected(userKey, accountId, path) : null;
   if (key && purpose !== 'sync') noteInteractive(key, 1);
   try {
     if (key && purpose === 'sync') await yieldToInteractive(key);
-    return await withMailboxLocked(path, fn, readOnly);
+    return await withMailboxLocked(path, (c) => {
+      const live = accountId && c.mailbox?.uidValidity ? String(c.mailbox.uidValidity) : null;
+      if (live) uidValidity.observe(userKey, accountId, path, live);
+      if (live && expected && live !== expected) throw uidValidity.renumberedError();
+      return fn(c);
+    }, readOnly);
   } finally {
     if (key && purpose !== 'sync') noteInteractive(key, -1);
   }
@@ -632,8 +645,12 @@ export async function emptyFolder(path) {
  * and stays put.
  */
 export async function findOlderThan(path, before) {
+  // ImapFlow writes the UTC date of what it is given. The cut-off is midnight
+  // HERE, which east of Greenwich is still the day before in UTC.
+  const d = new Date(before);
+  const day = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   return withMailbox(path, async (c) => {
-    const uids = await changing(c, () => c.search({ before: new Date(before) }, { uid: true }));
+    const uids = await changing(c, () => c.search({ before: day }, { uid: true }));
     return uids || [];
   }, true); // read-only: this only ever reads, and the caller does the moving
 }
@@ -954,7 +971,7 @@ export async function listNewMessages(path, sinceUid) {
     }
     ilog.debug(`listNewMessages ${path}: sinceUid=${sinceUid} found=${messages.length} (${Date.now() - t0}ms)`);
     return messages;
-  }, true);
+  }, true, GIVEN);
 }
 
 // How many messages one analytics-scan FETCH covers. Big enough that a 100k
@@ -1018,7 +1035,7 @@ export async function scanMessages(path, { sinceUid = 0, batchSize = SCAN_BATCH,
     }
     ilog.debug(`scanMessages ${path}: sinceUid=${sinceUid} scanned=${scanned}/${uids.length} (${Date.now() - t0}ms)`);
     return { scanned, total: uids.length };
-  }, true);
+  }, true, { given: sinceUid > 0 });
 }
 
 /**
@@ -1035,7 +1052,7 @@ export async function fetchListHeaders(path, uids) {
       out.set(msg.uid, msg.headers?.toString() || '');
     }
     return out;
-  }, true);
+  }, true, GIVEN);
 }
 
 /**
@@ -1067,7 +1084,7 @@ export async function refreshFlags(path, uids) {
       });
     }
     return rows;
-  }, true);
+  }, true, GIVEN);
 }
 
 /**
@@ -1128,6 +1145,10 @@ const sourceCache = new Map(); // "userKey:accountId:path:uid" -> { source, flag
 const SOURCE_CACHE_TTL_MS = 5 * 60e3;
 const SOURCE_CACHE_MAX = 30;
 
+uidValidity.onRenumbered((uKey, accountId, folder) => {
+  for (const key of sourceCache.keys()) if (key.startsWith(`${uKey}:${accountId}:${folder}:`)) sourceCache.delete(key);
+});
+
 export async function getMessageSource(path, uid) {
   const { userKey, accountId } = currentUser();
   const key = `${userKey}:${accountId}:${path}:${uid}`;
@@ -1144,7 +1165,7 @@ export async function getMessageSource(path, uid) {
     // left in place to do the same thing again on the next click.
     if (!msg || !msg.source) throw Object.assign(new Error('Message not found'), { notFound: true });
     return { source: msg.source, flags: msg.flags };
-  }, true);
+  }, true, GIVEN);
   sourceCache.set(key, { ...result, at: Date.now() });
   if (sourceCache.size > SOURCE_CACHE_MAX) {
     const oldestKey = [...sourceCache.entries()].reduce((a, b) => (b[1].at < a[1].at ? b : a))[0];
@@ -1187,7 +1208,7 @@ export async function setFlags(path, uids, { add = [], remove = [] }) {
     if (add.length) await changing(c, () => c.messageFlagsAdd(uids, add, { uid: true }));
     if (remove.length) await changing(c, () => c.messageFlagsRemove(uids, remove, { uid: true }));
     return { ok: true };
-  });
+  }, false, GIVEN);
 }
 
 /**
@@ -1216,15 +1237,44 @@ async function moveOn(c, uids, target) {
   if (!target) throw new Error('No destination folder given'); // ImapFlow would do nothing and not say so
   if (c.capabilities.has('MOVE')) return changing(c, () => c.messageMove(uids, target, { uid: true }));
   const res = await changing(c, () => c.messageCopy(uids, target, { uid: true }));
-  await changing(c, () => c.messageDelete(uids, { uid: true }));
+  await purge(c, uids);
   return res;
 }
+
+/**
+ * Removes exactly these messages for good.
+ *
+ * Without UIDPLUS there is only a plain EXPUNGE, which takes everything in the
+ * folder that is marked \Deleted — also what another client (or our own "only
+ * mark as deleted" setting) marked and the user may still want back. Those marks
+ * are taken off for the moment and put back afterwards. If something breaks in
+ * between, a message has lost its mark, not the other way round.
+ */
+async function purge(c, uids) {
+  let others = [];
+  if (!c.capabilities.has('UIDPLUS') && !c.enabled?.has?.('IMAP4REV2')) {
+    const ours = new Set(uids.map(Number));
+    others = ((await changing(c, () => c.search({ deleted: true }, { uid: true }))) || []).filter((u) => !ours.has(u));
+  }
+  if (others.length) await changing(c, () => c.messageFlagsRemove(others, ['\\Deleted'], { uid: true }));
+  try {
+    await changing(c, () => c.messageDelete(uids, { uid: true }));
+  } finally {
+    if (others.length) {
+      await changing(c, () => c.messageFlagsAdd(others, ['\\Deleted'], { uid: true }))
+        .catch((e) => ilog.warn(`Could not mark ${others.length} message(s) as deleted again:`, e.message));
+    }
+  }
+}
+
+/** Which UIDVALIDITY the uids in a uidMap belong to: COPYUID says so. */
+const landedIn = (res) => (res?.uidValidity ? { validity: String(res.uidValidity) } : {});
 
 export async function moveMessages(path, uids, target) {
   return withMailbox(path, async (c) => {
     const res = await moveOn(c, uids, target);
-    return { ok: true, destination: target, uidMap: uidMapOf(res) };
-  });
+    return { ok: true, destination: target, uidMap: uidMapOf(res), ...landedIn(res) };
+  }, false, GIVEN);
 }
 
 export async function copyMessages(path, uids, target) {
@@ -1236,7 +1286,7 @@ export async function copyMessages(path, uids, target) {
     // needs the new uid to recognise its own copy there. (Null on a server
     // without UIDPLUS — the send ledger in cache.js is the backstop.)
     return { ok: true, destination: target, uidMap: uidMapOf(res) };
-  });
+  }, false, GIVEN);
 }
 
 export async function deleteMessages(path, uids) {
@@ -1259,28 +1309,81 @@ export async function deleteMessages(path, uids) {
     // exactly that message back (see quickDelete/undoDelete in app.js).
     let destination = null;
     let uidMap = null;
+    let landed = {};
     if (mode === 'trash' && path !== acc.trashFolder) {
       const res = await moveOn(c, uids, acc.trashFolder);
       action = 'moved';
       destination = acc.trashFolder;
       uidMap = uidMapOf(res);
+      landed = landedIn(res);
     } else if (mode === 'flag') {
       await changing(c, () => c.messageFlagsAdd(uids, ['\\Deleted'], { uid: true }));
       action = 'flagged';
     } else {
-      await changing(c, () => c.messageDelete(uids, { uid: true }));
+      await purge(c, uids);
       action = 'expunged';
     }
-    return { ok: true, mode, action, destination, uidMap };
-  });
+    return { ok: true, mode, action, destination, uidMap, ...landed };
+  }, false, GIVEN);
 }
 
 /** Permanently remove messages (used for replacing draft autosaves). */
 export async function hardDelete(path, uids) {
   return withMailbox(path, async (c) => {
-    await changing(c, () => c.messageDelete(uids, { uid: true }));
+    await purge(c, uids);
     return { ok: true };
+  }, false, GIVEN);
+}
+
+/* ---------- finding a message again ----------
+ * For a background task that was cut off (bulkJobs.js) and for a notification
+ * whose message has moved since. IMAP only: the other backends either keep the
+ * id across a move or are asked through the cache. */
+
+/** Which of these messages are in the folder, and what they are: Map uid ->
+ *  { mark, messageId, seen }. */
+export async function describeMessages(path, uids) {
+  return withMailbox(path, async (c) => describe(c, uids), true, GIVEN);
+}
+async function describe(c, uids) {
+  const out = new Map();
+  if (!uids.length) return out;
+  await changing(c, async () => {
+    for await (const msg of c.fetch(uids, { uid: true, envelope: true, flags: true }, { uid: true })) {
+      const env = msg.envelope || {};
+      const messageId = normalizeId(env.messageId);
+      out.set(msg.uid, {
+        messageId, seen: msg.flags?.has('\\Seen') || false,
+        mark: uidValidity.messageMark({ messageId, date: env.date, from: addrList(env.from)[0], subject: env.subject }),
+      });
+    }
   });
+  return out;
+}
+
+/** The uid the next message to arrive in this folder will get at least. */
+export async function nextUid(path) {
+  const c = await getClient();
+  const st = await c.status(path, { uidNext: true });
+  return Number(st?.uidNext) || null;
+}
+
+/** describeMessages for everything that has arrived since nextUid() said `from`. */
+export async function arrivedSince(path, from) {
+  return withMailbox(path, async (c) => {
+    const found = await changing(c, () => c.search({ uid: `${from}:*` }, { uid: true }));
+    return describe(c, (found || []).filter((u) => u >= from));
+  }, true);
+}
+
+/** The uid of the message with this (normalised) Message-ID, or null. */
+export async function uidOfMessageId(path, messageId) {
+  return withMailbox(path, async (c) => {
+    const found = await changing(c, () => c.search({ header: { 'message-id': messageId } }, { uid: true }));
+    // SEARCH matches a part of the header; the message has to be that one.
+    const exact = [...await describe(c, found || [])].filter(([, m]) => m.messageId === messageId).map(([uid]) => uid);
+    return exact.length ? Math.max(...exact) : null;
+  }, true);
 }
 
 /**
@@ -1297,7 +1400,10 @@ export async function hardDelete(path, uids) {
 export async function appendMessage(path, raw, flags = []) {
   const c = await getClient();
   const result = await c.append(path, raw, flags);
-  return { uid: result?.uid ?? null };
+  // Drafts is never synced: this may be the first anybody hears of its numbering.
+  const { userKey, accountId } = currentUser();
+  if (accountId && result?.uidValidity) uidValidity.observe(userKey, accountId, path, String(result.uidValidity));
+  return { uid: result?.uid ?? null, ...landedIn(result) };
 }
 
 export async function imapStatus() {

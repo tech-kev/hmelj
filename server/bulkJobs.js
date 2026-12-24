@@ -23,6 +23,7 @@ import * as accounts from './accounts.js';
 import * as jobs from './jobs.js';
 import * as userLog from './userLog.js';
 import * as draftLinks from './draftLinks.js';
+import * as uidValidity from './uidValidity.js';
 import { anchorsIn } from './quoteCollapse.js';
 import { store } from './store.js';
 import { config } from './config.js';
@@ -157,20 +158,32 @@ function mailTicker(ownerKeyOf, accountId) {
  * the account's context. Returns { destination, uidMap } where the server said
  * where the messages went, which is what makes an undo possible.
  */
-async function applyChunk({ op, folder, uids, target, add = [], remove = [], unread = [], index = [] }) {
+async function applyChunk(chunk) {
+  const { op, folder, uids, target, add = [], remove = [], unread = [] } = chunk;
   const { userKey: uKey, accountId: acctId } = currentUser();
   let result;
   if (op === 'delete') result = await imap.deleteMessages(folder, uids);
   else if (op === 'expunge') { await imap.hardDelete(folder, uids); result = { action: 'expunged' }; }
   else if (op === 'move') {
     result = await imap.moveMessages(folder, uids, target);
-    // An undo: what was unread before it was deleted is unread again.
-    const back = unread.map((u) => result?.uidMap?.[u]).filter((u) => u !== undefined);
-    if (back.length) await imap.setFlags(target, back, { add: [], remove: [SEEN] }).catch((e) => blog.warn('Could not restore unread marks:', e.message));
+    await unreadAgain(target, unread, result?.uidMap);
   }
   else if (op === 'flags') result = await imap.setFlags(folder, uids, { add, remove });
   else throw new Error(`Unknown operation "${op}"`);
+  // The uids it landed under are only worth keeping together with this.
+  if (result?.destination) result = { ...result, validity: result.validity ?? uidValidity.current(uKey, acctId, result.destination) };
+  return mirrorChunk(chunk, result);
+}
 
+/** An undo: what was unread before it was deleted is unread again. */
+async function unreadAgain(target, unread, uidMap) {
+  const back = unread.map((u) => uidMap?.[u]).filter((u) => u !== undefined);
+  if (back.length) await imap.setFlags(target, back, { add: [], remove: [SEEN] }).catch((e) => blog.warn('Could not restore unread marks:', e.message));
+}
+
+/** What the server has done, in both local indexes. */
+function mirrorChunk({ op, folder, uids, target, add = [], remove = [], index = [] }, result) {
+  const { userKey: uKey, accountId: acctId } = currentUser();
   if (op === 'delete' || op === 'expunge') forgetDrafts(acctId, uids);
   const stays = op === 'flags' || result?.action === 'flagged';
   if (config.cacheEnabled) {
@@ -189,19 +202,107 @@ async function applyChunk({ op, folder, uids, target, add = [], remove = [], unr
   return result || {};
 }
 
+/** Runs `fn` in the account, held to the uids this chunk was given: a folder the
+ *  server has renumbered since makes it fail instead of touching other mail. */
+const inFolder = (ctx, chunk, fn) => ctx.inAccount((access) => {
+  const { accountId } = ctx.job;
+  const seen = (ctx.state.uidv ||= {});
+  return uidValidity.holdTo(accountId, chunk.folder, chunk.uidv ?? seen[chunk.folder], async () => {
+    const result = await fn(access);
+    // A job from before anything was known about the folder: from here on, it is.
+    if (!chunk.uidv) seen[chunk.folder] ??= uidValidity.current(access.ownerKey, accountId, chunk.folder);
+    return result;
+  });
+});
+
+/* ----- what was about to happen -----
+ * Where messages went is only known from the server's answer. A process that
+ * dies while waiting for it finds the chunk done after the restart and nothing
+ * to undo it with. So what is about to be moved is written down first: which
+ * messages (by what they are, not by uid) and from which uid on they can have
+ * arrived. Read back in recover(). IMAP only — the other backends cannot say. */
+
+/** Writes it down and returns which of the messages are unread, since deleting
+ *  may mark them read on their way to Trash (settings.markReadOnDelete). */
+async function noteIntent(ctx, key, chunk, ownerKey) {
+  const { op, folder, uids } = chunk;
+  if (op !== 'delete' && op !== 'move') return [];
+  const fromCache = () => (op === 'delete' && config.cacheEnabled ? cache.unseenAmong(ownerKey, ctx.job.accountId, folder, uids) : []);
+  const acc = accounts.currentAccount();
+  const dest = op === 'move' ? chunk.target
+    : store.getOwnerSettings().deleteBehavior === 'trash' && folder !== acc.trashFolder ? acc.trashFolder : null;
+  const here = dest ? await imap.describeMessages(folder, uids) : null;
+  if (!here) return fromCache();
+  const unread = [...here].filter(([, m]) => !m.seen).map(([u]) => u);
+  const from = await imap.nextUid(dest).catch(() => null);
+  if (from) {
+    ctx.putItem('intent', key, {
+      op, folder, dest, from, uidv: chunk.uidv || null, destUidv: uidValidity.current(ownerKey, ctx.job.accountId, dest),
+      messages: [...here].map(([uid, m]) => [uid, m.mark]), unread, restore: chunk.unread || [], index: chunk.index || [],
+    });
+  }
+  return op === 'delete' ? unread : [];
+}
+
+/** Finds out how much of a chunk that was cut off has happened after all, and
+ *  makes that part undoable. Returns how many messages. */
+async function recover(ctx, key) {
+  const intent = jobs.items(ctx.job.id, 'intent').find((i) => i.key === String(key));
+  if (!intent) return 0;
+  const { op, folder, dest, messages } = intent;
+  const n = await inFolder(ctx, intent, async ({ ownerKey }) => {
+    const here = await imap.describeMessages(folder, messages.map(([u]) => u));
+    const missing = messages.filter(([u]) => !here.has(u));
+    if (!missing.length) return 0;
+    const arrived = await imap.arrivedSince(dest, intent.from);
+    const destUidv = uidValidity.current(ownerKey, ctx.job.accountId, dest);
+    if (intent.destUidv && intent.destUidv !== destUidv) return 0;
+    const taken = new Set(undoGroups(ctx.job.id).filter((g) => g.folder === dest).flatMap((g) => g.uids));
+    const byMark = new Map();
+    for (const [uid, m] of arrived) if (!taken.has(uid)) byMark.set(m.mark, [...(byMark.get(m.mark) || []), uid]);
+    const uidMap = {};
+    for (const [uid, mark] of missing) { const at = byMark.get(mark)?.shift(); if (at !== undefined) uidMap[uid] = at; }
+    const uids = missing.map(([u]) => u).filter((u) => uidMap[u] !== undefined);
+    if (!uids.length) return 0;
+    await unreadAgain(dest, intent.restore, uidMap);
+    const chunk = { op, folder, uids, target: dest, index: intent.index };
+    const result = mirrorChunk(chunk, { action: 'moved', destination: dest, uidMap, validity: destUidv });
+    return noteUndo(ctx, `${key}-${Date.now()}`, chunk, { ...result, unread: op === 'delete' ? intent.unread : [] });
+  });
+  if (n) blog.info(`${op} in ${folder}: ${n} message(s) had already moved when it was interrupted`);
+  jobs.removeItems(ctx.job.id, 'intent', [key]);
+  return n;
+}
+
+/** For the start of a run: everything an earlier process left open. */
+async function recoverAll(ctx) {
+  let n = 0;
+  for (const { key } of ctx.items('intent')) {
+    try { n += await recover(ctx, key); }
+    catch (e) { if (e.fatal) throw e; blog.warn('Could not find out what an interrupted step had done:', e.message); }
+  }
+  // Counted from what is there: the last figure may not have been saved.
+  const undo = undoGroups(ctx.job.id).reduce((sum, g) => sum + g.uids.length, 0);
+  if (undo) ctx.state.undo = undo;
+  return n;
+}
+
 /** applyChunk with patience: a dropped connection or a busy server gets two
- *  more tries. Throws what the last one threw. */
-async function applyWithRetry(ctx, chunk) {
-  // Asked before the first try: deleting may mark the messages read on their
-  // way to Trash (settings.markReadOnDelete), and an undo that quietly turned
-  // eighty unread messages into read ones would not be one.
-  const unread = chunk.op !== 'delete' || !config.cacheEnabled ? []
-    : await ctx.inAccount(({ ownerKey }) => cache.unseenAmong(ownerKey, ctx.job.accountId, chunk.folder, chunk.uids));
+ *  more tries. Throws what the last one threw. `key` is the chunk's name in the
+ *  job's items. */
+async function applyWithRetry(ctx, chunk, key) {
+  let unread = null;
   for (let attempt = 0; ; attempt++) {
     try {
-      return { ...await ctx.inAccount(() => applyChunk(chunk)), unread };
+      // The try before may have got through although its answer did not.
+      if (attempt) ctx.state.undo = (ctx.state.undo || 0) + await recover(ctx, key);
+      return await inFolder(ctx, chunk, async ({ ownerKey }) => {
+        const now = await noteIntent(ctx, key, chunk, ownerKey);
+        unread ??= now; // the first answer: a failed try may have marked them read
+        return { ...await applyChunk(chunk), unread };
+      });
     } catch (e) {
-      if (e.fatal || ctx.cancelled || attempt >= RETRY_DELAYS_MS.length) throw e;
+      if (e.fatal || e.renumbered || ctx.cancelled || attempt >= RETRY_DELAYS_MS.length) throw e;
       blog.debug(`${chunk.op} in ${chunk.folder} failed (${e.message}), trying again`);
       await sleep(RETRY_DELAYS_MS[attempt], ctx.signal);
       if (ctx.cancelled) throw e;
@@ -211,12 +312,15 @@ async function applyWithRetry(ctx, chunk) {
 
 /** Where a chunk landed, kept for the undo. Returns how many it covers. */
 function noteUndo(ctx, key, chunk, result) {
-  if (!result.destination || !result.uidMap || result.destination === chunk.folder) return 0;
+  // Written before the intent goes: one of the two is always there.
+  const done = () => jobs.removeItems(ctx.job.id, 'intent', [key]);
+  if (!result.destination || !result.uidMap || result.destination === chunk.folder) { done(); return 0; }
   const landed = chunk.uids.map((u) => result.uidMap[u]).filter((u) => u !== undefined);
   const unread = (result.unread || []).map((u) => result.uidMap[u]).filter((u) => u !== undefined);
   // The analytics rows of what was deleted, under the uid each has now.
   const index = (result.index || []).map((r) => ({ ...r, uid: result.uidMap[r.uid] })).filter((r) => r.uid !== undefined);
-  if (landed.length) ctx.putItem('undo', key, { folder: result.destination, target: chunk.folder, uids: landed, unread, index });
+  if (landed.length) ctx.putItem('undo', key, { folder: result.destination, target: chunk.folder, uids: landed, unread, index, uidv: result.validity || null });
+  done();
   return landed.length;
 }
 
@@ -251,7 +355,7 @@ function chunksOf(groups, { op, target, add, remove }) {
   for (const g of groups) {
     for (let i = 0; i < g.uids.length; i += CHUNK) {
       const uids = g.uids.slice(i, i + CHUNK);
-      out.push({ op, folder: g.folder, uids, target: g.target || target, add, remove, unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
+      out.push({ op, folder: g.folder, uidv: g.uidv || null, uids, target: g.target || target, add, remove, unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
     }
   }
   return out;
@@ -260,13 +364,13 @@ function chunksOf(groups, { op, target, add, remove }) {
 /* ---------------------------------------------------------------------------
  * mail
  *
- * payload: { op, groups: [{ folder, uids, target? }], target, add, remove,
+ * payload: { op, groups: [{ folder, uids, uidv?, target? }], target, add, remove,
  *            senders?, resolve?: { kind: 'all' | 'older', folder, before? } }
  * `resolve` leaves finding the messages to the job itself — "empty this folder"
  * and "archive before" name a rule, and asking the server which messages it
  * covers can take as long as a good part of the work.
  *
- * state: { cursor, redo: [chunk…], bad: [chunk…], undo }
+ * state: { cursor, redo: [chunk…], bad: [chunk…], undo, uidv: { folder: value } }
  * ------------------------------------------------------------------------- */
 
 const groupsOf = (job) => {
@@ -310,9 +414,11 @@ jobs.register('mail', {
       const { kind, folder, before } = payload.resolve;
       // "All of it" as a search every backend already has: older than next year.
       const cutoff = kind === 'all' ? new Date(Date.now() + 366 * 86400e3) : new Date(before);
-      const uids = await ctx.inAccount(() => imap.findOlderThan(folder, cutoff));
+      const { uids, uidv } = await ctx.inAccount(async ({ ownerKey }) => ({
+        uids: await imap.findOlderThan(folder, cutoff), uidv: uidValidity.current(ownerKey, job.accountId, folder),
+      }));
       if (ctx.cancelled) return;
-      ctx.putItem('groups', 'resolved', { groups: uids.length ? [{ folder, uids }] : [] });
+      ctx.putItem('groups', 'resolved', { groups: uids.length ? [{ folder, uids, uidv }] : [] });
       job.total = uids.length;
       releaseJob(job.accountId, job.id);
       hold(job.accountId, job.id, folder, uids, { gone: true });
@@ -328,13 +434,14 @@ jobs.register('mail', {
     let inARow = 0;
 
     try {
+      await recoverAll(ctx);
       while ((state.redo.length || state.cursor < chunks.length) && !ctx.cancelled) {
         const again = state.redo.length > 0;
         const i = again ? state.redo[0] : state.cursor;
         const chunk = chunks[i];
         let error = null;
         try {
-          const result = await applyWithRetry(ctx, chunk);
+          const result = await applyWithRetry(ctx, chunk, i);
           sources.add(chunk.folder);
           if (result.destination) targets.add(result.destination);
           state.undo = (state.undo || 0) + noteUndo(ctx, i, chunk, result);
@@ -348,7 +455,8 @@ jobs.register('mail', {
         if (error) {
           state.bad.push(i);
           ctx.noteError(error.message, chunk.folder);
-          inARow++;
+          // One folder that was renumbered says nothing about the others.
+          if (!error.renumbered) inARow++;
         } else inARow = 0;
         ctx.save(error ? { failed: job.failed + chunk.uids.length } : { done: job.done + chunk.uids.length });
         release(job.accountId, job.id, chunk.folder, chunk.uids);
@@ -363,7 +471,7 @@ jobs.register('mail', {
 
 /** What an undo of this job moves back, as groups for a new `mail` job. */
 export function undoGroups(jobId) {
-  return jobs.items(jobId, 'undo').map(({ folder, target, uids, unread, index }) => ({ folder, target, uids, unread, index }));
+  return jobs.items(jobId, 'undo').map(({ folder, target, uids, unread, index, uidv }) => ({ folder, target, uids, unread, index, uidv }));
 }
 
 /* ---------------------------------------------------------------------------
@@ -483,17 +591,19 @@ jobs.register('unsubscribe', {
       // for good, and one click on a newsletter does not ask for that.
       const plan = await ctx.inAccount(({ ownerKey }) => analytics.planDelete(ownerKey, job.accountId, {
         filter: { fromAny: batch },
-        skipFolders: (store.getSettings().deleteBehavior || 'trash') === 'trash' ? [accounts.currentAccount()?.trashFolder].filter(Boolean) : [],
+        // The owner's setting, like the deleting itself (imapClient.js).
+        skipFolders: (store.getOwnerSettings().deleteBehavior || 'trash') === 'trash' ? [accounts.currentAccount()?.trashFolder].filter(Boolean) : [],
       }));
       let failed = 0;
+      const run = Date.now();
       for (const [n, chunk] of chunksOf(plan.groups, { op: 'delete' }).entries()) {
         if (ctx.cancelled) return;
         try {
-          const result = await applyWithRetry(ctx, chunk);
+          const result = await applyWithRetry(ctx, chunk, `${run}-${n}`);
           sources.add(chunk.folder);
           if (result.destination) targets.add(result.destination);
           state.deleted = (state.deleted || 0) + chunk.uids.length;
-          state.undo = (state.undo || 0) + noteUndo(ctx, `${Date.now()}-${n}`, chunk, result);
+          state.undo = (state.undo || 0) + noteUndo(ctx, `${run}-${n}`, chunk, result);
         } catch (e) {
           if (e.fatal) throw e;
           if (ctx.cancelled) return;
@@ -535,7 +645,8 @@ jobs.register('unsubscribe', {
         // A header nobody can use. The message's own footer may still have a
         // link — the same fallback the reading pane offers.
         info = await ctx.inAccount(async ({ ownerKey }) => {
-          const msg = await contentCache.getMessage(ownerKey, job.accountId, s.folder, s.uid);
+          // Another sender's footer would unsubscribe from the wrong one.
+          const msg = await uidValidity.holdTo(job.accountId, s.folder, s.uidv, () => contentCache.getMessage(ownerKey, job.accountId, s.folder, s.uid));
           return msg.headers?.listUnsubscribe || (msg.html ? pickUnsubscribeAnchor(anchorsIn(msg.html)) : null);
         }).catch((e) => { if (e.fatal) throw e; return null; });
       }
@@ -578,6 +689,7 @@ jobs.register('unsubscribe', {
     progress();
 
     try {
+      state.deleted = (state.deleted || 0) + await recoverAll(ctx);
       await pool(todo, (s) => hostKey(s.info), (key) => (key === 'mail' ? 1 : PER_HOST), () => ctx.cancelled, async (s) => {
         await leave(s);
         const item = done.get(s.address);
@@ -635,6 +747,7 @@ export function startMail(body = {}, extra = {}) {
     folder: String(g?.folder || ''),
     uids: [...new Set((Array.isArray(g?.uids) ? g.uids : []).filter((u) => (typeof u === 'number' && Number.isInteger(u) && u > 0) || (typeof u === 'string' && u)))],
     ...(g?.target ? { target: String(g.target) } : {}),
+    ...(typeof g?.uidv === 'string' ? { uidv: g.uidv } : {}),
     ...(Array.isArray(g?.unread) && g.unread.length ? { unread: g.unread } : {}),
     // Only undoGroups' own: never taken from a request (POST /api/jobs).
     ...(extra.params?.undo && g?.index?.length ? { index: g.index } : {}),
@@ -650,6 +763,11 @@ export function startMail(body = {}, extra = {}) {
     if (groups.some((g) => (g.target || target) === g.folder)) throw bad('These messages are already there');
   }
   const acc = accounts.currentAccount();
+  for (const g of groups) {
+    const now = uidValidity.current(currentUser().userKey, acc.id, g.folder);
+    if (g.uidv && now && g.uidv !== now) throw uidValidity.renumberedError();
+    g.uidv ??= now;
+  }
   return jobs.create({
     userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'mail', total,
     params: {
@@ -674,6 +792,7 @@ export async function planUnsubscribe(addresses) {
     .filter((r) => wanted.has(r.address))
     .map((r) => ({
       address: r.address, name: r.name, messages: r.messages, folder: r.folder, uid: r.uid == null ? null : cache.uidOut(r.uid),
+      ...(r.folder ? { uidv: uidValidity.current(uKey, acc.id, r.folder) } : {}),
       info: infos.get(r.address) || null, already: leftAt(left[r.address], r.lastBulkDate),
     }));
   if (!senders.length) throw bad('No senders selected');

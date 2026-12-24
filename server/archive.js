@@ -23,6 +23,7 @@
 import * as imap from './mailClient.js';
 import * as cache from './cache.js';
 import * as sync from './sync.js';
+import * as uidValidity from './uidValidity.js';
 import { config } from './config.js';
 import { log } from './log.js';
 
@@ -46,7 +47,10 @@ export const ARCHIVE_BATCH = 200;
  * a date in a "before" field expects.
  */
 export function startOfDay(input) {
-  const d = new Date(input);
+  // A bare date means that day here. The parser takes it as midnight UTC, which
+  // west of Greenwich is still the day before.
+  const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(input);
+  const d = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(input);
   if (Number.isNaN(d.getTime())) throw new Error('That is not a valid date');
   d.setHours(0, 0, 0, 0);
   return d;
@@ -91,11 +95,12 @@ export async function sweepFolder({ uKey, acctId, folder, target, before }) {
   const cutoff = startOfDay(before);
   const uids = await imap.findOlderThan(folder, cutoff);
   if (!uids.length) return { moved: 0, batches: 0 };
+  const uidv = uidValidity.current(uKey, acctId, folder); // what these uids belong to, for a sweep of minutes
 
   let moved = 0;
   const chunks = batches(uids);
   for (const chunk of chunks) {
-    await imap.moveMessages(folder, chunk, target);
+    await uidValidity.holdTo(acctId, folder, uidv, () => imap.moveMessages(folder, chunk, target));
     moved += chunk.length;
     if (config.cacheEnabled) {
       // Per batch, not once at the end: a sweep of ten thousand takes a while,

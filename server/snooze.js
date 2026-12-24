@@ -166,7 +166,7 @@ function summarize(rec) {
  * that has to outlive the request.
  */
 export function remember(uKey, {
-  accountId, ownerUsername, fromFolder, snoozeFolder, uid, messageId,
+  accountId, ownerUsername, fromFolder, snoozeFolder, uid, uidv, messageId,
   subject, fromAddr, fromName, wakeAt, calendarId, calendarUid,
 }) {
   const when = validTime(wakeAt);
@@ -190,6 +190,7 @@ export function remember(uKey, {
     // across folders, servers and restarts, so it is what the wake falls back
     // to when the uid turns out not to be there any more.
     uid,
+    uidv: uidv || null, // the folder's UIDVALIDITY that uid belongs to (uidValidity.js)
     messageId: messageId || null,
     subject: subject || '',
     fromAddr: fromAddr || '',

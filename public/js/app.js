@@ -3083,16 +3083,15 @@ function offerUndoDelete(m, folder, accountId, res, uids = [m.uid]) {
     ? uids.map((u) => res.uidMap?.[u]).filter((u) => u !== undefined) : [];
   // Whether to put the unread mark back (markReadOnDelete may have taken it
   // off on the way out; an undo that silently eats an unread message is not an
-  // undo). For a conversation this is all-or-nothing: the list row knows HOW
-  // MANY of its messages were unread, not which — so only a wholly-unread
-  // conversation comes back unread, and anything mixed keeps what the server
-  // has. The reconcile that follows shows the truth either way.
-  const restoreUnread = m.threadUids ? m.threadUnseen === m.threadCount : !m.seen;
+  // undo). The server names them (`unread`): the list row knows only HOW MANY
+  // messages of a conversation were unread, not which.
+  const wholly = m.threadUids ? m.threadUnseen === m.threadCount : !m.seen;
+  const wasUnread = (u) => wholly || !!res?.unread?.some((x) => String(x) === String(u));
   const restore = trashUids.length
     ? async () => {
-      const back = await trackMutation(API.move(res.destination, trashUids, folder, accountId));
-      const restoredUids = trashUids.map((u) => back?.uidMap?.[u]).filter((u) => u !== undefined);
-      if (restoreUnread && restoredUids.length) await API.flags(folder, restoredUids, [], ['\\Seen'], accountId);
+      const back = await trackMutation(API.move(res.destination, trashUids, folder, accountId, res.validity));
+      const again = uids.filter((u) => wasUnread(u)).map((u) => back?.uidMap?.[res.uidMap[u]]).filter((u) => u !== undefined);
+      if (again.length) await API.flags(folder, again, [], ['\\Seen'], accountId, back.validity);
     }
     : res?.action === 'flagged'
       ? () => trackMutation(API.flags(folder, uids, [], ['\\Deleted'], accountId))
@@ -3232,7 +3231,7 @@ function offerUndoRefile(r, res) {
     try {
       for (const mv of moves) {
         const landed = mv.uids.map((u) => mv.uidMap[u]).filter((u) => u !== undefined);
-        if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId));
+        if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
       }
       scheduleReconcile();
       refreshOtherTree(r.accountId);
@@ -6373,6 +6372,17 @@ function keyMailbox(key) {
   const parts = String(key).split(KEY_SEP);
   return { account: parts[0] || null, folder: parts[1] || '' };
 }
+
+/** The mail server has renumbered a folder (api.js#_uidv): whatever is ticked or
+ *  open from it is named by a uid that belongs to some other message now. */
+window.onFolderRenumbered = (accountId, folder) => {
+  const mine = (key) => { const box = keyMailbox(key); return box.account === accountId && box.folder === folder; };
+  for (const key of [...state.selected]) if (mine(key)) state.selected.delete(key);
+  if (state.selectMode) updateSelectToolbar();
+  if (state.openKey && mine(state.openKey)) closeMessage();
+  Offline.forgetFolder(accountId, folder);
+  scheduleReconcile();
+};
 
 /** The rows currently in state.messages, by key. Rebuilt per call rather than
  *  cached: state.messages is replaced wholesale by every load and reconcile,
@@ -10421,7 +10431,8 @@ async function startSelectionTasks(keys, { op, target, add, remove }) {
     boxes.get(folder).push(keyUid(key));
   }
   for (const [account, boxes] of byAccount) {
-    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target).map(([folder, uids]) => ({ folder, uids }));
+    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target)
+      .map(([folder, uids]) => ({ folder, uids, uidv: API.uidvOf(folder, account) }));
     if (groups.length) Tasks.add(await API.startJob(account, { op, groups, target, add, remove }));
   }
 }
@@ -10464,7 +10475,8 @@ async function actNow(keys, { op, target, box, add, remove }, effect) {
  * Trash, a server without UIDPLUS, a write queued offline) cannot be put back,
  * and if no group can, there is no Undo button at all rather than one that
  * might not work. `unread` holds the row keys that were unread before (see
- * unreadKeys): a delete may have marked them read on the way out.
+ * unreadKeys), next to what the server itself names (`res.unread`): a delete may
+ * have marked them read on the way out.
  */
 function offerUndoSelection(results, doneText, unread = new Set()) {
   const groups = (results || []).filter((g) => g.res?.destination && g.res?.uidMap)
@@ -10475,11 +10487,11 @@ function offerUndoSelection(results, doneText, unread = new Set()) {
     let failed = 0, back = 0, lastError = '';
     for (const g of groups) {
       try {
-        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account));
+        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account, g.res.validity));
         back += g.landed.length;
-        const again = g.uids.filter((u) => unread.has(makeRowKey(g.account, g.folder, u)))
+        const again = g.uids.filter((u) => unread.has(makeRowKey(g.account, g.folder, u)) || g.res.unread?.some((x) => String(x) === String(u)))
           .map((u) => res?.uidMap?.[g.res.uidMap[u]]).filter((u) => u !== undefined);
-        if (again.length) await trackMutation(API.flags(g.folder, again, [], ['\\Seen'], g.account));
+        if (again.length) await trackMutation(API.flags(g.folder, again, [], ['\\Seen'], g.account, res.validity));
       } catch (e) { failed++; lastError = e.message; }
     }
     loadMessages(); loadFolders(); scheduleReconcile(2);

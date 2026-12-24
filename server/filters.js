@@ -6,6 +6,7 @@ import { myAddressesFor } from './contacts.js';
 import { currentUser } from './session.js';
 // cache.js is safe to import here; sync.js is not (it imports this module), which
 // is why folder-cache reconciliation is reported back to the caller instead.
+import * as uidValidity from './uidValidity.js';
 import { claimFilterSend, releaseFilterSend, claimFilterApplied, releaseFilterApplied } from './cache.js';
 import * as userLog from './userLog.js';
 import { log } from './log.js';
@@ -276,7 +277,14 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
     .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
   if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [] };
 
-  const messages = providedMessages || (await listMessages(folder, { page: 1, pageSize: 200, unreadOnly: onlyUnseen })).messages;
+  if (!providedMessages) {
+    const { messages } = await listMessages(folder, { page: 1, pageSize: 200, unreadOnly: onlyUnseen });
+    const { userKey } = currentUser();
+    // A run takes a while; its uids stay those of the listing just read.
+    return uidValidity.holdTo(activeAccountId, folder, uidValidity.current(userKey, activeAccountId, folder),
+      () => runFilters(folder, { messages, once }));
+  }
+  const messages = providedMessages;
   const applied = [];
   // Which uids are no longer in `folder` when we're done, and which folders we
   // put things into. This module does the IMAP work but deliberately owns no
