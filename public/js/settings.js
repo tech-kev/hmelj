@@ -7023,6 +7023,17 @@ const Settings = (() => {
 
   async function saveSavedNow(btn) {
     collectSaved();
+    // The server drops an entry that searches for nothing, which from here looked
+    // like "saved" and was a deletion. Removing one has its own button.
+    const empty = savedSearches.find((sv) => !sv.query.trim());
+    if (empty) {
+      if (tab !== 'saved') switchTab('saved');
+      const field = body().querySelector(`[data-saved="${CSS.escape(empty.id)}"] .sv-query`);
+      field?.setAttribute('aria-invalid', 'true');
+      field?.focus();
+      toast(I18n.t('"{name}" needs something to search for. To delete it, use Remove.').replace('{name}', empty.name.trim() || I18n.t('Untitled')), 6000);
+      return false;
+    }
     if (btn) btn.disabled = true;
     try {
       // Adopt the server's normalised list (it drops empty queries and fills

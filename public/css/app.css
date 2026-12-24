@@ -5592,3 +5592,10 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   /* A filter's name before its buttons, which then share the next line. */
   .f-row .row > b.grow { flex: 1 1 60%; }
 }
+
+/* ---------- SOF-213: list order, search range and folders ---------- */
+/* What a sorted or searched list covers, above its rows (app.js#coverageNote). A
+   fact about the list, not a warning: quieter than the offline line it shares the
+   place and shape with. */
+#msg-list .msg-list-note.list-coverage { flex-wrap: wrap; gap: 2px 10px; background: var(--surface-2); color: var(--text-dim); }
+.list-coverage .link-btn { font-size: inherit; }

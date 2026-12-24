@@ -2184,7 +2184,12 @@
     "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
     "[blocked image]": "[blocked image]",
-    "Saved back to Drafts.": "Saved back to Drafts."
+    "Saved back to Drafts.": "Saved back to Drafts.",
+    "Only the newest {held} of {total} messages were searched.": "Only the newest {held} of {total} messages were searched.",
+    "Only the newest {held} of {total} messages are sorted here.": "Only the newest {held} of {total} messages are sorted here.",
+    "Search the whole folder": "Search the whole folder",
+    "Keep more messages": "Keep more messages",
+    "\"{name}\" needs something to search for. To delete it, use Remove.": "\"{name}\" needs something to search for. To delete it, use Remove."
   },
   "prefixes": [
     [

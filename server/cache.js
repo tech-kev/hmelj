@@ -2594,7 +2594,13 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     where += ' AND special_use IS NOT ?';
     params.push('\\Archive');
     const archiveClauses = accounts.filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX')
-      .map((a) => { params.push(a.id, a.archiveFolder); return '(account_id=? AND folder=?)'; });
+      .map((a) => {
+        // With what is filed below it, Archive/2026 (scope.js#isInArchive says the
+        // same for the badges).
+        const below = db.prepare('SELECT delimiter FROM folders WHERE user_key=? AND account_id=? AND delimiter IS NOT NULL LIMIT 1').get(userKey, a.id)?.delimiter || '/';
+        params.push(a.id, a.archiveFolder, likeEscape(a.archiveFolder + below) + '%');
+        return "(account_id=? AND (folder=? OR folder LIKE ? ESCAPE '\\'))";
+      });
     if (archiveClauses.length) where += ` AND NOT (${archiveClauses.join(' OR ')})`;
   }
   const inFolders = [where, [...params]];

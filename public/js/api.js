@@ -277,6 +277,11 @@ const API = {
     if (/\b(before|after):/i.test(q || '')) params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || '');
     return params;
   },
+  /** The Table layout's column headings: left out for the ordinary order, so that
+   *  those addresses (and what is saved for offline under them) stay as they were. */
+  _listOrder: (params, sort) => {
+    if (!ListSort.isDefault(sort)) { params.set('sort', sort.by); params.set('dir', sort.dir); }
+  },
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
@@ -289,6 +294,7 @@ const API = {
     // "Search everywhere" — every folder of every account, asked live, header and
     // body (see server/index.js). Only ever set from the search footer's link.
     if (opts.scope) q.set('scope', opts.scope);
+    API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get('/api/unified/' + box + '?' + q);
   },
@@ -527,6 +533,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
   },
