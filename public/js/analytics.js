@@ -214,7 +214,9 @@ const Analytics = (() => {
 
   /* ---------- open / close ---------- */
 
+  let giveFocusBack = null;
   async function open() {
+    giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     modal().hidden = false;
     const sel = document.getElementById('an-account');
     const accounts = (state.accounts || []).filter((a) => !a.disabled);
@@ -234,6 +236,8 @@ const Analytics = (() => {
     modal().hidden = true;
     clearTimeout(scanTimer);
     scanTimer = null;
+    giveFocusBack?.();
+    giveFocusBack = null;
   }
 
   function isOpen() { return !modal().hidden; }
@@ -1138,6 +1142,9 @@ const Analytics = (() => {
 
   function init() {
     document.getElementById('btn-an-close').addEventListener('click', close);
+    // On a phone it fills the screen: what is left of the backdrop there is
+    // only the strip under the status bar.
+    Dialog.onOutsideClick(modal(), () => { if (!isMobileViewport()) close(); });
     // Once, on the container that outlives every re-render (see rangeOf).
     // preventDefault on a shift-mousedown over a checkbox or sender name keeps
     // the browser from selecting the text in between; the click still happens.

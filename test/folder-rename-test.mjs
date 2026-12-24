@@ -10,7 +10,7 @@ import { startImap, startSmtp, startHmelj, imapClient, api, rawMail, freePort } 
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-rename-'));
 process.env.DATA_DIR ||= dataDir;
-const { movedPath, accountPatch, movedFilters } = await import('../server/folderRename.js');
+const { movedPath, accountPatch, movedFilters, planFolderDelete } = await import('../server/folderRename.js');
 
 const USER = 'me@test.local', PASS = 'secret';
 let pass = 0, fail = 0;
@@ -25,6 +25,15 @@ ok(JSON.stringify(patch) === '{"archiveFolder":"B/Archive","hiddenFolders":["B",
 const rule = (accountId, value) => ({ accountId, actions: [{ type: 'markRead' }, { type: 'move', value }] });
 ok(movedFilters([rule('1', 'A/x'), rule('2', 'A')], '1', move).map((f) => f.actions[1].value).join() === 'B/x,A', 'a filter of this account, not of another');
 ok(movedFilters([rule(null, 'A')], '1', move) === null && movedFilters([rule(null, 'A')], '1', move, { onlyAccount: true })[0].actions[1].value === 'B', 'a filter for every account only when there is one');
+
+console.log('what a delete takes along');
+const tree = ['A', 'A/x', 'A/x/y', 'A/z', 'Ab', 'Sent'].map((path) => ({ path, delimiter: '/' }));
+const plan = (type, opts, acc = {}) => { try { const p = planFolderDelete({ type, sentFolder: 'Sent', ...acc }, tree, 'A', opts); return `${p.requests} | ${p.gone}`; } catch (e) { return e.message; } };
+ok(plan('imap', {}) === 'A | A', 'IMAP: the folder alone, its subfolders stay', plan('imap', {}));
+ok(plan('imap', { subfolders: true }) === 'A/x/y,A/x,A/z,A | A/x/y,A/x,A/z,A', 'with them: the deepest first', plan('imap', { subfolders: true }));
+ok(plan('jmap', { subfolders: true }).startsWith('A/x/y,'), 'JMAP the same');
+ok(plan('ews', {}) === 'A | A/x/y,A/x,A/z,A' && plan('graph', {}) === plan('ews', {}), 'Exchange and Microsoft: one request, the branch is gone', plan('ews', {}));
+ok(/special folder/.test(plan('imap', { subfolders: true }, { archiveFolder: 'A/x' })) && plan('imap', {}, { archiveFolder: 'A/x' }) === 'A | A', 'never a special folder below it');
 
 let imap, smtp, app, c;
 try {
@@ -53,6 +62,8 @@ try {
   ok(/already is a folder/.test(await refused('Alt')), 'a name that is taken is refused with the reason');
   for (const p of ['', ' ', '.', 'Alt.', 'Alt..x']) ok(/not a valid folder name/.test(await refused(p)), `"${p}" is refused`);
 
+  for (const p of ['Alt.50% Rabatt', 'Stern*']) ok(/cannot contain \* or %/.test(await refused(p)), `"${p}" is refused with the reason`);
+
   console.log('renaming');
   await c.append('Alt.Tief', rawMail({ from: 'ana@x.test', to: USER, subject: 'Schläft' }));
   await call('POST', '/api/sync-now' + q); await call('POST', '/api/sync-now' + q);
@@ -74,6 +85,13 @@ try {
   console.log('deleting');
   const gone = await call('DELETE', `/api/folders/${encodeURIComponent('Neu.Tief')}${q}`);
   ok(Object.keys(gone.account?.folderMutes || { x: 1 }).length === 0, 'the mute goes with the folder', gone);
+  for (const p of ['Neu.Eins', 'Neu.Eins.Zwei', 'Neuer']) await call('POST', '/api/folders' + q, { path: p });
+  await c.append('Neu.Eins', rawMail({ from: 'ana@x.test', to: USER, subject: 'Eins' }));
+  const counted = await call('GET', `/api/folders/${encodeURIComponent('Neu.Eins')}/status${q}`);
+  ok(counted.total === 1, 'the count before emptying comes from the mail server', counted);
+  await call('DELETE', `/api/folders/Neu${q}&subfolders=1`);
+  const left = (await call('GET', `/api/folders${q}&live=1`)).map((f) => f.path);
+  ok(!left.some((p) => p === 'Neu' || p.startsWith('Neu.')) && left.includes('Neuer'), 'with its subfolders, and only those', left);
 } finally {
   try { await c?.logout(); } catch { /* gone */ }
   app?.close?.(); await imap?.close?.(); await smtp?.close?.();

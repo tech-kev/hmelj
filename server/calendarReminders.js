@@ -122,6 +122,7 @@ function quietNow(uKey, now) {
     now.getFullYear(),
     userStore.getHolidayOverridesFor(uKey),
     userStore.getCustomHolidaysFor(uKey),
+    userStore.getHolidayRegionFor(uKey),
   );
   return list.every((a) => schedule.isMutedNow(a.notificationSchedule, { now, workFreeDateSet }));
 }

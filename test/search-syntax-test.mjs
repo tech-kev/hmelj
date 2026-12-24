@@ -28,6 +28,9 @@ eq(req('larger:groß before:gestern is:kaputt has:geld newer_than:5'),
   [[null, 'larger:groß'], [null, 'before:gestern'], [null, 'is:kaputt'], [null, 'has:geld'], [null, 'newer_than:5']], 'Operatoren mit unsinnigem Wert auch');
 eq(req('"larger:5M"'), [[null, 'larger:5M']], 'in Anführungszeichen ist ein Operator Text');
 
+eq([req('"rechnung'), req('from:"max mus'), req('a "b c '), req('12" monitor'), req('"')],
+  [[[null, 'rechnung']], [['from', 'max mus']], [[null, 'a'], [null, 'b c']], [[null, '12"'], [null, 'monitor']], []], 'ein nie geschlossenes Anführungszeichen gilt bis zum Ende');
+
 console.log('Größen');
 eq(['5M', '500K', '500kb', '1.5MB', '1,5mb', '1G', '2048', '10b', 'x', '-1', ''].map(S.parseSize),
   [5242880, 512000, 512000, 1572864, 1572864, 1073741824, 2048, 10, null, null, null], '1K = 1024, Komma oder Punkt');

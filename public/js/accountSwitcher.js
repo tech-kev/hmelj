@@ -5,8 +5,10 @@
 // top of the list, always in reach, in three ways of increasing effort:
 //
 //   - a swipe over the row goes to the next or previous account;
-//   - the small avatars at its right end go straight to that account;
-//   - a tap on the current account opens a sheet with all of them, "All
+//   - the avatars at its right end go straight to that account. All of them,
+//     always in the same order and at the same place, the current one ringed:
+//     a finger can go through them without looking where they went;
+//   - a tap on the current account's name opens a sheet with all of them, "All
 //     inboxes" and the way to the account settings.
 //
 // What was chosen last is where the app opens next time, on this device, and
@@ -23,9 +25,6 @@
 const AccountSwitcher = (() => {
   const KEY = 'hmelj-start-account';
   const ALL = 'all';
-  /** How many other accounts fit beside the current one as avatars. The rest
-   *  are a swipe or the sheet away. */
-  const QUICK = 3;
 
   /* ---------- the choice ---------- */
 
@@ -75,7 +74,7 @@ const AccountSwitcher = (() => {
     : `<span class="acct-avatar as-all" aria-hidden="true">${iconHtml('all-inboxes')}</span>`);
   const unreadText = (n) => I18n.t('{n} unread').replace('{n}', n.toLocaleString(I18n.lang()));
 
-  let drawn = '';
+  let drawn = '', shownFor = null;
   /** Called with every repaint of the list's title, so it follows the view,
    *  the counts, a renamed account and the language without asking. */
   function render() {
@@ -85,21 +84,35 @@ const AccountSwitcher = (() => {
     const show = accounts.length > 1 && isMobileViewport();
     host.hidden = !show;
     if (!show) { drawn = ''; host.innerHTML = ''; return; }
-    const cur = accounts.find((a) => a.id === state.currentAccount) || null;
-    const others = accounts.filter((a) => a !== cur).slice(0, cur ? QUICK : QUICK + 1);
+    // The buttons are only drawn again when the accounts themselves changed.
+    // Counts and the current account are painted onto what is there: replacing
+    // it would take the focus, the scroll position, and the second of two quick
+    // taps with it.
     const html = `<button type="button" class="as-current" id="btn-acct-switch" aria-haspopup="menu" title="${escAttr(I18n.t('Switch account'))}">`
-      + avatar(cur)
-      + `<span class="as-name" data-no-i18n>${esc(cur ? cur.label : I18n.t('All accounts'))}</span>${iconHtml('chevron-down', 'as-chev')}</button>`
-      + '<span class="as-quick">' + others.map((a) => {
-        const label = `${a.label}${a.unseen ? ', ' + unreadText(a.unseen) : ''}`;
-        return `<button type="button" class="as-other" data-acct="${escAttr(a.id)}" title="${escAttr(label)}" aria-label="${escAttr(label)}" data-no-i18n>`
-          + `${avatar(a)}${a.unseen ? '<span class="as-dot" aria-hidden="true"></span>' : ''}</button>`;
-      }).join('') + '</span>';
-    // Repainted on every count change; replacing the same buttons would take
-    // the focus, and a finger that is just pressing one, with it.
-    if (html === drawn) return;
-    drawn = html;
-    host.innerHTML = html;
+      + `<span class="as-name" data-no-i18n></span>${iconHtml('chevron-down', 'as-chev')}</button>`
+      + `<span class="as-quick" role="group" aria-label="${escAttr(I18n.t('Accounts'))}">` + accounts.map((a) =>
+        `<button type="button" class="as-other" data-acct="${escAttr(a.id)}" data-no-i18n>${avatar(a)}<span class="as-dot" aria-hidden="true" hidden></span></button>`).join('') + '</span>';
+    if (html !== drawn) { drawn = html; host.innerHTML = html; shownFor = null; }
+    paint(host, accounts);
+  }
+
+  function paint(host, accounts) {
+    const cur = accounts.find((a) => a.id === state.currentAccount) || null;
+    $('.as-name', host).textContent = cur ? cur.label : I18n.t('All accounts');
+    let on = null;
+    host.querySelectorAll('.as-other').forEach((b, i) => {
+      const a = accounts[i];
+      const label = `${a.label}${a.unseen ? ', ' + unreadText(a.unseen) : ''}`;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.classList.toggle('on', a === cur);
+      if (a === cur) { on = b; b.setAttribute('aria-current', 'true'); } else b.removeAttribute('aria-current');
+      $('.as-dot', b).hidden = !a.unseen;
+    });
+    // More accounts than fit: the strip scrolls, and shows the one that was
+    // just chosen (by a swipe, say) — but does not move for one in sight.
+    if (on && shownFor !== cur.id) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    shownFor = cur?.id ?? null;
   }
 
   function sheetRow({ lead, name, sub, count, on }) {
@@ -136,6 +149,9 @@ const AccountSwitcher = (() => {
     host.addEventListener('touchstart', (e) => {
       swiped = false;
       const t = e.touches[0];
+      // A strip with more avatars than fit is scrolled sideways instead.
+      const strip = e.target.closest('.as-quick');
+      if (strip && strip.scrollWidth > strip.clientWidth) { g = null; return; }
       g = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, dx: 0, sideways: null } : null;
     }, { passive: true });
     host.addEventListener('touchmove', (e) => {

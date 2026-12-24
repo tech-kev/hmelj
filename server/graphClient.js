@@ -720,14 +720,13 @@ export async function refreshFlags(path, uids) {
   if (!uids.length) return [];
   const bodies = await gbatch(
     uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=id,isRead,flag` })),
-    // A message deleted between the listing and this refresh is normal, not an
-    // error — the row simply doesn't come back, which is exactly the contract
-    // imapClient.js and ewsClient.js already have.
+    // A message deleted elsewhere is normal, not an error: its row comes back as
+    // {uid, gone: true}, as from ewsClient.js.
     { tolerate: [404] },
   );
   const out = [];
   bodies.forEach((m, i) => {
-    if (!m) return;
+    if (!m) { out.push({ uid: uids[i], gone: true }); return; }
     out.push({
       uid: m.id || uids[i],
       seen: !!m.isRead,

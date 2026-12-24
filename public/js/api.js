@@ -277,6 +277,11 @@ const API = {
     if (/\b(before|after):/i.test(q || '')) params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || '');
     return params;
   },
+  /** The Table layout's column headings: left out for the ordinary order, so that
+   *  those addresses (and what is saved for offline under them) stay as they were. */
+  _listOrder: (params, sort) => {
+    if (!ListSort.isDefault(sort)) { params.set('sort', sort.by); params.set('dir', sort.dir); }
+  },
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
@@ -289,6 +294,7 @@ const API = {
     // "Search everywhere" — every folder of every account, asked live, header and
     // body (see server/index.js). Only ever set from the search footer's link.
     if (opts.scope) q.set('scope', opts.scope);
+    API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get('/api/unified/' + box + '?' + q);
   },
@@ -454,15 +460,18 @@ const API = {
   // what is on screen, including edits that have not been saved yet.
   testSubjectRules: (subject, accountId, rules) => API.post('/api/subject-rules/test', { subject, accountId, rules }),
 
-  // Notification scheduler's holiday calendar — built-in Slovenian entries
+  // Notification scheduler's holiday calendar — the built-in entries of a region
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
   saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
+  holidayRegion: () => API.get('/api/holidays/region'),
+  saveHolidayRegion: (region) => API._req('PUT', '/api/holidays/region', region),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
-  runFilters: (folder, accountId) => API.post(API._acct('/api/filters/run', accountId), { folder }),
+  // `filterIds`: only these of the enabled filters; without it, all of them.
+  runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds }),
 
   // Not account-scoped (see cache.js#suggestWord — one word index per Hmelj
   // login user, across every account) — no ?account= needed.
@@ -474,7 +483,9 @@ const API = {
   archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
     API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
-  deleteFolder: (path, accountId) => API.del(API._acct('/api/folders/' + encodeURIComponent(path), accountId)),
+  deleteFolder: (path, accountId, { subfolders = false } = {}) => API.del(API._acct('/api/folders/' + encodeURIComponent(path) + (subfolders ? '?subfolders=1' : ''), accountId)),
+  /** {total, unseen}, from the mail server itself. */
+  folderStatus: (path, accountId) => API.get(API._acct('/api/folders/' + encodeURIComponent(path) + '/status', accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
   /** Answers with a background task (see jobs below), not with the result. */
   emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),
@@ -527,6 +538,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
   },
