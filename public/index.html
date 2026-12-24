@@ -559,7 +559,7 @@
        full-screen modal shell as Settings, including the mobile safe-area
        padding rules that go with it. Content is rendered by JS. -->
   <div class="modal-backdrop" id="analytics-modal" hidden>
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Mailbox analytics">
       <!-- Close is a direct child, not inside .modal-header-actions, so the
            mobile layout can keep it on the title row (where there's always
            room for it) while the account picker and Scan wrap to a second

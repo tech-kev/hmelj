@@ -211,6 +211,9 @@ const Settings = (() => {
   function field(label, inputHtml, hint = '', opts = {}) {
     const { sub = '', wide = false } = opts;
     const name = String(label || '').replace(/<[^>]*>/g, '').trim();
+    // The visible name sits in the other column, so a screen reader needs it on
+    // the control itself. A control inside its own <label> has one already.
+    if (!inputHtml.includes('<label')) inputHtml = inputHtml.replace(/<(input|select|textarea)\b(?![^>]*aria-label)/, (m) => `${m} aria-label="${escAttr(I18n.t(name))}"`);
     return `<div class="set-row${wide ? ' set-row-wide' : ''}" data-set-label="${escAttr(name)}">`
       + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>`
       + `${sub ? `<div class="set-sub">${esc(I18n.t(sub))}</div>` : ''}</div>`
@@ -1856,7 +1859,7 @@ const Settings = (() => {
     const acc = allAccounts().find((a) => a.id === (id.accountId || allAccounts()[0]?.id));
     if (acc && (acc.type === 'ews' || acc.type === 'graph')) return '';
     return `<div class="row">
-        <div class="grow"><label>${esc(I18n.t('Catch-all domain'))}</label><br>${txt(`id-catchall-${i}`, id.catchAllDomain || '')}
+        <div class="grow"><label for="id-catchall-${i}">${esc(I18n.t('Catch-all domain'))}</label><br>${txt(`id-catchall-${i}`, id.catchAllDomain || '')}
           <div class="set-hint" style="grid-column:auto;margin-top:6px">${esc(I18n.t('Optional, e.g. example.com. Replies then go out from whichever address at this domain the message was sent to, and the composer lets you type any address at it — all under this identity\'s name and signature. Only for a mail server that lets you send from any address at your domain; Gmail rewrites the sender to your own address.'))}</div>
         </div>
       </div>`;
@@ -1866,10 +1869,10 @@ const Settings = (() => {
     const expanded = expandedIdentities.has(i);
     return `<div class="card${indented ? ' id-alias' : ''}" data-i="${i}">
       <div class="row">
-        <div class="grow"><label>Name</label><br>${txt(`id-name-${i}`, id.name)}</div>
-        <div class="grow"><label>E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
-        <div class="grow"><label>Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
-        <div><label>Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
+        <div class="grow"><label for="id-name-${i}">Name</label><br>${txt(`id-name-${i}`, id.name)}</div>
+        <div class="grow"><label for="id-email-${i}">E-mail</label><br>${txt(`id-email-${i}`, id.email)}</div>
+        <div class="grow"><label for="id-replyto-${i}">Reply-To</label><br>${txt(`id-replyto-${i}`, id.replyTo)}</div>
+        <div><label for="id-def-${i}">Default</label><br><input type="radio" name="id-default" id="id-def-${i}" ${id.default ? 'checked' : ''}></div>
         <button class="icon-btn small id-expand-toggle" data-i="${i}" title="${expanded ? I18n.t('Collapse') : I18n.t('Expand')}">${iconHtml(expanded ? 'chevron-up' : 'chevron-down')}</button>
         <button class="icon-btn small" data-del-id="${i}" title="${I18n.t('Remove identity')}" style="color:var(--danger)">${iconHtml('trash')}</button>
       </div>
@@ -3726,7 +3729,7 @@ const Settings = (() => {
         </div>
         <div class="card-list">
           ${schedulerHolidayList.map((h) => `<div class="card"><div class="row">
-            <span style="min-width:90px">${esc(h.date)}</span>
+            <span style="min-width:90px">${esc(dayOf(`${h.date}T00:00`))}</span>
             <span>${esc(h.name)}${h.custom ? ` <span class="set-hint" style="margin:0">(${I18n.t('custom')})</span>` : ''}</span>
             <span class="spacer"></span>
             <label class="mini-toggle">
@@ -5692,7 +5695,7 @@ const Settings = (() => {
         <span class="set-hint" style="margin:0">${p.configured ? '✓ ' + I18n.t('Configured') : I18n.t('Not configured')}</span>
       </div>
       <div class="row"><span class="set-hint" style="margin:0">${I18n.t('Redirect URI to register with the provider')}:</span></div>
-      <div class="row"><input class="oa-redirect" value="${escAttr(p.redirectUri)}" readonly onclick="this.select()" style="flex:1"></div>
+      <div class="row"><input class="oa-redirect" aria-label="${escAttr(I18n.t('Redirect URI to register with the provider'))}" value="${escAttr(p.redirectUri)}" readonly onclick="this.select()" style="flex:1"></div>
       <div class="row"><span class="set-hint" style="margin:0">${setupHelp}</span></div>
       ${p.envManaged ? `<div class="row"><span class="set-hint" style="margin:0">${I18n.t('Set by environment variables — edit those and restart to change it.')}</span></div>` : `
       <div class="row"><label style="flex:1">${I18n.t('Client ID')}<input class="oa-clientid" value="${escAttr(p.clientId)}" placeholder="${p.id === 'google' ? '…apps.googleusercontent.com' : '00000000-0000-0000-0000-000000000000'}"></label></div>
