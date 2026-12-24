@@ -257,7 +257,7 @@ console.log('\na reopened draft does not get a second signature');
   // open() appends the current identity's signature. editDraft() hands it a
   // body that already ENDS in one — the one whose author saved it — so every
   // reopen added another, and the next one after that a third.
-  ok(src.includes('if (!force && adoptExistingSignature()) return;'),
+  ok(src.includes('if (adoptExistingSignature() && !force) return;'),
     'applySignatureForIdentity stands down when the body already carries a signature');
   // `force` is the one case that must NOT stand down: an identity can have
   // several signatures now, and picking one from the composer's ⋯ menu is a

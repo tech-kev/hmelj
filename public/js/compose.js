@@ -638,10 +638,8 @@ const Compose = (() => {
     // Adopted, not merely skipped: `insertedSignatureNode` is what lets a later
     // identity switch replace the signature instead of stacking another one
     // under it, and after a reopen that pointer would otherwise be null.
-    // …but not when the user has just PICKED one: they are looking at the
-    // signature they want replaced, and adopting it would make the menu do
-    // nothing at all.
-    if (!force && adoptExistingSignature()) return;
+    // When the user has just PICKED one, what was adopted is replaced below.
+    if (adoptExistingSignature() && !force) return;
     if (isPlain()) {
       const ta = document.getElementById('c-editor-plain');
       const text = ta.value;
@@ -1071,7 +1069,7 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    return MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote)>/gi, '\n')).textContent;
+    return MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n')).textContent;
   }
 
   function quoteBlock(msg) {
@@ -1698,8 +1696,15 @@ const Compose = (() => {
     // to commit without arrowing down first — the common case is that the
     // top match IS the one being typed towards. Not in a search field, see
     // attachRecipients.
-    if (searchFields.has(inputEl)) { contactSuggestIndex = -1; paintContactSuggestRows(); }
-    else setContactSuggestIndex(0);
+    //
+    // A complete address is not on its way to somebody else's: "jo@x.de" also
+    // matches "anjo@x.de", and Tab must not put that one in its place. Only a
+    // row that continues what was typed is preselected then.
+    const typed = inputEl.value.slice(recipientStart(inputEl.value, inputEl.value.length)).trim().toLowerCase();
+    const first = /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(typed)
+      ? options.findIndex((o) => String(o.email || '').toLowerCase().startsWith(typed)) : 0;
+    if (searchFields.has(inputEl) || first < 0) { contactSuggestIndex = -1; paintContactSuggestRows(); }
+    else setContactSuggestIndex(first);
   }
   /** Writes each row's label, which is the highlight state plus — for a row
    *  armed by a first Delete press — the confirm prompt in place of it. */
@@ -2060,19 +2065,52 @@ const Compose = (() => {
    * and a code block as ordinary text. formatBlock is still what makes the
    * block (it handles a multi-paragraph selection properly, which hand-built
    * insertHTML does not); this only dresses what it made.
+   *
+   * Chosen again inside such a block it takes the line back out. Enter carries
+   * both blocks on, so without that there was no way to go on writing below.
    */
   function formatBlockStyled(tag, style) {
     withEditorSelection(() => {
       try { document.execCommand('styleWithCSS', false, false); } catch { /* ignore */ }
-      document.execCommand('formatBlock', false, tag);
-      const sel = window.getSelection();
-      let node = sel?.anchorNode;
       const ed = editorEl();
-      while (node && node !== ed) {
-        if (node.nodeType === 1 && node.tagName.toLowerCase() === tag) { node.setAttribute('style', style); return; }
-        node = node.parentNode;
+      const around = (name) => {
+        const n = window.getSelection()?.anchorNode;
+        const hit = (n?.nodeType === 1 ? n : n?.parentElement)?.closest(name);
+        return hit && ed.contains(hit) ? hit : null;
+      };
+      const inside = around(tag);
+      // A quoted original is not a line somebody made a quote of.
+      if (inside && !inside.closest(`.${QUOTE_CLASS}`)) {
+        if (tag === 'pre') leaveCodeBlock(inside);
+        else { document.execCommand('formatBlock', false, 'div'); if (!around(tag)) around('div')?.removeAttribute('style'); }
+        return;
       }
+      document.execCommand('formatBlock', false, tag);
+      around(tag)?.setAttribute('style', style);
     });
+  }
+
+  /** Out of a code block. All its lines are one element, so from an empty last
+   *  line the caret goes below it; anywhere else the block becomes text again. */
+  function leaveCodeBlock(pre) {
+    const sel = window.getSelection();
+    const rest = sel.getRangeAt(0).cloneRange();
+    rest.setEndAfter(pre.lastChild);
+    const before = sel.getRangeAt(0).cloneRange();
+    before.setStart(pre, 0);
+    const above = before.cloneContents();
+    const onEmptyLast = !rest.toString().trim() && (above.lastChild?.nodeName === 'BR' || /\n$/.test(above.textContent));
+    const line = document.createElement('div');
+    if (!onEmptyLast) {
+      line.append(...pre.childNodes);
+      pre.replaceWith(line);
+      return;
+    }
+    while (pre.lastChild?.nodeName === 'BR') pre.lastChild.remove(); // the empty lines Enter left
+    line.append(document.createElement('br'));
+    pre.after(line);
+    if (!pre.textContent.trim()) pre.remove();
+    sel.collapse(line, 0);
   }
 
   /* ---------- the anchored picker panel ----------
@@ -2235,9 +2273,7 @@ const Compose = (() => {
       btn.addEventListener('click', async () => {
         const cmd = btn.dataset.cmd;
         if (cmd === 'createLink') {
-          // Dialog.prompt steals focus, so this is the saved-range path too.
-          const url = await Dialog.prompt(I18n.t('Insert link'), { label: I18n.t('Link URL (https://…):'), placeholder: 'https://' });
-          if (url) exec('createLink', url);
+          insertLink();
         } else {
           exec(cmd);
         }
@@ -2281,11 +2317,52 @@ const Compose = (() => {
 
     editor.dataset.richEditor = '1'; // how the one selectionchange listener below finds us
     editor.addEventListener('focus', () => { activeEditor = editor; syncToolbarState(); });
+    // Ctrl+B at a bare caret changes no text and moves nothing, so neither
+    // `input` nor `selectionchange` reports it.
+    editor.addEventListener('keyup', syncToolbarState);
     editor.addEventListener('input', () => {
       wiredEditors.get(editor)?.onChange?.();
       syncToolbarState();
     });
     startSelectionWatch();
+  }
+
+  /** What was typed into the link prompt, as an address a recipient can open:
+   *  "example.com" gets its https://, a mail address its mailto:. '' for a
+   *  scheme that has no business in a mail (javascript:, data:, file: …). */
+  function linkTarget(typed) {
+    const s = String(typed || '').trim();
+    if (!s) return '';
+    if (/^(https?:\/\/|mailto:|tel:)\S/i.test(s)) return s;
+    if (/^[^\s@/:]+@[^\s@/:]+\.[^\s@/:]+$/.test(s)) return 'mailto:' + s;
+    // A scheme, unless what follows the colon is a port ("host:8080/x").
+    if (/^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(s) || /\s/.test(s)) return '';
+    return 'https://' + s.replace(/^\/+/, '');
+  }
+
+  /** Links the selection. With nothing selected the address itself becomes the
+   *  text (createLink alone does nothing at a bare caret); inside a link it
+   *  shows that link's address, to change it or, emptied, to take it off. */
+  async function insertLink() {
+    const editor = editorEl();
+    const at = savedRange && editor.contains(savedRange.commonAncestorContainer) ? savedRange.commonAncestorContainer : null;
+    const link = (at?.nodeType === 1 ? at : at?.parentElement)?.closest('a[href]');
+    const existing = link && editor.contains(link) ? link : null;
+    // Dialog.prompt steals focus, so this is the saved-range path too.
+    const typed = await Dialog.form(I18n.t('Insert link'), `
+      <label class="dialog-label">${esc(I18n.t('Link URL (https://…):'))}</label>
+      <input class="dialog-input" type="text" inputmode="url" value="${escAttr(existing?.getAttribute('href') || '')}" placeholder="https://" autocomplete="off">`,
+    { okLabel: 'OK', getValue: (root) => root.querySelector('.dialog-input').value });
+    if (typed == null) return;
+    const url = linkTarget(typed);
+    if (!url && typed.trim()) { toast(I18n.t('That is not a web or email address'), 5000); return; }
+    if (existing?.isConnected) {
+      savedRange = document.createRange();
+      savedRange.selectNodeContents(existing);
+      exec(url ? 'createLink' : 'unlink', url || null);
+    } else if (url && (!savedRange || savedRange.collapsed)) {
+      withEditorSelection(() => document.execCommand('insertHTML', false, `<a href="${escAttr(url)}">${esc(typed.trim())}</a>`));
+    } else if (url) exec('createLink', url);
   }
 
   /**
@@ -2335,13 +2412,12 @@ const Compose = (() => {
     }));
   }
 
-  /** Applies a font to the selection AND to the editor's own display, so what
-   *  is being typed looks like what will be sent. Split out of the old <select>
-   *  change handler unchanged in substance. */
+  /** Applies a font to the selection, or to what is typed next. Not to the
+   *  editor as a whole: that showed the entire message in a font only the
+   *  selected word was going to be sent in. */
   function setFont(font, btn) {
     currentFont = font;
     exec('fontName', font);
-    editorEl().style.fontFamily = FONT_STACK[font] || '';
     if (btn) btn.title = `${I18n.t('Font')}: ${font === 'system-ui' ? I18n.t('System default') : font}`;
   }
 
@@ -2430,14 +2506,14 @@ const Compose = (() => {
       ...(recent.length ? [[I18n.t('Recent'), recent.join('')]] : []),
       ...EMOJI.map(([name, chars]) => [I18n.t(name), chars]),
     ];
-    // [...str] rather than split(''): several of these are multi-code-unit
-    // (and 😮‍💨 is three joined by ZWJ), and splitting on code units would
-    // insert half a character.
+    // By grapheme: 😮‍💨 and the keycaps (1️⃣) are several code points each, and
+    // taking them one by one offered their halves and blank cells.
+    const chars = (str) => [...new Intl.Segmenter().segment(str)].map((x) => x.segment);
     const cell = (ch) => `<button type="button" class="emoji-cell" data-emoji="${escAttr(ch)}">${esc(ch)}</button>`;
-    const body = groups.map(([name, chars], i) =>
+    const body = groups.map(([name, list], i) =>
       `<div class="emoji-group" data-group="${i}">
         <div class="pop-label">${esc(name)}</div>
-        <div class="emoji-grid">${[...chars].map(cell).join('')}</div>
+        <div class="emoji-grid">${chars(list).map(cell).join('')}</div>
       </div>`).join('');
     const tabs = groups.map(([name], i) =>
       `<button type="button" class="emoji-tab${i === 0 ? ' active' : ''}" data-tab="${i}">${esc(name)}</button>`).join('');
@@ -2482,7 +2558,7 @@ const Compose = (() => {
       { icon: 'align-center', label: 'Align centre', onClick: () => exec('justifyCenter') },
       { icon: 'align-right', label: 'Align right', onClick: () => exec('justifyRight') },
       { divider: true },
-      { icon: 'minus', label: 'Horizontal line', onClick: () => exec('insertHorizontalRule') },
+      { icon: 'minus', label: 'Horizontal line', onClick: () => exec('insertHorizontalRule', '') },
       { icon: 'eraser', label: 'Clear formatting', onClick: () => exec('removeFormat') },
     ];
     // Both of these hide themselves when they have nothing to offer, the same
@@ -2939,6 +3015,7 @@ const Compose = (() => {
     }
   }
 
+  let richBefore = null; // the formatted message as it was before switching to plain text
   function togglePlain(plain, convert = true) {
     const rich = document.getElementById('c-editor');
     const plainEl = document.getElementById('c-editor-plain');
@@ -2954,9 +3031,17 @@ const Compose = (() => {
       if (b.dataset.panel !== 'emoji' && b.id !== 'c-lang') b.disabled = plain;
     });
     closeToolbarPanel();
+    if (!convert) richBefore = null; // another message
     if (convert) {
-      if (plain) plainEl.value = htmlToText(rich.innerHTML);
-      else rich.innerHTML = esc(plainEl.value).replace(/\n/g, '<br>');
+      if (plain) {
+        plainEl.value = htmlToText(rich.innerHTML);
+        richBefore = { html: rich.innerHTML, text: plainEl.value };
+      } else if (richBefore?.text === plainEl.value) {
+        rich.innerHTML = richBefore.html; // nothing typed in between: formatting and images come back
+      } else {
+        rich.innerHTML = freshBody(esc(plainEl.value).replace(/\n/g, '<br>'));
+      }
+      if (!plain) richBefore = null;
       // The conversion just rebuilt the other editor's entire content from
       // scratch — whatever applySignatureForIdentity was tracking as "safe
       // to remove and replace" no longer corresponds to anything real

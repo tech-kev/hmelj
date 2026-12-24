@@ -76,6 +76,20 @@ console.log('the four text sizes');
   eq(SIZES.find((s) => s.label === 'Normal').size, 3, 'Normal is 3 — the browser default, so it un-does the others');
 }
 
+console.log('\nwhat a typed link becomes');
+{
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(extract('function linkTarget(', 'linkTarget'), sandbox);
+  const { linkTarget } = sandbox;
+  eq(linkTarget('https://a.example/x?y=1'), 'https://a.example/x?y=1', 'a full address is left alone');
+  eq(linkTarget(' example.com/seite '), 'https://example.com/seite', 'one without a scheme gets https://, not a path on this server');
+  eq(linkTarget('nas:8080/x'), 'https://nas:8080/x', 'a port is not a scheme');
+  eq(linkTarget('erika@extern.example'), 'mailto:erika@extern.example', 'a mail address becomes a mailto');
+  eq(linkTarget('tel:+4912345'), 'tel:+4912345', 'tel stays');
+  for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:x', 'data:text/html,x', 'file:///etc/passwd', 'zwei worte', '']) eq(linkTarget(bad), '', `refused: ${bad || '(empty)'}`);
+}
+
 console.log('\nthe emoji-recent list');
 {
   const store = new Map();
