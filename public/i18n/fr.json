@@ -1850,7 +1850,13 @@
     "Theme and fonts are kept on this device only.": "Le thème et les polices ne s’appliquent qu’à cet appareil.",
     "Switch folder": "Changer de dossier",
     "Find a setting": "Rechercher un réglage",
-    "Nothing matches": "Aucun résultat"
+    "Nothing matches": "Aucun résultat",
+    "Back to the app": "Retour à l'application",
+    "Almost done": "Presque terminé",
+    "Sign-in not finished": "Connexion non terminée",
+    "The Hmelj app opens by itself. If it does not, tap the button within a minute.": "L'application Hmelj s'ouvre d'elle-même. Sinon, touchez le bouton dans la minute.",
+    "Go back to the Hmelj app — it tells you what happened, and you can try again there.": "Revenez à l'application Hmelj : elle indique ce qui s'est passé et vous pourrez y réessayer.",
+    "Nothing happens? Try this link": "Rien ne se passe ? Essayez ce lien"
   },
   "prefixes": [
     [

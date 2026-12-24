@@ -39,6 +39,7 @@ import {
 import { generateSecret, verify as verifyTotpCode, otpauthUri, generateRecoveryCodes } from './totp.js';
 import * as imapLogin from './imapLogin.js';
 import * as oidc from './oidc.js';
+import * as oidcApp from './oidcApp.js';
 import { allowedHosts as allowedMailHosts } from './mailHosts.js';
 import * as accounts from './accounts.js';
 import { addContacts, learnRecipients } from './contacts.js';
@@ -575,17 +576,38 @@ function authModeOf(u) {
 // (?oidc_error=…) that it translates; the detail is in the server log.
 app.get('/auth/oidc/start', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (!oidc.enabled()) return res.redirect(302, '/login.html');
+  // ?app=…: the Android app opened this in a browser tab (server/oidcApp.js).
+  // Whatever goes wrong from here on is told to the app, not to this tab.
+  const app = req.query.app ? oidcApp.parseStart(req.query) : null;
+  const giveUp = (error) => (app
+    ? res.type('html').send(oidcApp.returnPage(req, app, { error }))
+    : res.redirect(302, `/login.html?oidc_error=${error}`));
+  if (!oidc.enabled()) return app ? giveUp('failed') : res.redirect(302, '/login.html');
+  // Never a sign-in without the challenge that binds it to the app.
+  if (req.query.app && !app) return giveUp('failed');
+  // The app may know this server by another address (the LAN one) than the
+  // registered redirect URI has. The state cookie has to be set where the
+  // callback will arrive, so go there first — once: behind a proxy that
+  // rewrites Host the two never look equal.
+  if (app && config.publicUrl && !req.query.moved && new URL(config.publicUrl).host !== req.headers.host) {
+    return res.redirect(302, `${config.publicUrl}/auth/oidc/start?${new URLSearchParams({ ...req.query, moved: '1' })}`);
+  }
+  let linkUserId = null;
+  if (app && req.query.link) {
+    linkUserId = oidcApp.claimLinkTicket(req.query.link);
+    if (!linkUserId) return giveUp('state');
+  }
   try {
     const { url, state } = await oidc.startLogin({
       redirectUri: oidc.redirectUriFrom(req),
       remember: req.query.remember !== '0', // the login page's "Stay signed in"
+      linkUserId, app,
     });
     res.setHeader('Set-Cookie', oidc.stateCookie(state, req));
     res.redirect(302, url);
   } catch (e) {
     log.scope('oidc').warn(`Cannot start a sign-in: ${e.message}`);
-    res.redirect(302, '/login.html?oidc_error=unavailable');
+    giveUp('unavailable');
   }
 }));
 
@@ -597,6 +619,15 @@ app.get('/auth/oidc/callback', wrap(async (req, res) => {
     cookieState: parseCookies(req)[oidc.STATE_COOKIE],
     sessionUserId: sessionFromRequest(req)?.userId || null,
   });
+  // Started by the Android app: no session for this browser, only a one-time
+  // code for the app to trade at /auth/oidc/app.
+  if (result.app) {
+    res.setHeader('Set-Cookie', oidc.clearStateCookie());
+    const code = result.ok ? oidcApp.issueCode(result.app, result.link
+      ? { linkUserId: result.linkUserId, identity: result.identity }
+      : { userId: result.user.id, remember: result.remember }) : null;
+    return res.type('html').send(oidcApp.returnPage(req, result.app, { code, error: result.error }));
+  }
   // Settings' "Link with SSO" (POST /api/oidc/link below) ends back in
   // Settings › Login, which app.js opens and reports from ?oidc_link=.
   if (result.linked || result.link) {
@@ -616,6 +647,41 @@ app.get('/auth/oidc/callback', wrap(async (req, res) => {
   setSessionCookie(res, token, req, result.remember);
   res.append('Set-Cookie', oidc.clearStateCookie()); // after: setSessionCookie replaces the header
   res.redirect(302, '/');
+}));
+
+/**
+ * The Android app trades its one-time code for the session cookie
+ * (server/oidcApp.js). `to` is the page the app opens next, also on a failure.
+ *
+ * JSON only, and that is a security check: a foreign page can make a browser
+ * send a form here, with the code and verifier of a sign-in of its own, and
+ * the visitor would be working in somebody else's account. A JSON body takes a
+ * CORS preflight, which nothing here answers.
+ */
+app.post('/auth/oidc/app', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.is('application/json')) return res.status(415).json({ error: 'JSON only' });
+  const link = !!req.body?.link;
+  const refuse = (error, forLink) => res.status(400).json({
+    error, to: forLink ? `/?settings=security&oidc_link=${error}` : `/login.html?oidc_error=${error}`,
+  });
+  const grant = oidc.enabled() ? oidcApp.redeemCode(req.body?.code, req.body?.verifier) : null;
+  if (!grant) {
+    log.scope('oidc').warn('The app\'s sign-in failed (state): unknown, expired or already used code, or not the app that started it');
+    return refuse('state', link);
+  }
+  // Only now is anything linked: this request, unlike the browser tab the
+  // identity came from, carries the session of whoever pressed the button.
+  if (grant.linkUserId) {
+    const r = oidc.linkFor({ sub: grant.identity.sub }, grant.identity.iss, grant, sessionFromRequest(req)?.userId || null);
+    return r.ok ? res.json({ ok: true, to: '/?settings=security&oidc_link=ok' }) : refuse(r.error, true);
+  }
+  // Looked up again: a minute is long enough to be disabled in.
+  const user = listUsers().find((u) => u.id === grant.userId);
+  if (!user || user.disabled) return refuse('disabled', false);
+  setSessionCookie(res, createSession(user, grant.remember, { via: 'oidc' }), req, grant.remember);
+  log.info(`Logged in: ${user.username} (single sign-on, app)`);
+  res.json({ ok: true, to: '/' });
 }));
 
 // ---------- OAuth redirect landing (see server/oauth.js) ----------
@@ -835,6 +901,9 @@ app.post('/api/totp/recovery-codes', wrap(async (req, res) => {
  */
 app.post('/api/oidc/link', wrap(async (req, res) => {
   if (!oidc.enabled()) return res.status(404).json({ error: 'Single sign-on is not enabled' });
+  // From the Android app: a URL on this server, which the app picks up and
+  // opens in a browser tab together with its challenge (server/oidcApp.js).
+  if (req.body?.app) return res.json({ url: `/auth/oidc/start?app=1&link=${oidcApp.issueLinkTicket(currentUser().userId)}` });
   try {
     const { url, state } = await oidc.startLogin({ redirectUri: oidc.redirectUriFrom(req), linkUserId: currentUser().userId });
     res.setHeader('Set-Cookie', oidc.stateCookie(state, req));

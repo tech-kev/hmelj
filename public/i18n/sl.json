@@ -1850,7 +1850,13 @@
     "Theme and fonts are kept on this device only.": "Tema in pisave veljajo samo za to napravo.",
     "Switch folder": "Zamenjaj mapo",
     "Find a setting": "Poišči nastavitev",
-    "Nothing matches": "Ni zadetkov"
+    "Nothing matches": "Ni zadetkov",
+    "Back to the app": "Nazaj v aplikacijo",
+    "Almost done": "Skoraj končano",
+    "Sign-in not finished": "Prijava ni dokončana",
+    "The Hmelj app opens by itself. If it does not, tap the button within a minute.": "Aplikacija Hmelj se odpre sama. Če se ne, v eni minuti tapnite gumb.",
+    "Go back to the Hmelj app — it tells you what happened, and you can try again there.": "Vrnite se v aplikacijo Hmelj — tam piše, kaj se je zgodilo, in lahko poskusite znova.",
+    "Nothing happens? Try this link": "Se nič ne zgodi? Poskusite s to povezavo"
   },
   "prefixes": [
     [

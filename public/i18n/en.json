@@ -1850,7 +1850,13 @@
     "Theme and fonts are kept on this device only.": "Theme and fonts are kept on this device only.",
     "Switch folder": "Switch folder",
     "Find a setting": "Find a setting",
-    "Nothing matches": "Nothing matches"
+    "Nothing matches": "Nothing matches",
+    "Back to the app": "Back to the app",
+    "Almost done": "Almost done",
+    "Sign-in not finished": "Sign-in not finished",
+    "The Hmelj app opens by itself. If it does not, tap the button within a minute.": "The Hmelj app opens by itself. If it does not, tap the button within a minute.",
+    "Go back to the Hmelj app — it tells you what happened, and you can try again there.": "Go back to the Hmelj app — it tells you what happened, and you can try again there.",
+    "Nothing happens? Try this link": "Nothing happens? Try this link"
   },
   "prefixes": [
     [
