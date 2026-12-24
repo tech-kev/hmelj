@@ -654,7 +654,7 @@ const Analytics = (() => {
       return out.join('');
     };
     const mode = await Dialog.form(
-      esc(tr(addresses.length === 1 ? 'Unsubscribe from one sender?' : 'Unsubscribe from {n} senders?', { n })),
+      tr(addresses.length === 1 ? 'Unsubscribe from one sender?' : 'Unsubscribe from {n} senders?', { n }),
       `<div class="dialog-message an-plan-body"><span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t('Checking how they can be left…'))}</span></div>`,
       {
         okLabel: I18n.t(withDelete ? 'Unsubscribe and delete' : 'Unsubscribe'), danger: withDelete,
