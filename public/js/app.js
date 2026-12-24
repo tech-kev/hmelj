@@ -7581,6 +7581,7 @@ function endSearch() {
   updateSearchClearBtn();
   state.query = '';
   state.savedSearchId = null;
+  paintSidebarActive(); // a pinned search no longer names the list
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.page = 1;
@@ -10435,7 +10436,8 @@ function bindToolbar() {
     btn.classList.add('spinning');
     try {
       state.query = $('#search-input').value.trim();
-      state.savedSearchId = null;   // typed over: this is a new question, not the pinned one
+      // typed over: this is a new question, not the pinned one
+      if (state.savedSearchId) { state.savedSearchId = null; paintSidebarActive(); }
       state.searchScope = 'folder'; // a new search always starts cheap; the footer offers the rest
       state.searchScopeUsed = null;   // unknown until this search's own answer lands
       state.page = 1;

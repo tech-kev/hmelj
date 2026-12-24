@@ -218,6 +218,10 @@ const Shortcuts = (() => {
   }
 
   function snoozeAtCursor(m) {
+    // With the message covering the list the row has no place on screen: there
+    // it opens where the toolbar's own Snooze button opens it.
+    const btn = reading() ? $('#message-view .mv-tb-btn[data-act="snooze"]') : null;
+    if (btn) { const b = btn.getBoundingClientRect(); return snoozeRow(m, b.left, b.bottom + 4); }
     const li = elFor(rowKey(m));
     const r = li ? li.getBoundingClientRect() : { left: 80, bottom: 80 };
     // The picker is a context menu and needs somewhere to appear: the row it
