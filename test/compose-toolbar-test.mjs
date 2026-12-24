@@ -261,7 +261,7 @@ console.log('\nthe priority control');
   // Normal is the default nearly every message goes out at. A default that
   // colours itself is a default that keeps asking to be looked at.
   ok(/\.prio-btn\[data-priority="high"\] \{ color: var\(--danger\)/.test(css), 'high is red');
-  ok(/\.prio-btn\[data-priority="low"\] \{ color: var\(--ok/.test(css), 'low is green');
+  ok(/\.prio-btn\[data-priority="low"\] \{ color: var\(--accent\)/.test(css), 'low takes the accent, not a warning colour');
   ok(/\.prio-btn\[data-priority="normal"\] \{ color: var\(--text-dim\)/.test(css), 'and normal is not coloured at all');
 }
 
