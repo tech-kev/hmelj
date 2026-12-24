@@ -6038,6 +6038,15 @@ function connectEvents() {
   eventSource.addEventListener('job', (e) => {
     try { Tasks.onEvent(JSON.parse(e.data)); } catch { /* the poll in tasks.js catches up */ }
   });
+  // A message sent from here was refused after the composer had closed.
+  eventSource.addEventListener('send-failed', (e) => {
+    let d = {};
+    try { d = JSON.parse(e.data || '{}'); } catch { /* the sentence works without the details */ }
+    const subject = d.subject || I18n.t('(no subject)');
+    toast(d.rejected?.length
+      ? I18n.t('{subject} did not reach {addresses}').replace('{subject}', () => subject).replace('{addresses}', () => d.rejected.join(', '))
+      : I18n.t('Not sent: {subject}. The message is in Drafts.').replace('{subject}', () => subject) + (d.error ? ` (${d.error})` : ''), 12000);
+  });
   // Sent when a "same everywhere" setting changed on another device
   // (server/index.js's PUT /api/settings): the sidebar's account order, or the
   // muted toggle. Deliberately re-reads just those keys rather than replacing
@@ -7549,6 +7558,8 @@ function navCollapseOneLevel() {
   if (ctxMenu) { ctxMenuBack(); return true; }
   //     The composer's sender picker is on the same layer (fromPicker.js).
   if (FromPicker.isOpen()) { FromPicker.close(); return true; }
+  //     So are its font, colour and emoji panels and the spelling suggestions.
+  if (Compose.closePicker()) return true;
   //  1. A Dialog.* confirm/prompt (dismissed as a cancel — never as an
   //     implicit OK, so back can't confirm a delete no one meant to confirm).
   //     Also covers compose's own close prompt, which is why compose sits
@@ -8280,7 +8291,7 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
   // `state.currentAccount` is 'all' in the unified view.
   const rowAccount = state.accounts.find((x) => x.id === msgAccount);
   if (rowAccount && msgFolder === rowAccount.draftsFolder) {
-    Compose.editDraft(msg);
+    Compose.editDraft(msg, [...draftLinks.values()].find((l) => l.draftAccountId === msgAccount && l.draftUid === String(msg.uid)));
     state.openMessage = null;
     closeMessage(); // nothing is open in the pane, so nothing may claim to be
     return;

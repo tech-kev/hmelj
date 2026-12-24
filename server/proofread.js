@@ -194,8 +194,9 @@ const MAX_SUGGESTIONS = 5;
  * @param {string[]} words
  * @param {string} language 'auto' | 'en' | 'sl'
  * @param {Set<string>} custom lowercased words from the user's own dictionary
+ * @param {string} uiLanguage the language this user reads the app in
  */
-export async function check(words, language = 'auto', custom = new Set()) {
+export async function check(words, language = 'auto', custom = new Set(), uiLanguage = 'en') {
   // Detection runs ONLY when the caller says 'auto'. Told a language, this
   // answers in that language and reports it back unchanged — which is what lets
   // the client stop the conversation about which language this is instead of
@@ -203,6 +204,13 @@ export async function check(words, language = 'auto', custom = new Set()) {
   const detection = language === 'auto' || !LANGUAGES.includes(language)
     ? await detect(words)
     : { lang: language, confident: true };
+  // The first words of a message are too few to detect anything, and somebody
+  // who reads the app in German is most likely writing German: the English
+  // guess underlined every "Hallo". Not final, so more text still decides.
+  if (language === 'auto' && !LANGUAGES.includes(uiLanguage)
+      && words.filter((w) => !skippable(w)).length < CONFIDENT_SAMPLE) {
+    return { language: null, confident: false, unsupported: true, bad: {} };
+  }
   const lang = detection.lang;
   // A language with no dictionary here: say so instead of checking it against
   // the wrong one. The client hands the composer back to the browser's own

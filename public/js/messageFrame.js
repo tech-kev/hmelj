@@ -1517,12 +1517,10 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
    *  there is no composer (a message in a window of its own). */
   function composeMailto(url) {
     if (typeof Compose === 'undefined') return false;
-    const { text, ...fields } = parseMailto(url);
-    const bodyHtml = text ? text.split('\n').map((l) => `<div>${esc(l) || '<br>'}</div>`).join('') : '';
     (async () => {
       // A message somebody is still writing is kept, not replaced.
       if (Compose.hasUnsavedText() && !await Compose.saveOpenDraft()) return;
-      Compose.open({ ...fields, bodyHtml });
+      Compose.openMailto(parseMailto(url));
     })();
     return true;
   }

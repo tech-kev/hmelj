@@ -14,7 +14,7 @@ let unsaved = false; let saved = 0;
 const sandbox = {
   URLSearchParams, console, setTimeout,
   document: { createElement: () => { let t = ''; return { set textContent(v) { t = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }, get innerHTML() { return t; } }; } },
-  Compose: { hasUnsavedText: () => unsaved, saveOpenDraft: async () => { saved++; return true; }, open: (o) => opened.push(o) },
+  Compose: { hasUnsavedText: () => unsaved, saveOpenDraft: async () => { saved++; return true; }, openMailto: (o) => opened.push(o) },
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
@@ -33,7 +33,7 @@ is('mailto:100%@x.test', { to: '100%@x.test', cc: '', bcc: '', subject: '', text
 
 F.openLink('mailto:a@x.test?body=%3Cimg%20src=x%3E%0Azwei');
 ok(opened.length === 1 && opened[0].to === 'a@x.test', 'openLink opens the composer');
-ok(opened[0].bodyHtml === '<div>&lt;img src=x&gt;</div><div>zwei</div>', 'the text cannot bring markup along', opened[0].bodyHtml);
+ok(opened[0].text === '<img src=x>\nzwei', 'the text arrives as text; Compose.openMailto escapes it', opened[0].text);
 unsaved = true;
 F.openLink('mailto:b@x.test');
 await new Promise((r) => setTimeout(r, 10));
