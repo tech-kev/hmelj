@@ -887,7 +887,7 @@ const Compose = (() => {
     openCtxMenu(items, r.left, r.top, { anchor: btn, title: 'Insert and options', subtitle: 'Templates, signature and more' });
   }
 
-  function open({ to = '', cc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '' } = {}) {
+  function open({ to = '', cc = '', bcc = '', subject = '', bodyHtml = '', context = 'new', identityId = null, fromAddress = '', fromName = '' } = {}) {
     const w = el();
     w.hidden = false;
     w.classList.remove('minimized');
@@ -925,7 +925,7 @@ const Compose = (() => {
     putSender({ identityId: identityId || defaultIdentityId(), fromAddress, fromName });
     document.getElementById('c-to').value = to;
     document.getElementById('c-cc').value = cc;
-    document.getElementById('c-bcc').value = '';
+    document.getElementById('c-bcc').value = bcc;
     // Shown when this message HAS a Cc, hidden when it does not — decided here
     // every time rather than left as whatever the last window was.
     //
@@ -936,7 +936,7 @@ const Compose = (() => {
     // and hidden rather than rebuilt, revealing Cc once by hand left it open on
     // every unrelated message afterwards; it looked like a remembered
     // preference, but nothing was remembering anything.
-    setCcVisible(!!cc);
+    setCcVisible(!!(cc || bcc));
     // The values above were just assigned; a field that came in with ten
     // addresses has to be measured before it is looked at, not on first keypress.
     growRecipients();

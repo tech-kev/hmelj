@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-invite-'));
-const { buildReply, invitedAs } = await import('../server/itip.js');
+const { buildReply, invitedAs, answerKey } = await import('../server/itip.js');
 const { parseInvitation, isActionable, parseCalendar } = await import('../server/icalendar.js');
 
 const invite = (extra = '') => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'METHOD:REQUEST', 'BEGIN:VEVENT', 'UID:abc@org.example', 'SEQUENCE:3',
@@ -43,6 +43,11 @@ for (const [line, want] of [
   assert.deepEqual(as('x@org.example', 'Kasse@verein.example'), ['2', 'kasse@verein.example'], 'an identity of its own first');
   assert.deepEqual(as('trikots@verein.example'), ['1', 'trikots@verein.example'], 'a catch-all address answers as itself');
   assert.deepEqual(as('verteiler@org.example'), ['1', 'info@verein.example'], 'a mailing list: the default identity');
+}
+{
+  const one = parseInvitation(invite()), date = parseInvitation(invite('RECURRENCE-ID:20270121T090000Z'));
+  assert.notEqual(answerKey(one), answerKey(date), 'answering one date is not answering the series');
+  assert.notEqual(answerKey(one), answerKey({ ...one, sequence: 4 }), 'a changed meeting has not been answered yet');
 }
 fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 console.log('invitation-reply: ok');

@@ -1330,6 +1330,7 @@ button.mr-av:hover { filter: brightness(1.08); }
 /* A thirty-person invitation must not push the message off the screen. */
 .mv-inv-people { display: block; max-height: 4.5em; overflow-y: auto; }
 .mv-inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mv-inv-answered { margin: 12px 0 0; font-weight: 600; }
 .mv-inv-btn { min-width: 84px; }
 .mv-inv-btn[data-action="accept"] { border-color: var(--accent); color: var(--accent); }
 .mv-inv-btn[data-action="decline"] { border-color: var(--danger); color: var(--danger); }

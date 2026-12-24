@@ -3971,6 +3971,8 @@ async function snoozeRowAt(m, at) {
     // appear at all until the page was reloaded and boot fetched the list.
     // (unsnoozeRow has always done this; only the other direction was missing.)
     await refreshSnoozed();
+    // It has left the list; the pane must not go on showing it, as after a move.
+    if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
     await loadMessages();
     loadFolders();
   } catch (e) {
@@ -5469,8 +5471,43 @@ async function reconcileMessages() {
   if (data.total === state.total && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
   state.messages = data.messages;
   state.total = data.total;
+  followOpenThread();
   patchList();
   renderPager(data);
+}
+
+/**
+ * Keeps an open conversation in step with its row after a background refresh.
+ *
+ * A conversation row is keyed by its newest message, so a reply arriving gives
+ * it a new key: without this the pane stood for a row that was no longer in the
+ * list — nothing selected, no "x of N", Archive acting on a stale object — and
+ * the reply itself was nowhere to be seen until the conversation was reopened.
+ * It joins the stack as a collapsed line, so nothing moves under the reader.
+ */
+async function followOpenThread() {
+  const view = $('#message-view');
+  const old = view.hidden ? null : view.__row;
+  if (!old?.threadUids || !old.threadId || state.openKey !== rowKey(old)) return;
+  const row = state.messages.find((m) => m.threadUids && m.threadId === old.threadId && m.account?.id === old.account?.id);
+  if (!row) return;
+  const key = rowKey(row);
+  if (key === state.openKey && row.threadCount === old.threadCount) return;
+  if (stickyOpen?.key === state.openKey) stickyOpen = { ...stickyOpen, key };
+  state.openKey = key;
+  view.__row = row;
+  let members;
+  try { members = (await API.thread(row.threadId, listedFolderFor(row), accountOf(row))).messages; } catch { return; }
+  if (state.openKey !== key || view.hidden) return; // something else was opened while we fetched
+  correctThreadCount(row, members.length);
+  const cards = $$('.mv-card', view);
+  for (const entry of members) {
+    if (row.account) entry.account = row.account;
+    const k = rowKey(entry);
+    if (cards.some((c) => c.__listEntry && rowKey(c.__listEntry) === k)) continue;
+    const later = cards.find((c) => c.__listEntry && new Date(c.__listEntry.date) > new Date(entry.date));
+    view.insertBefore(buildThreadStub(entry), later || $('.mv-replybar', view));
+  }
 }
 
 /** Silent counterpart to loadFolders(): patches unread-count badges in place
@@ -8092,7 +8129,9 @@ async function openMessage(m, { stepped = false } = {}) {
   const msgAccount = m.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null);
   // Never on a phone: a window is a tab there, with no way back to the list.
   if (s.readingPane === 'window' && !isMobileViewport()) {
-    window.open(`/message.html#${encodeURIComponent(msgFolder)}/${encodeURIComponent(m.uid)}/${encodeURIComponent(msgAccount || '')}`, '_blank', 'width=860,height=720');
+    const win = window.open(`/message.html#${encodeURIComponent(msgFolder)}/${encodeURIComponent(m.uid)}/${encodeURIComponent(msgAccount || '')}`, '_blank', 'width=860,height=720');
+    // Nothing opened, so nothing was read either.
+    if (!win) { toast('Pop-up blocked — allow pop-ups for Hmelj to open a new view'); return; }
     scheduleMarkRead(m);
     return;
   }
@@ -8454,6 +8493,7 @@ function invitationHtml(msg) {
   return `<div class="mv-invite${cancelled ? ' mv-invite-cancelled' : ''}">
     <div class="mv-inv-kind">${iconHtml('calendar')} ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
     <dl class="mv-inv-grid">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+    ${actionable && inv.answered ? `<p class="mv-inv-answered">${esc(I18n.t(INVITE_VERB[inv.answered.action]?.done || 'Accepted'))} — ${esc(fmtDate(inv.answered.at, { long: true }))}</p>` : ''}
     ${actionable ? `<div class="mv-inv-actions">
       <button class="btn-sm mv-inv-btn" data-action="accept">${esc(I18n.t('Accept'))}</button>
       <button class="btn-sm mv-inv-btn" data-action="tentative">${esc(I18n.t('Maybe'))}</button>
@@ -8974,9 +9014,12 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
 
   let banner = authBanner(msg);
   if (msg.blockedRemote > 0) {
+    // "Never load" and "Ask per message" override the list of trusted domains, so adding to it from
+    // here would do nothing at all.
+    const canTrust = msg.senderDomain && !['never', 'ask'].includes(state.settings.externalImages);
     banner += `<div class="mv-banner">${iconHtml('image', 'mv-banner-icon')}<span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
       <span class="mv-banner-acts"><button class="btn-sm mv-show-images">${esc(I18n.t('Show images'))}</button>
-      <button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain || ''))}</button></span></div>`;
+      ${canTrust ? `<button class="link-btn mv-trust-domain">${esc(I18n.t('Always trust {domain}').replace('{domain}', msg.senderDomain))}</button>` : ''}</span></div>`;
   }
   // A read receipt is never sent automatically or silently (see the route in
   // server/index.js for why) — the banner says who asked, and the button is the
@@ -10027,7 +10070,7 @@ async function showHeadersDialog(msg) {
       <div class="dialog-body">
         <div class="dialog-wide">
           <div class="headers-table-wrap">
-            <table class="headers-table">
+            <table class="headers-table" data-no-i18n>
               ${data.list.map((h) => `<tr><th>${esc(h.name)}</th><td>${esc(h.value)}</td></tr>`).join('')}
             </table>
           </div>
@@ -10077,7 +10120,7 @@ function openMessageInNewView(msg) {
 /* ---------- print ---------- */
 function printMessage(msg) {
   const from = msg.from?.[0] || {};
-  const toLine = (msg.to || []).map((t) => t.name || t.address).join(', ') || 'me';
+  const toLine = (msg.to || []).map((t) => t.name || t.address).join(', ') || I18n.t('me');
   const ccLine = (msg.cc || []).length ? msg.cc.map((t) => t.name || t.address).join(', ') : '';
   // Linkified like the reading pane (MessageFrame.linkifyText) — a plain-text
   // mail printed to PDF keeps working links instead of flat text.

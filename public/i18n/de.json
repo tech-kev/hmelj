@@ -2151,7 +2151,9 @@
     "Unknown time zone": "Unbekannte Zeitzone",
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
-    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt."
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
+    "the file is empty": "die Datei ist leer",
+    "the file is damaged or in a format that cannot be shown here": "die Datei ist beschädigt oder in einem Format, das hier nicht angezeigt werden kann"
   },
   "prefixes": [
     [
