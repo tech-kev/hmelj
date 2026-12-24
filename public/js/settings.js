@@ -1605,6 +1605,16 @@ const Settings = (() => {
     document.getElementById('w-submit').addEventListener('click', () => submitWizard(e));
   }
 
+  /** What an account connects with, minus passwords — equal when an edit left
+   *  the connection alone. Blank user names mean the e-mail address. */
+  function connectionKey(a, email) {
+    if (a.ews) return JSON.stringify([a.ews.url, a.ews.domain || '', a.ews.user || email, a.ews.tlsRejectUnauthorized !== false]);
+    if (a.jmap) return JSON.stringify([a.jmap.url, a.jmap.user || email, a.jmap.tlsRejectUnauthorized !== false]);
+    const i = a.imap || {}, s = a.smtp || {};
+    return JSON.stringify([i.host, +i.port, i.secure !== false, i.user || email, i.tlsRejectUnauthorized !== false,
+      !!s.sameServer || [s.host, +s.port, s.secure !== false], !!s.sameCredentials || s.user || i.user || email]);
+  }
+
   async function submitWizard(existingAcc) {
     const g = (id) => document.getElementById(id);
     const status = g('w-status');
@@ -1627,10 +1637,10 @@ const Settings = (() => {
     const type = isGmail ? 'imap' : wizType;
     const input = {
       type,
+      // `id` lets the server's connection test fall back to this account's
+      // stored password or token for whatever the form left blank.
+      ...(existingAcc ? { id: existingAcc.id } : {}),
       ...(signsIn ? {
-        // `id` lets the server's connection test fall back to this account's
-        // stored token when re-testing an edit without signing in again.
-        ...(existingAcc ? { id: existingAcc.id } : {}),
         [isGraph ? 'graph' : 'oauth']: {
           provider: wizardOAuth.provider,
           // Omitted when editing without a fresh sign-in — the server then
@@ -1649,9 +1659,6 @@ const Settings = (() => {
       // An account that signs in has no server fields to read at all — that
       // whole block is hidden for it, and reading it would only pick up empty
       // inputs (and, on an edit, overwrite the stored host with them).
-      // A protocol switch sends the id so the connection test can fall back to
-      // the stored password when the field is left blank.
-      ...(wizardSwitch && existingAcc ? { id: existingAcc.id } : {}),
       ...(signsIn ? {} : type === 'jmap' ? {
         jmap: {
           url: g('w-jmap-url').value.trim(),
@@ -1733,15 +1740,18 @@ const Settings = (() => {
     status.textContent = I18n.t('Testing connection… this can take a while for a large mailbox.');
     submit.disabled = true; // a second press would add the account twice
     try {
-      // for edits with unchanged password we can't test — skip test, just save
-      let detected = {};
-      // An account that signs in always has something to test with: either the
-      // sign-in just completed, or the token already stored against it.
-      // A protocol switch is always tested: the server has the stored password.
-      const canTest = signsIn || wizardSwitch
-        ? true
-        : (type === 'ews' ? !!input.ews.pass : type === 'jmap' ? !!input.jmap.pass : !!input.imap.pass);
-      if (canTest) detected = await API.testAccount(input);
+      // Anything that decides whether the account still connects is tried out
+      // first; the server fills in a password left blank from the stored one.
+      // Only a new name or color is saved without: that must work while the
+      // mail server is down.
+      const typed = [input.ews?.pass, input.jmap?.pass, input.imap?.pass, input.smtp?.pass].some(Boolean);
+      const mustTest = !existingAcc || signsIn || wizardSwitch || typed
+        || connectionKey(input, input.email) !== connectionKey(existingAcc, existingAcc.email);
+      let detected = mustTest ? await API.testAccount(input) : {};
+      // The folders found belong to a new account, a new server or a new
+      // protocol. Changing a password must not undo Settings › Folders.
+      const hostOf = (a) => a?.imap?.host || a?.ews?.url || a?.jmap?.url || '';
+      if (existingAcc && !wizardSwitch && (signsIn || hostOf(input) === hostOf(existingAcc))) detected = {};
       if (!submit.isConnected) return; // cancelled while the test was running
       await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
       toast(I18n.t('Mail account saved') + ' ✓');
@@ -5604,7 +5614,7 @@ const Settings = (() => {
     // preset to the next.
     return `<div class="card" data-pid="${p.id}">
       <div class="row"><b>${esc(p.name)}</b></div>
-      <div class="row"><span class="set-hint" style="margin:0">${esc(p.imapHost)}:${p.imapPort} / ${esc(p.smtpHost)}:${p.smtpPort}</span></div>
+      <div class="row"><span class="set-hint" style="margin:0">${esc([[p.imapHost, p.imapPort], [p.smtpHost, p.smtpPort]].filter(([h]) => h).map((x) => x.join(':')).join(' / ') || I18n.t('No server filled in'))}</span></div>
       <div class="row">
         <button class="link-btn ap-edit">Edit</button>
         <button class="link-btn ap-del" style="color:var(--danger)">Remove</button>

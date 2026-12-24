@@ -480,7 +480,7 @@
     "Same server as IMAP": "Gleicher Server wie IMAP",
     "Same credentials as IMAP": "Gleiche Zugangsdaten wie IMAP",
     "Provider": "Anbieter",
-    "Choose to prefill server settings…": "Auswählen, um Servereinstellungen vorauszufüllen…",
+    "Choose to prefill server settings…": "Anbieter wählen…",
     "Testing connection…": "Verbindung wird getestet…",
     "Testing connection… this can take a while for a large mailbox.": "Verbindung wird getestet… das kann bei einem großen Postfach etwas dauern.",
     "Mail account saved": "E-Mail-Konto gespeichert",
@@ -2129,7 +2129,8 @@
     "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
     "Device": "Gerät",
     "This file is not a font": "Diese Datei ist keine Schriftart",
-    "Your mailbox password": "Dein Postfachpasswort"
+    "Your mailbox password": "Dein Postfachpasswort",
+    "No server filled in": "ohne Servervorgabe"
   },
   "prefixes": [
     [

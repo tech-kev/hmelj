@@ -481,7 +481,7 @@
     "Same server as IMAP": "Isti strežnik kot IMAP",
     "Same credentials as IMAP": "Isti podatki za prijavo kot IMAP",
     "Provider": "Ponudnik",
-    "Choose to prefill server settings…": "Izberite za samodejno izpolnitev nastavitev strežnika …",
+    "Choose to prefill server settings…": "Izberite ponudnika …",
     "Testing connection…": "Preizkušanje povezave …",
     "Testing connection… this can take a while for a large mailbox.": "Preizkušanje povezave … za velik poštni predal lahko traja dlje časa.",
     "Mail account saved": "Poštni račun shranjen",
@@ -2129,7 +2129,8 @@
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
-    "Your mailbox password": "Vaše geslo poštnega predala"
+    "Your mailbox password": "Vaše geslo poštnega predala",
+    "No server filled in": "brez privzetega strežnika"
   },
   "prefixes": [
     [
