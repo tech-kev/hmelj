@@ -4575,7 +4575,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 }
 
 /* -- navigation -- */
-#settings-modal .set-nav { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
+#settings-modal .set-nav { width: clamp(280px, calc(280px * var(--ui-scale)), 370px); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
 #settings-modal .set-nav-head { display: flex; align-items: center; padding: 20px 20px 12px; }
 #settings-modal .set-nav-head h2 { flex: 1; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
 #settings-modal .set-nav-close { display: none; }

@@ -7742,9 +7742,9 @@ const MORE_PAGES = {
   notifications: ['Notifications', 'bell'], scheduler: ['Scheduler', 'mute'],
   security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Writing', 'compose'],
   identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
-  filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
+  filters: ['Filters', 'filter'], subject: ['Subject rules', 'subject-rules'], saved: ['Saved searches', 'search'],
   accounts: ['Mail accounts', 'mail'], contacts: ['Contacts', 'contacts'], calendars: ['Calendars', 'calendar'],
-  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Admin', 'shield'], log: ['Log', 'list'],
+  offline: ['Offline', 'offline'], storage: ['Storage', 'storage'], admin: ['Administration', 'shield'], log: ['Log', 'list'],
 };
 // These three pages are also user-menu entries with their own guards and
 // handlers (#btn-folders-manage refuses without a mailbox, say): the page
