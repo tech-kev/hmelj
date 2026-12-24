@@ -42,7 +42,10 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
   const htmlLower = (parsed.html || '').toLowerCase();
   const attachments = (parsed.attachments || []).map((a, i) => {
     const cid = a.cid || null;
-    const referencedInHtml = !!(cid && htmlLower.includes('cid:' + cid.toLowerCase()));
+    // simpleParser has already put the images it found into parsed.html as data:
+    // URIs, so there is usually no cid: left to look for, only the data itself.
+    const referencedInHtml = !!(cid && (htmlLower.includes('cid:' + cid.toLowerCase())
+      || (a.content?.length && parsed.html?.includes(`base64,${a.content.toString('base64')}`))));
     return {
       index: i,
       filename: a.filename || `attachment-${i}`,
