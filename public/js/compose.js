@@ -1233,6 +1233,26 @@ const Compose = (() => {
     }));
   }
 
+  /** What a mailto: link asks for (RFC 6068). `+` is a plus there, not a space. */
+  function parseMailto(href) {
+    const [, path = '', query = ''] = /^mailto:([^?]*)\??(.*)$/is.exec(String(href || '').trim()) || [];
+    const q = new URLSearchParams(query.replace(/\+/g, '%2B').replace(/&amp;/g, '&'));
+    const get = (name) => [...q].filter(([k]) => k.toLowerCase() === name).map(([, v]) => v).join(', ');
+    let to = path;
+    try { to = decodeURIComponent(path); } catch { /* a stray % is taken as written */ }
+    return { to: [to, get('to')].filter(Boolean).join(', '), cc: get('cc'), bcc: get('bcc'), subject: get('subject').replace(/[\r\n]+/g, ' '), body: get('body') };
+  }
+
+  function openMailto(href) {
+    const m = parseMailto(href);
+    open({ to: m.to, cc: m.cc, subject: m.subject, bodyHtml: m.body ? freshBody(esc(m.body).replace(/\r?\n/g, '<br>')) : '' });
+    if (m.bcc) {
+      document.getElementById('c-bcc').value = m.bcc;
+      setCcVisible(true);
+      growRecipients();
+    }
+  }
+
   function whileLoadingParts(promise) {
     const p = Promise.allSettled([partsLoading, promise]).then(() => { if (partsLoading === p) partsLoading = null; });
     partsLoading = p;
@@ -3630,7 +3650,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
+  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see

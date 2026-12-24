@@ -1427,6 +1427,9 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
    */
   function openLink(href) {
     const url = String(href || '');
+    // An address in a mail is written to from here. The popout has no composer
+    // and leaves it to the system; the Android shell opened nothing at all.
+    if (/^mailto:/i.test(url) && typeof Compose !== 'undefined') { Compose.openMailto(url); return; }
     if (!/^https?:/i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
     const bridge = window.AndroidApp || window.AndroidCodexa;
     try {
