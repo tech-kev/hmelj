@@ -714,10 +714,13 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 /* ---------- message list column header (sort + resize) ---------- */
 .msg-list-header {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 14px; border-bottom: 1px solid var(--border);
+  padding: 6px 14px 6px 16px; border-bottom: 1px solid var(--border); /* 16: a row's own padding and its unread bar */
   background: var(--surface-2); font-size: calc(11px * var(--ui-scale)); color: var(--text-dim);
 }
 .msg-list-header .lh-cb { flex: 0 0 20px; width: 20px; }
+/* The rows only have a checkbox while selecting (above); a column kept free for
+   it here would push the headings a checkbox-width off what they head. */
+#msg-list-pane:not(.select-mode) .msg-list-header .lh-cb { display: none; }
 .msg-list-header .lh-star { flex: 0 0 20px; width: 20px; }
 .msg-list-header .lh-chip { flex: 0 0 20px; width: 20px; }
 .col-head {

@@ -6292,6 +6292,8 @@ function sortMessages(list) {
   };
   const sorted = [...list].sort((a, b) => {
     const va = val(a); const vb = val(b);
+    // By the alphabet, not by character code: "Özer" belongs next to "Otto".
+    if (by !== 'date') return va.localeCompare(vb, I18n.lang());
     if (va < vb) return -1;
     if (va > vb) return 1;
     return 0;
