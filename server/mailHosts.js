@@ -39,6 +39,12 @@ export function assertAllowedHost(host, list = config.allowedMailHosts) {
   throw Object.assign(new Error(`This Hmelj only allows mail accounts on: ${list.join(', ')}`), { status: 400 });
 }
 
+/** A TCP port from a form, or `fallback` for anything that cannot be one. */
+export function portOr(value, fallback) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : fallback;
+}
+
 /** The host part of an Exchange URL, '' if it is not a URL. */
 export function hostOfUrl(url) {
   try { return new URL(String(url)).hostname; } catch { return ''; }
