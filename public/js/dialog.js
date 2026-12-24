@@ -75,19 +75,32 @@ const Dialog = (() => {
       // `validate` answers with what is wrong, or nothing. The form then stays
       // open: closing it first and complaining afterwards throws away
       // everything that was typed.
-      // `submit` does the actual saving while the form is still there, and
-      // answers whether it may close: offline, or with a server that says no,
-      // everything that was typed stays on screen. One at a time — a second
-      // press while the first is on its way would save twice.
+      // `submit` does the actual saving while the form is still there: offline,
+      // or with a server that says no, it throws and everything that was typed
+      // stays on screen. An error with no message (the user backed out of a
+      // question) leaves it open without a word. One at a time — a second press
+      // while the first is on its way would save twice.
+      // Said above the buttons, not in a toast: that one sits behind the dialog.
+      const complain = (message) => {
+        backdrop.querySelector('.dialog-error')?.remove();
+        if (!message) return;
+        const p = document.createElement('p');
+        p.className = 'dialog-error';
+        p.setAttribute('role', 'alert');
+        p.textContent = message;
+        const row = backdrop.querySelector('.dialog-buttons');
+        row.before(p);
+        row.scrollIntoView?.({ block: 'nearest' });
+      };
       let submitting = false;
       const accept = async () => {
         if (submitting) return;
         const wrong = opts.validate?.(backdrop);
-        if (wrong) { toast(wrong, 5000); return; }
+        if (wrong) { complain(wrong); return; }
         const value = opts.getValue ? opts.getValue(backdrop) : true;
         if (opts.submit) {
           submitting = true;
-          try { if (!await opts.submit(value)) return; } finally { submitting = false; }
+          try { await opts.submit(value); } catch (e) { complain(e.message); return; } finally { submitting = false; }
         }
         finish(value);
       };

@@ -995,14 +995,14 @@ const Calendar = (() => {
     });
   }
 
-  /** Stores what the form holds. True when the form is done with, false when
-   *  it has to stay open: nothing was saved, and what was typed is still good. */
+  /** Stores what the form holds, or throws and leaves it open: nothing was
+   *  saved then, and what was typed is still good. */
   async function saveEvent(existing, vals) {
     // A recurring event being edited has to say WHICH occurrences are meant.
     let scope = 'all';
     if (existing?.recurring) {
       scope = await askScope(I18n.t('This event repeats. Which occurrences should change?'));
-      if (!scope) return false;
+      if (!scope) throw new Error('');
     }
 
     const { calendarId, ...event } = vals;
@@ -1012,8 +1012,7 @@ const Calendar = (() => {
     // series first and leave two halves in two places. Refused rather than
     // half-done.
     if (movingTo && scope !== 'all') {
-      toast(I18n.t('A repeating event can only be moved to another calendar as a whole. Choose "All events", or move it after the change.'), 8000);
-      return false;
+      throw new Error(I18n.t('A repeating event can only be moved to another calendar as a whole. Choose "All events", or move it after the change.'));
     }
 
     try {
@@ -1025,13 +1024,12 @@ const Calendar = (() => {
         await API.createCalendarEvent(calendarId, event);
       }
       toast(existing ? I18n.t('Event saved') : I18n.t('Event created'));
-      load({ quiet: true });
-      return true;
     } catch (e) {
-      toast(e.message, 8000);
       // The copy did land: saving the same form again would make another one.
-      return !!e.copied;
+      if (!e.copied) throw e;
+      toast(e.message, 8000);
     }
+    load({ quiet: true });
   }
 
   /**

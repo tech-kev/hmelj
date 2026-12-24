@@ -6600,7 +6600,8 @@ const Settings = (() => {
             <option value="busy" ${chosen.get(idOf(c)) === 'busy' ? 'selected' : ''}>${esc(I18n.t('Busy only'))}</option>
           </select>` : ''}
         </div>`).join('')}
-      <p class="set-hint" style="grid-column:auto">${esc(I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.'))}</p>`,
+      <p class="set-hint" style="grid-column:auto">${esc(k === 'calendar' ? I18n.t('“Busy only” shows that the time is taken — no title, no place, no attendees. A merged collection is always read-only.')
+        : I18n.t('A merged collection is always read-only.'))}</p>`,
       {
         okLabel: I18n.t('Save'),
         wide: true,

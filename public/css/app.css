@@ -3657,7 +3657,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 /* The time comes first and small, and the chip is wider than the cell's own
    padding would have it: a column is about 120px, and the title needs them. */
 .cal-chip {
-  display: flex; align-items: baseline; gap: 5px; width: calc(100% + 8px); min-width: 0; margin: 4px -4px 0; padding: 3px 6px;
+  display: flex; align-items: baseline; gap: 4px; width: calc(100% + 8px); min-width: 0; margin: 4px -4px 0; padding: 3px 4px 3px 6px;
   border-radius: 7px; background: var(--c, var(--accent)); color: var(--on-c, var(--on-accent));
   font-size: calc(13px * var(--ui-scale)); font-weight: 500; line-height: 1.4; text-align: left;
 }
@@ -5498,6 +5498,8 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 .cal-block.short { flex-direction: row; gap: 5px; padding-block: 2px; }
 .cal-block.short .cal-block-title { white-space: nowrap; min-width: 0; }
 .cal-row-opts .mini-toggle > span:first-child { white-space: nowrap; }
+/* What is wrong, above a dialog's buttons (dialog.js#complain). */
+.dialog > .dialog-error { margin: 12px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; }
 
 /* ---------- a new version is waiting (js/appUpdate.js) ----------
    In the flow at the top, like the offline bar: it must never cover the text it
