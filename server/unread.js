@@ -59,6 +59,7 @@ function muteContextFor(viewerKey, accountList) {
       now.getFullYear(),
       store.getHolidayOverridesFor(viewerKey),
       store.getCustomHolidaysFor(viewerKey),
+      store.getHolidayRegionFor(viewerKey),
     ),
   };
 }
@@ -156,6 +157,7 @@ export function savedSearchUnreadFor(viewerKey, accountList) {
     const opts = {
       holidayOverrides: store.getHolidayOverridesFor(viewerKey),
       customHolidays: store.getCustomHolidaysFor(viewerKey),
+      holidayRegion: store.getHolidayRegionFor(viewerKey),
     };
     for (const [groupKey, groupAccounts] of groups) {
       for (const p of schedule.mutedFolderPairsFor(groupKey, groupAccounts, opts)) mutedPairs.add(p);
