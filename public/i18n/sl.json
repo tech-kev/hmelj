@@ -2102,7 +2102,9 @@
     "In a new window": "V novem oknu",
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
-    "This is the first message": "To je prvo sporočilo"
+    "This is the first message": "To je prvo sporočilo",
+    "the file is empty": "datoteka je prazna",
+    "the file is damaged or in a format that cannot be shown here": "datoteka je poškodovana ali v obliki, ki je tu ni mogoče prikazati"
   },
   "prefixes": [
     [

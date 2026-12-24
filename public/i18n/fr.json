@@ -2102,7 +2102,9 @@
     "In a new window": "Dans une nouvelle fenêtre",
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
-    "This is the first message": "C’est le premier message"
+    "This is the first message": "C’est le premier message",
+    "the file is empty": "le fichier est vide",
+    "the file is damaged or in a format that cannot be shown here": "le fichier est endommagé ou dans un format qui ne peut pas être affiché ici"
   },
   "prefixes": [
     [
