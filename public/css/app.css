@@ -4075,7 +4075,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .row-more .app-icon { font-size: calc(16px * var(--ui-scale)); }
 .sidebar .tree-row:hover > .row-more, .sidebar .acct-head:hover > .row-more,
 .sidebar .row-more:focus-visible { opacity: 1; }
-.sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count,
+.sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
 .sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
 /* "Accounts" heading with the fold-everything button. */
@@ -4144,7 +4144,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 }
 @media (max-width: 900px), (hover: none) {
   .sidebar .row-more { opacity: 1; width: 40px; height: 44px; }
-  .sidebar .tree-row:hover > .f-count, .sidebar .acct-head:hover > .f-count,
+  .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
   .sidebar .f-count:has(+ .row-more:focus-visible) { display: inline-block; }
 }
 @media (prefers-reduced-motion: reduce) {

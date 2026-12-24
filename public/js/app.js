@@ -3630,6 +3630,11 @@ async function paintToday({ quiet = false } = {}) {
     refreshFollowUps().catch(() => {}),
   ]);
   if (seq !== todaySeq || state.currentFolder !== TODAY_FOLDER) return;
+  // An all-day event runs from UTC midnight to UTC midnight, whatever the
+  // viewer's clock says (server/calendarEvents.js), so east of Greenwich
+  // yesterday's still overlaps the first hours of today.
+  const utcDay = Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate());
+  const agenda = events?.filter((ev) => !ev.allDay || (ev.start < utcDay + 864e5 && ev.end > utcDay));
   const due = state.followUps?.due || [];
   const back = (snoozed || []).filter((s) => s.wakeAt < to).sort((a, b) => a.wakeAt - b.wakeAt);
   const fresh = (unread || []).filter((m) => new Date(m.date).getTime() >= from);
@@ -3655,7 +3660,7 @@ async function paintToday({ quiet = false } = {}) {
   };
   const tagOf = (accountId) => activeAccounts().length > 1 ? acctTagHtml(state.accounts.find((x) => x.id === accountId)) : '';
 
-  section('calendar', 'Calendar', events?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line({
+  section('calendar', 'Calendar', agenda?.sort((a, b) => a.start - b.start), 'Nothing on the calendar today', (ev) => line({
     lead: iconLead('calendar', ev.color || ''),
     title: esc(ev.summary || I18n.t('(no title)')),
     time: esc(ev.allDay ? I18n.t('All day') : `${timeOf(ev.start)}–${timeOf(ev.end)}`),
@@ -3984,7 +3989,7 @@ async function unsnoozeRow(m) {
 async function refreshSnoozed() {
   // Non-fatal: without it the sidebar badge is stale, which is not a reason to
   // break whatever else the caller was doing.
-  state.snoozed = await API.snoozed().catch(() => []);
+  state.snoozed = await API.snoozed().catch(() => state.snoozed);
   paintSnoozedBadge();
 }
 
