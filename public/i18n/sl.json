@@ -942,7 +942,7 @@
     "Biggest first": "Najprej največja",
     "Newest first": "Najprej najnovejša",
     "By sender": "Po pošiljatelju",
-    "A bare word or +word must appear; -word must not. Use quotes for phrases. Terms are matched against subject and sender; from:address matches exactly that sender. Nothing is deleted until you confirm, and the confirmation shows the server's own count.": "Beseda ali +beseda se mora pojaviti; -beseda se ne sme. Za besedne zveze uporabite narekovaje. Izrazi se iščejo v zadevi in pošiljatelju; from:naslov najde natanko tega pošiljatelja. Nič se ne izbriše, dokler ne potrdite, potrditev pa prikaže strežnikovo lastno število.",
+    "A bare word or +word must appear; -word must not. Use quotes for phrases. Terms are matched against subject and sender; from:address matches exactly that sender. subject:, larger:, smaller:, before:, after:, newer_than:, older_than: and is:unread work as in the search box. Nothing is deleted until you confirm, and the confirmation shows the server's own count.": "Beseda ali +beseda se mora pojaviti; -beseda se ne sme. Za besedne zveze uporabite narekovaje. Izrazi se iščejo v zadevi in pošiljatelju; from:naslov najde natanko tega pošiljatelja. subject:, larger:, smaller:, before:, after:, newer_than:, older_than: in is:unread delujejo kot v iskalnem polju. Nič se ne izbriše, dokler ne potrdite, potrditev pa prikaže strežnikovo lastno število.",
     "Only recently cached mail was searched, by subject and sender.": "Iskano je bilo samo po nedavno predpomnjeni pošti, po zadevi in pošiljatelju.",
     "Rule name": "Ime pravila",
     "Regular expression": "Regularni izraz",
