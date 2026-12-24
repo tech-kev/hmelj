@@ -1160,6 +1160,11 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                // A sign-in ends in a page load, so this is where its cookie gets
+                // to disk. onPause alone is not enough: a process killed in the
+                // foreground (crash, force stop) never gets there, and the next
+                // start asked for the password again.
+                CookieManager.getInstance().flush()
                 // The cache-only mode above exists to get the app onto the
                 // screen with no network; it must not outlive that load. Left
                 // on, every request the running app makes could be answered
