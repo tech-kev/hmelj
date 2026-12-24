@@ -101,11 +101,10 @@
         </service>
 
         <!-- After a reboot or an update the connection comes back by itself; the app's
-             own alarm looks after it in between. Exported because the system sends the
-             first two; nothing in it takes anything from the intent. -->
+             own alarm looks after it in between. Not exported: the system reaches it anyway. -->
         <receiver
             android:name=".PushReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

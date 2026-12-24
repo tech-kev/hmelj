@@ -217,7 +217,7 @@ export const config = {
   // and the service worker asks for what is still unread (sw.js).
   pushTtlMobileSeconds: Math.max(0, int(process.env.PUSH_TTL_SECONDS, 4 * 3600)),
   // CodexaPush (the native Android app shell wrapping Hmelj in a WebView —
-  // see public/js/app.js's codexaPushSupported()) delivers push through FCM
+  // see public/js/notifications.js) delivers push through FCM
   // directly rather than Web Push, since a WebView has no Service Worker
   // Push API at all. Needs a Firebase service-account JSON key (Firebase
   // console → Project settings → Service accounts → Generate new private

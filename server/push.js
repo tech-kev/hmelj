@@ -36,8 +36,8 @@ export { vapidConfigured };
 export const vapidPublicKey = vapid.publicKey;
 
 // FCM (CodexaPush — the native Android app shell wrapping Hmelj in a
-// WebView, no Service Worker Push API there at all — see public/js/app.js's
-// codexaPushSupported()). Absent-file is the ordinary "not using this"
+// WebView, no Service Worker Push API there at all — see
+// public/js/notifications.js). Absent-file is the ordinary "not using this"
 // case, logged the same low-key way VAPID's own "not set" is — this is a
 // fully optional, additive second delivery path. A file that exists but
 // won't parse/init is a real misconfiguration worth a louder warning,
@@ -71,7 +71,7 @@ export const fcmConfigured = !!fcmMessaging;
  * still has no `type` field at all, so it's treated as the default rather
  * than requiring a one-time migration), and `{type: 'fcm', token}` for the
  * native Android app shell's CodexaPush bridge (no Service Worker Push API
- * in a WebView — see public/js/app.js's codexaPushSupported()). A user can
+ * in a WebView — see public/js/notifications.js). A user can
  * have both simultaneously — a browser tab AND the installed app are two
  * independent devices, same as any two browser devices already are.
  * Re-subscribing with the same endpoint/token (e.g. re-enabling
@@ -141,7 +141,7 @@ export function addAppDevice(userKey, { installId, name, ua } = {}) {
  * origin, not a person — the browser hands back the same subscription
  * regardless of who is logged into Hmelj at the time. So when a second Hmelj
  * user signs in on a device that already had push registered, the page's
- * boot-time repair (app.js#ensurePushRegistered) sees the endpoint missing
+ * boot-time repair (notifications.js#ensure) sees the endpoint missing
  * from *their* device list, re-subscribes, gets that same endpoint back, and
  * posts it under their login. Nothing removed it from the first user's list,
  * because addSubscription only ever de-duplicated WITHIN one user.
@@ -227,7 +227,7 @@ export function listSubscriptions(userKey) {
     id: subId(s), type: s.type || 'webpush', endpoint: s.endpoint, token: s.token, name: s.name, ua: s.ua,
     createdAt: s.createdAt, lastOkAt: s.lastOkAt, lastErrorAt: s.lastErrorAt, lastError: s.lastError,
     ...(s.type === 'app' ? { connected: pushDevices.isConnected(s.id), lastSeenAt: s.lastSeenAt } : {}),
-    // The browser has to subscribe again (app.js does when it sees this).
+    // The browser has to subscribe again (notifications.js does when it sees this).
     ...(needsRenewal(s) ? { renew: true } : {}),
   }));
 }

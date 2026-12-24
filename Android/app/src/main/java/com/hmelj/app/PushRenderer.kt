@@ -1,5 +1,6 @@
 package com.hmelj.app
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -22,14 +23,15 @@ object PushRenderer {
     /** `payload` is the server's object: {title, body, tag, unreadTotal, badgeOnly,
      *  kind, data:{accountId, folder, uid}, actions}. The fallbacks are for a
      *  sender that is not Hmelj's server; `silent` is for the second and later ones
-     *  of several that arrive together. */
+     *  of several that arrive together. True when a notification went to the tray and
+     *  Android has not been told to drop it. */
     fun show(
         context: Context,
         payload: JSONObject?,
         fallbackTitle: String? = null,
         fallbackBody: String? = null,
         silent: Boolean = false,
-    ) {
+    ): Boolean {
         var title: String? = null
         var body: String? = null
         var tag: String? = null
@@ -92,12 +94,12 @@ object PushRenderer {
         // A badge-only push carries no title/body and exists purely to correct the
         // number above — sent when the total goes DOWN (mail read on another device),
         // which nothing else can tell a closed app. Show nothing for it.
-        if (badgeOnly) return
+        if (badgeOnly) return false
 
         val finalTitle = title ?: fallbackTitle ?: context.getString(R.string.app_name)
         val finalBody = body ?: fallbackBody ?: ""
 
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
         // The process may have been started cold by this very message, so MainActivity
         // has never run — create the channels here too rather than assuming they exist
         // (on API 26+ notify() against a missing channel is silently dropped).
@@ -120,14 +122,12 @@ object PushRenderer {
         val id = tag?.hashCode() ?: System.currentTimeMillis().toInt()
         val pendingIntent = PendingIntent.getActivity(context, id, tapIntent, pendingFlags)
 
-        val builder = NotificationCompat.Builder(
-            context,
-            when {
-                isCalendar -> MailNotifications.CHANNEL_CALENDAR
-                isFollowUp -> MailNotifications.CHANNEL_FOLLOWUP
-                else -> MailNotifications.CHANNEL_MAIL
-            },
-        )
+        val channel = when {
+            isCalendar -> MailNotifications.CHANNEL_CALENDAR
+            isFollowUp -> MailNotifications.CHANNEL_FOLLOWUP
+            else -> MailNotifications.CHANNEL_MAIL
+        }
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
             .setContentTitle(finalTitle)
@@ -181,9 +181,12 @@ object PushRenderer {
         }
 
         try {
-            NotificationManagerCompat.from(context).notify(id, builder.build())
+            val manager = NotificationManagerCompat.from(context)
+            manager.notify(id, builder.build())
+            return manager.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS revoked between the check above and here.
+            return false
         }
     }
 

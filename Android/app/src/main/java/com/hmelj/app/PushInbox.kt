@@ -27,11 +27,13 @@ object PushInbox {
         if (seq in 1..store.cursor) return
         val now = SystemClock.elapsedRealtime()
         val silent = payload.optBoolean("catchUp") && now - lastAlert < ALERT_PAUSE_MS
-        PushRenderer.show(context, payload, silent = silent)
+        val shown = PushRenderer.show(context, payload, silent = silent)
         if (!silent) lastAlert = now
         store.cursor = seq
         val testId = payload.optString("testId").takeIf { it.isNotEmpty() }
-        if (testId != null || now - lastAck > ACK_PAUSE_MS) {
+        // Only what is really on the screen is reported as seen: with notifications
+        // blocked in Android the test in the settings must not say it worked.
+        if (shown && (testId != null || now - lastAck > ACK_PAUSE_MS)) {
             lastAck = now
             ack(store, testId)
         }
@@ -53,7 +55,6 @@ object PushInbox {
         badge(context, answer)
     }
 
-    /** Only what is really allowed to be seen is reported as seen. */
     private fun ack(store: PushStore, testId: String?) {
         val origin = store.origin ?: return
         val token = store.token ?: return
