@@ -28,7 +28,10 @@ if (process.argv.includes('--list')) { for (const s of all) console.log(s.id.pad
 const want = String(arg('sections', process.env.E2E_SECTIONS || '')).split(',').map((s) => s.trim()).filter(Boolean);
 const bad = want.filter((w) => !all.some((s) => s.id === w));
 if (bad.length) { console.error(`Unbekannte Abschnitte: ${bad.join(', ')} (vorhanden: ${all.map((s) => s.id).join(', ')})`); process.exit(2); }
-const sections = want.length ? all.filter((s) => want.includes(s.id)) : all;
+// --shard 2/3: nur jeder dritte Abschnitt, damit mehrere Runner sich die Suite teilen.
+const [shard, shards] = String(arg('shard', '1/1')).split('/').map(Number);
+const sections = (want.length ? all.filter((s) => want.includes(s.id)) : all).filter((_, i) => i % shards === shard - 1);
+if (!sections.length) { console.log('Kein Abschnitt für diesen Teil'); process.exit(0); }
 
 const OUT = path.resolve(arg('out', 'e2e-out'));
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -42,9 +45,9 @@ const apkDir = 'Android/app/build/outputs/apk/debug';
 const apk = arg('apk', null) || path.join(apkDir, fs.readdirSync(apkDir).find((f) => f.endsWith('.apk')));
 const info = {};
 let logcat;
-async function setupDevice() {
+async function setupDevice({ installed = false } = {}) {
   Object.assign(info, await device.prepare());
-  device.install(apk);
+  if (!installed) device.install(apk);
   info.chrome = cdp.prepareChrome();
   info.webview = device.shq('dumpsys webviewupdate').match(/Current WebView package[^:]*: (.*)/)?.[1];
   logcat?.kill();
@@ -55,7 +58,8 @@ console.log('Gerät', JSON.stringify(info), 'APK', path.basename(apk));
 const env = await startEnv({ logFile: path.join(OUT, 'mock.log') });
 const app = new App(S.PKG_DEBUG);
 
-for (const [n, sec] of sections.entries()) {
+for (const sec of sections) {
+  const n = all.indexOf(sec);
   let r = await runSection(n, sec, 1);
   // Stirbt der Emulator selbst, sagt das nichts über die App: neu starten, Abschnitt einmal wiederholen.
   if (!device.alive()) {
@@ -98,6 +102,12 @@ async function runSection(n, sec, attempt) {
     return status === 'PASS';
   };
   const t = {
+    /** Gerät neu starten; die App bleibt installiert und wird nicht geöffnet. */
+    async reboot() {
+      device.shq('svc power reboot'); await device.sleep(8000);
+      await device.until('Gerät wieder da', device.alive, { timeout: 180000, every: 2000 });
+      await setupDevice({ installed: true });
+    },
     app, env, web: app.web, device, cdp, S, URLS, LOGIN, sleep: device.sleep, until: device.until, info, shot,
     /** Ein Prüfschritt. fn wirft = FAIL; gibt fn einen Text zurück, steht er als Einzelheit dabei. */
     async step(name, fn) {
@@ -112,7 +122,7 @@ async function runSection(n, sec, attempt) {
     assert(cond, msg) { if (!cond) throw new Error(msg); },
     equal(a, b, msg = '') { if (a !== b) throw new Error(`${msg || 'Wert'}: erwartet ${JSON.stringify(b)}, war ${JSON.stringify(a)}`); },
   };
-  console.log(`\n== ${n + 1}/${sections.length} ${sec.id}: ${sec.title}`);
+  console.log(`\n== ${sections.indexOf(sec) + 1}/${sections.length} ${sec.id}: ${sec.title}`);
   device.shq(`log -t E2E "Abschnitt ${sec.id}"`);
   device.shq('logcat -b crash -c');
   try {
