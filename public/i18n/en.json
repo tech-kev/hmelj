@@ -1850,7 +1850,14 @@
     "Theme and fonts are kept on this device only.": "Theme and fonts are kept on this device only.",
     "Switch folder": "Switch folder",
     "Find a setting": "Find a setting",
-    "Nothing matches": "Nothing matches"
+    "Nothing matches": "Nothing matches",
+    "{n} mails": "{n} mails",
+    "Drag onto a folder": "Drag onto a folder",
+    "Move to “{folder}”": "Move to “{folder}”",
+    "Already in this folder": "Already in this folder",
+    "You can’t move mail here": "You can’t move mail here",
+    "Mail can only be moved within its own account": "Mail can only be moved within its own account",
+    "The selection spans several accounts – mail can only be moved within one": "The selection spans several accounts – mail can only be moved within one"
   },
   "prefixes": [
     [

@@ -9818,9 +9818,10 @@ async function showMoveDialog(msg, listEntry, point = null) {
 }
 
 /** Select mode's Move: every selected message to one folder of the current
- *  account. The batch logic is the one the old <select> ran on `change`. */
-async function moveSelectionTo(target) {
-  const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
+ *  account. The batch logic is the one the old <select> ran on `change`.
+ *  `only` narrows the keys (dragMove.js: not what is in the target already). */
+async function moveSelectionTo(target, { only = () => true } = {}) {
+  const keys = (await selectedKeys())?.filter(only); if (!keys) return; if (!keys.length) return toast('Nothing selected');
   let results;
   try { results = await batchOp(keys, (folder, u, acct) => API.move(folder, u, target, acct)); } catch (e) { return toast('Action failed: ' + e.message, 4000); }
   setSelectMode(false); closeMessage(); loadMessages(); loadFolders();
@@ -10167,6 +10168,18 @@ function offerUndoSelection(results, doneText) {
   }, I18n.t('Undo'));
 }
 
+/** Select mode's Delete. `confirm: false` and `only` are for a drop on the
+ *  Trash folder (dragMove.js), for the reasons quickDelete's swipe has. */
+async function deleteSelection({ confirm = true, only = () => true } = {}) {
+  const keys = (await selectedKeys())?.filter(only); if (!keys) return; if (!keys.length) return toast('Nothing selected');
+  const msg = keys.length === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', keys.length);
+  if (confirm && !await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
+  const results = await runBatch(keys, (folder, u, acct) => API.deleteMsgs(folder, u, acct), -1);
+  if (!results) return;
+  setSelectMode(false); closeMessage(); loadMessages(); scheduleReconcile(2);
+  offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`);
+}
+
 function bindToolbar() {
   bindMessageSwipe();
   $('#btn-view').addEventListener('click', (e) => showViewMenu(e.currentTarget));
@@ -10178,15 +10191,7 @@ function bindToolbar() {
     state.selectAllList = b.dataset.act === 'list' ? listSignature() : null;
     updateSelectToolbar();
   });
-  $('#sel-delete').addEventListener('click', async () => {
-    const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
-    const msg = keys.length === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', keys.length);
-    if (!await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
-    const results = await runBatch(keys, (folder, u, acct) => API.deleteMsgs(folder, u, acct), -1);
-    if (!results) return;
-    setSelectMode(false); closeMessage(); loadMessages(); scheduleReconcile(2);
-    offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`);
-  });
+  $('#sel-delete').addEventListener('click', () => deleteSelection());
   $('#sel-read').addEventListener('click', async () => {
     const keys = await selectedKeys(); if (!keys) return; if (!keys.length) return toast('Nothing selected');
     if (!await runBatch(keys, (folder, u, acct) => API.flags(folder, u, ['\\Seen'], [], acct), -1)) return;
@@ -10630,6 +10635,7 @@ async function boot() {
   // Last of the four, and deliberately: every shortcut calls into one of the
   // modules above, and its guard asks each of them whether it is open.
   Shortcuts.init();
+  DragMove.init();
   Settings.setAdmin(!!session.isAdmin);
   state.isAdmin = !!session.isAdmin; // the user menu's head says so
   // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the

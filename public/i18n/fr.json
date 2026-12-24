@@ -1850,7 +1850,14 @@
     "Theme and fonts are kept on this device only.": "Le thème et les polices ne s’appliquent qu’à cet appareil.",
     "Switch folder": "Changer de dossier",
     "Find a setting": "Rechercher un réglage",
-    "Nothing matches": "Aucun résultat"
+    "Nothing matches": "Aucun résultat",
+    "{n} mails": "{n} mails",
+    "Drag onto a folder": "Glissez sur un dossier",
+    "Move to “{folder}”": "Déplacer vers « {folder} »",
+    "Already in this folder": "Déjà dans ce dossier",
+    "You can’t move mail here": "Impossible de déplacer des messages ici",
+    "Mail can only be moved within its own account": "Un message ne peut être déplacé qu’au sein de son propre compte",
+    "The selection spans several accounts – mail can only be moved within one": "La sélection couvre plusieurs comptes – le déplacement n’est possible qu’au sein d’un seul"
   },
   "prefixes": [
     [

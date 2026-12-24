@@ -1850,7 +1850,14 @@
     "Theme and fonts are kept on this device only.": "Tema in pisave veljajo samo za to napravo.",
     "Switch folder": "Zamenjaj mapo",
     "Find a setting": "Poišči nastavitev",
-    "Nothing matches": "Ni zadetkov"
+    "Nothing matches": "Ni zadetkov",
+    "{n} mails": "{n} sporočil",
+    "Drag onto a folder": "Povlecite na mapo",
+    "Move to “{folder}”": "Premakni v »{folder}«",
+    "Already in this folder": "Je že v tej mapi",
+    "You can’t move mail here": "Sem ni mogoče premakniti pošte",
+    "Mail can only be moved within its own account": "Sporočilo lahko premaknete samo znotraj njegovega računa",
+    "The selection spans several accounts – mail can only be moved within one": "Izbor zajema več računov – premikanje je mogoče samo znotraj enega"
   },
   "prefixes": [
     [

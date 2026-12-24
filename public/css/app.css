@@ -4867,3 +4867,51 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-theme-name { font-size: calc(15px * var(--ui-scale)); }
   #settings-modal .set-theme-note { margin: 0 4px 14px; }
 }
+
+/* ===== Dragging mail onto a folder (js/dragMove.js) ===== */
+/* The cursor sits on <html>, which holds the pointer capture for the drag. */
+html.mail-dragging, html.mail-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+html.mail-drag-no, html.mail-drag-no * { cursor: not-allowed !important; }
+.msg-row.drag-source { opacity: .45; }
+.sidebar .tree-row, .sidebar .acct-head { transition: opacity .12s; }
+/* Whatever cannot take this mail steps back, so the rest reads as the offer. */
+.sidebar .drop-no { opacity: .38; }
+.sidebar .tree-row.drop-into, .sidebar .tree-row.drop-into:hover {
+  background: var(--accent); color: var(--on-accent); font-weight: 600;
+}
+.sidebar .tree-row.drop-into .tree-chev { color: inherit; }
+.sidebar .tree-row.drop-into .f-count { background: transparent; color: inherit; }
+
+.drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 320; pointer-events: none; will-change: transform;
+  width: max-content; max-width: 300px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  font-size: calc(14px * var(--ui-scale)); transition: opacity .15s;
+}
+.drag-ghost.gone { opacity: 0; }
+.dg-card {
+  position: relative; box-sizing: border-box; max-width: 100%; min-height: 42px; padding: 0 14px 0 12px;
+  display: flex; align-items: center; gap: 10px; border-radius: 12px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-pop);
+}
+/* Several messages: a second card peeks out underneath, like a folded account. */
+.drag-ghost.many .dg-card { margin-bottom: 5px; }
+.drag-ghost.many .dg-card::after {
+  content: ''; position: absolute; left: 8px; right: 8px; bottom: -6px; height: 5px; box-sizing: border-box;
+  border: 1px solid var(--border); border-top: 0; border-radius: 0 0 9px 9px; background: var(--surface);
+}
+.dg-icon { flex: 0 0 auto; font-size: calc(17px * var(--ui-scale)); color: var(--accent); }
+.dg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dg-count {
+  flex: 0 0 auto; padding: 0 7px; height: 20px; line-height: 20px; border-radius: 10px;
+  background: var(--accent-soft); color: var(--accent-ink); font-size: calc(12px * var(--ui-scale)); font-weight: 600;
+}
+.dg-hint {
+  box-sizing: border-box; max-width: 100%; padding: 4px 10px; border-radius: 9px; line-height: 1.35;
+  font-size: calc(13px * var(--ui-scale)); background: var(--surface); color: var(--text-dim);
+  border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.drag-ghost[data-tone="ok"] .dg-hint { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.drag-ghost[data-tone="no"] .dg-hint { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) {
+  .drag-ghost, .sidebar .tree-row, .sidebar .acct-head { transition: none; }
+}

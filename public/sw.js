@@ -56,6 +56,7 @@ const SHELL = [
   '/js/fromAddress.js',
   '/js/calendar.js',
   '/js/shortcuts.js',
+  '/js/dragMove.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/app.js',
