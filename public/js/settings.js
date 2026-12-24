@@ -3405,6 +3405,7 @@ const Settings = (() => {
             if (a && (role === 'junk' || role === 'archive')) {
               a[role === 'junk' ? 'hasJunk' : 'hasArchive'] = !!e.target.value;
             }
+            renderAccounts();
             toast('Saved');
           } catch (err) { toast('Save failed: ' + err.message); }
         });

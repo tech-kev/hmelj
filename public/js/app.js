@@ -680,9 +680,16 @@ function fmtDate(d, { long = false } = {}) {
 // Names of SVGs in public/images (see iconHtml), not glyphs: the sidebar draws
 // them as masks so they follow the theme and the selected row's colour.
 const FOLDER_ICONS = { '\\Inbox': 'inbox', '\\Drafts': 'compose', '\\Sent': 'send', '\\Junk': 'spam', '\\Trash': 'trash', '\\Archive': 'archive' };
-function folderIcon(f) {
+const FOLDER_ROLES = { '\\Drafts': 'draftsFolder', '\\Sent': 'sentFolder', '\\Junk': 'junkFolder', '\\Trash': 'trashFolder', '\\Archive': 'archiveFolder' };
+/** The account's own mapping (Settings > Folders) decides which folder is the
+ *  Trash, not the server's flag: that is where mail really goes. The flag only
+ *  speaks for a role the account says nothing about. */
+function folderIcon(f, account) {
   if (f.path.toUpperCase() === 'INBOX') return 'inbox';
-  return FOLDER_ICONS[f.specialUse] || 'folder';
+  const a = account || {};
+  const role = Object.keys(FOLDER_ROLES).find((use) => a[FOLDER_ROLES[use]] === f.path);
+  if (role) return FOLDER_ICONS[role];
+  return (!a[FOLDER_ROLES[f.specialUse]] && FOLDER_ICONS[f.specialUse]) || 'folder';
 }
 
 /** The sidebar's account order, from settings.accountOrder (server-side, so
@@ -1142,7 +1149,7 @@ function sidebarShape() {
     if (!list) { parts.push('?'); continue; }
     const walk = (n) => {
       const open = n.kids.length && isFolderOpen(a.id, n.f);
-      parts.push(n.f.path, n.f.name, n.f.specialUse || '', n.kids.length ? (open ? 'o' : 'c') : 'l');
+      parts.push(n.f.path, n.f.name, folderIcon(n.f, a), n.kids.length ? (open ? 'o' : 'c') : 'l');
       if (open) n.kids.forEach(walk);
     };
     buildFolderTree(list).roots.forEach(walk);
@@ -1255,7 +1262,7 @@ function folderRow(a, n, depth) {
     + (kids
       ? `<button type="button" class="tree-chev" aria-expanded="${open}" aria-label="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`
       : '<span class="tree-chev" aria-hidden="true"></span>')
-    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
+    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f, a), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
     + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Folder menu'))}" title="${escAttr(I18n.t('Folder menu'))}">${iconHtml('more')}</button>`;
   if (kids) {
     $('.tree-chev', li).addEventListener('click', () => {
@@ -8803,7 +8810,7 @@ function folderChipHtml(msg) {
     || (path.includes('/') ? path.slice(path.lastIndexOf('/') + 1)
       : /^INBOX\./i.test(path) ? path.slice(path.lastIndexOf('.') + 1)
         : path);
-  const icon = iconHtml(known ? folderIcon(known) : 'folder');
+  const icon = iconHtml(known ? folderIcon(known, state.accounts.find((a) => a.id === (msg.__account || state.currentAccount))) : 'folder');
   return `<span class="mv-folder" title="${escAttr(path)}">${icon}<span data-no-i18n>${esc(leaf)}</span></span>`;
 }
 
@@ -9727,19 +9734,6 @@ function stickCardToTop(card, done) {
  * to be a <select> of bare paths, which is unreadable once folders nest.
  */
 
-/** The icon a folder wears in a menu: the account's special folders by role,
- *  everything else a plain folder. */
-function menuFolderIcon(f, account) {
-  if (String(f.path).toUpperCase() === 'INBOX' || f.specialUse === '\\Inbox') return 'inbox';
-  const a = account || {};
-  if (f.specialUse === '\\Drafts' || f.path === a.draftsFolder) return 'compose';
-  if (f.specialUse === '\\Sent' || f.path === a.sentFolder) return 'send';
-  if (f.specialUse === '\\Junk' || f.path === a.junkFolder) return 'spam';
-  if (f.specialUse === '\\Trash' || f.path === a.trashFolder) return 'trash';
-  if (f.specialUse === '\\Archive' || f.path === a.archiveFolder) return 'archive';
-  return 'folder';
-}
-
 /**
  * One menu entry per folder, in tree order (the server sends depth-first, see
  * server/folderTree.js), indented by DISPLAY depth — `parent`, to any depth.
@@ -9768,7 +9762,7 @@ function folderTreeItems(folders, { account = null, onPick, disabled = () => fal
   };
   const inbox = shown.find((f) => String(f.path).toUpperCase() === 'INBOX');
   return shown.map((f) => ({
-    icon: menuFolderIcon(f, account),
+    icon: folderIcon(f, account),
     label: folderLabel(f) || f.path,
     plain: true,
     indent: depthOf(f),
