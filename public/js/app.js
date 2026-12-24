@@ -650,7 +650,7 @@ function themeColorsForFrame() {
 
 /* ---------- date formatting ---------- */
 const MONTHS = { get list() { return I18n.months(); } };
-function fmtDate(d, { long = false } = {}) {
+function fmtDate(d, { long = false, date: withDate = true, time: withTime = true } = {}) {
   if (!d) return '';
   d = new Date(d);
   const s = state.settings;
@@ -662,6 +662,7 @@ function fmtDate(d, { long = false } = {}) {
   } else {
     time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
+  if (!withDate) return time;
   const today = new Date();
   if (!long && d.toDateString() === today.toDateString()) return time;
   let date;
@@ -673,7 +674,7 @@ function fmtDate(d, { long = false } = {}) {
   }
   // Non-today rows in the compact list column also get the time now (used to
   // be date-only); the date cell has no nowrap so this wraps to two lines.
-  return `${date} ${time}`;
+  return withTime ? `${date} ${time}` : date;
 }
 
 /* ---------- folders ---------- */
@@ -8329,8 +8330,13 @@ function inviteWhen(inv) {
   const s = inv.start, e = inv.end;
   if (!s) return '';
   if (inv.allDay) {
-    const from = fmtDate(s.iso, { long: false });
-    return e && e.iso !== s.iso ? `${from} – ${fmtDate(e.iso, { long: false })}` : from;
+    // Days, not moments: built as local dates (new Date('2027-01-20') is
+    // midnight in London), shown without a time, and the end moved back by one,
+    // because iCalendar names the first day that is no longer part of it.
+    const day = (iso, back = 0) => { const [y, mo, d] = iso.split('-').map(Number); return new Date(y, mo - 1, d - back); };
+    const date = (d) => fmtDate(d, { long: true, time: false });
+    const from = day(s.iso), to = e ? day(e.iso, 1) : from;
+    return to > from ? `${date(from)} – ${date(to)}` : date(from);
   }
   if (s.floating) {
     const t = (x) => String(x.iso).replace('T', ' ').slice(0, 16);
@@ -8340,7 +8346,7 @@ function inviteWhen(inv) {
   if (!e) return from;
   // Same day: the end needs only its time, which is how anyone reads a meeting.
   const sameDay = new Date(s.iso).toDateString() === new Date(e.iso).toDateString();
-  return `${from} – ${sameDay ? fmtDate(e.iso, { long: false }).split(' ').pop() : fmtDate(e.iso, { long: true })}`;
+  return `${from} – ${fmtDate(e.iso, { long: true, date: !sameDay })}`;
 }
 
 /** What kind of calendar message this is, in a word. */
