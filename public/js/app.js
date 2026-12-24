@@ -2813,7 +2813,7 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       icon: 'trash',
       label: 'Empty folder', danger: true,
       onClick: async () => {
-        if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
+        if (!await FolderDialogs.confirmEmpty({ accountId, path, name: f ? folderLabel(f) : path })) return;
         try {
           // A background task (js/tasks.js). The list answers as if it were
           // done already, so an open one empties right here.
@@ -2828,15 +2828,20 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       icon: 'close',
       label: 'Delete folder', danger: true,
       onClick: async () => {
-        if (!await Dialog.confirm(
-          I18n.t('Delete the folder “{name}” and every message in it?').replace('{name}', () => path),
-          { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
+        const delimiter = folderDelimiter(accountId);
+        const folders = foldersOf(accountId);
+        const answer = await FolderDialogs.confirmDelete({ account, path, folders, delimiter, isProtected: (p) => isProtectedFolder(p, accountId) });
+        if (!answer) return;
+        const gone = [path, ...(answer.subfolders ? FolderDialogs.below(folders, path, delimiter).map((x) => x.path) : [])];
         try {
-          Object.assign(account, (await API.deleteFolder(path, accountId))?.account);
+          Object.assign(account, (await API.deleteFolder(path, accountId, answer))?.account);
           toast(I18n.t('Folder deleted'));
           await reloadFoldersOf(accountId);
-          if (viewingFolder(accountId, path)) openFolder('INBOX');
-        } catch (e) { toast(I18n.t('Could not delete the folder') + ': ' + e.message, 6000); }
+          if (gone.some((p) => viewingFolder(accountId, p))) openFolder('INBOX');
+        } catch (e) {
+          toast(I18n.t('Could not delete the folder') + ': ' + I18n.t(e.message), 6000);
+          if (answer.subfolders) reloadFoldersOf(accountId); // some of them may be gone already
+        }
       },
     });
   }
@@ -8917,8 +8922,19 @@ function showAddressMenu(el, x, y) {
     { icon: 'compose', label: 'New message', onClick: () => Compose.open({ to: name ? `${name} <${address}>` : address }) },
     { divider: true },
     addToContactsItem(address, name),
+    ...filterSenderItem(el, address, name),
     ...trustSenderItem(address),
   ], x, y, { title: name || address, subtitle: name ? address : '' });
+}
+
+/** "Filter messages like this…" on the sender of a message. Not on its recipients —
+ *  a filter catches by who wrote — and not on your own address. Straight to the
+ *  editor: whoever started from the address means this sender, not this subject. */
+function filterSenderItem(el, address, name) {
+  const entry = el.closest('.mv-card')?.__listEntry;
+  if (!entry || String(entry.from?.address || '').toLowerCase() !== address.toLowerCase() || isOwnAddress(address)) return [];
+  const accountId = entry.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null);
+  return filterLikeThisItems(entry, entry.from).map((it) => ({ ...it, onClick: () => Settings.newFilterFrom({ accountId, from: address, name: name || address }) }));
 }
 
 /** Offered only where it would change something: on an address that IS being

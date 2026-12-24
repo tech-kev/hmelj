@@ -2189,7 +2189,21 @@
     "Only the newest {held} of {total} messages are sorted here.": "Seuls les {held} messages les plus récents sur {total} sont triés ici.",
     "Search the whole folder": "Rechercher dans tout le dossier",
     "Keep more messages": "Conserver plus de messages",
-    "\"{name}\" needs something to search for. To delete it, use Remove.": "« {name} » a besoin d’un texte de recherche. Pour la supprimer, utilisez « Supprimer »."
+    "\"{name}\" needs something to search for. To delete it, use Remove.": "« {name} » a besoin d’un texte de recherche. Pour la supprimer, utilisez « Supprimer ».",
+    "It has subfolders: {list}": "Il contient des sous-dossiers : {list}",
+    "Delete the subfolders and their messages too": "Supprimer aussi les sous-dossiers et leurs messages",
+    "Otherwise the subfolders stay with their messages.": "Sinon, les sous-dossiers restent avec leurs messages.",
+    "Its subfolders and their messages go with it: {list}": "Ses sous-dossiers et leurs messages sont supprimés avec lui : {list}",
+    "Its subfolders stay: {list}": "Ses sous-dossiers restent : {list}",
+    "This folder cannot be deleted: a special folder of the account is inside it ({name}).": "Ce dossier ne peut pas être supprimé : il contient un dossier spécial du compte ({name}).",
+    "A special folder of this account is inside that folder": "Ce dossier contient un dossier spécial du compte",
+    "and {n} more": "et {n} autres",
+    "This folder is already empty": "Ce dossier est déjà vide",
+    "Permanently delete the one message in “{name}”?": "Supprimer définitivement le seul message de « {name} » ?",
+    "Permanently delete all {n} messages in “{name}”?": "Supprimer définitivement les {n} messages de « {name} » ?",
+    "1 message": "1 message",
+    "{n} messages": "{n} messages",
+    "A folder name cannot contain * or %": "Un nom de dossier ne peut pas contenir * ni %"
   },
   "prefixes": [
     [

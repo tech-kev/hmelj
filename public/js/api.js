@@ -480,7 +480,9 @@ const API = {
   archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
     API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
-  deleteFolder: (path, accountId) => API.del(API._acct('/api/folders/' + encodeURIComponent(path), accountId)),
+  deleteFolder: (path, accountId, { subfolders = false } = {}) => API.del(API._acct('/api/folders/' + encodeURIComponent(path) + (subfolders ? '?subfolders=1' : ''), accountId)),
+  /** {total, unseen}, from the mail server itself. */
+  folderStatus: (path, accountId) => API.get(API._acct('/api/folders/' + encodeURIComponent(path) + '/status', accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
   /** Answers with a background task (see jobs below), not with the result. */
   emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),

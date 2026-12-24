@@ -396,13 +396,15 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
 }
 
 /** Which cached messages a flag snapshot shows to be gone from the folder.
- *  An answer with nothing in it proves nothing, and neither does a gap in an
- *  Exchange answer (non-numeric ids): there an item is also left out when
- *  reading it failed. Both wait for the full scan, as before. */
-export function goneUids(cachedUids, flagRows) {
-  if (!flagRows.length) return [];
-  const here = new Set(flagRows.map((r) => cache.uidKey(r.uid)));
-  return cachedUids.filter((u) => /^\d+$/.test(String(u)) && !here.has(cache.uidKey(u)));
+ *  Exchange and Microsoft name them (`gone`); a mere gap in their answer (non-
+ *  numeric ids) proves nothing, there an item is also left out when reading it
+ *  failed. An answer with nothing in it proves nothing either, unless the server
+ *  says that the folder is empty (`total`, only asked for in that case). */
+export function goneUids(cachedUids, flagRows, total = null) {
+  if (!flagRows.length) return total === 0 ? [...cachedUids] : [];
+  const here = new Set(flagRows.filter((r) => !r.gone).map((r) => cache.uidKey(r.uid)));
+  const named = new Set(flagRows.filter((r) => r.gone).map((r) => cache.uidKey(r.uid)));
+  return cachedUids.filter((u) => named.has(cache.uidKey(u)) || (here.size && /^\d+$/.test(String(u)) && !here.has(cache.uidKey(u))));
 }
 
 export async function pollFolder(uKey, account, folder, { force = false, limit = null, tick = null, statusAt = 0 } = {}) {
@@ -543,6 +545,8 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
     if (cachedUids.length && !scanCoveredCache) {
       const readAt = Date.now();
       const flagRows = await imap.refreshFlags(path, cachedUids);
+      // Not one of them came back: emptied on another device, or a bad answer.
+      const left = flagRows.length ? null : (await imap.folderStatus(path))?.total;
       // Stale by the time it arrived — we changed this folder ourselves after
       // the fetch started, and these rows predate that. Writing them would
       // silently revert it (see the localWrites comment above). Dropped whole
@@ -551,14 +555,14 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
       if (localWriteSince(uKey, account.id, path, readAt)) {
         slog.debug(`${account.label}/${path}: flag snapshot predates our own write — skipping this pass`);
       } else {
-        const r = cache.applyFlagsSnapshot(uKey, account.id, path, flagRows);
+        const r = cache.applyFlagsSnapshot(uKey, account.id, path, flagRows.filter((row) => !row.gone));
         flagsChanged = r.changed;
         if (r.changed) cache.adjustFolderCounts(uKey, account.id, path, { unseenDelta: r.unseenDelta });
         // Every cached UID was asked about, so one that did not come back is no
         // longer in the folder: deleted or moved by another client. Without
         // this it stayed in the list for up to ~20 minutes, refresh button
         // included, because only a full-depth scan prunes.
-        const gone = goneUids(cachedUids, flagRows);
+        const gone = goneUids(cachedUids, flagRows, left);
         if (gone.length) {
           cache.adjustFolderCounts(uKey, account.id, path, cache.removeMessages(uKey, account.id, path, gone));
           removed = gone.length;

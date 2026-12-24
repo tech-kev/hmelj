@@ -24,7 +24,7 @@ import { answerByMail, answerKey } from './itip.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
-import { followRename, forgetFolder } from './folderRename.js';
+import { followRename, forgetFolder, planFolderDelete } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
 import * as followUps from './followUps.js';
@@ -3301,6 +3301,11 @@ async function assertNewFolderPath(path) {
   if (typeof path !== 'string' || path.split(d).some((part) => !part.trim())) {
     throw Object.assign(new Error('That is not a valid folder name'), { status: 400 });
   }
+  // To an IMAP server these two stand for "any folder" when it lists them, so the
+  // folder is made and then missing from every list. The other protocols go by id.
+  if ((accounts.currentAccount()?.type || 'imap') === 'imap' && /[*%]/.test(path)) {
+    throw Object.assign(new Error('A folder name cannot contain * or %'), { status: 400 });
+  }
   if (folders.some((f) => f.path === path)) {
     throw Object.assign(new Error('There already is a folder with that name there'), { status: 409 });
   }
@@ -3314,15 +3319,36 @@ app.post('/api/folders', wrap(async (req, res) => {
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
   res.json(result);
 }));
+// ?subfolders=1 takes the folders below it along (public/js/folderDialogs.js asks).
 app.delete('/api/folders/:path', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
-  const result = await imap.deleteFolder(path);
-  // Otherwise the deleted folder lingers in the sidebar/settings as a ghost
-  // entry (and its cached messages with it) until the next background sync.
-  if (config.cacheEnabled) cache.removeFolder(currentUser().userKey, currentUserAccountId(), path);
-  const account = forgetFolder(currentUserAccountId(), path);
-  events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
+  const uKey = currentUser().userKey, acctId = currentUserAccountId();
+  const folders = config.cacheEnabled ? cache.getFolders(uKey, acctId) : await imap.listFolders();
+  const { requests, gone } = planFolderDelete(accounts.currentAccount(), folders, path, { subfolders: req.query.subfolders === '1' });
+  let result = {}, account = {};
+  // Otherwise a deleted folder lingers in the sidebar/settings as a ghost entry
+  // (and its cached messages with it) until the next background sync.
+  const forget = (p) => {
+    if (config.cacheEnabled) cache.removeFolder(uKey, acctId, p);
+    Object.assign(account, forgetFolder(acctId, p));
+  };
+  try {
+    for (const p of requests) {
+      try { result = await imap.deleteFolder(p); }
+      // A level that only existed for its subfolders can vanish with the last of them.
+      catch (e) { if (requests.length < 2 || e.serverResponseCode !== 'NONEXISTENT') throw e; }
+      // One at a time: if the next is refused, the list still shows what is left.
+      if (requests.length > 1) forget(p);
+    }
+    gone.forEach(forget);
+  } finally {
+    events.broadcastForAccount(uKey, acctId);
+  }
   res.json({ ...result, account });
+}));
+app.get('/api/folders/:path/status', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await imap.folderStatus(decodeURIComponent(req.params.path)));
 }));
 app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);

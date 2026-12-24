@@ -5599,3 +5599,15 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
    place and shape with. */
 #msg-list .msg-list-note.list-coverage { flex-wrap: wrap; gap: 2px 10px; background: var(--surface-2); color: var(--text-dim); }
 .list-coverage .link-btn { font-size: inherit; }
+/* The question before a folder goes: what it takes along (js/folderDialogs.js). */
+.fd-line { margin: 0 0 10px; font-size: calc(14px * var(--ui-scale)); line-height: 1.45; overflow-wrap: anywhere; }
+.fd-check { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; font-size: calc(14px * var(--ui-scale)); }
+.fd-check + .set-hint { margin: 2px 0 0; }
+.sv-query[aria-invalid="true"] { border-color: var(--danger); }
+@media (max-width: 900px) {
+  .fd-check { min-height: 44px; }
+  /* With a large app font "Folders" and "Collapse everything" no longer fit one line. */
+  .sidebar-sheet-row { flex-wrap: wrap; }
+  .sidebar-sheet-title { flex: 1 0 auto; }
+  .sheet-link-btn { white-space: nowrap; margin-left: auto; }
+}
