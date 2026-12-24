@@ -2125,7 +2125,8 @@
     "Scheduled message failed": "Geplante Nachricht konnte nicht gesendet werden",
     "A snoozed message could not come back": "Eine zurückgestellte Nachricht konnte nicht zurückgeholt werden",
     "it is still in {folder}": "sie liegt noch in {folder}",
-    "This date does not exist": "Dieses Datum gibt es nicht"
+    "This date does not exist": "Dieses Datum gibt es nicht",
+    "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein"
   },
   "prefixes": [
     [

@@ -2125,7 +2125,8 @@
     "Scheduled message failed": "Échec du message programmé",
     "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
     "it is still in {folder}": "il se trouve toujours dans {folder}",
-    "This date does not exist": "Cette date n’existe pas"
+    "This date does not exist": "Cette date n’existe pas",
+    "First turn on “Keep mail available offline”": "Active d’abord « Garder les messages disponibles hors ligne »"
   },
   "prefixes": [
     [

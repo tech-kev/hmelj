@@ -115,6 +115,15 @@ const Offline = (() => {
     ready = null;
   }
 
+  /** "Delete saved mail" in Settings: the mail, and only the mail. What is
+   *  waiting in the outbox is not a copy of anything, and the session and the
+   *  account list are what the next download starts from. */
+  async function clearMail() {
+    for (const s of ['lists', 'envelopes', 'bodies', 'bodyIndex']) await OfflineDb.clear(s);
+    for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
+    envSnapshot = null;
+  }
+
   async function usable() {
     if (!currentUser() || !enabled()) return false;
     if (!ready) ready = OfflineDb.bindUser(currentUser());
@@ -238,6 +247,12 @@ const Offline = (() => {
       });
     }
     if (!records.length) return;
+    // The text of a saved body was folded in when that body was stored, and is
+    // not folded in again: a list refresh must not take it out of the search.
+    await Promise.all(records.map(async (r) => {
+      const text = (await OfflineDb.get('envelopes', r.key))?.text;
+      if (text) Object.assign(r, { text, search: `${r.search} ${text}` });
+    }));
     // One transaction for the whole page: 50 separate ones is 50 commits.
     await OfflineDb.putMany('envelopes', records);
     // The snapshot is now stale in a way that matters immediately (the row the
@@ -544,8 +559,8 @@ const Offline = (() => {
     const text = String(msg.text || '').slice(0, 4000).toLowerCase();
     if (!text) return;
     const next = `${searchTextOf(env.msg)} ${text}`;
-    if (next === env.search) return;
-    await OfflineDb.put('envelopes', { ...env, search: next });
+    if (next === env.search && env.text) return;
+    await OfflineDb.put('envelopes', { ...env, text, search: next });
     envSnapshot = null;
   }
 
@@ -732,7 +747,7 @@ const Offline = (() => {
 
   /* ---------- prefetch ---------- */
 
-  let prefetching = false;
+  let prefetching = null; // the pass under way
   let prefetchTimer = null;
   let lastPassAt = 0;
   let standDownUntil = 0;
@@ -752,20 +767,30 @@ const Offline = (() => {
    * makes the list feel slow has defeated itself.
    */
   async function prefetch({ force = false } = {}) {
+    if (force) {
+      // Asked for by hand: neither a pass already under way nor an earlier
+      // stand-down is an answer to that.
+      await prefetching;
+      standDownUntil = 0;
+    }
     if (prefetching || !await usable()) return;
     if (!window.Connection?.isOnline?.()) return;
     if (saveDataOn() && !force) return;
     if (!force && Date.now() < standDownUntil) return;
     if (!force && Date.now() - lastPassAt < PASS_MIN_GAP_MS) return;
-    prefetching = true;
     lastPassAt = Date.now();
+    prefetching = prefetchPass();
+    try { return await prefetching; } finally { prefetching = null; }
+  }
+
+  /** True when the pass got to its end, false when it had to stop early. */
+  async function prefetchPass() {
     try {
       const s = deviceSettings();
       const keep = Math.max(0, Number(s.offlineMessages) || 0);
-      if (!keep) return;
       const accounts = (await accountsForPrefetch()).filter((a) => !a.disabled);
       for (const acct of accounts) {
-        if (!window.Connection?.isOnline?.()) return;
+        if (!window.Connection?.isOnline?.() || Date.now() < standDownUntil) return false;
         await primeEnvelopes(acct.id, keep);
         await fetchMissingBodies(acct.id, keep);
         // A separate pass, not part of the body loop: a message whose body was
@@ -784,9 +809,8 @@ const Offline = (() => {
       // whatever the running counter says.
       await maybeEvict(0, { force: true });
       await OfflineDb.put('meta', { key: 'lastPrefetch', value: Date.now() });
-      return true;
+      return window.Connection?.isOnline?.() !== false && Date.now() >= standDownUntil;
     } catch { /* nothing here is worth a toast; the next pass tries again */ }
-    finally { prefetching = false; }
     return false;
   }
 
@@ -978,7 +1002,7 @@ const Offline = (() => {
   }
 
   return {
-    init, wipe, usable, enabled,
+    init, wipe, clearMail, usable, enabled,
     remember, recall, cachedSession, rememberSession,
     buildList, envelopes, attachment, forget,
     loadFonts, fontUrl, cacheFonts,

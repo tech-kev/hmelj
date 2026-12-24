@@ -2125,7 +2125,8 @@
     "Scheduled message failed": "Načrtovanega sporočila ni bilo mogoče poslati",
     "A snoozed message could not come back": "Odloženega sporočila ni bilo mogoče vrniti",
     "it is still in {folder}": "še vedno je v mapi {folder}",
-    "This date does not exist": "Ta datum ne obstaja"
+    "This date does not exist": "Ta datum ne obstaja",
+    "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«"
   },
   "prefixes": [
     [

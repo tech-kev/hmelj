@@ -524,6 +524,7 @@ const Settings = (() => {
     refreshOfflineUsage();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
+      if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
       e.target.disabled = true;
       // Commit first: pressing Download now with a larger number typed but
       // not yet committed (no change event yet) should download that number.
@@ -541,10 +542,7 @@ const Settings = (() => {
       if (!await Dialog.confirm(
         I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.'),
         { title: I18n.t('Delete saved mail'), okLabel: I18n.t('Delete'), danger: true })) return;
-      await Offline.wipe();
-      // wipe() also clears the outbox, and a sidebar row counting a queue that
-      // no longer exists would outlive it.
-      await Outbox.init();
+      await Offline.clearMail();
       toast(I18n.t('Saved mail deleted'));
       refreshOfflineUsage();
     });
