@@ -39,6 +39,7 @@
     <string name="attachment_saved">Saved to Downloads</string>
     <string name="attachment_no_app">No app can open this file</string>
     <string name="no_browser_for_signin">No browser available to sign in with</string>
+    <string name="no_app_for_link">No app on this device can open this link</string>
     <!-- Single sign-on (SsoLogin.kt) -->
     <string name="sso_not_started_here">That sign-in has expired or was not started in this app. Please try again.</string>
     <string name="sso_server_unreachable">The Hmelj server cannot be reached, so the sign-in could not be finished. Please try again.</string>

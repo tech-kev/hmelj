@@ -48,9 +48,14 @@
              (so onNewIntent never fires and the WebView reloads from scratch, losing the
              message you were reading); with singleTop the existing instance is reused and
              onNewIntent delivers the routing data as intended. -->
+        <!-- configChanges: everything a phone or tablet can change while the app is open.
+             What is not listed here recreates the activity, and with it the page: the
+             open message was gone and so was a half-written one, just because the system
+             went dark at sunset. MainActivity#onConfigurationChanged passes on what the
+             WebView does not pick up by itself. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
