@@ -7482,6 +7482,8 @@ function navCollapseOneLevel() {
   //  0. An open menu — a submenu page first goes back to its parent, the
   //     root page closes (ctxMenuBack), one press per level.
   if (ctxMenu) { ctxMenuBack(); return true; }
+  //     The composer's sender picker is on the same layer (fromPicker.js).
+  if (FromPicker.isOpen()) { FromPicker.close(); return true; }
   //  1. A Dialog.* confirm/prompt (dismissed as a cancel — never as an
   //     implicit OK, so back can't confirm a delete no one meant to confirm).
   //     Also covers compose's own close prompt, which is why compose sits

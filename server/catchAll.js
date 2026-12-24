@@ -64,6 +64,19 @@ export function effectiveFrom(identity, acc, fromAddress) {
 }
 
 /**
+ * The name a message goes out under: the one asked for (`payload.fromName`),
+ * or the identity's own. Only for a catch-all identity, like the address — a
+ * name belongs to the address typed next to it ("Trikots <trikots@…>"), and
+ * every other identity has its name in Settings. One line, no control
+ * characters: it ends up in the From header.
+ */
+export function effectiveName(identity, acc, fromName) {
+  const own = identity?.name || '';
+  if (typeof fromName !== 'string' || !allowsCatchAll(identity, acc)) return own;
+  return fromName.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ').trim().slice(0, 100) || own;
+}
+
+/**
  * The same decision for a request a person is waiting on: an address that
  * would be ignored is refused out loud instead, so nobody presses Send
  * believing a message goes out as one address while it goes out as another.

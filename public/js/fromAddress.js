@@ -82,5 +82,60 @@
     return identities.some((i) => allows(i, accounts) && atDomain(a, domainOf(i)));
   }
 
-  root.FromAddress = { domainOf, validLocal, atDomain, localPart, allows, forAccount, pickForMessage, isOwn };
+  /**
+   * What is wrong with the part before the @, as a sentence for the person
+   * typing it (an I18n key) — or '' when nothing is, or nothing is typed yet.
+   * validLocal() is the rule; this only says which half of it was broken.
+   */
+  function localError(local) {
+    const s = String(local ?? '');
+    if (!s || validLocal(s)) return '';
+    if (/\s/.test(s)) return 'An address has no spaces.';
+    if (s.includes('@')) return 'Only the part before the @ goes here.';
+    if (s.length > 64) return 'The part before the @ can be 64 characters at most.';
+    if (/[^A-Za-z0-9._%+-]/.test(s)) return 'Only letters without accents, digits and . _ - + % are possible.';
+    if (s.includes('..')) return 'Two dots in a row are not possible.';
+    if (s.endsWith('.')) return 'The address cannot end with a dot before the @.';
+    return 'The address has to start with a letter or a digit.';
+  }
+
+  /** The identities that may send as any address at their domain — one per
+   *  account and domain, that account's usual one first. */
+  function wildcards(identities = [], accounts = []) {
+    const out = [];
+    const seen = new Set();
+    for (const i of [...identities].sort((a, b) => !!b.default - !!a.default || (b.id === b.accountId) - (a.id === a.accountId))) {
+      const key = `${i.accountId} ${domainOf(i)}`;
+      if (!allows(i, accounts) || seen.has(key)) continue;
+      seen.add(key);
+      out.push(i);
+    }
+    return out;
+  }
+
+  /**
+   * What the From picker can offer for something typed that is not one of the
+   * identities: `trikots`, `trikots@` or `trikots@sportverein.example` becomes
+   * "send as trikots@sportverein.example" for every catch-all domain it fits.
+   * `prefer` (an identity id) puts that identity's domain first.
+   * → { offers: [{identityId, fromAddress}], error: I18n key or '' }
+   */
+  function offersFor(query, { identities = [], accounts = [], prefer = null } = {}) {
+    const q = String(query ?? '').trim();
+    const at = q.lastIndexOf('@');
+    const local = at >= 0 ? q.slice(0, at) : q;
+    const domain = at >= 0 ? lc(q.slice(at + 1)) : '';
+    const wild = wildcards(identities, accounts).sort((a, b) => (b.id === prefer) - (a.id === prefer));
+    if (!local || !wild.length) return { offers: [], error: '' };
+    const fits = wild.filter((i) => domainOf(i).startsWith(domain));
+    if (!fits.length) return { offers: [], error: 'You have no identity for this domain.' };
+    if (!validLocal(local)) return { offers: [], error: at >= 0 ? localError(local) : '' };
+    const own = new Set(identities.map((i) => lc(i.email)));
+    return {
+      offers: fits.map((i) => ({ identityId: i.id, fromAddress: `${local}@${domainOf(i)}` })).filter((o) => !own.has(lc(o.fromAddress))),
+      error: '',
+    };
+  }
+
+  root.FromAddress = { domainOf, validLocal, atDomain, localPart, allows, forAccount, pickForMessage, isOwn, localError, wildcards, offersFor };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -38,6 +38,7 @@ const SHELL = [
   // that runs for everyone, not a missing feature.
   '/js/scheduleUtil.js',
   '/js/messageFrame.js',
+  '/js/mailHtml.js',
   '/js/messageFind.js',
   '/js/attachmentViewer.js',
   '/js/oauth.js',
@@ -54,6 +55,7 @@ const SHELL = [
   // line, not just the calendar.
   '/js/eventTime.js',
   '/js/fromAddress.js',
+  '/js/fromPicker.js',
   '/js/calendar.js',
   '/js/shortcuts.js',
   '/js/composeGuards.js',
