@@ -3,7 +3,7 @@ export default {
   start: 'fresh',
   leavesState: true,
   async run(t) {
-    const { app, web, env } = t;
+    const { app, web, env, device: D } = t;
     const { WEB } = t.S;
     if (!env.trustCa()) t.skip('CA lässt sich nur mit root hinterlegen');
     try {
@@ -20,6 +20,12 @@ export default {
           try { await app.waitList(20000); } catch { throw new Error(`Seite ${await web.url()}, Cookies vorher: ${before}, nachher: ${await cookies()}, /api/session: ${await web.eval(async () => (await (await fetch('/api/session')).text()).slice(0, 120))}`); }
         });
       }
-    } finally { env.untrustCa(); }
+      await t.step('Kaltstart ohne Netz: Liste aus dem Service Worker, deutsch', async () => {
+        if (!await web.visible(WEB.row)) await app.quickLogin();
+        await t.sleep(5000); // Vorrat des Service Workers füllen lassen
+        app.stop(); await D.network(false); app.start(); await app.waitList(30000);
+        const s = await web.text(WEB.navMore); t.assert(/Mehr/.test(s), `untere Leiste sagt „${s.trim()}“`);
+      });
+    } finally { env.untrustCa(); await D.network(true); }
   },
 };

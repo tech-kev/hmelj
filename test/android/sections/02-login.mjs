@@ -27,6 +27,12 @@ export default {
       const s = await t.until('Fehlermeldung', () => web.text(WEB.loginError), { timeout: 8000 });
       return s;
     });
+    await t.step('… und sie ist trotz offener Tastatur zu sehen', async () => {
+      if (!D.imeState().shown) return 'Tastatur ist zu';
+      await t.sleep(500);
+      const [top, bottom, h] = await web.eval((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.top, r.bottom, innerHeight].map(Math.round); }, [WEB.loginError]);
+      t.assert(top >= 0 && bottom <= h, `Meldung liegt bei ${top}–${bottom} px, sichtbar sind nur ${h} px: hinter der Tastatur`);
+    });
     await t.must('Richtiges Passwort: Liste', async () => {
       await fill(WEB.loginPass, t.LOGIN.password);
       if (D.imeState().shown) { D.key('KEYCODE_ESCAPE'); await t.sleep(400); }

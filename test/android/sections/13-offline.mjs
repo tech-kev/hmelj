@@ -17,7 +17,10 @@ export default {
       const what = await t.until('Liste oder Offline-Seite', async () => ((await web.visible(WEB.row)) ? 'Liste' : (await web.visible(WEB.offlineRetry)) ? 'Offline-Seite' : ''), { timeout: 30000 });
       t.equal(what, 'Liste', 'Anzeige');
     });
+    const german = async () => { const s = await web.text(WEB.navMore); t.assert(/Mehr/.test(s), `untere Leiste sagt „${s.trim()}“`); };
+    await t.step('… und bleibt dabei deutsch', german);
     await t.step('Netz zurück: App ist wieder verbunden', async () => { await D.network(true); await web.waitVisible(WEB.row, null, { timeout: 30000 }); await web.waitHidden(WEB.offlineBanner, { timeout: 60000 }); });
+    await t.step('… danach wieder deutsch', german);
     // Ohne Cache: frische Installation, Server schon eingetragen.
     await t.must('Erster Start ohne Netz: Offline-Seite', async () => { await D.network(false); app.reset(); app.presetServer(); app.start(); await web.waitVisible(WEB.offlineRetry, null, { timeout: 30000 }); return web.text(WEB.offlineTitle); });
     await t.step('Netz zurück: lädt von selbst', async () => { await D.network(true); const t0 = Date.now(); await web.waitVisible(WEB.loginUser, null, { timeout: 40000 }); return `nach ${Math.round((Date.now() - t0) / 1000)} s`; });
