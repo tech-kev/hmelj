@@ -77,6 +77,8 @@ import * as fonts from './fonts.js';
 import * as cache from './cache.js';
 import * as sync from './sync.js';
 import * as push from './push.js';
+import * as pushDevices from './pushDevices.js';
+import * as pushJournal from './pushJournal.js';
 import * as contentCache from './contentCache.js';
 import * as events from './events.js';
 import * as scope from './scope.js';
@@ -548,10 +550,12 @@ app.get('/api/session', (req, res) => {
         oidc: oidc.enabled()
           ? { linked: !!findUser(s.username)?.oidc, canUnlink: oidc.canUnlink(findUser(s.username)) }
           : null,
-        // '' when VAPID isn't configured server-side — the client feature-detects
-        // on this to know push notifications aren't available at all right now,
-        // same as it already does for `'PushManager' in window`.
-        vapidPublicKey: push.vapidConfigured ? config.vapidPublicKey : '',
+        // '' only when no key pair could be stored (server/vapid.js) — the
+        // client feature-detects on this, same as `'PushManager' in window`.
+        vapidPublicKey: push.vapidPublicKey,
+        // Whether the Android app should use Firebase or its own connection
+        // (public/js/notifications.js).
+        fcm: push.fcmConfigured,
       }
     : {
         loggedIn: false,
@@ -696,6 +700,10 @@ app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
+
+// The Android app's background connection, with a credential of its own rather
+// than a session — see server/pushDevices.js.
+pushDevices.mount(app, { remove: push.removeSubscription });
 
 // Everything below /api requires a valid session.
 app.use('/api', requireAuth);
@@ -1874,44 +1882,61 @@ app.delete('/api/log', (req, res) => res.json(userLog.clear(currentUser().viewer
 // ---------- push notification subscriptions (see server/push.js) ----------
 app.get('/api/push/subscriptions', (req, res) => res.json(push.listSubscriptions(currentUser().viewerKey)));
 app.post('/api/push/subscribe', (req, res) => {
-  const { subscription, ua } = req.body || {};
+  const { subscription, ua, replaces } = req.body || {};
   // Two valid shapes (see push.js#addSubscription): the standard Web Push
   // `{endpoint, keys}`, or `{type: 'fcm', token}` from the native Android
-  // app shell's CodexaPush bridge (public/js/app.js).
+  // app shell's CodexaPush bridge (public/js/notifications.js).
   const valid = subscription?.type === 'fcm' ? !!subscription.token : !!(subscription?.endpoint && subscription?.keys);
   if (!valid) return res.status(400).json({ error: 'Missing subscription' });
-  push.addSubscription(currentUser().viewerKey, subscription, ua);
+  // `replaces`: the endpoint this browser had before, which would otherwise
+  // stay in the list as a dead device until a push to it fails.
+  push.addSubscription(currentUser().viewerKey, subscription, ua, { origin: req.headers.origin, replaces });
   res.json({ ok: true });
 });
+// The Android app without Firebase: hands out the credential its background
+// connection signs in with. Only here is it readable (server/pushDevices.js).
+app.post('/api/push/devices', (req, res) => {
+  const { installId, name, ua } = req.body || {};
+  res.json(push.addAppDevice(currentUser().viewerKey, { installId, name, ua }));
+});
 // :endpoint (not a body — DELETE requests don't carry one anywhere else in
-// this app either, see deleteFolder/deleteAccount) is the subscription's
-// full push-service URL for a webpush entry, or its FCM token for a
-// CodexaPush one (push.js#removeSubscription checks either field) —
-// encodeURIComponent'd by the caller either way; Express decodes req.params
-// for us.
+// this app either, see deleteFolder/deleteAccount) is the device's id: the
+// subscription's full push-service URL for a webpush entry, its FCM token, or
+// an app device's own id. Express has already decoded it.
 app.delete('/api/push/subscribe/:endpoint', (req, res) => {
-  push.removeSubscription(currentUser().viewerKey, decodeURIComponent(req.params.endpoint));
+  push.removeSubscription(currentUser().viewerKey, req.params.endpoint);
   res.json({ ok: true });
+});
+// What a browser's service worker missed since `since` and should still show
+// (public/sw.js). `current` is the push that made it ask; `news` says whether
+// that one still is — read elsewhere in the meantime, it is shown silently.
+app.get('/api/push/missed', (req, res) => {
+  const uKey = currentUser().viewerKey;
+  const current = Number(req.query.current) || 0;
+  const r = pushJournal.missed(uKey, req.query.since || pushJournal.currentCursor(uKey));
+  const entry = current ? pushJournal.entryOf(uKey, current) : null;
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...r, events: r.events.filter((e) => e.seq !== current), news: !entry || !!pushJournal.refresh(uKey, entry) });
 });
 // On-demand test push to every device registered for the current user —
 // bypasses mail sync entirely (no need to wait for/send real email), so it
 // isolates "does a push actually leave this server and get accepted by the
-// push service" from "did sync.js correctly detect new mail." See
-// server/push.js#sendPushToUser's own comment for what a success here does
-// and doesn't guarantee.
+// push service" from "did sync.js correctly detect new mail." The devices
+// report back when it arrives (push.js#sendTest), and the page asks for that
+// under /api/push/test/:id.
 app.post('/api/push/test', wrap(async (req, res) => {
-  const uKey = currentUser().viewerKey;
-  const deviceCount = push.listSubscriptions(uKey).length;
-  await push.sendPushToUser(uKey, {
-    title: 'Hmelj test notification',
-    body: 'If you see this, push is working on this device.',
-    icon: '/icons/icon-192.png',
-    tag: 'hmelj-test',
-    test: true, // top-level, NOT inside `data` — see sw.js's push handler; `data` there is reserved for notificationclick's accountId/folder/uid
-    data: {},
-  });
-  res.json({ ok: true, deviceCount });
+  const r = await push.sendTest(currentUser().viewerKey);
+  res.json({ ok: true, deviceCount: r.results.length, ...r });
 }));
+app.get('/api/push/test/:id', (req, res) => {
+  const r = push.testStatus(currentUser().viewerKey, req.params.id);
+  if (!r) return res.status(404).json({ error: 'No such test' });
+  res.json(r);
+});
+app.post('/api/push/ack', (req, res) => {
+  const { testId, endpoint } = req.body || {};
+  res.json({ ok: push.testSeen(currentUser().viewerKey, String(testId || ''), String(endpoint || '')) });
+});
 
 // ---------- identities ----------
 app.get('/api/identities', (req, res) => {

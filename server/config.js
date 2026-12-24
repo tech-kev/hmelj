@@ -187,15 +187,14 @@ export const config = {
   // and -Host themselves, so they do not depend on this.
   trustProxy: readTrustProxy(process.env.TRUST_PROXY),
   // Web Push (server/push.js) — background "new mail" notifications, even
-  // with Hmelj fully closed. Generate a keypair once with `npm run
-  // vapid-keys` and set both here; changing them later invalidates every
-  // device's existing push subscription (they'd need to re-enable
-  // notifications). vapidSubject must be a mailto: or https: URL — some
-  // push services (FCM in particular) use it to contact you if your server
-  // is misbehaving, and reject requests without one.
-  vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
-  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
-  vapidSubject: process.env.VAPID_SUBJECT || 'mailto:admin@localhost',
+  // with Hmelj fully closed. All three are optional: without them a key pair is
+  // generated on the first start and kept in DATA_DIR/vapid.json, and the
+  // contact address comes from HMELJ_PUBLIC_URL (server/vapid.js). Changing the
+  // pair invalidates every existing subscription; each browser subscribes
+  // again by itself the next time Hmelj is opened in it.
+  vapidPublicKey: (process.env.VAPID_PUBLIC_KEY || '').trim(),
+  vapidPrivateKey: (process.env.VAPID_PRIVATE_KEY || '').trim(),
+  vapidSubject: (process.env.VAPID_SUBJECT || '').trim(),
   // How long a push service may keep holding a new-mail notification for a
   // device it can't currently reach (seconds). This is the whole answer to
   // "I turned my laptop on and Firefox popped a wall of notifications for
@@ -211,6 +210,12 @@ export const config = {
   // the moment it's opened. Set PUSH_TTL_SECONDS higher if you'd rather see
   // late notifications than miss them; 0 means "deliver now or not at all".
   pushTtlSeconds: Math.max(0, int(process.env.PUSH_TTL_SECONDS, 900)),
+  // A phone is the other case: it is switched off, in flight mode or out of
+  // reach for hours, and coming back is exactly when it should say what came
+  // in. So phones get four hours unless PUSH_TTL_SECONDS says otherwise. No
+  // flood either way: the queue holds one push per account (push.js#pushTopic)
+  // and the service worker asks for what is still unread (sw.js).
+  pushTtlMobileSeconds: Math.max(0, int(process.env.PUSH_TTL_SECONDS, 4 * 3600)),
   // CodexaPush (the native Android app shell wrapping Hmelj in a WebView —
   // see public/js/app.js's codexaPushSupported()) delivers push through FCM
   // directly rather than Web Push, since a WebView has no Service Worker
