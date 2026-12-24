@@ -4955,8 +4955,8 @@ function scheduledRow(item) {
   // The account dot says which account the message will go out through — it
   // is not a read/unread toggle (an unsent message has no read state).
   li.innerHTML = specialRowHtml({
-    lead: avatarLead(item.to || '', item.to || ''),
-    title: esc(I18n.t('To') + ': ' + (item.to || '—')),
+    lead: avatarLead(item.to || item.cc || item.bcc || '', item.to || item.cc || item.bcc || ''),
+    title: esc(item.to || !(item.cc || item.bcc) ? I18n.t('To') + ': ' + (item.to || '—') : (item.cc ? 'Cc: ' + item.cc : 'Bcc: ' + item.bcc)),
     time: esc(when), timeTitle: when, timeClass: 'm-when' + (late || unresolved ? ' late' : ''),
     sub: esc(shownSubject(item.subject)),
     marks: item.attachmentCount ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : '',
@@ -6714,7 +6714,7 @@ function avatarInitials(name, address) {
 /** The person a row is "about": the sender, or on an outgoing list the first
  *  recipient — the avatar should show who the mail went to, not yourself. */
 function rowPerson(m, outgoing) {
-  const p = outgoing ? (m.to || [])[0] : m.from;
+  const p = outgoing ? toPeople(m.to)[0] : m.from;
   return { name: p?.name || '', address: p?.address || '' };
 }
 
@@ -6829,7 +6829,7 @@ function buildRow(m) {
   const a = acct();
   const isOutgoing = state.currentFolder === '__SENT__' ||
     (a && (state.currentFolder === a.sentFolder || state.currentFolder === a.draftsFolder));
-  const toNames = (m.to || []).map((t) => t.name || t.address).filter(Boolean);
+  const toNames = toPeople(m.to).map((t) => t.name || t.address).filter(Boolean);
   const fromLabel = isOutgoing
     ? I18n.t('To:') + ' ' + (recipientsShort(toNames) || '—')
     : (m.from?.name || m.from?.address || I18n.t('(unknown)'));
@@ -8679,6 +8679,12 @@ function bindInvitation(card, listEntry) {
 /** `show`: 'both' (name <address>), 'name' (the name, or the address when
  *  there is none) or 'address'. Whatever is shown, the chip carries both, so
  *  its menu (Copy address, New message) works the same on all three. */
+/** Who a message went to, for showing. Sent to blind copies only, its To says
+ *  "undisclosed-recipients:;" — an empty group, which IMAP reports as an address
+ *  "undisclosed-recipients@": that is said in words. */
+const toPeople = (list) => (list || []).map((p) => (/^"?undisclosed[- ]recipients?"?@?$/i.test(p?.address || p?.name || '')
+  ? { name: I18n.t('Undisclosed recipients'), address: '' } : p));
+
 function addrChip(p, { show = 'both' } = {}) {
   const address = p?.address || '';
   const name = p?.name || '';
@@ -9159,7 +9165,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   // "lena@berger.example to max@berger.example" (prototype): the sender's
   // address, then who it went to — names where there are any, the address on
   // hover and in each chip's menu.
-  const recipients = (msg.to || []).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
+  const recipients = toPeople(msg.to).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
   const toLine = esc(I18n.t('{from} to {to}'))
     // In one pass, through a function: a name may contain "$&" or "{to}".
     .replace(/\{(from|to)\}/g, (_, k) => (k === 'to' ? recipients : from.address ? addrChip(from, { show: 'address' }) : ''))
@@ -10203,7 +10209,7 @@ function openMessageInNewView(msg) {
 /* ---------- print ---------- */
 function printMessage(msg) {
   const from = msg.from?.[0] || {};
-  const toLine = (msg.to || []).map((t) => t.name || t.address).join(', ') || I18n.t('me');
+  const toLine = toPeople(msg.to).map((t) => t.name || t.address).join(', ') || I18n.t('me');
   const ccLine = (msg.cc || []).length ? msg.cc.map((t) => t.name || t.address).join(', ') : '';
   // Linkified like the reading pane (MessageFrame.linkifyText) — a plain-text
   // mail printed to PDF keeps working links instead of flat text.

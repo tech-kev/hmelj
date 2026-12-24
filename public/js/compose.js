@@ -545,7 +545,7 @@ const Compose = (() => {
     // does it that way. target="_blank" is dropped — it means nothing in mail.
     // Nothing to link (the usual case, since URLs in the signature and the
     // quoted block are already anchors) returns the same string untouched.
-    return { html: MessageFrame.linkifyBareUrlsInHtml(out.innerHTML, { target: false }), text: ed.innerText };
+    return { html: MessageFrame.linkifyBareUrlsInHtml(out.innerHTML, { target: false }), text: PlainText.of(ed) };
   }
 
   /** The default font for new mail (Settings > Compose > Default font), as a CSS
@@ -1087,11 +1087,16 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&')
-      .replace(/<\/t[dh]>(?=\s*<t[dh]\b)/gi, ' $&'));
+    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&'));
     // Quoted text says so in plain text the way it always has: "> ". Innermost
     // first, so an older reply inside a reply ends up as ">> ".
-    for (const q of [...box.querySelectorAll('blockquote')].reverse()) {
+    // A table row likewise, its cells kept apart (plainText.js).
+    for (const q of [...box.querySelectorAll('blockquote, tr')].reverse()) {
+      if (q.tagName === 'TR') {
+        const cells = [...q.children].filter((c) => /^T[DH]$/.test(c.tagName));
+        if (cells.length > 1) q.textContent = PlainText.rowLine(cells.map((c) => c.textContent)) + '\n';
+        continue;
+      }
       q.textContent = q.textContent.replace(/\n+$/, '').split('\n').map((l) => (l.startsWith('>') ? '>' : '> ') + l).join('\n') + '\n';
     }
     return box.textContent;
@@ -2811,6 +2816,10 @@ const Compose = (() => {
     };
   }
 
+  /** Somebody to send to, in any of the three fields: blind copies alone are a
+   *  message too (a round to people who must not see each other's address). */
+  const hasRecipient = (p) => !!(p.to || p.cc || p.bcc);
+
   /** Returns whether the draft ended up saved (true also for "nothing to
    * save" — both count as "safe to close without losing anything" for
    * requestClose below). */
@@ -3394,7 +3403,7 @@ const Compose = (() => {
   async function sendAt(at) {
     if (partsLoading) await partsLoading;
     const p = payload();
-    if (!p.to) return toast('Add at least one recipient');
+    if (!hasRecipient(p)) return toast('Add at least one recipient');
     const btn = document.getElementById('btn-send-later');
     btn.disabled = true;
     sending = true;
@@ -3490,7 +3499,7 @@ const Compose = (() => {
         if (draft !== mine || sending) return;
       }
       const p = payload();
-      if (!p.to) return toast('Add at least one recipient');
+      if (!hasRecipient(p)) return toast('Add at least one recipient');
       if (!await attachmentCheck(p)) return;
       if (!await subjectCheck(p)) return;
       const btn = document.getElementById('btn-send');
@@ -3630,7 +3639,7 @@ const Compose = (() => {
       const r = e.currentTarget.getBoundingClientRect();
       if (partsLoading) await partsLoading;
       const p = payload();
-      if (!p.to) return toast('Add at least one recipient');
+      if (!hasRecipient(p)) return toast('Add at least one recipient');
       // The same two questions Send asks: later is still sent.
       if (!await attachmentCheck(p)) return;
       if (!await subjectCheck(p)) return;

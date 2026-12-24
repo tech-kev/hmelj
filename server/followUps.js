@@ -131,7 +131,7 @@ export function register(viewerKey, ownerKey, payload, accountId) {
     // will not match what the cache stores.
     threadKey: threadKeyFrom({ messageId: payload.messageId, inReplyTo: payload.inReplyTo, references: payload.references }),
     subject: String(payload.subject || ''),
-    to: firstRecipient(payload.to),
+    to: firstRecipient(payload.to || payload.cc || payload.bcc),
     sentAt,
     dueAt: sentAt + days * DAY_MS,
     state: 'waiting',

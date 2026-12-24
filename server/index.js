@@ -12,7 +12,7 @@ import multer from 'multer';
 import { config } from './config.js';
 import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
-import { sendMail, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
+import { sendMail, allRecipients, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
 import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
@@ -5815,7 +5815,7 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
-  if (!payload?.to) return res.status(400).json({ error: 'Add at least one recipient' });
+  if (!allRecipients(payload)) return res.status(400).json({ error: 'Add at least one recipient' });
   // Refused NOW rather than when a queued send runs — see smtpClient.js#lockDown
   // for what a non-string body could make nodemailer do.
   try {
@@ -5859,7 +5859,7 @@ app.post('/api/send', wrap(async (req, res) => {
     const got = draftFates.claim(userKey(home.ownerUser.username), payload.draftId, {
       state: payload.sendAt ? 'scheduled' : undoSeconds ? 'queued' : 'sending',
       at: payload.sendAt ? Number(payload.sendAt) || Date.now() : Date.now(),
-      to: payload.to,
+      to: allRecipients(payload),
       resend,
     });
     if (got.fate) {
@@ -5971,7 +5971,7 @@ app.post('/api/send', wrap(async (req, res) => {
       level: 'error',
       category: 'send',
       message: `Could not send "${payload.subject || '(no subject)'}"`,
-      detail: `${e.message}\nTo: ${payload.to}\nSaved back to Drafts.`,
+      detail: `${e.message}\nTo: ${allRecipients(payload)}\nSaved back to Drafts.`,
       accountId: acc.id,
       accountLabel: acc.label,
     });

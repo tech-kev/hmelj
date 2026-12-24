@@ -28,7 +28,7 @@ import crypto from 'crypto';
 import { config } from './config.js';
 import { log } from './log.js';
 import { listUsers, runAsUser, userKey } from './session.js';
-import { sendMail } from './smtpClient.js';
+import { sendMail, allRecipients } from './smtpClient.js';
 import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
 import * as draftFates from './draftFates.js';
@@ -147,6 +147,7 @@ function summarize(rec) {
     subject: p.subject || '',
     to: p.to || '',
     cc: p.cc || '',
+    bcc: p.bcc || '',
     identityId: p.identityId || null,
     // A catch-all identity's own choice for this message (server/catchAll.js).
     fromAddress: p.fromAddress || '',
@@ -216,7 +217,6 @@ export function preview(uKey, id) {
   const p = rec.payload || {};
   return {
     ...summarize(rec),
-    bcc: p.bcc || '',
     priority: p.priority || 'normal',
     html: p.html || null,
     text: p.text || '',
@@ -441,7 +441,7 @@ async function giveUp(uKey, user, rec, e, permanent) {
     category: 'send',
     message: `Scheduled message "${subject}" could not be sent`,
     detail: `${e.permanent ? '' : permanent ? 'Rejected by the mail server: ' : `Gave up after ${rec.attempts} attempts: `}${e.message}\n`
-      + `To: ${rec.payload.to}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
+      + `To: ${allRecipients(rec.payload)}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
   });
   events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message });
   const lang = store.getSettingsFor(uKey).language || 'en';

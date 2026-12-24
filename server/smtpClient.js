@@ -108,7 +108,7 @@ async function refreshSentFolder(ownerUser, acc) {
  * `oauth` block authenticates with a bearer token instead of a password (Gmail),
  * and unlike a password that token has to be minted/refreshed per send.
  */
-async function transporter(acc, ownerUser) {
+async function transporter(acc, ownerUser, from = acc.email) {
   const auth = acc.oauth
     ? {
       // nodemailer needs type:'OAuth2' spelled out; handed an accessToken it
@@ -120,7 +120,7 @@ async function transporter(acc, ownerUser) {
     }
     : { user: acc.smtp.user, pass: acc.smtp.pass };
   return nodemailer.createTransport({
-    ...smtpConnection(acc.smtp.host, acc.smtp.port, acc.smtp.secure),
+    ...smtpConnection(acc.smtp.host, acc.smtp.port, acc.smtp.secure, from),
     auth,
     tls: { rejectUnauthorized: acc.imap.tlsRejectUnauthorized },
   });
@@ -138,6 +138,9 @@ function accountForIdentity(identity) {
   if (!first) throw new Error('No mail account configured');
   return resolveAccountForSending(first.id);
 }
+
+/** Everybody a payload goes to, as one line; '' when that is nobody. */
+export const allRecipients = (payload) => [payload?.to, payload?.cc, payload?.bcc].map((f) => String(f || '').trim()).filter(Boolean).join(', ');
 
 /** No I/O beyond decrypting an already-loaded local record — cheap enough to
  * run synchronously in a request handler before deciding to respond. Split
@@ -184,7 +187,10 @@ export async function sendMail(payload) {
 
   const mail = {
     from: from.name ? { name: from.name, address: from.email } : from.email,
-    to: payload.to,
+    // Only blind recipients: the header says so, as RFC 5322 has it, instead of
+    // being missing (which spam filters count against a message). An empty group
+    // is no address, so nothing is delivered to it.
+    to: payload.to || (payload.cc ? undefined : 'undisclosed-recipients:;'),
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
     subject: payload.subject || '',
@@ -248,7 +254,7 @@ export async function sendMail(payload) {
   if (acc.type === 'graph') return tag(await sendMailGraph(acc, mail, payload, ownerUser));
   if (acc.type === 'jmap') return tag(await sendMailJmap(acc, mail, payload, ownerUser));
 
-  const t = await transporter(acc, ownerUser);
+  const t = await transporter(acc, ownerUser, from.email);
   const info = await t.sendMail(lockDown(mail));
 
   // Save a copy to the sending account's Sent folder via IMAP APPEND — but

@@ -2200,7 +2200,8 @@
     "This draft was discarded on another device": "Ta osnutek je bil zavržen na drugi napravi",
     "This draft is already scheduled to be sent": "Ta osnutek je že načrtovan za pošiljanje",
     "This draft may already have been sent": "Ta osnutek je bil morda že poslan",
-    "This draft has already been sent": "Ta osnutek je že bil poslan"
+    "This draft has already been sent": "Ta osnutek je že bil poslan",
+    "Undisclosed recipients": "Skriti prejemniki"
   },
   "prefixes": [
     [

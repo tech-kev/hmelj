@@ -1302,6 +1302,7 @@ export async function testConnection(input) {
       sameSmtp ? sameSmtp.host : (smtpIn.host || imapIn.host),
       sameSmtp ? sameSmtp.port : portOr(smtpIn.port, 465),
       sameSmtp ? sameSmtp.secure : (smtpIn.secure !== false),
+      input.email,
     ),
     auth: accessToken
       // nodemailer needs type:'OAuth2' spelled out (unlike imapflow, which
