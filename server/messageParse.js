@@ -78,6 +78,8 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
     replyTo: parsed.replyTo?.value || [],
     date: parsed.date || null,
     messageId: parsed.messageId || null,
+    // Only on a draft Hmelj wrote (server/draftFates.js).
+    draftId: rawHeaderValue(parsed.headerLines, 'x-hmelj-draft') || undefined,
     inReplyTo: parsed.inReplyTo || null,
     references: parsed.references || null,
     // Only in the header map: simpleParser has no `priority` of its own.

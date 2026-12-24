@@ -27,6 +27,7 @@ import { runFilters } from './filters.js';
 import { followRename, forgetFolder } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
+import * as draftFates from './draftFates.js';
 import * as followUps from './followUps.js';
 import * as outOfOffice from './outOfOffice.js';
 import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, effectiveName, assertFrom } from './catchAll.js';
@@ -4385,6 +4386,12 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
   // The same for an invitation that was answered from here.
   if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
+  // Which draft this is, however often it has been saved since — two windows on
+  // the same one must not both send it (server/draftFates.js).
+  if (folder === accounts.getAccount(currentUserAccountId())?.draftsFolder) {
+    msg.draftId = draftFates.idOf(msg);
+    draftFates.noteOpened(currentUser().userKey, msg.draftId, currentUserAccountId(), uid);
+  } else delete msg.draftId;
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4975,8 +4982,17 @@ async function settleSourceCounts(uKey, acctId, folder, uids, removed) {
   else cache.adjustFolderCounts(uKey, acctId, folder, removed);
 }
 
+/** Thrown away by hand: a window that still has it open is told, and asked
+ *  before it sends it (server/draftFates.js). */
+function noteDraftsDiscarded(folder, uids) {
+  const { userKey: uKey, accountId } = currentUser();
+  if (folder !== accounts.getAccount(accountId)?.draftsFolder) return;
+  for (const draftId of draftFates.noteDiscarded(uKey, accountId, uids)) events.draftFate(uKey, accountId, { draftId, state: 'discarded', at: Date.now() });
+}
+
 async function moveAndMirror(folder, uids, target) {
   const result = await imap.moveMessages(folder, uids, target);
+  if (target === accounts.getAccount(currentUserAccountId())?.trashFolder) noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
@@ -5408,6 +5424,7 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
   forgetDraftLink((table) => {
     for (const uid of req.body.uids || []) draftLinks.unlinkDraft(table, currentUserAccountId(), uid);
   });
+  noteDraftsDiscarded(folder, req.body.uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
@@ -5472,6 +5489,12 @@ async function dropPreviousDraft(previous, { count = true } = {}) {
   events.broadcastForAccount(userKey(ownerUser.username), acc.id);
 }
 
+/** Not sent after all (server/draftFates.js): the next try is an ordinary one,
+ *  and a window that said "already sent" stops saying it. */
+function releaseDraft(claim) {
+  if (draftFates.release(claim)) events.draftFate(claim.ownerKey, claim.accountId, { draftId: claim.draftId, state: 'open' });
+}
+
 async function saveDraft(payload, acc, previousUid) {
   const previous = previousDraft(payload, acc, previousUid);
   assertComposePayload(payload); // a 400 with a reason, not a TypeError 500 from Buffer.from
@@ -5493,7 +5516,10 @@ async function saveDraft(payload, acc, previousUid) {
     inReplyTo: payload.inReplyTo || undefined,
     references: payload.references || undefined,
     priority: ['high', 'low'].includes(payload.priority) ? payload.priority : undefined,
-    headers: payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : undefined,
+    headers: {
+      ...(payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : {}),
+      ...(draftFates.cleanId(payload.draftId) ? { [draftFates.HEADER]: payload.draftId } : {}),
+    },
     subject: payload.subject || '',
     html: payload.html || undefined,
     text: payload.text || undefined,
@@ -5530,6 +5556,7 @@ async function saveDraft(payload, acc, previousUid) {
     const { messages } = await imap.listMessages(acc.draftsFolder, { page: 1, pageSize: 1 });
     uid = messages[0]?.uid || null;
   }
+  draftFates.noteSaved(currentUser().userKey, payload.draftId, acc.id, uid);
   // Covers both callers below (manual/autosave via /api/drafts, and a
   // failed send's recovery copy via /api/send) with one line — currentUser()
   // resolves correctly either way: the /api/drafts route's ambient context
@@ -5577,6 +5604,9 @@ app.patch('/api/scheduled/:id', wrap(async (req, res) => {
 
 app.delete('/api/scheduled/:id', wrap(async (req, res) => {
   const payload = scheduledSend.cancel(currentUser().viewerKey, req.params.id);
+  // Taken back: whoever has the draft open somewhere may send it again.
+  releaseDraft(payload.draftClaim);
+  delete payload.draftClaim;
   res.json({ ok: true, payload });
 }));
 
@@ -5588,6 +5618,7 @@ scheduledSend.setHooks({
     const { acc, ownerUser } = resolveIdentityAndAccount(payload, { anyIdentity: true });
     return runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
   },
+  releaseDraft,
   markOriginal: async (original) => {
     const target = resolveOriginalTarget(original);
     if (target) await markOriginal(target);
@@ -5807,10 +5838,37 @@ app.post('/api/send', wrap(async (req, res) => {
   // From the outbox of a device that was offline: it sends again whatever it got
   // no answer for, including a message that did arrive. Once is enough. Here and
   // not further up: a request refused above has sent nothing.
-  if (payload.sendKey) {
-    const key = String(payload.sendKey).slice(0, 100);
-    delete payload.sendKey;
-    if (!cache.claimFilterSend(currentUser().viewerKey, '', key, 'outbox')) return res.json({ queued: true, already: true });
+  const sendKey = payload.sendKey ? String(payload.sendKey).slice(0, 100) : '';
+  delete payload.sendKey;
+  if (sendKey && !cache.claimFilterSend(currentUser().viewerKey, '', sendKey, 'outbox')) return res.json({ queued: true, already: true });
+  // Resolved with the caller's own access, like originalTarget below.
+  const previous = previousDraft(payload, acc);
+  // Held back for a moment ("undo send"), see below.
+  const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
+  // The same draft may be open in a second window or on another device, and may
+  // have been sent there (server/draftFates.js). After the key above, so that the
+  // repetition of a send that did arrive is recognised as that; the key is given
+  // back when nothing is sent. Nothing between here and the three exits below
+  // may wait, or two windows could both get through.
+  const { resend } = payload;
+  delete payload.resend;
+  delete payload.draftClaim; // ours to say, never the browser's
+  payload.draftId = draftFates.cleanId(payload.draftId) || undefined;
+  if (payload.draftId) {
+    const home = previous || { acc, ownerUser };
+    const got = draftFates.claim(userKey(home.ownerUser.username), payload.draftId, {
+      state: payload.sendAt ? 'scheduled' : undoSeconds ? 'queued' : 'sending',
+      at: payload.sendAt ? Number(payload.sendAt) || Date.now() : Date.now(),
+      to: payload.to,
+      resend,
+    });
+    if (got.fate) {
+      if (sendKey) cache.releaseFilterSend(currentUser().viewerKey, '', sendKey, 'outbox');
+      return res.status(409).json({ error: draftFates.reason(got.fate), draftFate: got.fate });
+    }
+    payload.draftClaim = { ...got.claim, accountId: home.acc.id };
+    const fate = { draftId: payload.draftId, state: payload.sendAt ? 'scheduled' : 'sent', at: payload.sendAt ? Number(payload.sendAt) : Date.now() };
+    events.draftFate(payload.draftClaim.ownerKey, home.acc.id, fate);
   }
   // The Message-ID, minted now — before the message is held back, queued or
   // sent — so that whichever of the three exits below it takes, the id rides
@@ -5823,8 +5881,6 @@ app.post('/api/send', wrap(async (req, res) => {
     const domain = from.includes('@') ? from.split('@').pop().replace(/[^A-Za-z0-9.-]/g, '') : '';
     payload.messageId = `<${crypto.randomUUID()}@${domain || 'hmelj.local'}>`;
   }
-  // Resolved with the caller's own access, like originalTarget below.
-  const previous = previousDraft(payload, acc);
   // Only the values the composer offers; anything else means no reminder.
   if (!followUps.ALLOWED_DAYS.includes(Number(payload.followUpDays))) delete payload.followUpDays;
   // Resolved here, while the request's own ALS context is still the caller's —
@@ -5850,7 +5906,6 @@ app.post('/api/send', wrap(async (req, res) => {
   // the browser so the window is honoured even when the tab is closed a second
   // after Send: the message is already on the server's queue, and closing the
   // tab simply means nobody takes the offer.
-  const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
   if (undoSeconds > 0) {
     const rec = scheduledSend.schedule(currentUser().viewerKey, { ...payload, undo: true }, Date.now() + undoSeconds * 1000);
     await dropPreviousDraft(previous);
@@ -5860,7 +5915,13 @@ app.post('/api/send', wrap(async (req, res) => {
   }
 
   if (payload.sendAt) {
-    const rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt);
+    let rec;
+    try { rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt); }
+    catch (e) { // not a date, too far ahead: nothing is on its way
+      if (sendKey) cache.releaseFilterSend(currentUser().viewerKey, '', sendKey, 'outbox');
+      releaseDraft(payload.draftClaim);
+      throw e;
+    }
     // The draft this was composed from is finished with, exactly as it would be
     // after an immediate send.
     await dropPreviousDraft(previous);
@@ -5880,6 +5941,7 @@ app.post('/api/send', wrap(async (req, res) => {
   const ownerKey = userKey(ownerUser.username);
   try {
     const sent = await sendMail(payload);
+    draftFates.settle(payload.draftClaim, 'sent');
     // The reminder starts now that the message has really gone — and only
     // then: a send that failed leaves nothing to follow up on. Never allowed to
     // fail the send itself.
@@ -5913,6 +5975,7 @@ app.post('/api/send', wrap(async (req, res) => {
       accountId: acc.id,
       accountLabel: acc.label,
     });
+    releaseDraft(payload.draftClaim);
     // Preserved exactly like a failed autosave would be — replacing the
     // compose window's own draft copy in place if it had one, never both a
     // stale draft AND a lost message.
@@ -5958,6 +6021,7 @@ sync.start();
 jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is
 // disabled — a scheduled message must still go out on a cache-less instance.
+draftFates.markInterrupted();
 scheduledSend.start();
 // Snoozed mail comes back on its own timer, for the same reason scheduled
 // sending has one: it must work whether or not the cache is enabled, so it does

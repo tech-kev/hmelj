@@ -54,6 +54,7 @@ const SHELL = [
   '/js/analytics.js',
   '/js/tasks.js',
   '/js/proofread.js',
+  '/js/draftFate.js',
   '/js/compose.js',
   // Before app.js, which calls Calendar.init() at boot: a missing precache
   // entry means the global is undefined offline and the whole app dies on that

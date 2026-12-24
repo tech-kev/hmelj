@@ -218,8 +218,11 @@ const Compose = (() => {
   // checks itself against: a save or an attachment that comes back after the
   // window has moved on must not end up in the next message. `key` names the
   // message on this device's offline queue (outbox.js), where it has no uid.
-  let draft = { uid: null, accountId: null, key: '' }; // nothing open yet
-  function newDraft(savedUid = null, accountId = null) { return { uid: savedUid, accountId, key: uid() }; }
+  // `id` names the draft itself, in every window and on every device it is open
+  // in, through all its copies: by it the server knows that it has been sent
+  // already (server/draftFates.js).
+  let draft = { uid: null, accountId: null, key: '', id: '' }; // nothing open yet
+  function newDraft(savedUid = null, accountId = null, id = '') { return { uid: savedUid, accountId, key: uid(), id: id || uid() }; }
   // Attachments still on their way in (a forward's, a reopened draft's), as one
   // promise, or null. Sending or saving waits for it: without that, a forward
   // sent quickly went out without its files, and said nothing.
@@ -919,6 +922,7 @@ const Compose = (() => {
     refreshContacts();
     attachments = [];
     draft = newDraft();
+    DraftFate.note(null);
     partsLoading = null;
     replyMeta = null;
     prefilledRecipients = [];
@@ -1300,6 +1304,7 @@ const Compose = (() => {
       ? { inReplyTo: p.inReplyTo, references: p.references, original: p.original }
       : null;
     prefilledRecipients = p.prefilledRecipients || [];
+    if (p.draftId) draft.id = p.draftId; // still the same draft, wherever else it is open
     dirty = true;
     // open() takes its pristine snapshot one tick from now; this has to land
     // AFTER that. The message has already been removed from the queue, so a
@@ -1337,7 +1342,7 @@ const Compose = (() => {
       // matches neither opens under the usual identity, as it always did.
       ...draftSender(msg),
     });
-    draft = newDraft(msg.uid, accountOf(msg));
+    draft = newDraft(msg.uid, accountOf(msg), msg.draftId);
     // After open(), which clears it — same ordering, and the same reason, as
     // reply() and forward() above.
     const inReplyTo = link?.inReplyTo || msg.inReplyTo || undefined;
@@ -2879,10 +2884,17 @@ const Compose = (() => {
   /** What every save and send says about the copy it replaces — with the
    *  account it is in, since another sender may have been picked meanwhile. */
   function previousCopy(d) {
-    return { draftKey: d.key, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined };
+    return { draftKey: d.key, draftId: d.id, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined };
   }
 
   /** A draft queued offline has reached the server (outbox.js#replay). */
+  /** Something happened to a draft in another window (app.js, `draft-fate`). Not
+   *  for this window's own send or discard: that is about to close it. */
+  function draftFate(fate) {
+    if (el().hidden || sending || draft.leaving || !fate?.draftId || fate.draftId !== draft.id) return;
+    DraftFate.note(fate);
+  }
+
   function draftStored(key, uid, accountId) {
     if (key && draft.key === key) { draft.uid = uid; draft.accountId = accountId; }
   }
@@ -2903,7 +2915,7 @@ const Compose = (() => {
     Promise.resolve(inFlightSave)
       .then(() => API.saveDraft({ ...p, ...(partial ? { draftKey: mine.key } : previousCopy(mine)) }, acctId))
       .then(() => { toast(I18n.t('The message you were writing is in Drafts'), 5000); loadFolders(); })
-      .catch((e) => toast(`${I18n.t('Draft save failed: ')}${e.message}`, 60000, () => reopen(p), I18n.t('Open')));
+      .catch((e) => toast(`${I18n.t('Draft save failed: ')}${e.message}`, 60000, () => reopen({ ...p, draftId: mine.id }), I18n.t('Open')));
   }
 
   function clearEditors() {
@@ -2928,6 +2940,7 @@ const Compose = (() => {
     FromPicker.close();
     el().hidden = true;
     draft = newDraft(); // whatever is still under way for this message comes too late
+    DraftFate.note(null);
     partsLoading = null;
     // Nothing of a finished message stays behind in a hidden window — not its
     // quote, whose images would go on loading, and not its attachments.
@@ -2977,6 +2990,7 @@ const Compose = (() => {
     // decides (wrongly) that there's nothing to delete.
     if (inFlightSave) await inFlightSave;
     window.Outbox?.dropDraft?.(draft.key);
+    draft.leaving = true;
     if (draft.uid) {
       const draftUid = draft.uid;
       const acctId = draft.accountId || currentIdentity().accountId || state.accounts[0]?.id;
@@ -3386,8 +3400,9 @@ const Compose = (() => {
     sending = true;
     try {
       if (inFlightSave) await inFlightSave;
-      await API.send({ ...p, ...previousCopy(draft), sendAt: at },
+      const r = await DraftFate.send({ ...p, ...previousCopy(draft), sendAt: at },
         currentIdentity().accountId || state.accounts[0]?.id);
+      if (!r) return; // sent elsewhere already, and once is enough: everything stays as it is
       dirty = false;
       noteFollowUpArmed(p);
       noteSenderUsed(p);
@@ -3494,7 +3509,8 @@ const Compose = (() => {
         // itself, so it's recoverable exactly like a normal autosave would
         // be. Either way, no separate client-side draft cleanup needed
         // anymore — dropped the old post-send deleteMsgs call here.
-        const r = await API.send({ ...p, ...previousCopy(draft) }, currentIdentity().accountId || state.accounts[0]?.id);
+        const r = await DraftFate.send({ ...p, ...previousCopy(draft) }, currentIdentity().accountId || state.accounts[0]?.id);
+        if (!r) return; // sent elsewhere already, and once is enough: everything stays as it is
         dirty = false;
         noteFollowUpArmed(p);
         noteSenderUsed(p);
@@ -3685,7 +3701,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, closePicker, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
+  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, draftFate, setIdentities, setTemplates, requestClose, closePicker, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see

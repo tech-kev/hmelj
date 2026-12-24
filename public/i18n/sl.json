@@ -2184,7 +2184,23 @@
     "First turn on “Keep mail available offline”": "Najprej vklopi »Ohrani pošto dosegljivo brez povezave«",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Nečesa v odhodni pošti ni bilo mogoče izvesti. Odpri odhodno pošto, tam je razlog.",
     "[blocked image]": "[blokirana slika]",
-    "Saved back to Drafts.": "Znova shranjeno med osnutke."
+    "Saved back to Drafts.": "Znova shranjeno med osnutke.",
+    "This draft was discarded ({time}).": "Ta osnutek je bil zavržen ({time}).",
+    "This draft is already scheduled ({time}, to {to}).": "Ta osnutek je že načrtovan za pošiljanje ({time}, za {to}).",
+    "This draft is already scheduled ({time}).": "Ta osnutek je že načrtovan za pošiljanje ({time}).",
+    "This draft has already been sent ({time}, to {to}).": "Ta osnutek je že bil poslan ({time}, za {to}).",
+    "This draft has already been sent ({time}).": "Ta osnutek je že bil poslan ({time}).",
+    "Send it anyway?": "Ga vseeno pošljem?",
+    "Send it once more anyway?": "Ga vseeno pošljem še enkrat?",
+    "Draft was discarded": "Osnutek je bil zavržen",
+    "Already scheduled": "Že načrtovano",
+    "Already sent": "Že poslano",
+    "Send again": "Pošlji še enkrat",
+    "Your text here is kept.": "Vaše besedilo tukaj ostane.",
+    "This draft was discarded on another device": "Ta osnutek je bil zavržen na drugi napravi",
+    "This draft is already scheduled to be sent": "Ta osnutek je že načrtovan za pošiljanje",
+    "This draft may already have been sent": "Ta osnutek je bil morda že poslan",
+    "This draft has already been sent": "Ta osnutek je že bil poslan"
   },
   "prefixes": [
     [

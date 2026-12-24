@@ -4785,7 +4785,10 @@ function renderOutbox() {
 function outboxMenuItems(op) {
   const items = [];
   if (Connection.isOnline()) {
-    items.push({ icon: 'send', label: I18n.t('Try again now'), onClick: () => Outbox.retry(op.id) });
+    items.push({ icon: 'send', label: I18n.t('Try again now'), onClick: async () => {
+      if (op.draftFate && !await DraftFate.ask(op.draftFate)) return;
+      Outbox.retry(op.id, { resend: op.draftFate?.token });
+    } });
   }
   if (op.type === 'send' || op.type === 'draft') {
     // Back into the composer with everything it was written with — the same
@@ -6083,6 +6086,10 @@ function connectEvents() {
   // A background task moved on (server/jobs.js) — see js/tasks.js.
   eventSource.addEventListener('job', (e) => {
     try { Tasks.onEvent(JSON.parse(e.data)); } catch { /* the poll in tasks.js catches up */ }
+  });
+  // The draft that is open here was sent or discarded in another window.
+  eventSource.addEventListener('draft-fate', (e) => {
+    try { Compose.draftFate(JSON.parse(e.data)); } catch { /* the server still asks on Send */ }
   });
   // A message sent from here was refused after the composer had closed.
   eventSource.addEventListener('send-failed', (e) => {

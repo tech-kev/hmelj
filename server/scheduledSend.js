@@ -31,6 +31,7 @@ import { listUsers, runAsUser, userKey } from './session.js';
 import { sendMail } from './smtpClient.js';
 import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
+import * as draftFates from './draftFates.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
 import * as events from './events.js';
@@ -278,6 +279,7 @@ export function reschedule(uKey, id, sendAt) {
   rec.state = 'pending';
   rec.unresolved = false;
   writeRecord(uKey, rec);
+  draftFates.settle(rec.payload?.draftClaim, 'scheduled', rec.sendAt);
   wake();
   return summarize(rec);
 }
@@ -287,7 +289,7 @@ export function reschedule(uKey, id, sendAt) {
  * would be a cycle. Injected instead, the same way sync.js hands idle.js its
  * activity callback. Both are best-effort: a failure in either must not turn a
  * sent message into a retry. */
-let hooks = { saveFailedDraft: null, markOriginal: null };
+let hooks = { saveFailedDraft: null, markOriginal: null, releaseDraft: null };
 export function setHooks(h) { hooks = { ...hooks, ...h }; }
 
 /* ---------- the runner ---------- */
@@ -353,6 +355,8 @@ async function attemptSend(uKey, user, rec) {
   } catch (e) {
     return void onFailure(uKey, user, rec, e);
   }
+
+  draftFates.settle(rec.payload.draftClaim, 'sent');
 
   // A follow-up starts from the moment the message really went out — for a
   // scheduled one that is now, not when Send was pressed hours ago, and for an
@@ -426,6 +430,7 @@ function onFailure(uKey, user, rec, e) {
  */
 async function giveUp(uKey, user, rec, e, permanent) {
   const subject = rec.payload.subject || '(no subject)';
+  hooks.releaseDraft?.(rec.payload.draftClaim);
   try {
     if (hooks.saveFailedDraft) await runAsUser(user, () => hooks.saveFailedDraft(rec.payload));
   } catch (e2) {
@@ -460,6 +465,7 @@ function resolveInterrupted() {
       if (rec.state !== 'sending' || rec.unresolved) continue;
       rec.unresolved = true;
       writeRecord(uKey, rec);
+      draftFates.settle(rec.payload?.draftClaim, 'unsure', rec.lastAttemptAt);
       sslog.warn(`Scheduled message ${rec.id} was interrupted mid-send — needs a decision`);
       userLog.record(uKey, {
         level: 'warn',

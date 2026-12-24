@@ -2184,7 +2184,23 @@
     "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
     "[blocked image]": "[blockiertes Bild]",
-    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert."
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert.",
+    "This draft was discarded ({time}).": "Dieser Entwurf wurde verworfen ({time}).",
+    "This draft is already scheduled ({time}, to {to}).": "Dieser Entwurf ist schon zum Senden geplant ({time}, an {to}).",
+    "This draft is already scheduled ({time}).": "Dieser Entwurf ist schon zum Senden geplant ({time}).",
+    "This draft has already been sent ({time}, to {to}).": "Dieser Entwurf wurde schon gesendet ({time}, an {to}).",
+    "This draft has already been sent ({time}).": "Dieser Entwurf wurde schon gesendet ({time}).",
+    "Send it anyway?": "Trotzdem senden?",
+    "Send it once more anyway?": "Trotzdem noch einmal senden?",
+    "Draft was discarded": "Entwurf wurde verworfen",
+    "Already scheduled": "Schon geplant",
+    "Already sent": "Schon gesendet",
+    "Send again": "Noch einmal senden",
+    "Your text here is kept.": "Dein Text hier bleibt erhalten.",
+    "This draft was discarded on another device": "Dieser Entwurf wurde auf einem anderen Gerät verworfen",
+    "This draft is already scheduled to be sent": "Dieser Entwurf ist schon zum Senden geplant",
+    "This draft may already have been sent": "Dieser Entwurf wurde vielleicht schon gesendet",
+    "This draft has already been sent": "Dieser Entwurf wurde schon gesendet"
   },
   "prefixes": [
     [

@@ -5592,3 +5592,14 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   /* A filter's name before its buttons, which then share the next line. */
   .f-row .row > b.grow { flex: 1 1 60%; }
 }
+
+/* ===== Senden (SOF-214) =====
+   The line in the composer that says the draft went out in another window
+   (js/draftFate.js). In the flow, never over what is being written. */
+.compose-note {
+  display: flex; align-items: flex-start; gap: 10px; flex: 0 0 auto; margin: 8px 12px 0; padding: 9px 12px;
+  border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--text);
+  font-size: calc(13px * var(--ui-scale)); line-height: 1.4;
+}
+.compose-note[hidden], .compose-window.minimized .compose-note { display: none; }
+.compose-note .app-icon { flex: none; margin-top: 2px; color: var(--danger); }

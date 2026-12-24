@@ -2184,7 +2184,23 @@
     "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
     "[blocked image]": "[image bloquée]",
-    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons.",
+    "This draft was discarded ({time}).": "Ce brouillon a été supprimé ({time}).",
+    "This draft is already scheduled ({time}, to {to}).": "L’envoi de ce brouillon est déjà programmé ({time}, à {to}).",
+    "This draft is already scheduled ({time}).": "L’envoi de ce brouillon est déjà programmé ({time}).",
+    "This draft has already been sent ({time}, to {to}).": "Ce brouillon a déjà été envoyé ({time}, à {to}).",
+    "This draft has already been sent ({time}).": "Ce brouillon a déjà été envoyé ({time}).",
+    "Send it anyway?": "L’envoyer quand même ?",
+    "Send it once more anyway?": "L’envoyer encore une fois quand même ?",
+    "Draft was discarded": "Brouillon supprimé",
+    "Already scheduled": "Déjà programmé",
+    "Already sent": "Déjà envoyé",
+    "Send again": "Envoyer à nouveau",
+    "Your text here is kept.": "Votre texte ici est conservé.",
+    "This draft was discarded on another device": "Ce brouillon a été supprimé sur un autre appareil",
+    "This draft is already scheduled to be sent": "L’envoi de ce brouillon est déjà programmé",
+    "This draft may already have been sent": "Ce brouillon a peut-être déjà été envoyé",
+    "This draft has already been sent": "Ce brouillon a déjà été envoyé"
   },
   "prefixes": [
     [

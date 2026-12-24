@@ -2184,7 +2184,23 @@
     "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
     "[blocked image]": "[blocked image]",
-    "Saved back to Drafts.": "Saved back to Drafts."
+    "Saved back to Drafts.": "Saved back to Drafts.",
+    "This draft was discarded ({time}).": "This draft was discarded ({time}).",
+    "This draft is already scheduled ({time}, to {to}).": "This draft is already scheduled ({time}, to {to}).",
+    "This draft is already scheduled ({time}).": "This draft is already scheduled ({time}).",
+    "This draft has already been sent ({time}, to {to}).": "This draft has already been sent ({time}, to {to}).",
+    "This draft has already been sent ({time}).": "This draft has already been sent ({time}).",
+    "Send it anyway?": "Send it anyway?",
+    "Send it once more anyway?": "Send it once more anyway?",
+    "Draft was discarded": "Draft was discarded",
+    "Already scheduled": "Already scheduled",
+    "Already sent": "Already sent",
+    "Send again": "Send again",
+    "Your text here is kept.": "Your text here is kept.",
+    "This draft was discarded on another device": "This draft was discarded on another device",
+    "This draft is already scheduled to be sent": "This draft is already scheduled to be sent",
+    "This draft may already have been sent": "This draft may already have been sent",
+    "This draft has already been sent": "This draft has already been sent"
   },
   "prefixes": [
     [
