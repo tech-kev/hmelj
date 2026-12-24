@@ -17,12 +17,27 @@ const A = { id: 'a', label: 'Privat', email: 'a@x.example', color: '#123', unsee
 const B = { id: 'b', label: '<b>Arbeit', email: 'b@x.example', color: '#456', unseen: 0 };
 const C = { id: 'c', label: 'Verein', email: 'c@x.example', color: '#789', unseen: 1 };
 
+// As much of a DOM as render() touches: the drawn buttons, read out of the HTML.
+class Btn {
+  constructor(id) { this.dataset = { acct: id }; this.attr = {}; this.cls = new Set(); this.dot = { hidden: true }; this.shown = 0; this.classList = { toggle: (c, on) => (on ? this.cls.add(c) : this.cls.delete(c)) }; }
+  setAttribute(k, v) { this.attr[k] = v; }
+  removeAttribute(k) { delete this.attr[k]; }
+  scrollIntoView() { this.shown++; }
+}
+class Host {
+  constructor() { this.hidden = true; this.html = ''; this.draws = 0; this.btns = []; this.name = {}; }
+  set innerHTML(v) { this.html = v; this.draws++; this.btns = [...v.matchAll(/class="as-other" data-acct="([^"]*)"/g)].map((m) => new Btn(m[1])); this.name = {}; }
+  get innerHTML() { return this.html; }
+  addEventListener() {}
+  querySelectorAll() { return this.btns; }
+}
+
 function make(accounts, { stored = null, mobile = true, storageThrows = false } = {}) {
   const store = new Map(stored ? [['hmelj-start-account', stored]] : []);
   const guard = () => { if (storageThrows) throw new Error('private mode'); };
   const cls = new Set();
   const nodes = {
-    '#acct-switch': { hidden: true, innerHTML: '', addEventListener() {} },
+    '#acct-switch': new Host(),
     '#msg-list': { classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c) } },
     '#btn-acct-switch': {},
   };
@@ -30,7 +45,7 @@ function make(accounts, { stored = null, mobile = true, storageThrows = false } 
   const state = { currentAccount: 'all', currentFolder: 'INBOX', starredOnly: false, query: '' };
   let sheet = null;
   const ctx = vm.createContext({
-    state, $: (s) => nodes[s] ?? null,
+    state, $: (s, root) => (root instanceof Btn ? root.dot : s === '.as-name' ? root.name : nodes[s] ?? null),
     localStorage: { getItem: (k) => { guard(); return store.get(k) ?? null; }, setItem: (k, v) => { guard(); store.set(k, v); } },
     esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), escAttr: (s) => String(s).replace(/</g, '&lt;').replace(/"/g, '&quot;'),
     iconHtml: (n) => `<i ${n}></i>`, activeAccounts: () => accounts, unreadTotal: () => 4, isMobileViewport: () => mobile,
@@ -93,12 +108,24 @@ console.log('what is drawn');
   m.state.currentAccount = 'b';
   m.S.render();
   const h = m.nodes['#acct-switch'];
-  ok(!h.hidden && h.innerHTML.includes('&lt;b>Arbeit') && !h.innerHTML.includes('<b>Arbeit'), 'the current account, its name escaped');
-  ok((h.innerHTML.match(/class="as-other"/g) || []).length === 2 && !h.innerHTML.includes('data-acct="b"'), 'the others beside it, not itself');
-  ok((h.innerHTML.match(/as-dot/g) || []).length === 2, 'a dot only where something is unread');
-  h.innerHTML = 'untouched';
-  m.S.render();
-  ok(h.innerHTML === 'untouched', 'an unchanged state does not replace the buttons under a finger');
+  ok(!h.hidden && h.name.textContent === '<b>Arbeit' && !h.innerHTML.includes('<b>Arbeit'), 'the current account by name, as text');
+  const order = () => h.btns.map((b) => b.dataset.acct).join('');
+  const lit = () => h.btns.filter((b) => b.cls.has('on') && b.attr['aria-current'] === 'true').map((b) => b.dataset.acct).join('');
+  ok(order() === 'abc' && lit() === 'b', 'every account, the current one among them and marked');
+  ok(h.btns.map((b) => b.dot.hidden).join() === 'false,true,false', 'a dot only where something is unread');
+  const before = h.btns;
+  for (const id of ['c', 'a', 'b']) {
+    m.state.currentAccount = id;
+    m.S.render();
+    ok(order() === 'abc' && lit() === id && h.btns === before, `on to ${id}: same buttons at the same places, only the mark moves`);
+  }
+  B.unseen = 5; m.S.render(); B.unseen = 0;
+  ok(h.draws === 1 && !h.btns[1].dot.hidden && h.btns[1].attr['aria-label'].endsWith('{n} unread'.replace('{n}', '5')), 'a new count is painted on, not drawn anew');
+  const shown = h.btns[1].shown; m.S.render();
+  ok(shown > 0 && h.btns[1].shown === shown, 'the chosen one is brought into sight once, not with every repaint');
+  m.state.currentAccount = 'all'; m.S.render();
+  ok(order() === 'abc' && lit() === '' && h.name.textContent === 'All accounts', 'All accounts: the same strip, none marked');
+  m.state.currentAccount = 'b'; m.S.render();
   m.S.openSheet();
   const rows = m.sheet().items.filter((i) => i.label);
   ok(rows.length === 5, 'the sheet: three accounts, All inboxes, Manage accounts');

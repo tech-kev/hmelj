@@ -5592,3 +5592,29 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   /* A filter's name before its buttons, which then share the next line. */
   .f-row .row > b.grow { flex: 1 1 60%; }
 }
+
+/* ===== Operation: dialogs, accounts, holidays, filters (SOF-215) ===== */
+/* The account whose folders are on screen: ringed avatar. Its whole head is
+   lit instead while its tree is folded away (.active above). */
+.acct-head.current .acct-avatar { box-shadow: 0 0 0 2px var(--sidebar-ring, var(--bg)), 0 0 0 4px var(--accent); }
+.acct-head.active .acct-avatar { box-shadow: none; }
+.acct-head .acct-chev { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.acct-head .acct-chev:hover { background: var(--hover); color: var(--text); }
+.acct-chev:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 900px) {
+  .acct-head { --sidebar-ring: var(--surface); }
+  .acct-head .acct-chev { width: 44px; height: 44px; margin: 0; }
+
+  /* Account switcher: the avatars take what they need, up to three fifths of
+     the row, and the name gets the rest — so neither moves when the name
+     changes. More than fit: the strip scrolls. */
+  .as-current { flex: 1 1 0; min-width: 0; padding-left: 5px; }
+  .as-quick {
+    flex: 0 1 auto; max-width: 64%; margin-left: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    touch-action: pan-x pan-y;
+  }
+  .as-quick::-webkit-scrollbar { display: none; }
+  .as-quick .as-other { flex: none; }
+  .as-other.on .acct-avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  .as-dot[hidden] { display: none; }
+}

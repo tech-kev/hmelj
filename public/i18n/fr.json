@@ -2184,7 +2184,9 @@
     "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
     "[blocked image]": "[image bloquée]",
-    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons.",
+    "Discard your input?": "Abandonner votre saisie ?",
+    "What you typed here has not been saved.": "Ce que vous avez saisi ici n’est pas encore enregistré."
   },
   "prefixes": [
     [

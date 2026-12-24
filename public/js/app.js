@@ -460,9 +460,12 @@ function refreshOpenMessageFonts() {
 }
 
 /* ---------- theme picker dialog ---------- */
+let themePickerFocus = null;
 function closeThemePicker() {
   $('#theme-picker-backdrop')?.remove();
   document.removeEventListener('keydown', themePickerEscHandler);
+  themePickerFocus?.();
+  themePickerFocus = null;
 }
 function themePickerEscHandler(e) { if (e.key === 'Escape') closeThemePicker(); }
 
@@ -483,6 +486,7 @@ function showThemePicker() {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop dialog-backdrop';
   backdrop.id = 'theme-picker-backdrop';
+  themePickerFocus = Dialog.keepFocus('#btn-user-menu');
   backdrop.innerHTML = `
     <div class="modal dialog" role="dialog" aria-modal="true">
       <div class="dialog-title">${I18n.t('Theme')}</div>
@@ -528,7 +532,7 @@ function showThemePicker() {
   backdrop.querySelector('#theme-custom-bg').addEventListener('input', updateCustom);
   backdrop.querySelector('#theme-custom-fg').addEventListener('input', updateCustom);
   backdrop.querySelector('.dialog-cancel').addEventListener('click', closeThemePicker);
-  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeThemePicker(); });
+  Dialog.onOutsideClick(backdrop, closeThemePicker);
   document.addEventListener('keydown', themePickerEscHandler);
 }
 
@@ -1114,6 +1118,14 @@ function folderLabel(f) {
   return I18n.lang() !== 'en' && isDefault?.test(f.name) ? I18n.t(name) : f.name;
 }
 
+/** The same for a whole path: "Posteingang/Rechnungen" rather than
+ *  "INBOX/Rechnungen". Only its first and last part can be ours to name. */
+function folderPathLabel(f) {
+  const inside = /^INBOX(?=[^\p{L}\p{N}])/iu;
+  const path = folderLabel(f) === f.name || !f.name || !f.path.endsWith(f.name) ? f.path : f.path.slice(0, -f.name.length) + folderLabel(f);
+  return f.path.toUpperCase() === 'INBOX' ? folderLabel(f) : path.replace(inside, () => I18n.t('Inbox'));
+}
+
 /** One row of the fixed views. */
 function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
   const li = document.createElement('li');
@@ -1230,7 +1242,12 @@ function renderAccounts() {
     sidebarShapeSig = shape;
     const scroller = host.closest('.sidebar-scroll');
     const keep = scroller?.scrollTop || 0;
+    // The keyboard stays on the control that was just pressed.
+    const at = host.contains(document.activeElement) ? document.activeElement : null;
+    const part = at && ['acct-toggle', 'acct-chev', 'tree-main', 'tree-chev', 'row-more'].find((c) => at.classList.contains(c));
+    const { acct: atAcct, path: atPath } = at?.closest('[data-acct]')?.dataset || {};
     buildAccountStacks(host);
+    if (part) [...host.querySelectorAll('.' + part)].find((b) => { const d = b.closest('[data-acct]').dataset; return d.acct === atAcct && d.path === atPath; })?.focus({ preventScroll: true });
     if (scroller) scroller.scrollTop = keep;
     // A stack is open whose folders were never fetched (first time opened, or
     // remembered open from an earlier visit): fetch, then draw again.
@@ -1268,21 +1285,27 @@ function buildAccountStacks(host) {
     const head = document.createElement('div');
     head.className = 'acct-head';
     head.dataset.acct = a.id;
-    head.innerHTML = `<button type="button" class="acct-toggle"${single ? '' : ` aria-expanded="${open}"`} title="${escAttr(shareTip || a.email || '')}">`
+    head.innerHTML = `<button type="button" class="acct-toggle" title="${escAttr(shareTip || a.email || '')}">`
       + `<span class="acct-avatar" style="--acct:${escAttr(a.color || '')}" aria-hidden="true" data-no-i18n>${esc(([...(a.label || '?')][0] || '?').toUpperCase())}</span>`
       + `<span class="acct-text"><span class="acct-name" id="${escAttr(nameId)}" data-no-i18n>${esc(a.label)}</span>`
       + `<span class="acct-mail" data-no-i18n>${esc(a.email || '')}</span></span></button>`
       + markers
       + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Account menu'))}" title="${escAttr(I18n.t('Account menu'))}">${iconHtml('more')}</button>`
-      + (single ? '' : `<span class="acct-chev" aria-hidden="true">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</span>`);
+      + (single ? '' : `<button type="button" class="acct-chev" aria-expanded="${open}" aria-label="${escAttr(`${I18n.t(open ? 'Collapse' : 'Expand')}: ${a.label}`)}" title="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}" data-no-i18n>${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`);
     const menuAt = (x, y) => showAccountMenu(a.id, x, y);
+    // Name and address open the account's Inbox and unfold it; folding away is
+    // the arrow's alone, so a second click on the name loses nothing.
     $('.acct-toggle', head).addEventListener('click', () => {
       if (single) { openSmartInbox(); return; }
+      setOpenFlags([[treeKey(a.id), true]]);
+      openAccountFolder(a.id, 'INBOX');
+    });
+    $('.acct-chev', head)?.addEventListener('click', () => {
       setOpenFlags([[treeKey(a.id), !open]]);
       renderAccounts();
     });
-    // The arrow and the count beside it are not part of that button (the menu
-    // button sits between them), but look like it.
+    // The count beside it is not part of that button (the menu button sits
+    // between them), but looks like it.
     head.addEventListener('click', (e) => { if (!e.target.closest('button')) $('.acct-toggle', head).click(); });
     $('.row-more', head).addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -1326,7 +1349,7 @@ function folderRow(a, n, depth) {
     + (kids
       ? `<button type="button" class="tree-chev" aria-expanded="${open}" aria-label="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`
       : '<span class="tree-chev" aria-hidden="true"></span>')
-    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f, a), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
+    + `<button type="button" class="tree-main" title="${escAttr(name === f.path ? name : `${name} (${f.path})`)}" data-no-i18n>${iconHtml(folderIcon(f, a), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
     + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Folder menu'))}" title="${escAttr(I18n.t('Folder menu'))}">${iconHtml('more')}</button>`;
   if (kids) {
     $('.tree-chev', li).addEventListener('click', () => {
@@ -1422,6 +1445,14 @@ function paintSidebarActive() {
   }
   for (const li of $$('#account-list li.tree-row')) {
     mark(li, !saved && li.dataset.acct === cur && li.dataset.path === folder);
+  }
+  // Whose folder it is; the head itself is lit while its tree is folded away.
+  for (const head of $$('#account-list .acct-head')) {
+    const on = !saved && head.dataset.acct === cur && !singleAccount();
+    head.classList.toggle('current', on);
+    head.classList.toggle('active', on && head.closest('.acct-stack').classList.contains('shut'));
+    const b = $('.acct-toggle', head);
+    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
   }
   for (const li of $$('#saved-list > li')) mark(li, saved && li.dataset.path === savedSearchPath(saved));
   paintRail();
@@ -10124,9 +10155,12 @@ async function moveFolderTo(path, newParent, d, leaf, accountId = state.currentA
 }
 
 /* ---------- view headers dialog ---------- */
+let headersDialogFocus = null;
 function closeHeadersDialog() {
   $('#headers-dialog-backdrop')?.remove();
   document.removeEventListener('keydown', headersDialogEscHandler);
+  headersDialogFocus?.();
+  headersDialogFocus = null;
 }
 function headersDialogEscHandler(e) { if (e.key === 'Escape') closeHeadersDialog(); }
 
@@ -10140,6 +10174,7 @@ async function showHeadersDialog(msg) {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop dialog-backdrop';
   backdrop.id = 'headers-dialog-backdrop';
+  headersDialogFocus = Dialog.keepFocus();
   backdrop.innerHTML = `
     <div class="modal dialog" role="dialog" aria-modal="true">
       <div class="dialog-title">${I18n.t('Message headers')}</div>
@@ -10180,7 +10215,7 @@ async function showHeadersDialog(msg) {
     a.remove();
   });
   backdrop.querySelector('.dialog-cancel').addEventListener('click', closeHeadersDialog);
-  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeHeadersDialog(); });
+  Dialog.onOutsideClick(backdrop, closeHeadersDialog);
   document.addEventListener('keydown', headersDialogEscHandler);
 }
 

@@ -4011,12 +4011,16 @@ const Settings = (() => {
           everything: root.querySelector('#ap-all')?.checked !== false,
           pubIds: [...root.querySelectorAll('.ap-pub')].filter((b) => b.checked).map((b) => b.value),
         }),
+        // Without a collection picked it would be the opposite of what was meant:
+        // to the server an empty list is "all of them", which is what every password
+        // was before this choice existed — see appPasswords.create.
+        validate: (root) => {
+          const some = (sel) => [...root.querySelectorAll(sel)].some((b) => b.checked);
+          const nothing = !some('#ap-scope-cal, #ap-scope-card') || (root.querySelector('#ap-all')?.checked === false && !some('.ap-pub'));
+          return nothing ? I18n.t('Choose at least one thing for it to reach') : '';
+        },
       });
-    if (!vals || vals === 'cancel') return;
-    // Without a collection picked it would be the opposite of what was meant:
-    // to the server an empty list is "all of them", which is what every password
-    // was before this choice existed — see appPasswords.create.
-    if (!vals.scopes.length || (!vals.everything && !vals.pubIds.length)) { toast(I18n.t('Choose at least one thing for it to reach')); return; }
+    if (!vals) return;
     try {
       const { secret } = await API.createAppPassword(vals.label, vals.scopes, vals.everything ? [] : vals.pubIds);
       await loadAppPasswords();
@@ -4029,6 +4033,7 @@ const Settings = (() => {
       // on every platform; run() focuses and selects the first field for us, so
       // the common case is one keystroke.
       await Dialog.alert('', {
+        keep: true,
         title: I18n.t('Your new app password'),
         bodyHtml: `
           <p class="dialog-message">${esc(I18n.t('Copy it now — it is not stored in a form that can be shown again.'))}</p>
@@ -4100,6 +4105,7 @@ const Settings = (() => {
   function showRecoveryCodes(codes) {
     const list = codes.map((c) => `<li>${esc(c)}</li>`).join('');
     return Dialog.alert('', {
+      keep: true,
       title: I18n.t('Recovery codes'),
       bodyHtml: `<p class="set-hint" style="margin-top:0">${esc(I18n.t('Save these somewhere safe. Each one signs you in once if you lose your authenticator — this is the only time they are shown.'))}</p>
         <ul class="totp-codes">${list}</ul>
@@ -4138,6 +4144,7 @@ const Settings = (() => {
        ${error ? `<p class="set-hint" role="alert" style="color:var(--danger)">${esc(error)}</p>` : ''}`,
       {
         okLabel: I18n.t('Turn on'),
+        keep: true, // the key on screen is new every time, and the phone may have it already
         getValue: (root) => root.querySelector('#totp-code').value.trim(),
         onOpen: (root) => {
           // The URI carries the secret, so it is built by the server and only
@@ -7206,6 +7213,7 @@ const Settings = (() => {
     showPage(!narrow() || !!startTab);
     clearSearch();
     const activeBtn = paintActiveTab();
+    giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     document.getElementById('settings-modal').hidden = false;
     renderTab();
     body().scrollTop = 0;
@@ -7242,8 +7250,22 @@ const Settings = (() => {
     return choice !== 'save' || saveEditors(dirty);
   }
 
+  /** A click beside the window: the same as its X, except that the pages with a
+   *  form of their own (the account form, a password, the administration) ask
+   *  before what was typed there goes. Filters, contacts and the other editors
+   *  are asked about by close() itself. */
+  async function closeFromOutside() {
+    if (narrow()) return; // full screen there; the rest is the strip under the status bar
+    if (FORM_TABS.has(tab) && typedHere?.() && !await Dialog.discardTyped()) return;
+    close();
+  }
+  const FORM_TABS = new Set(['accounts', 'security', 'admin']);
+  let typedHere = null, giveFocusBack = null;
+
   function hide() {
     document.getElementById('settings-modal').hidden = true;
+    giveFocusBack?.();
+    giveFocusBack = null;
     // The font size previews while it is typed (see renderAppearance); put
     // the saved one back in case the last keystrokes never became a change.
     applyUiFont();
@@ -7452,6 +7474,8 @@ const Settings = (() => {
     document.getElementById('btn-settings-close').addEventListener('click', close);
     document.getElementById('btn-settings-close-nav').addEventListener('click', close);
     document.getElementById('btn-settings-back').addEventListener('click', backToList);
+    typedHere = Dialog.watchTyping(body());
+    Dialog.onOutsideClick(document.getElementById('settings-modal'), closeFromOutside);
     // Crossing the phone breakpoint with Settings open (rotating a tablet):
     // a desktop always shows both panes, a phone the page it was on.
     matchMedia('(max-width: 900px)').addEventListener('change', () => showPage(true));
