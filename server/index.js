@@ -15,7 +15,8 @@ import * as imap from './mailClient.js';
 import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
-import { isSafePostTarget, parseMailto, pickUnsubscribeAnchor, ONE_CLICK_BODY } from './unsubscribe.js';
+import { pickUnsubscribeAnchor } from './unsubscribe.js';
+import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
@@ -72,7 +73,7 @@ import * as scheduledSend from './scheduledSend.js';
 import * as snooze from './snooze.js';
 import * as exportLib from './export.js';
 import * as accountOverrides from './accountOverrides.js';
-import { currentUser, runAsAccount, runWithAccount, userKey } from './session.js';
+import { currentUser, runAsAccount, runAsViewer, runWithAccount, userKey } from './session.js';
 import { listPresets, savePreset, deletePreset } from './presets.js';
 import * as fonts from './fonts.js';
 import * as cache from './cache.js';
@@ -80,6 +81,8 @@ import * as sync from './sync.js';
 import * as push from './push.js';
 import * as contentCache from './contentCache.js';
 import * as events from './events.js';
+import * as jobs from './jobs.js';
+import * as bulkJobs from './bulkJobs.js';
 import * as scope from './scope.js';
 import * as unread from './unread.js';
 import * as holidays from './holidays.js';
@@ -791,6 +794,7 @@ app.delete('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {
     // Only after deleteUser succeeded — it refuses the last admin and oneself,
     // and none of this must happen then. A user's leftovers keyed by their
     // NAME would otherwise pass to whoever takes that name next.
+    jobs.forgetUser(target.id);
     const grants = accounts.forgetDeletedUser(uKey, target.id, accountIds);
     if (config.cacheEnabled) cache.deleteUserKey(uKey);
     sync.reschedule();
@@ -1705,6 +1709,15 @@ function shortenSubjects(messages, fallbackAccountId = null) {
   });
 }
 
+/** Every answer a list route gives — each has several exits, live and cached —
+ *  shows the mailbox as the running background jobs will leave it, so a mass
+ *  delete's messages do not come back with the next refresh
+ *  (bulkJobs.js#overlayList). */
+function withPendingJobs(res, scope) {
+  const json = res.json.bind(res);
+  res.json = (body) => json(bulkJobs.overlayList(body, scope));
+}
+
 app.get('/api/unified/:box', wrap(async (req, res) => {
   // Express's default weak-ETag/conditional-GET handling can otherwise let the browser
   // go on trusting a previous answer for the same URL+query without even asking the
@@ -1712,6 +1725,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // (see that route's own comment); this endpoint changes on every new/read/deleted
   // message just as often and had no such protection.
   res.set('Cache-Control', 'no-store');
+  withPendingJobs(res);
   const box = req.params.box; // inbox | sent
   const page = +(req.query.page || 1);
   const list = accounts.listAccounts().filter((a) => !a.disabled);
@@ -3172,6 +3186,12 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
 }));
 app.post('/api/folders/:path/empty', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  // The web app always asks for this: a full Trash takes minutes to expunge.
+  if (req.body?.background) {
+    return res.status(202).json(bulkJobs.startMail({ op: 'expunge' }, {
+      resolve: { kind: 'all', folder: path }, params: { folder: path, whole: true },
+    }));
+  }
   const result = await imap.emptyFolder(path);
   // Otherwise the emptied messages and stale total/unseen counts linger in
   // the message list and folder badges until the next background sync tick.
@@ -3194,7 +3214,7 @@ app.post('/api/folders/:path/empty', wrap(async (req, res) => {
  */
 app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.path);
-  const { before, dryRun = false } = req.body || {};
+  const { before, dryRun = false, background = false } = req.body || {};
   if (!before) return res.status(400).json({ error: 'Pick a date' });
 
   const acc = accounts.currentAccount();
@@ -3212,6 +3232,12 @@ app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   try { cutoff = archive.startOfDay(before); } catch (e) { return res.status(400).json({ error: e.message }); }
 
   if (dryRun) return res.json({ count: await archive.countOlderThan(folder, cutoff), target });
+
+  if (background) {
+    return res.status(202).json(bulkJobs.startMail({ op: 'move', target }, {
+      resolve: { kind: 'older', folder, before: cutoff.toISOString() }, params: { folder, archive: true },
+    }));
+  }
 
   const acctId = currentUserAccountId();
   const { moved } = await archive.sweepFolder({ uKey, acctId, folder, target, before: cutoff });
@@ -3453,14 +3479,67 @@ app.post('/api/analytics/query', wrap(async (req, res) => {
 app.post('/api/analytics/delete', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
-  const { filter, selection, dryRun } = req.body || {};
-  const result = await analytics.deleteMatching(uKey, acc, {
-    // The same zone as the query above: one day off would delete other messages
-    // than the ones reviewed.
-    filter: filter && { ...filter, timezone: viewerTimezone(req) }, selection, dryRun: !!dryRun,
-  });
+  const { selection, dryRun, background } = req.body || {};
+  // The same zone as the query above: one day off would delete other messages
+  // than the ones reviewed.
+  const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
+  // What was confirmed is resolved here, in the request; the deleting itself
+  // goes on by itself (server/bulkJobs.js).
+  if (background && !dryRun) return res.status(202).json(startAnalyticsJob('delete', acc, { filter, selection }));
+  const result = await analytics.deleteMatching(uKey, acc, { filter, selection, dryRun: !!dryRun });
   if (!dryRun) events.broadcastForAccount(uKey, acc.id);
   res.json(result);
+}));
+
+/** A background job over whatever this filter or selection comes to. `senders`
+ *  is what lets the Subscriptions page say whose mail is on its way out. */
+function startAnalyticsJob(op, acc, req, extra = {}) {
+  const plan = analytics.planDelete(currentUser().userKey, acc.id, { ...req, skipFolders: extra.skipFolders });
+  const senders = (Array.isArray(req.filter?.fromAny) ? req.filter.fromAny : []).map((a) => String(a).toLowerCase());
+  return bulkJobs.startMail({ op, target: extra.target, groups: plan.groups }, {
+    senders, params: { ...(senders.length ? { senders: senders.length } : {}), ...(senders.length === 1 ? { name: senders[0] } : {}), ...(extra.target ? { archive: true } : {}) },
+  });
+}
+
+/** "Archive all their mail" for a set of senders: into the account's Archive
+ *  folder, leaving alone what is not incoming mail or already thrown away. */
+app.post('/api/analytics/archive', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  const uKey = currentUser().userKey;
+  const { selection, dryRun } = req.body || {};
+  const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
+  const target = refileFolderFor(acc, 'archive', uKey);
+  if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
+  const specials = cache.getFolders(uKey, acc.id)
+    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse)).map((f) => f.path);
+  const skipFolders = [...new Set([target, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  if (dryRun) {
+    const { groups, ...plan } = analytics.planDelete(uKey, acc.id, { filter, selection, skipFolders });
+    return res.json({ dryRun: true, target, ...plan });
+  }
+  res.status(202).json(startAnalyticsJob('move', acc, { filter, selection }, { target, skipFolders }));
+}));
+
+/**
+ * Leave many newsletters at once. `dryRun` answers what that would come to —
+ * how many Hmelj can leave by itself, how many need their website — for the one
+ * confirmation; without it the job starts. See bulkJobs.js for what the
+ * deleteMode values promise.
+ */
+app.post('/api/analytics/unsubscribe', wrap(async (req, res) => {
+  const { addresses, deleteMode, dryRun } = req.body || {};
+  if (dryRun) {
+    const { senders, kinds, messages } = await bulkJobs.planUnsubscribe(addresses);
+    return res.json({ dryRun: true, senders: senders.length, kinds, messages });
+  }
+  res.status(202).json(await bulkJobs.startUnsubscribe({ addresses, deleteMode }));
+}));
+
+/** How each bulk sender can be left, for the rows that do not know yet. Asked
+ *  once the list is on screen, since it may have to read headers. */
+app.post('/api/analytics/subscriptions/methods', wrap(async (req, res) => {
+  const infos = await analytics.resolveUnsubscribe(currentUser().userKey, accounts.currentAccount().id);
+  res.json({ methods: Object.fromEntries([...infos].map(([a, i]) => [a, i?.method || 'none'])) });
 }));
 
 // wrap()ped, unlike its older neighbours: a missing ?account= throws, and an
@@ -3475,8 +3554,68 @@ app.get('/api/analytics/subscriptions', wrap(async (req, res) => {
     // no subscriptions", which is not what is true.
     detectable: !['ews', 'graph'].includes(acc.type),
     archiveFolder: acc.archiveFolder || '',
+    // Senders a running job of this person is still busy with.
+    pending: bulkJobs.pendingSenders(currentUser().userId, acc.id),
   });
 }));
+
+// ---------- background jobs (server/jobs.js) ----------
+// Everything here is the signed-in person's own list, whatever ?account= says:
+// jobs are keyed by user id, and somebody else's id answers 404 like one that
+// never existed. Progress arrives over /api/events ('job').
+
+app.get('/api/jobs', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ jobs: jobs.list(currentUser().userId) });
+});
+
+/** One mass operation from the message list, on one account (?account=):
+ *  { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove }. */
+app.post('/api/jobs', wrap(async (req, res) => {
+  const { op } = req.body || {};
+  if (!['delete', 'move', 'flags'].includes(op)) return res.status(400).json({ error: 'Unknown operation' });
+  res.status(202).json(bulkJobs.startMail(req.body));
+}));
+
+/** The details: for an unsubscribe job, what became of each sender. */
+app.get('/api/jobs/:id', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const job = jobs.find(currentUser().userId, req.params.id);
+  res.json({
+    ...jobs.publicView(job),
+    ...(job.type === 'unsubscribe' ? { senders: jobs.items(job.id, 'sender').map(({ key, ...i }) => ({ address: key, ...i })) } : {}),
+  });
+}));
+app.post('/api/jobs/:id/cancel', wrap(async (req, res) => res.json(jobs.cancel(currentUser().userId, req.params.id))));
+app.post('/api/jobs/:id/retry', wrap(async (req, res) => res.json(jobs.retry(currentUser().userId, req.params.id))));
+
+/** Puts back what a finished job moved — as a job of its own, since it is
+ *  just as many messages. */
+app.post('/api/jobs/:id/undo', wrap(async (req, res) => {
+  const me = currentUser().userId;
+  const job = jobs.find(me, req.params.id);
+  if (['queued', 'running'].includes(job.status)) return res.status(409).json({ error: 'This task is still running' });
+  const access = jobs.accessFor(me, job.accountId);
+  const groups = job.state.undone ? [] : bulkJobs.undoGroups(job.id);
+  if (!access || !groups.length) return res.status(400).json({ error: 'Nothing left to undo' });
+  const started = runAsViewer(access.user, access.ownerKey, job.accountId, () => bulkJobs.startMail({ op: 'move', groups }, { params: { undo: true } }));
+  jobs.patchState(job.id, { undone: true });
+  res.status(202).json(started);
+}));
+
+/** The website of a sender that can only be left by hand was opened: written
+ *  down like the reading pane's own link is, by address from OUR record. */
+app.post('/api/jobs/:id/opened', wrap(async (req, res) => {
+  const job = jobs.find(currentUser().userId, req.params.id);
+  const item = jobs.items(job.id, 'sender').find((i) => i.key === req.body?.address);
+  if (!item?.url) return res.status(404).json({ error: 'No such task' });
+  const { key, ...rest } = item;
+  jobs.putItem(job.id, 'sender', key, { ...rest, opened: Date.now() });
+  res.json({ ok: true, ...rememberUnsubscribe(key, { method: 'open', target: item.url, url: item.url, source: 'header' }) });
+}));
+
+app.delete('/api/jobs', (req, res) => res.json({ removed: jobs.dismissFinished(currentUser().userId) }));
+app.delete('/api/jobs/:id', wrap(async (req, res) => { jobs.dismiss(currentUser().userId, req.params.id); res.json({ ok: true }); }));
 
 app.post('/api/analytics/clear', (req, res) => {
   analytics.clear(currentUser().userKey, accounts.currentAccount().id);
@@ -3638,6 +3777,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // browser-side staleness risk, this endpoint's contents change just as often.
   res.set('Cache-Control', 'no-store');
   const folder = decodeURIComponent(req.params.folder);
+  withPendingJobs(res, { accountId: currentUser().accountId, folder });
   const settings = store.getSettings();
   const page = parseInt(req.query.page || '1', 10);
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || settings.messagesPerPage);
@@ -4260,55 +4400,19 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
 
   const sender = senderKeyOf(msg);
   // Written down under the SENDER, so every message from this newsletter says
-  // so afterwards — not just the one the button was on. `extra` carries what
+  // so afterwards — not just the one the button was on. The outcome carries what
   // actually happened (the HTTP status, the address the mail went from), which
   // is what "it said it sent something, no idea what" was missing.
-  const done = (method, detail, extra = {}) => {
-    userLog.record(currentUser().viewerKey, {
-      level: 'info', category: 'send', message: `Unsubscribed from ${detail}`,
-      detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
-    });
-    const entry = { at: Date.now(), method, target: detail, sender, ...extra };
-    if (sender) store.saveUnsubscribes({ ...store.getUnsubscribes(), [sender]: entry });
-    res.json({ ok: true, ...entry });
-  };
-
-  if (info.method === 'post') {
-    // Re-checked rather than trusted from the parse: this is the one outbound
-    // request in the app whose address comes out of a message.
-    if (!isSafePostTarget(info.http)) return res.status(400).json({ error: 'Unsubscribe address refused' });
-    const r = await fetch(info.http, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: ONE_CLICK_BODY,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(15000),
-    });
-    // A 2xx is the sender saying it is done. Anything else is reported as-is
-    // rather than dressed up: "unsubscribed" when nothing happened is worse
-    // than an error, because nobody checks twice.
-    if (!r.ok) return res.status(502).json({ error: `The sender's server answered ${r.status}` });
-    return done('post', new URL(info.http).hostname, { status: r.status, url: info.http });
-  }
-
-  if (info.method === 'mail') {
-    const parts = parseMailto(info.mailto);
-    if (!parts) return res.status(400).json({ error: 'Unsubscribe address refused' });
-    const identity = store.getIdentities().find((i) => i.accountId === acc.id) || null;
-    await sendMail({
-      identityId: identity?.id,
-      to: parts.to,
-      subject: parts.subject,
-      text: parts.body,
-    });
-    return done('mail', parts.to, { from: identity?.email || acc.email || '', subject: parts.subject });
-  }
-
+  const outcome = await performUnsubscribe(info, acc);
+  userLog.record(currentUser().viewerKey, {
+    level: 'info', category: 'send', message: `Unsubscribed from ${outcome.target}`,
+    detail: msg.subject || null, accountId: acc.id, accountLabel: acc.label,
+  });
   // 'open' — the client opens the link itself, synchronously in the click, so
   // no pop-up blocker eats it. Recorded all the same: it is the only kind whose
   // outcome nobody here can know, and saying "you opened this on the 27th" is
   // still better than offering the button as though nothing had happened.
-  return done('open', info.http, { url: info.http, source: info.source || 'header' });
+  res.json({ ok: true, ...rememberUnsubscribe(sender, outcome) });
 }));
 
 /**
@@ -5674,6 +5778,8 @@ app.listen(config.port, config.host, () => {
 });
 
 sync.start();
+// Carries on with whatever a restart interrupted (server/jobs.js).
+jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is
 // disabled — a scheduled message must still go out on a cache-less instance.
 scheduledSend.start();

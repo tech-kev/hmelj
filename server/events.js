@@ -118,3 +118,28 @@ export function broadcastAnalytics(ownerUserKey, accountId, payload = {}) {
     if (!set.size) clients.delete(key);
   }
 }
+
+/**
+ * One background job moved on (server/jobs.js). Unlike the coarse events above
+ * this one carries its payload — the job as GET /api/jobs shows it — because
+ * the task pill is repainted several times a second and a fetch per tick would
+ * be the very load the job was moved into the background to avoid.
+ *
+ * Goes to the person who started the job and to nobody else: `viewerKey` is
+ * THEIR key, never a shared mailbox's owner's, so neither the owner nor the
+ * other grantees see somebody's jobs. Never throws, same as broadcast().
+ */
+export function sendJob(viewerKey, job) {
+  const set = clients.get(viewerKey);
+  if (!set || !set.size) return;
+  const data = JSON.stringify(job);
+  for (const res of set) {
+    try {
+      res.write(`event: job\ndata: ${data}\n\n`);
+    } catch (e) {
+      slog.debug(`Dropping a dead connection for ${viewerKey}:`, e.message);
+      set.delete(res);
+    }
+  }
+  if (!set.size) clients.delete(viewerKey);
+}

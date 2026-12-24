@@ -3530,7 +3530,8 @@ const Settings = (() => {
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {
         if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${b.dataset.path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
-        try { let r; await withPickedAccount(async (acct) => { r = await API.emptyFolder(b.dataset.path, acct); }); toast(`Deleted ${r.deleted} message(s)`); }
+        // The server works through it by itself; the pill says how far it is.
+        try { await withPickedAccount(async (acct) => { Tasks.add(await API.emptyFolder(b.dataset.path, acct)); }); }
         catch (e) { toast('Empty failed: ' + e.message); }
       }));
       body().querySelectorAll('.fo-rename').forEach((b) => b.addEventListener('click', async () => {

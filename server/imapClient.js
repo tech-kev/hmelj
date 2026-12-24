@@ -990,6 +990,23 @@ export async function scanMessages(path, { sinceUid = 0, batchSize = SCAN_BATCH,
 }
 
 /**
+ * The List-Unsubscribe headers of the given messages: Map uid -> raw header
+ * text (both headers, folded as the server sent them). One FETCH for the lot,
+ * so the Subscriptions page can say how each of several hundred senders is left
+ * without opening a single message. IMAP only, like the scan flag it builds on.
+ */
+export async function fetchListHeaders(path, uids) {
+  if (!uids.length) return new Map();
+  return withMailbox(path, async (c) => {
+    const out = new Map();
+    for await (const msg of c.fetch(uids, { uid: true, headers: ['list-unsubscribe', 'list-unsubscribe-post'] }, { uid: true })) {
+      out.set(msg.uid, msg.headers?.toString() || '');
+    }
+    return out;
+  }, true);
+}
+
+/**
  * Cheap flag-only refresh for a specific set of already-cached UIDs — no
  * envelope, no bodystructure, just \Seen/\Flagged/\Answered/\Deleted, which
  * is a tiny fetch regardless of how many UIDs. This is what actually

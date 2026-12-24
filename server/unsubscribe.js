@@ -25,7 +25,7 @@
 // test/unsubscribe-test.mjs).
 
 /** Hosts a server-side POST must never be talked into reaching. */
-const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|\[?::1\]?|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/i;
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|\[|::1|0\.|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i;
 
 /**
  * Is this a URL the SERVER may POST to on the user's behalf?
@@ -38,6 +38,8 @@ const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|\[?::1\]?|127\.|10\.|19
  * whatever it can reach. Hostname-based, so it does not stop a public name
  * deliberately pointed at a private address; the same check is worth having
  * regardless, and anything stricter needs DNS resolution at request time.
+ * An IPv6 literal is refused outright: `[::ffff:7f00:1]` is one more spelling
+ * of 127.0.0.1, and no newsletter addresses its server that way.
  */
 export function isSafePostTarget(url) {
   let u;

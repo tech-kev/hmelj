@@ -17,8 +17,8 @@
 // Delegation only: `.msg-row[data-key]` in #msg-list, `.tree-row[data-path]
 // [data-acct]` and `.acct-head[data-acct]` in #sidebar. Nothing is bound to a
 // row. Nothing here moves mail either: every drop ends in the function the menu
-// entry for the same thing calls (app.js's moveRowTo/moveSelectionTo,
-// quickDelete/deleteSelection, quickRefile), so toast, undo, counters and the
+// entry for the same thing calls (app.js's moveRowTo,
+// quickDelete, quickRefile, actOnSelection), so toast, undo, counters and the
 // offline queue are theirs.
 //
 // The first half is pure functions over plain values — what is being dragged
@@ -326,21 +326,11 @@ const DragMove = (() => {
         // Dropping is deliberate and there is an undo, so it only asks where
         // the swipe asks too — and before a whole list, which goes further than
         // the rows on screen.
-        await deleteSelection({ only, confirm: d.allInList || !deleteIsReversible(d.m) });
-      } else if (action === 'move') await moveSelectionTo(path, { only });
-      else await refileSelection(action, account, only);
+        await actOnSelection({ op: 'delete', only, confirm: d.allInList || !deleteIsReversible(d.m) });
+      } else if (action === 'move') await actOnSelection({ op: 'move', target: path, only });
+      else await actOnSelection({ op: 'refile', box: action, target: path, only });
     }
     refreshOtherTree(account);
-  }
-
-  /** quickRefile for a selection: the same route, one call per folder. */
-  async function refileSelection(box, accountId, only) {
-    const keys = (await selectedKeys())?.filter(only);
-    if (!keys?.length) return;
-    const results = await runBatch(keys, (folder, u, acct) => API.refile(folder, u, box, false, acct), -1);
-    if (!results) return;
-    setSelectMode(false); closeMessage(); loadMessages(); scheduleReconcile(2);
-    offerUndoRefile({ box, here: false, accountId }, { moves: results.flatMap((g) => g.res?.moves || []) });
   }
 
   function init() {

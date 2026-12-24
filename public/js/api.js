@@ -265,7 +265,7 @@ const API = {
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
-    // Only "select all in this list" asks for bigger pages (app.js#selectedKeys).
+    // Only "select all in this list" asks for bigger pages (app.js#collectListKeys).
     if (opts.pageSize) q.set('pageSize', opts.pageSize);
     if (opts.q) q.set('q', opts.q);
     if (opts.unread) q.set('unread', '1');
@@ -448,12 +448,13 @@ const API = {
   folders: (accountId, { live = false } = {}) => API.get(API._acct('/api/folders' + (live ? '?live=1' : ''), accountId)),
   /** "Archive before…" — `dryRun` answers only how many would move, which is
    *  what the confirmation names before anything is touched. */
-  archiveBefore: (path, before, { dryRun = false, accountId } = {}) =>
-    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun }),
+  archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
+    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
   deleteFolder: (path, accountId) => API.del(API._acct('/api/folders/' + encodeURIComponent(path), accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
-  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId)),
+  /** Answers with a background task (see jobs below), not with the result. */
+  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),
   markFolderRead: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId)),
   markAccountRead: (accountId) => API.post(API._acct('/api/account/mark-read', accountId)),
   markAllAccountsRead: () => API.post('/api/unified/mark-read'),
@@ -469,8 +470,28 @@ const API = {
   anLargest: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/largest?sort=' + encodeURIComponent(sort || 'size') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 200) + '&offset=' + (offset || 0), accountId)),
   anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
   anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  // Each of these three answers a dryRun with numbers, and otherwise with the
+  // background task it started.
+  anDeleteJob: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), { ...body, background: true }),
+  anArchive: (accountId, body) => API.post(API._acct('/api/analytics/archive?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anUnsubscribe: (accountId, body) => API.post(API._acct('/api/analytics/unsubscribe', accountId), body),
+  anSubscriptionMethods: (accountId) => API.post(API._acct('/api/analytics/subscriptions/methods', accountId)),
   anClear: (accountId) => API.post(API._acct('/api/analytics/clear', accountId)),
   anSubscriptions: (accountId) => API.get(API._acct('/api/analytics/subscriptions', accountId)),
+
+  // Background tasks (server/jobs.js, public/js/tasks.js). The list is the
+  // signed-in person's own, whatever account is on screen; only starting one
+  // names a mail account.
+  jobs: () => API.get('/api/jobs'),
+  job: (id) => API.get('/api/jobs/' + encodeURIComponent(id)),
+  /** { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove } */
+  startJob: (accountId, body) => API.post(API._acct('/api/jobs', accountId), body),
+  jobCancel: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/cancel'),
+  jobRetry: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/retry'),
+  jobUndo: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/undo'),
+  jobOpened: (id, address) => API.post('/api/jobs/' + encodeURIComponent(id) + '/opened', { address }),
+  jobDismiss: (id) => API.del('/api/jobs/' + encodeURIComponent(id)),
+  jobsClear: () => API.del('/api/jobs'),
 
   messages: (folder, opts = {}, accountId) => {
     const q = new URLSearchParams();
