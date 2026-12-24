@@ -2671,7 +2671,7 @@
     ],
     [
       "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
-      "Microsoft refuse l’accès à cette boîte (403). Reconnectez-vous ou demandez à votre administrateur d’autoriser Hmelj."
+      "Microsoft refuse l’accès (403). Reconnectez-vous ou demandez à votre administrateur d’autoriser Hmelj."
     ],
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",

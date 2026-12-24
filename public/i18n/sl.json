@@ -2671,7 +2671,7 @@
     ],
     [
       "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
-      "Microsoft zavrača dostop do tega nabiralnika (403). Znova se prijavite ali prosite skrbnika, naj dovoli Hmelj."
+      "Microsoft zavrača dostop (403). Znova se prijavite ali prosite skrbnika, naj dovoli Hmelj."
     ],
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",

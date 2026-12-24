@@ -2671,7 +2671,7 @@
     ],
     [
       "^Microsoft refused this request \\(([\\s\\S]*?)\\)\\. That is almost always[\\s\\S]*$",
-      "Microsoft refused access to this mailbox (403). Sign in again, or ask your administrator to allow Hmelj."
+      "Microsoft refused access (403). Sign in again, or ask your administrator to allow Hmelj."
     ],
     [
       "^Microsoft Graph (\\d+): ([\\s\\S]*)$",
