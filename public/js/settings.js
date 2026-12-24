@@ -3339,7 +3339,11 @@ const Settings = (() => {
         <p class="set-hint" style="grid-column:auto;margin:8px 0 0">${I18n.t('0 is off. Once a day, mail older than this moves from the Inbox and its subfolders into the Archive folder above — never from Sent, Drafts, Trash, Junk or Snoozed. Each sweep is written to the Log tab.')}</p>
       </div>` : `<p class="set-hint" style="grid-column:auto">${I18n.t("This account is shared with you — pick which of its folders show in your own sidebar. The owner's settings (special folders, sync) aren't shown here.")}</p>`}
       <div class="card-list">
-      ${folderList.map((f) => `<div class="card"><div class="row">
+      ${folderList.map((f) => {
+        // The same folders the sidebar's menu leaves alone: mail is filed into
+        // them by path, so one that vanishes takes the next message with it.
+        const fixed = isProtectedFolder(f.path, foldersAccountId) ? `disabled title="${escAttr(I18n.t('Special folders cannot be renamed or deleted'))}"` : '';
+        return `<div class="card"><div class="row">
         <span>${esc(f.path)}</span>
         ${f.unseen != null ? `<span class="set-hint" style="margin:0">${f.total} msgs, ${f.unseen} unread</span>` : ''}
         ${/* A real folder on the server — which is the point, so a snoozed
@@ -3354,10 +3358,11 @@ const Settings = (() => {
         <label class="mini-toggle" title="${f.system ? escAttr(I18n.t('Hmelj manages this folder')) : (!isOwner && f.hiddenByOwner ? escAttr(I18n.t("Hidden by this account's owner")) : '')}">
           <input type="checkbox" class="fo-show" data-path="${escAttr(f.path)}" ${f.hidden || f.system ? '' : 'checked'} ${f.system || (!isOwner && f.hiddenByOwner) ? 'disabled' : ''}> ${I18n.t('Show in sidebar')}
         </label>
-        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" title="${I18n.t('Rename')}">${iconHtml('compose')}</button>
+        ${isOwner ? `<button class="icon-btn small fo-rename" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Rename')}"`}>${iconHtml('compose')}</button>
         <button class="icon-btn small fo-empty" data-path="${escAttr(f.path)}" title="${I18n.t('Empty')}">${iconHtml('trash')}</button>
-        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" title="${I18n.t('Delete')}" style="color:var(--danger)">${iconHtml('close')}</button>` : ''}
-      </div></div>`).join('')}
+        <button class="icon-btn small fo-del" data-path="${escAttr(f.path)}" ${fixed || `title="${I18n.t('Delete')}" style="color:var(--danger)"`}>${iconHtml('close')}</button>` : ''}
+      </div></div>`;
+      }).join('')}
       </div>
       ${isOwner ? `<p><button class="link-btn" id="fo-add">+ Create folder</button></p>` : ''}`;
 

@@ -2105,7 +2105,8 @@
     "This is the first message": "C’est le premier message",
     "That is not a valid folder name": "Ce n'est pas un nom de dossier valide",
     "Delete the folder “{name}” and every message in it?": "Supprimer le dossier « {name} » et tous les messages qu'il contient ?",
-    "This cannot be empty": "Ce champ ne peut pas être vide"
+    "This cannot be empty": "Ce champ ne peut pas être vide",
+    "Special folders cannot be renamed or deleted": "Les dossiers spéciaux ne peuvent être ni renommés ni supprimés"
   },
   "prefixes": [
     [

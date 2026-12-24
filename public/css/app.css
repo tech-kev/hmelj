@@ -430,6 +430,8 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   font-size: calc(16px * var(--ui-scale)); color: var(--text-dim);
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 .icon-btn.small { width: 26px; height: 26px; font-size: calc(13px * var(--ui-scale)); }
 /* Checked/pressed state for an icon-btn used as a toggle (e.g. the list toolbar's
    Unread-only / Show-muted buttons) — same "selected chip" treatment as .msg-row.picked
