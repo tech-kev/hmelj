@@ -2149,7 +2149,8 @@
     "Unknown time zone": "Neznan časovni pas",
     "Delete “{title}”?": "Izbrišem »{title}«?",
     "Stop sharing {name}?": "Preneham deliti »{name}«?",
-    "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje."
+    "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje.",
+    "[blocked image]": "[blokirana slika]"
   },
   "prefixes": [
     [

@@ -2149,7 +2149,8 @@
     "Unknown time zone": "Unbekannte Zeitzone",
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
-    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt."
+    "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
+    "[blocked image]": "[blockiertes Bild]"
   },
   "prefixes": [
     [

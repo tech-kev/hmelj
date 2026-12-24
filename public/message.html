@@ -120,7 +120,10 @@
   API.account = parts[2] ? decodeURIComponent(parts[2]) : null;
   const view = document.getElementById('message-view');
   try {
-    const msg = await API.message(folder, uid, false);
+    // "Show images" reloads this page with the answer, for this message and
+    // this window only.
+    const imagesKey = 'hmelj-images:' + location.hash;
+    const msg = await API.message(folder, uid, sessionStorage.getItem(imagesKey) === '1');
     loaded = true; // from here on, a reconnect just drops the banner — no reload
     document.title = msg.subject + ' — Hmelj';
     const from = msg.from?.[0] || {};
@@ -143,12 +146,14 @@
             <div class="mv-sender-main">
               <div class="mv-from-line"><span class="mv-from-name" data-no-i18n>${esc(from.name || from.address || '')}</span></div>
               <div class="mv-to-line"><span class="mv-to">to ${esc(msg.to.map((t) => t.address).join(', '))}</span></div>
-              <div class="mv-date mv-date-under">${esc(new Date(msg.date).toLocaleString())}</div>
+              <div class="mv-date mv-date-under">${esc(new Date(msg.date).toLocaleString(settings.language || undefined, { dateStyle: 'medium', timeStyle: 'short', hour12: settings.timeFormat === '12' }))}</div>
             </div>
-            <div class="mv-sender-side"><span class="mv-date">${esc(new Date(msg.date).toLocaleString())}</span>
+            <div class="mv-sender-side"><span class="mv-date">${esc(new Date(msg.date).toLocaleString(settings.language || undefined, { dateStyle: 'medium', timeStyle: 'short', hour12: settings.timeFormat === '12' }))}</span>
               <button type="button" class="icon-btn mv-popout-zoom" id="btn-text-size" title="${escAttr(I18n.t('Text size'))}" aria-label="${escAttr(I18n.t('Text size'))}">${icon('text-size')}</button></div>
           </div>
         </div>
+        ${msg.blockedRemote > 0 ? `<div class="mv-banner"><span>${esc(I18n.t('{n} external image(s) blocked.').replace('{n}', msg.blockedRemote))}</span>
+          <span class="mv-banner-acts"><button type="button" class="btn-sm" id="btn-show-images">${esc(I18n.t('Show images'))}</button></span></div>` : ''}
         <div class="mv-body" id="mv-body-slot"></div>
         ${msg.attachments.length ? '<div class="mv-attachments">' + msg.attachments.map((a) =>
           `<a class="attach-chip" href="${escAttr(API.attachmentUrl(folder, uid, a.index))}" data-filename="${escAttr(a.filename)}" data-content-type="${escAttr(a.contentType || '')}" title="${escAttr(a.filename)}"><span class="attach-ico">${icon('file')}</span><span class="attach-text"><span class="attach-name" data-no-i18n>${esc(a.filename)}</span><span class="attach-size">${esc(size(a.size))}</span></span></a>`).join('') + '</div>' : ''}
@@ -179,6 +184,10 @@
       // inThread in app.js).
       expandQuote: true,
     }));
+    document.getElementById('btn-show-images')?.addEventListener('click', () => {
+      sessionStorage.setItem(imagesKey, '1');
+      location.reload();
+    });
     document.getElementById('btn-text-size').addEventListener('click', () => MessageZoom.open({ ms: 8000 }));
     // The main window's keys for this (shortcuts.js, which is not loaded here),
     // from this page and from inside the message.
@@ -196,12 +205,12 @@
     }));
     if (settings.autoMarkRead !== 'never' && settings.autoMarkRead !== 'manual') {
       const delay = settings.autoMarkRead === 'immediate' ? 0 : settings.autoMarkReadDelay * 1000;
-      setTimeout(() => API.flags(folder, [uid], ['\\\\Seen'], []).catch(() => {}), delay);
+      setTimeout(() => API.flags(folder, [uid], ['\\Seen'], []).catch(() => {}), delay);
     }
   } catch (e) {
     if (e.offline) { offlineView(); return; }
     document.title = 'Hmelj';
-    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(e.message) + '</p>';
+    view.innerHTML = '<p class="mv-error">' + esc(I18n.t('Error: ')) + esc(I18n.t(uid ? e.message : 'This message is no longer on the server — it was moved, deleted, or already answered.')) + '</p>';
   }
 })();
 </script>

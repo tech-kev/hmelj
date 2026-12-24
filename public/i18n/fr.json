@@ -2149,7 +2149,8 @@
     "Unknown time zone": "Fuseau horaire inconnu",
     "Delete “{title}”?": "Supprimer « {title} » ?",
     "Stop sharing {name}?": "Ne plus partager « {name} » ?",
-    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule."
+    "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule.",
+    "[blocked image]": "[image bloquée]"
   },
   "prefixes": [
     [

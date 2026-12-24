@@ -4182,7 +4182,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
           if (attribs.height) preserved.height = attribs.height;
           const sizeStyle = extractSizeStyle(attribs.style);
           if (sizeStyle) preserved.style = sizeStyle;
-          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || '[blocked image]', 'data-blocked-src': src, class: 'blocked-image' } };
+          return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || pushI18n.t(store.getSettings().language, '[blocked image]'), 'data-blocked-src': src, class: 'blocked-image' } };
         }
         const out = { ...attribs };
         delete out.srcset; // src has no http(s) scheme to anchor trust on — don't trust an unrelated srcset either
