@@ -1,0 +1,104 @@
+name: Android E2E
+
+# Nur für den Arbeitsbranch tmp/android-e2e: baut die Debug-APK, startet einen
+# Emulator samt Mock-Instanz und lässt test/android/run.mjs laufen.
+# Einzelne Abschnitte: in der Commit-Nachricht [e2e: login,offline] schreiben
+# oder beim manuellen Start das Feld "sections" ausfüllen.
+
+on:
+  push:
+    branches: [tmp/android-e2e]
+  workflow_dispatch:
+    inputs:
+      sections:
+        description: 'Abschnitte, mit Komma getrennt (leer = alle)'
+        default: ''
+      next:
+        description: 'Auch vorbereitete Abschnitte ohne NEXT-Eintrag (1 = ja)'
+        default: ''
+
+concurrency:
+  group: android-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Europe/Berlin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { java-version: '17', distribution: temurin }
+      - uses: actions/setup-node@v5
+        with: { node-version: '24', cache: npm }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { cache-read-only: false }
+
+      - name: Abschnitte bestimmen
+        env:
+          INPUT_SECTIONS: ${{ inputs.sections }}
+          INPUT_NEXT: ${{ inputs.next }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          fromMsg=$(printf '%s' "$MESSAGE" | sed -n 's/.*\[e2e: *\([a-z0-9, -]*\)\].*/\1/p' | head -1)
+          echo "E2E_SECTIONS=${INPUT_SECTIONS:-$fromMsg}" >> "$GITHUB_ENV"
+          case "$MESSAGE" in *'[next]'*) INPUT_NEXT=1;; esac
+          echo "E2E_NEXT=$INPUT_NEXT" >> "$GITHUB_ENV"
+
+      - run: npm ci --no-audit --no-fund
+      - name: Debug-APK
+        working-directory: Android
+        run: sh gradlew assembleDebug --console=plain
+
+      - name: KVM für den Emulator freigeben
+        run: '[ -w /dev/kvm ] || docker run --rm -v /dev:/hostdev alpine chmod 666 /hostdev/kvm; ls -l /dev/kvm'
+      - name: AVD-Schnappschuss
+        uses: actions/cache@v4
+        id: avd
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-35-google_apis-x86_64-pixel_6-v1
+      - name: Schnappschuss anlegen
+        if: steps.avd.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 3
+          ram-size: 4096M
+          disk-size: 6G
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: sleep 20
+
+      - name: Test auf dem Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 3
+          ram-size: 4096M
+          disk-size: 6G
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: node test/android/run.mjs --out e2e-out
+
+      - name: Zusammenfassung
+        if: always()
+        run: '[ -f e2e-out/summary.md ] && cat e2e-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: android-e2e, path: e2e-out/, retention-days: 14, if-no-files-found: warn }
