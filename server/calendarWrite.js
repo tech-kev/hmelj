@@ -576,7 +576,7 @@ async function tell(plan, { attendees, ...ctx }) {
  * Built from the form alone, a moved SERIES would start at whichever occurrence
  * happened to be open and forget every exception and deleted date it had.
  */
-async function copiedDocument(uKey, copyOf, { uid, next, organizer, timezone, backendFor, withSource }) {
+async function copiedDocument(uKey, copyOf, { next, organizer, own, timezone, backendFor, withSource }) {
   if (!copyOf) return null;
   const found = store.resolveCalendarFor(uKey, store.assertId(copyOf.calendarId));
   const row = found && cache.calendarEvent(uKey, found.calendar.id, String(copyOf.uid), '');
@@ -585,11 +585,14 @@ async function copiedDocument(uKey, copyOf, { uid, next, organizer, timezone, ba
   const occurrenceStart = Number(copyOf.occurrenceStart);
   const original = await withSource(uKey, source, (ctx) => currentDocument({ ...ctx, uKey }, backendFor(source.kind), calendar, row));
   const shown = calendarEvents.eventDetail(uKey, calendar.id, row.uid, { occurrenceStart, timezone });
-  const plan = planEdit({
+  const foreign = isForeign(shown.organizer, own);
+  const { ical } = planEdit({
     scope: 'all', original, occurrenceStart, next: normalizeInput(next, { existing: shown }), shown,
-    organizer: shown.organizer?.address ? null : organizer,
-  });
-  return patchEvent(plan.documents[0].ical, { UID: `UID:${uid}`, SEQUENCE: 'SEQUENCE:0' });
+    organizer: shown.organizer?.address ? null : organizer, foreign,
+  }).documents[0];
+  // A meeting somebody invited to stays theirs in another calendar too: only
+  // under its own uid do their updates still find it.
+  return { foreign, uid: row.uid, ical, as: (id) => patchEvent(ical, { UID: `UID:${id}`, ...(foreign ? {} : { SEQUENCE: 'SEQUENCE:0' }) }) };
 }
 
 export async function createEventFor(uKey, calendarId, input, { backendFor, withSource, organizer, own, timezone }) {
@@ -609,15 +612,20 @@ export async function createEventFor(uKey, calendarId, input, { backendFor, with
     return res;
   }
 
-  const uid = `${crypto.randomUUID()}@hmelj`;
-  const copied = await copiedDocument(uKey, input.copyOf, { uid, next: input, organizer, timezone, backendFor, withSource });
-  const ical = copied || serializeCalendar({ ...next, uid, sequence: 0, organizer });
+  let uid = `${crypto.randomUUID()}@hmelj`;
+  const copied = await copiedDocument(uKey, input.copyOf, { next: input, organizer, own, timezone, backendFor, withSource });
+  const ical = copied ? copied.as(uid) : serializeCalendar({ ...next, uid, sequence: 0, organizer });
 
-  const res = await withSource(uKey, source, (ctx) =>
-    backend.createEvent({ ...ctx, uKey }, calendar, { uid, ical }));
+  const write = (id, text) => withSource(uKey, source, (ctx) => backend.createEvent({ ...ctx, uKey }, calendar, { uid: id, ical: text }));
+  let res = null;
+  if (copied?.foreign) {
+    // Some servers want a uid once per account. Then the copy gets its own.
+    try { res = await write(copied.uid, copied.ical); uid = copied.uid; } catch (e) { clog.debug(`Could not keep the uid of a moved meeting: ${e.message}`); }
+  }
+  res ||= await write(uid, ical);
 
   // Filing somebody else's meeting in another calendar invites nobody to it.
-  if (!copied || !isForeign(parseCalendar(copied).events[0]?.organizer, own)) {
+  if (!copied?.foreign) {
     await itip.maybeInvite({
       uKey, backend, method: 'REQUEST', organizer,
       attendees: next.attendees, ical, summary: next.summary,

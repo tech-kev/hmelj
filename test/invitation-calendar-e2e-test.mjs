@@ -199,6 +199,16 @@ try {
       await until('the update after an edit', async () => at((await agenda('f@org'))[0]) === '01-14T15');
       assert.deepEqual((await agenda('f@org'))[0].alarms.map((x) => x.minutesBefore), [15]);
 
+      // Moved to another calendar, as the form does it: they still find it.
+      const [here] = await agenda('f@org');
+      const other = (await call('POST', '/api/calendars/sources', { kind: 'local', label: 'Zweiter' })).calendars[0].id;
+      const copy = await call('POST', '/api/calendar/events', { calendarId: other, summary: here.summary, start: here.start, end: here.end, copyOf: { calendarId: here.calendarId, uid: here.uid, occurrenceStart: here.start } });
+      assert.equal(copy.uid, 'f@org');
+      await call('DELETE', `/api/calendar/event/${here.calendarId}/${encodeURIComponent(here.uid)}?scope=all&start=${here.start}`);
+      await deliver(mail(PETRA, 'REQUEST', ics('REQUEST', 'f@org', { seq: 3, hour: 17 })));
+      await until('the update after a move', async () => at((await agenda('f@org'))[0]) === '01-14T17');
+      assert.equal((await agenda('f@org'))[0].calendarId, other);
+
       // Invited to two dates of a series, never to the series.
       for (const day of ['20', '21']) await answer(await deliver(mail(PETRA, 'REQUEST', ics('REQUEST', 'o@org', { day, rec: `202701${day}T090000Z` }))), 'accept', false);
       const lone = await agenda('o@org');
