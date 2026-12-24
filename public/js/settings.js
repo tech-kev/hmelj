@@ -560,7 +560,7 @@ const Settings = (() => {
     const el = document.getElementById('offline-usage');
     if (!el) return;
     const u = await Offline.usage();
-    const mb = (n) => (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+    const mb = (n) => I18n.num(n / 1024 / 1024, n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
     const lines = [
       // Two different counts on purpose, and the gap between them is the point:
       // an entry is a row in a message list (sender, subject, date — enough to
@@ -917,7 +917,7 @@ const Settings = (() => {
   function mb(bytes) {
     if (!bytes) return '0 MB';
     const m = bytes / 1024 / 1024;
-    return m < 0.1 ? '<0.1 MB' : `${m.toFixed(m < 10 ? 1 : 0)} MB`;
+    return m < 0.1 ? `<${I18n.num(0.1, 1)} MB` : `${I18n.num(m, m < 10 ? 1 : 0)} MB`;
   }
 
   /**

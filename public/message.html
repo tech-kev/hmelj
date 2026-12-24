@@ -148,7 +148,7 @@
     const ini = (words.length >= 2 ? words[0][0] + words[words.length - 1][0]
       : (words[0] || String(from.address || '?').split('@')[0]).slice(0, words.length ? 1 : 2)).toUpperCase();
     const icon = (n) => `<span class="app-icon" style="--icon:url(/images/${n}.svg)" aria-hidden="true"></span>`;
-    const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    const size = (n) => !n ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : I18n.num(n / 1048576, 1) + ' MB';
     // app.js#fmtDate({ long: true }): the chosen date and time format.
     const pad = (n) => String(n).padStart(2, '0');
     const when = (d) => {

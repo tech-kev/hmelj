@@ -1437,7 +1437,7 @@ function paintListTitle() {
   if (h.textContent !== title) h.textContent = title;
   const sub = $('#list-sub');
   sub.setAttribute('data-no-i18n', '');
-  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString()) : ''].filter(Boolean).join(' · ');
+  const text = [account, unread ? I18n.t('{n} unread').replace('{n}', unread.toLocaleString(I18n.lang())) : ''].filter(Boolean).join(' · ');
   if (sub.textContent !== text) sub.textContent = text;
 }
 
@@ -3720,7 +3720,7 @@ function fmtBytes(n) {
   if (!n) return '';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${I18n.num(n / 1024 / 1024, n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
 /** The icon (public/images/<name>.svg) a file type gets in the Attachments
@@ -5953,7 +5953,7 @@ function connectEvents() {
     const label = state.accounts.find((a) => a.id === d.accountId)?.label || '';
     if (d.error) toast(`${I18n.t('Analytics scan failed')} — ${label}: ${d.error}`, 6000);
     else if (d.cancelled) toast(`${I18n.t('Analytics scan stopped')} — ${label}`);
-    else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString()} ${I18n.t('messages indexed')}`, 6000);
+    else toast(`${I18n.t('Analytics scan finished')} — ${label}: ${(d.scanned || 0).toLocaleString(I18n.lang())} ${I18n.t('messages indexed')}`, 6000);
     Analytics.onScanFinished(d.accountId);
   });
   // A background task moved on (server/jobs.js) — see js/tasks.js.
@@ -6398,11 +6398,11 @@ function paintSelectAllBanner(pageAll, all) {
   const el = $('#select-all-banner');
   if (!el) return;
   if (!state.selectMode || !pageAll || !listHasMorePages()) { el.hidden = true; el.innerHTML = ''; return; }
-  const total = Number(state.total).toLocaleString();
+  const total = Number(state.total).toLocaleString(I18n.lang());
   el.innerHTML = all
     ? `<span>${esc(I18n.t('All {n} in this list are selected.').replace('{n}', total))}</span>
        <button class="link-btn" data-act="page">${esc(I18n.t('Select only this page'))}</button>`
-    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString()))}</span>
+    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString(I18n.lang())))}</span>
        <button class="link-btn" data-act="list">${esc(I18n.t('Select all {n} in this list').replace('{n}', total))}</button>`;
   el.hidden = false;
 }
@@ -7391,7 +7391,7 @@ function renderPager(data) {
   $('#pg-next', pager)?.addEventListener('click', () => { state.page++; loadMessages(); });
   $('#pager-total', pager)?.addEventListener('click', () => {
     const msg = I18n.t('{cached} messages are cached locally for fast browsing. {total} total on the mail server.')
-      .replace('{cached}', data.total.toLocaleString()).replace('{total}', data.realTotal.toLocaleString());
+      .replace('{cached}', data.total.toLocaleString(I18n.lang())).replace('{total}', data.realTotal.toLocaleString(I18n.lang()));
     Dialog.alert(msg, { title: I18n.t('Cached messages') });
   });
   placePagerRow();
@@ -7965,7 +7965,7 @@ function syncReadingNav() {
   const at = rows.findIndex((x) => x.key === state.openKey);
   const paging = listPaging(rows.length);
   const p = SinglePane.position(at, paging);
-  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString()).replace('{n}', p.n.toLocaleString()) : '';
+  pos.textContent = p ? I18n.t('{i} of {n}').replace('{i}', p.i.toLocaleString(I18n.lang())).replace('{n}', p.n.toLocaleString(I18n.lang())) : '';
   const known = at >= 0 || state.openRowIndex >= 0;
   for (const [act, delta] of [['prev', -1], ['next', 1]]) {
     const b = $(`#message-view .mv-tb-nav[data-act="${act}"]`);
@@ -10222,7 +10222,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
   if (!total) return toast('Nothing selected');
   if (op === 'delete' && confirm) {
     // The whole list is counted in rows, and a row can be a conversation.
-    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString())
+    const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString(I18n.lang()))
       : total === 1 ? I18n.t('Delete this message?') : I18n.t('Delete {n} messages?').replace('{n}', total);
     if (!await Dialog.confirm(msg, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
   }

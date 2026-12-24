@@ -36,7 +36,7 @@ function make(accounts, { stored = null, mobile = true, storageThrows = false } 
     iconHtml: (n) => `<i ${n}></i>`, activeAccounts: () => accounts, unreadTotal: () => 4, isMobileViewport: () => mobile,
     switchAccount: async (id, f) => { calls.push([id, f]); state.currentAccount = id; state.currentFolder = f; },
     openCtxMenu: (items, x, y, o) => { sheet = { items, o }; }, syncFilterButtons: () => calls.push('filter'),
-    Settings: { open: (t) => calls.push('settings:' + t) }, I18n: { t: (s) => s }, matchMedia: () => ({ addEventListener() {} }),
+    Settings: { open: (t) => calls.push('settings:' + t) }, I18n: { t: (s) => s, lang: () => 'en' }, matchMedia: () => ({ addEventListener() {} }),
   });
   vm.runInContext(src + '\nthis.S = AccountSwitcher;', ctx);
   return { S: ctx.S, state, store, nodes, calls, cls, sheet: () => sheet };

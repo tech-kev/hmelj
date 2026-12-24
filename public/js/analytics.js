@@ -103,9 +103,9 @@ const Analytics = (() => {
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let i = 0, v = n;
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+    return `${v >= 100 || i === 0 ? Math.round(v) : I18n.num(v, 1)} ${units[i]}`;
   }
-  function fmtNum(n) { return (n || 0).toLocaleString(); }
+  function fmtNum(n) { return (n || 0).toLocaleString(I18n.lang()); }
   function fmtWhen(ms) { return ms ? dayOf(ms) : ''; }
   function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
   /** For values going into a quoted HTML attribute — esc() alone leaves double
@@ -420,7 +420,7 @@ const Analytics = (() => {
         </label>
         <div class="an-sub-meta">
           <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
-          <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString() : '0'}</b></span>
+          <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString(I18n.lang()) : '0'}</b></span>
           <span>${esc(I18n.t('Read'))} <b>${r.readShare}%</b></span>
           <span>${esc(I18n.t('Latest'))} <b>${fmtWhen(r.lastDate)}</b></span>
           ${subStateHtml(r)}
