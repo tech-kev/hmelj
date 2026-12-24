@@ -2111,7 +2111,25 @@
     "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
     "Generic IMAP server": "Generic IMAP server",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail."
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
+    "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.",
+    "Reload now": "Reload now",
+    "Reload anyway?": "Reload anyway?",
+    "What you have not saved yet in the open window will be lost.": "What you have not saved yet in the open window will be lost.",
+    "The message you are writing could not be saved to Drafts. Reloading would lose it.": "The message you are writing could not be saved to Drafts. Reloading would lose it.",
+    "The message you were writing is in Drafts": "The message you were writing is in Drafts",
+    "Allowed: {min} to {max}": "Allowed: {min} to {max}",
+    "Hmelj calendar": "Hmelj calendar",
+    "Google Calendar": "Google Calendar",
+    "Google Contacts": "Google Contacts",
+    "Del": "Del",
+    "Ctrl": "Ctrl",
+    "My contacts": "My contacts",
+    "No senders selected": "No senders selected",
+    "That code was already used — wait for the next one": "That code was already used — wait for the next one",
+    "Device": "Device",
+    "This file is not a font": "This file is not a font",
+    "Your mailbox password": "Your mailbox password"
   },
   "prefixes": [
     [

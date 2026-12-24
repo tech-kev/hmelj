@@ -2111,7 +2111,25 @@
     "The username is your full e-mail address (e.g. name.surname@t-2.net), the password is the one for T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), sicer povezava ne bo delovala. Uporabniško ime je vaš celoten naslov GMX.",
     "Generic IMAP server": "Drug strežnik IMAP",
-    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail."
+    "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
+    "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Nova različica Hmelja je pripravljena. Naložila se bo sama, ko ne bo odprto nič neshranjenega.",
+    "Reload now": "Osveži zdaj",
+    "Reload anyway?": "Vseeno osvežiti?",
+    "What you have not saved yet in the open window will be lost.": "Kar v odprtem oknu še ni shranjeno, bo izgubljeno.",
+    "The message you are writing could not be saved to Drafts. Reloading would lose it.": "Sporočila, ki ga pišete, ni bilo mogoče shraniti med osnutke. Ob osvežitvi bi bilo izgubljeno.",
+    "The message you were writing is in Drafts": "Sporočilo, ki ste ga pisali, je med osnutki",
+    "Allowed: {min} to {max}": "Dovoljeno: od {min} do {max}",
+    "Hmelj calendar": "Koledar Hmelj",
+    "Google Calendar": "Google Koledar",
+    "Google Contacts": "Google Stiki",
+    "Del": "Del",
+    "Ctrl": "Ctrl",
+    "My contacts": "Moji stiki",
+    "No senders selected": "Izbran ni noben pošiljatelj",
+    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
+    "Device": "Naprava",
+    "This file is not a font": "Ta datoteka ni pisava",
+    "Your mailbox password": "Vaše geslo poštnega predala"
   },
   "prefixes": [
     [

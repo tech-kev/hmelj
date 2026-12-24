@@ -97,17 +97,23 @@ function counterAt(ms) {
  * Every candidate is compared, and compared in constant time, so the answer
  * leaks neither which step matched nor how much of the code was right.
  */
-export function verify(secret, code, { at = Date.now(), window = 1 } = {}) {
+export function verify(secret, code, opts) {
+  return matchingStep(secret, code, opts) !== null;
+}
+
+/** verify(), but saying WHICH 30-second step the code belongs to, or null. The
+ *  login remembers it, so that a code works once (RFC 6238 5.2). */
+export function matchingStep(secret, code, { at = Date.now(), window = 1 } = {}) {
   const given = String(code || '').replace(/\s/g, '');
-  if (!/^\d{6}$/.test(given)) return false;
+  if (!/^\d{6}$/.test(given)) return null;
   const now = counterAt(at);
-  let ok = false;
+  let step = null;
   for (let i = -window; i <= window; i++) {
     // No early return: a loop that stops at the first match takes measurably
     // longer for a code in the last step than one in the first.
-    if (timingSafeEqual(codeAt(secret, now + i), given)) ok = true;
+    if (timingSafeEqual(codeAt(secret, now + i), given)) step = now + i;
   }
-  return ok;
+  return step;
 }
 
 /** crypto.timingSafeEqual throws on a length mismatch, which would itself be a

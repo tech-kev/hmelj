@@ -8,6 +8,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { config } from './config.js';
 import { log } from './log.js';
+import { portOr } from './mailHosts.js';
 
 const plog = log.scope('presets');
 
@@ -131,10 +132,10 @@ export function savePreset(input, existingId = null) {
     id: idx >= 0 ? list[idx].id : crypto.randomUUID(),
     name: input.name || 'Preset',
     imapHost: input.imapHost || '',
-    imapPort: +input.imapPort || 993,
+    imapPort: portOr(input.imapPort, 993),
     imapTls: input.imapTls !== false,
     smtpHost: input.smtpHost || '',
-    smtpPort: +input.smtpPort || 465,
+    smtpPort: portOr(input.smtpPort, 465),
     smtpTls: input.smtpTls !== false,
     helpText: input.helpText || '',
     helpUrl: input.helpUrl || '',

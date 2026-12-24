@@ -34,7 +34,7 @@ import { testConnection as jmapTestConnection } from './jmapClient.js';
 // and updateOAuthTokens from here, and everything below only touches it from
 // inside a function body.
 import * as oauth from './oauth.js';
-import { assertAllowedHost, hostOfUrl } from './mailHosts.js';
+import { assertAllowedHost, hostOfUrl, portOr } from './mailHosts.js';
 
 const alog = log.scope('accounts');
 
@@ -753,7 +753,7 @@ export function saveAccount(input, existingId = null) {
       ...(oauthProvider ? { oauth: oauthRecordFor(input, prev, 'oauth') } : {}),
       imap: {
         host: imapIn.host,
-        port: +imapIn.port || 993,
+        port: portOr(imapIn.port, 993),
         secure: imapIn.secure !== false,
         user: imapIn.user || input.email,
         // keep previous password when the edit form leaves it blank — or, for a
@@ -771,7 +771,7 @@ export function saveAccount(input, existingId = null) {
           // effectiveSmtp() always resolves from imap.* live, so a stale copy
           // here would just be confusing (and wrong after an IMAP-only edit).
           host: sameServer ? '' : (smtpIn.host || imapIn.host),
-          port: sameServer ? null : (+smtpIn.port || 465),
+          port: sameServer ? null : portOr(smtpIn.port, 465),
           secure: sameServer ? null : (smtpIn.secure !== false),
           user: sameCredentials ? '' : (smtpIn.user || imapIn.user || input.email),
           pass: sameCredentials ? '' : (
@@ -797,7 +797,7 @@ export function saveAccount(input, existingId = null) {
     // because it is meaningless without one, and the runner skips an account
     // that has no Archive folder set rather than inventing somewhere to put
     // mail nobody asked it to move.
-    autoArchiveDays: Math.max(0, Number(input.autoArchiveDays ?? prev?.autoArchiveDays ?? 0) || 0),
+    autoArchiveDays: archiveDays(input.autoArchiveDays ?? prev?.autoArchiveDays),
     hiddenFolders: input.hiddenFolders || prev?.hiddenFolders || [],
     // Where snoozed mail waits (server/snooze.js). Empty means "not chosen
     // yet" — the folder is created on the first snooze and the name written
@@ -984,11 +984,16 @@ export function setFolderMute(accountId, folderPath, untilMs) {
   return next;
 }
 
+/** Days before mail is archived by itself: 0 (off) to ten years. Anything that
+ *  is no such number is off — the setting moves mail, so in doubt it does not. */
+const archiveDays = (v) => Math.min(3650, Math.max(0, Math.round(Number(v)) || 0));
+
 export function updateAccountFields(accountId, patch) {
   const list = loadOwn();
   const a = list.find((x) => x.id === accountId);
   if (!a) throw new Error('Mail account not found');
   Object.assign(a, patch);
+  if ('autoArchiveDays' in patch) a.autoArchiveDays = archiveDays(patch.autoArchiveDays);
   saveOwn(list);
 }
 
@@ -1241,7 +1246,7 @@ export async function testConnection(input) {
   alog.debug(`Testing connection: imap=${imapIn.host}:${imapIn.port} user=${imapIn.user || input.email} auth=${oauthProvider ? 'xoauth2/' + oauthProvider : 'password'} smtp.sameServer=${!!input.smtp?.sameServer} smtp.sameCredentials=${!!input.smtp?.sameCredentials}`);
   const imapOpts = {
     host: imapIn.host,
-    port: +imapIn.port || 993,
+    port: portOr(imapIn.port, 993),
     secure: imapIn.secure !== false,
     // imapflow picks XOAUTH2 over LOGIN purely from `accessToken` being present.
     auth: accessToken
@@ -1288,7 +1293,7 @@ export async function testConnection(input) {
   const smtp = nodemailer.createTransport({
     ...smtpConnection(
       sameSmtp ? sameSmtp.host : (smtpIn.host || imapIn.host),
-      sameSmtp ? sameSmtp.port : (+smtpIn.port || 465),
+      sameSmtp ? sameSmtp.port : portOr(smtpIn.port, 465),
       sameSmtp ? sameSmtp.secure : (smtpIn.secure !== false),
     ),
     auth: accessToken
