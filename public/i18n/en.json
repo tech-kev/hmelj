@@ -2105,7 +2105,8 @@
     "This is the first message": "This is the first message",
     "The end is before the start": "The end is before the start",
     "Unknown time zone": "Unknown time zone",
-    "Delete “{title}”?": "Delete “{title}”?"
+    "Delete “{title}”?": "Delete “{title}”?",
+    "Stop sharing {name}?": "Stop sharing “{name}”?"
   },
   "prefixes": [
     [

@@ -2449,7 +2449,10 @@ app.post('/api/calendars/sources/:id/sync', wrap(async (req, res) => {
   const result = await calendarSync.syncSourceNow(currentUser().viewerKey, req.params.id, {
     force: !!req.body?.force, interactive: true,
   });
-  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars() });
+  // What happened to each, on the calendar it happened to: the list alone said
+  // "already up to date" about a calendar the server had just refused.
+  const outcome = new Map((result?.calendars || []).map(({ calendarId, error, added }) => [calendarId, { error, added }]));
+  res.json({ ...result, sources: calendarStore.listSources(), calendars: calendarStore.listCalendars().map((c) => ({ ...c, ...outcome.get(c.id) })) });
 }));
 
 /**

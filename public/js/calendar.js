@@ -1134,7 +1134,9 @@ const Calendar = (() => {
     // calendar is a filter over events already on screen, and a round trip for
     // it would make the toggle feel broken.
     render();
-    try { await API.setCalendarVisible(id, cal.visible); } catch { /* the next load corrects it */ }
+    try { await API.setCalendarVisible(id, cal.visible); } catch { /* the load below corrects it */ }
+    // One that was off when the events were fetched has none here to show.
+    load({ quiet: true });
   }
 
   /* ---------- navigation ---------- */

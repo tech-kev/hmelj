@@ -6342,7 +6342,7 @@ const Settings = (() => {
     if (!src) return;
     const name = await Dialog.prompt(I18n.t('New calendar'), {
       label: I18n.t('Name for the new calendar'),
-      hint: I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
+      hint: src.kind === 'local' ? '' : I18n.t('Created on the calendar server itself, so it appears in that provider\'s own apps too.'),
     });
     if (!name) return; // Dialog.prompt already trims and answers null for empty
     try {
@@ -6560,8 +6560,9 @@ const Settings = (() => {
       {
         okLabel: I18n.t('Save'),
         wide: true,
+        validate: () => (document.querySelector('.dp-src:checked') ? '' : I18n.t('Choose at least one to share')),
         getValue: () => ({
-          label: document.getElementById('dp-label').value.trim(),
+          label: document.getElementById('dp-label').value.trim() || document.getElementById('dp-label').placeholder,
           kind: k,
           sources: [...document.querySelectorAll('.dp-src')].map((b, n) => {
             if (!b.checked) return null;
@@ -6574,7 +6575,6 @@ const Settings = (() => {
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.sources.length) { toast(I18n.t('Choose at least one to share')); return; }
     try {
       await API.saveDavPublished(vals, existing?.id);
       await loadDavPublished();
@@ -6585,7 +6585,7 @@ const Settings = (() => {
   async function removeDavPublished(id) {
     const p = (davInfo.published || []).find((x) => x.id === id);
     if (!await Dialog.confirm(
-      `${I18n.t('Stop sharing')} “${p?.label || ''}”? ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
+      `${I18n.t('Stop sharing {name}?').replace('{name}', () => p?.label || '')} ${I18n.t('Subscribed devices stop seeing it. Nothing is deleted.')}`,
       { title: I18n.t('Stop sharing'), okLabel: I18n.t('Stop sharing'), danger: true })) return;
     try {
       await API.deleteDavPublished(id);
