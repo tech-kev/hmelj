@@ -15,6 +15,7 @@
     <string name="attachment_saved">Shranjeno v mapo Prenosi</string>
     <string name="attachment_no_app">Te datoteke ne more odpreti nobena aplikacija</string>
     <string name="no_browser_for_signin">Na voljo ni brskalnika za prijavo</string>
+    <string name="no_app_for_link">Nobena aplikacija v tej napravi ne more odpreti te povezave</string>
     <string name="sso_not_started_here">Ta prijava je potekla ali pa ni bila začeta v tej aplikaciji. Poskusite znova.</string>
     <string name="sso_server_unreachable">Strežnik Hmelj ni dosegljiv, zato prijave ni bilo mogoče dokončati. Poskusite znova.</string>
     <string name="sso_failed">Enotna prijava ni uspela. Poskusite znova.</string>

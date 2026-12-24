@@ -15,6 +15,7 @@
     <string name="attachment_saved">Enregistré dans Téléchargements</string>
     <string name="attachment_no_app">Aucune application ne peut ouvrir ce fichier</string>
     <string name="no_browser_for_signin">Aucun navigateur disponible pour se connecter</string>
+    <string name="no_app_for_link">Aucune application de cet appareil ne peut ouvrir ce lien</string>
     <string name="sso_not_started_here">Cette connexion a expiré ou n\'a pas été lancée dans cette application. Veuillez réessayer.</string>
     <string name="sso_server_unreachable">Le serveur Hmelj est injoignable, la connexion n\'a pas pu être terminée. Veuillez réessayer.</string>
     <string name="sso_failed">L\'authentification unique a échoué. Veuillez réessayer.</string>
