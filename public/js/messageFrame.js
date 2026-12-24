@@ -153,12 +153,21 @@ const MessageFrame = (() => {
      produces. */
   const QUOTE_LINE_RE = new RegExp([
     '^>',                                                   // the universal quote convention
-    '^-{2,}\\s*(Original Message|Forwarded message|Izvirno sporo[čc]ilo|Posredovano sporo[čc]ilo)',
+    '^-{2,}\\s*(Original Message|Forwarded message|Izvirno sporo[čc]ilo|Posredovano sporo[čc]ilo|Urspr(?:ü|ue)ngliche Nachricht|Weitergeleitete Nachricht)',
     '^_{10,}$',                                             // Outlook's rule between reply and quote
     '^(On|Dne|V|Am|Le) .{0,160}(wrote|napisal|napisala|zapisal|zapisala|schrieb)[^:]{0,6}:\\s*$',
+    // German puts the verb BEFORE the name: "Am 12.01.2027 um 09:15 schrieb
+    // Erika <e@x.de>:". The clock time is what tells it from an ordinary
+    // sentence that happens to start with "Am … schrieb".
+    '^Am (?=.*\\d{1,2}[:.]\\d{2}).{0,160}\\bschrieb\\b.{0,160}:\\s*$',
     '^From:\\s.+$',                                          // Outlook's header block, always followed by Sent:/To:
     '^Od:\\s.+$',
   ].join('|'), 'i');
+
+  /** Outlook's German header block. "Von:" alone is an ordinary word at the
+   *  start of a line, so the line after it has to be the block's next one. */
+  const isGermanHeaderBlock = (lines, i) => /^\*?Von:\*?\s.+$/i.test(lines[i])
+    && /^\*?(Gesendet|Datum):/i.test(lines[i + 1] || '');
 
   /** Splits a plain-text body into what was written now and what is quoted.
    *  Returns null when there is no quote worth collapsing — nothing to hide,
@@ -166,7 +175,7 @@ const MessageFrame = (() => {
   function splitQuotedText(text) {
     const lines = String(text ?? '').split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      if (!QUOTE_LINE_RE.test(lines[i])) continue;
+      if (!QUOTE_LINE_RE.test(lines[i]) && !isGermanHeaderBlock(lines, i)) continue;
       const above = lines.slice(0, i).join('\n');
       const below = lines.slice(i).join('\n');
       // Something to read above it, and enough below it to be worth a click.

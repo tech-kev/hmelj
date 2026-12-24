@@ -36,6 +36,12 @@ for (const [name, marker] of [
   ['Outlook underscore rule', '________________________________'],
   ['Outlook header block (From:)', 'From: Janez Novak <janez@example.com>'],
   ['Outlook header block (Od:)', 'Od: Janez Novak <janez@example.com>'],
+  ['German attribution (verb before the name)', 'Am 12.01.2027 um 09:15 schrieb Erika Muster <erika@example.com>:'],
+  ['German attribution (Gmail)', 'Am Di., 12. Jan. 2027 um 09:15 Uhr schrieb Erika Muster <erika@example.com>:'],
+  ['German Outlook original-message rule', '-----Ursprüngliche Nachricht-----'],
+  ['German forwarded-message rule', '-------- Weitergeleitete Nachricht --------'],
+  ['German Outlook header block', 'Von: Erika Muster <erika@example.com>\nGesendet: Dienstag, 12. Januar 2027 09:15'],
+  ['German Outlook header block, bold', '*Von:* Erika Muster <erika@example.com>\n*Gesendet:* Dienstag, 12. Januar 2027 09:15'],
 ]) {
   const r = splitQuotedText(quote(marker));
   ok(r && r.above.trim() === body && r.below.startsWith(marker), name, r ? JSON.stringify(r.above.slice(0, 30)) : 'not split');
@@ -55,6 +61,10 @@ ok(splitQuotedText('Ok') === null && splitQuotedText('') === null && splitQuoted
   'trivial and empty bodies');
 ok(splitQuotedText(`Cenik:\nFrom: 10 EUR\nTo: 50 EUR\nvse ostalo po dogovoru, javi se mi kdaj ti ustreza za sestanek jutri`) === null,
   'a "From:" line in the middle of real text does not start a quote on its own', 'needs 120+ chars of quote below it');
+
+const long = 'Hier folgt noch viel eigener Text, der auf keinen Fall hinter dem Knopf verschwinden darf, weil ihn der Absender geschrieben hat. '.repeat(2);
+ok(splitQuotedText(`${body}\nAm Montag schrieb ich folgendes:\n${long}`) === null, 'a German sentence that only sounds like an attribution');
+ok(splitQuotedText(`${body}\nVon: Berlin nach München\n${long}`) === null, 'a "Von:" line that is not an Outlook header block');
 
 console.log('the split itself');
 const r = splitQuotedText(quote('-----Original Message-----'));
