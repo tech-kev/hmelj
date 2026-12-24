@@ -472,7 +472,11 @@ app.post('/api/login', wrap(async (req, res) => {
   if (!user || user.disabled) {
     loginFailed(ip);
     log.warn(`Login failed for "${username}" from ${ip}${user?.disabled ? ' (account disabled)' : ''}`);
-    return res.status(401).json({ error: 'Invalid username or password' });
+    // Only whoever typed the right password is told that the account is disabled;
+    // "wrong password" would send them looking for a mistake they did not make.
+    return user
+      ? res.status(403).json({ error: 'This account is disabled' })
+      : res.status(401).json({ error: 'Invalid username or password' });
   }
   // The password was right. On an account with a second factor that is half
   // the answer, and no session exists until the other half arrives.

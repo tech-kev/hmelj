@@ -2104,7 +2104,8 @@
     "This is the last message": "Das ist die letzte Nachricht",
     "This is the first message": "Das ist die erste Nachricht",
     "That code was already used — wait for the next one": "Dieser Code wurde schon benutzt – warte auf den nächsten",
-    "Device": "Gerät"
+    "Device": "Gerät",
+    "This file is not a font": "Diese Datei ist keine Schriftart"
   },
   "prefixes": [
     [

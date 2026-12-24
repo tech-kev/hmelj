@@ -3827,14 +3827,16 @@ const Settings = (() => {
     const vals = await Dialog.form(I18n.t('New app password'), `
       ${field(I18n.t('What is it for?'), '<input id="ap-label" placeholder="iPhone">',
         I18n.t('A name you will recognise later, so you can revoke the right one.'))}
-      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
-      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
+      <div class="row" style="gap:18px;margin:10px 0 0">
+        <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
+        <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
+      </div>
       <p class="set-hint" style="grid-column:auto">${esc(I18n.t('Give it only what that device needs — a credential for calendars cannot read your address book.'))}</p>
       ${apPublications.length ? `
         <div class="set-section">${esc(I18n.t('Which shared collections?'))}</div>
         <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-all" checked> <span>${esc(I18n.t('Everything I share, including anything I share later'))}</span></label>
         <div id="ap-pubs" hidden style="margin-top:6px">
-          ${apPublications.map((p) => `<label class="mini-toggle" style="gap:6px">
+          ${apPublications.map((p) => `<label class="mini-toggle" style="display:flex;gap:6px;margin-bottom:6px">
             <input type="checkbox" class="ap-pub" value="${escAttr(p.id)}">
             <span>${esc(p.label)}</span>
             <span class="set-hint" style="margin:0">${esc(p.kind === 'calendar' ? I18n.t('Calendar') : I18n.t('Contacts'))}</span>
@@ -5668,7 +5670,7 @@ const Settings = (() => {
       <div class="full"><label>Help text (shown to users in the wizard)</label><textarea id="pe-help" rows="2" style="width:100%">${esc(p?.helpText || '')}</textarea></div>
       <div class="full"><label>Help link (optional)</label><input id="pe-helpurl" value="${v(p?.helpUrl)}" placeholder="https://…"></div>
     </div>`;
-    const root = await Dialog.form(p ? 'Edit preset' : 'Add preset', bodyHtml, { okLabel: I18n.t('Save'), wide: true, getValue: (r) => r });
+    const root = await Dialog.form(p?.id ? 'Edit preset' : 'Add preset', bodyHtml, { okLabel: I18n.t('Save'), wide: true, getValue: (r) => r });
     if (!root) return null;
     const g = (id) => root.querySelector('#' + id);
     const input = {
@@ -5677,7 +5679,8 @@ const Settings = (() => {
       smtpHost: g('pe-shost').value.trim(), smtpPort: +g('pe-sport').value || 465, smtpTls: g('pe-stls').checked,
       helpText: g('pe-help').value.trim(), helpUrl: g('pe-helpurl').value.trim(),
     };
-    if (!input.name) { toast('Preset name is required'); return null; }
+    // Asked again with what was typed, not from the beginning.
+    if (!input.name) { toast('Preset name is required'); return presetEditor({ ...input, id: p?.id }); }
     return API.adminSavePreset(input, p?.id);
   }
 
@@ -5729,7 +5732,7 @@ const Settings = (() => {
     body().querySelectorAll('.au-del').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-uid]').dataset.uid;
       const u = adminUsers.find((x) => x.id === id);
-      if (!await Dialog.confirm(`Remove user "${u.displayUsername || u.username}"? Their mail account settings stay on disk but they can no longer sign in.`, { title: 'Remove', okLabel: 'Remove' })) return;
+      if (!await Dialog.confirm(`Remove user "${u.displayUsername || u.username}"? Their mail account settings stay on disk but they can no longer sign in.`, { title: 'Remove', okLabel: 'Remove', danger: true })) return;
       try {
         await API.adminDeleteUser(id);
         renderAdmin();
@@ -5748,7 +5751,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.ap-del').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-pid]').dataset.pid;
-      if (!await Dialog.confirm('Remove this preset?', { title: 'Remove', okLabel: 'Remove' })) return;
+      if (!await Dialog.confirm('Remove this preset?', { title: 'Remove', okLabel: 'Remove', danger: true })) return;
       await API.adminDeletePreset(id);
       renderAdmin();
     }));
@@ -5788,7 +5791,7 @@ const Settings = (() => {
             try {
               const entry = await API.adminUploadFont(g.familyId, g.family, style, file);
               g.familyId = entry.id;
-            } catch (e) { failed++; toast(`${g.family} (${I18n.t(FONT_STYLE_LABELS.find(([s]) => s === style)?.[1] || style)}): ${e.message}`); }
+            } catch (e) { failed++; toast(`${g.family} (${I18n.t(FONT_STYLE_LABELS.find(([s]) => s === style)?.[1] || style)}): ${I18n.t(e.message)}`); }
           }
         }
         await fontsChanged();
@@ -5811,7 +5814,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.fnt-del-family').forEach((b) => b.addEventListener('click', async () => {
       const fid = b.closest('[data-fid]').dataset.fid;
-      if (!await Dialog.confirm(I18n.t('Remove this font family? It will no longer be selectable by any user.'), { title: I18n.t('Remove'), okLabel: I18n.t('Remove') })) return;
+      if (!await Dialog.confirm(I18n.t('Remove this font family? It will no longer be selectable by any user.'), { title: I18n.t('Remove'), okLabel: I18n.t('Remove'), danger: true })) return;
       try { await API.adminDeleteFontFamily(fid); await fontsChanged(); }
       catch (e) { toast(e.message); }
     }));
