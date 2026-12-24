@@ -143,7 +143,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Search** with Gmail-style syntax — `from:`, `-word`, `"phrase"`, `is:starred`, `has:attachment` and `filetype:pdf` — cached-first with a one-click *Search everywhere*
 - **Search inside messages** — an optional local full-text index, per account, that answers `body:` in milliseconds; accented and unaccented spellings match each other
 - **Saved searches** — pin a question to the sidebar with its own unread count; opening one re-runs it, so it is never stale
-- **Snooze** — the message really moves into a `Snoozed` folder and comes back when you asked, marked unread, optionally with a calendar reminder for the same moment. A missed wake-up still fires when the server is back
+- **Snooze** — the message really moves into a `Snoozed` folder and comes back when you asked, marked unread, optionally with a calendar reminder for the same moment. There it stands in a section of its own above the list, on every device, until you tick it off, star it or file it away. A missed wake-up still fires when the server is back
 - **Keyboard shortcuts** — Gmail's letters (`j`/`k`, `r`, `e`, `s`, `z`, `c`, `/`) and Outlook's <kbd>Del</kbd>, <kbd>Ctrl+Q</kbd> and <kbd>Ctrl+U</kbd>; press `?` for the list
 - **Mailbox analytics** — where the quota went, who sends the most, what is safe to delete (and it counts Gmail labels honestly)
 - **Subscriptions** — every newsletter sender in one list, with how often they write and how much of it you read; unsubscribe, unsubscribe and delete, auto-archive or clear out what has piled up, one sender or many at once

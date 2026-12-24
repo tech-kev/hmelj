@@ -2184,7 +2184,16 @@
     "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
     "[blocked image]": "[blockiertes Bild]",
-    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert."
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert.",
+    "Back from snooze": "Wieder da",
+    "stays here until you tick it off": "bleibt hier, bis du es abhakst",
+    "since {when}": "seit {when}",
+    "Snoozed, back {since}": "Zurückgestellt, wieder da {since}",
+    "Tick off": "Abhaken",
+    "Tick off and sort in by date": "Abhaken und nach Datum einsortieren",
+    "Ticked off": "Abgehakt",
+    "Tick off a message back from snooze": "Wiedergekehrte Mail abhaken",
+    "Nothing to tick off here": "Hier gibt es nichts abzuhaken"
   },
   "prefixes": [
     [

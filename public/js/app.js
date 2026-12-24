@@ -3401,6 +3401,7 @@ function showMessageMenu(m, x, y) {
     ...(forwardIsTile ? [] : [{ icon: 'forward', label: 'Forward', onClick: () => replyFromRow(m, 'forward') }]),
     ...draftMenuItems(m),
     { divider: true },
+    ...Returned.menuItems(m),
     ...snoozeMenuItems(m, x, y),
     ...(pseudo ? [] : [{ icon: 'move', label: 'Move', submenu: () => moveMenuPage(m) }]),
     { icon: 'star', label: rowStarred(m) ? 'Remove star' : 'Star', onClick: () => quickToggleStar(m) },
@@ -3454,6 +3455,7 @@ async function quickToggleStar(m) {
   if (m.threadUids) m.threadFlagged = on;
   renderList();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
+  if (on && m.returned) Returned.tickOff(m); // starred is dealt with: to its place in the list
 }
 
 /** Add to calendar from a list row: the row has no body, so fetch it first. */
@@ -4033,7 +4035,7 @@ function offerUndoSnooze(records, text) {
   if (!ids.length) { toast(text); return; }
   toast(text, UNDO_MS, async () => {
     try {
-      for (const id of ids) await API.wakeSnoozed(id);
+      for (const id of ids) await API.wakeSnoozed(id, { undo: true });
       toast(I18n.t('Back in your inbox'));
     } catch (e) {
       toast(I18n.t('Could not bring that back') + ': ' + e.message, 6000);
@@ -4706,6 +4708,7 @@ function describeOutboxOp(op) {
       if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: box(p.folder) };
       return { icon: 'filter', title: I18n.t('Change flags'), detail: box(p.folder) };
     }
+    case 'returned': return { icon: 'snooze', title: I18n.t(p.done ? 'Tick off a message back from snooze' : 'Undo'), detail: '' };
     default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }
 }
@@ -4882,6 +4885,7 @@ function applyScheduledChrome(on) {
   // The filter chips go with them, and the View menu leaves out what does
   // not apply (see showViewMenu, which reads listChromeOff).
   state.listChromeOff = on;
+  Returned.columnsHome();
   for (const id of ['list-chips', 'msg-list-header']) {
     const el = $('#' + id);
     if (el) el.hidden = on;
@@ -5314,6 +5318,7 @@ async function loadMessages() {
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   state.total = data.total;
+  state.returnedTotal = data.returnedTotal || 0;
   state.listPending = data.pending || 0;
   state.pageSize = data.pageSize || 0;
   state.listLocal = !!data._local;
@@ -5513,7 +5518,8 @@ async function reconcileMessages() {
   const wasPending = state.listPending;
   state.listPending = data.pending || 0;
   if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return renderPager(data); }
-  if (data.total === state.total && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
+  if (data.total === state.total && (data.returnedTotal || 0) === (state.returnedTotal || 0) && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
+  state.returnedTotal = data.returnedTotal || 0;
   state.messages = data.messages;
   state.total = data.total;
   followOpenThread();
@@ -6459,6 +6465,8 @@ function inUnreadGroup(m) {
 }
 
 function sortMessages(list) {
+  const top = Returned.pinned(list);
+  if (top.length) return [...top, ...sortMessages(Returned.rest(list))];
   const by = state.settings.sortBy || 'date';
   const dir = state.settings.sortDir || 'desc';
   const val = (m) => {
@@ -6511,7 +6519,7 @@ function updateSelectToolbar() {
   // Unticking a single row means it is no longer "everything in the list".
   if (state.selectAllList && (!pageAll || state.selectAllList !== listSignature())) state.selectAllList = null;
   const all = !!state.selectAllList;
-  $('#select-count').textContent = `${all ? state.total : state.selected.size} selected`;
+  $('#select-count').textContent = `${all ? listTotal() : state.selected.size} selected`;
   paintSelectAllBanner(pageAll, all);
 }
 
@@ -6524,7 +6532,13 @@ function listSignature() {
 
 /** Is there more of this list than the page on screen? */
 function listHasMorePages() {
-  return state.selectMode && Number(state.total) > state.messages.length;
+  return state.selectMode && listTotal() > state.messages.length;
+}
+
+/** Every row of the list: `total` counts the pages, and what stands above the
+ *  first one (js/returned.js) comes on top. */
+function listTotal() {
+  return (Number(state.total) || 0) + (state.returnedTotal || 0);
 }
 
 /**
@@ -6536,7 +6550,7 @@ function paintSelectAllBanner(pageAll, all) {
   const el = $('#select-all-banner');
   if (!el) return;
   if (!state.selectMode || !pageAll || !listHasMorePages()) { el.hidden = true; el.innerHTML = ''; return; }
-  const total = Number(state.total).toLocaleString(I18n.lang());
+  const total = listTotal().toLocaleString(I18n.lang());
   el.innerHTML = all
     ? `<span>${esc(I18n.t('All {n} in this list are selected.').replace('{n}', total))}</span>
        <button class="link-btn" data-act="page">${esc(I18n.t('Select only this page'))}</button>`
@@ -6807,7 +6821,7 @@ function dayHeadRow(group) {
 function rowSig(m) {
   return [m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
     m.threadCount || 1, m.threadUnseen || 0, m.threadFlagged ? 1 : 0, m.subject || '', m.preview || '',
-    draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : ''].join('|');
+    draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : '', Returned.sig(m)].join('|');
 }
 
 /** One icon button on a row's hover strip. */
@@ -6864,7 +6878,7 @@ function buildRow(m) {
          subject was rewritten by a Settings > Subject rule
          (server/subjectRules.js), so hovering a shortened row still shows what
          the sender actually wrote. -->
-    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
+    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
     ${m.hasAttachment ? `<span class="m-attach" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
     <span class="m-date" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtDate(m.date))}</span>`;
   // One tap on the account badge toggles read/unread — the fastest way to do
@@ -6903,6 +6917,7 @@ async function toggleRowStar(m) {
   if (m.threadUids) m.threadFlagged = on;
   renderList();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
+  if (on && m.returned) Returned.tickOff(m); // starred is dealt with: to its place in the list
 }
 
 /** Tick or untick one row (all of its conversation), entering select mode
@@ -6968,7 +6983,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
         <span class="mr-acts">${acts}</span>
       </div>
       <div class="mr-l2">
-        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
+        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
         ${isThreadRow(m) ? `<span class="m-thread mr-stack" title="${escAttr(I18n.t('Messages in this conversation'))}">${m.threadCount}</span>` : ''}
         ${m.hasAttachment ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
         ${starBtnHtml(m)}
@@ -6999,6 +7014,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
 /** What every message row does, whichever layout drew it: open on click,
  *  Shift/Ctrl selection, the star, the context menu, long press and swipe. */
 function bindRowCommon(li, m) {
+  Returned.bindRow(li, m);
   li.querySelector('.m-star')?.addEventListener('click', (e) => { e.stopPropagation(); toggleRowStar(m); });
   // The checkbox is only ever visible (see CSS) while state.selectMode is
   // on, so a click on it always means "toggle this row's selection" — no
@@ -7122,7 +7138,7 @@ function rowClassName(m) {
   // also selected or open.
   const key = rowKey(m);
   const cursor = state.cursorKey != null && state.cursorKey === key ? ' cursor' : '';
-  return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
+  return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') + (Returned.isPinned(m) ? ' returned' : '') +
     (state.selectMode && rowPicked(m) ? ' picked' : '') + cursor;
 }
 
@@ -7246,6 +7262,7 @@ function renderList() {
   // The calendar draws itself into its own pane; renderList has nothing to do.
   if (inCalendar()) return;
   const ul = $('#msg-list');
+  Returned.columnsHome();
   ul.innerHTML = '';
   applyAccountColorStyle();
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
@@ -7279,7 +7296,8 @@ function renderList() {
   let group = null;
   const byDay = dayGroupsActive();
   for (const m of sortMessages(state.messages)) {
-    if (unreadFirstActive()) {
+    if (Returned.isPinned(m)) { /* above every group, see Returned.frame */ }
+    else if (unreadFirstActive()) {
       const g = inUnreadGroup(m) ? 'unread' : 'read';
       if (g !== group) { ul.appendChild(groupHeadRow(g)); group = g; }
     } else if (byDay) {
@@ -7288,6 +7306,7 @@ function renderList() {
     }
     ul.appendChild(buildRow(m));
   }
+  Returned.frame(ul);
   const scopeRow = searchScopeRow();
   if (scopeRow) ul.appendChild(scopeRow);
   placePagerRow();
@@ -7344,7 +7363,7 @@ function applyListLayout() {
   // repaint what is on screen. Not on the very first call (before anything was
   // listed), which would paint an empty "All done" ahead of the real list.
   const family = (l) => String(l || '').startsWith('preview');
-  if (before && listPainted && family(before) !== family(effective)) renderList();
+  if (before && listPainted && (family(before) !== family(effective) || (before !== effective && state.returnedTotal))) renderList();
 }
 /** Set once a list has been drawn at all — see applyListLayout. */
 let listPainted = false;
@@ -7360,7 +7379,7 @@ function applyAccountColorStyle() {
 function groupHeadRow(group) {
   const li = document.createElement('li');
   li.className = 'msg-group-head';
-  const n = group === 'unread' ? state.messages.filter(rowUnread).length : 0;
+  const n = group === 'unread' ? Returned.rest(state.messages).filter(rowUnread).length : 0;
   li.textContent = group === 'unread' ? `${I18n.t('Unread messages')} · ${n}` : I18n.t('Read messages');
   return li;
 }
@@ -7389,7 +7408,7 @@ function messagesSignature(list) {
   // returns early when this is unchanged, so a state the signature omits stays
   // invisible until something forces a full reload — which is exactly what
   // happened to the reply/forward marker before answered/forwarded were added.
-  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}`).join(',');
+  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${Returned.sig(m)}`).join(',');
 }
 
 /** In-place keyed diff against the currently-rendered list — used only for
@@ -7406,6 +7425,7 @@ function patchList() {
   const ul = $('#msg-list');
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
+  Returned.unframe(ul);
   const sorted = sortMessages(state.messages);
   if (!sorted.length || !listPainted) { renderList(); return; }
   const existing = new Map($$('#msg-list > li[data-key]').map((li) => [li.dataset.key, li]));
@@ -7426,7 +7446,7 @@ function patchList() {
   const note = $('.msg-list-note', ul);
   if (note) place(note);
   for (const m of sorted) {
-    if (byDay) {
+    if (byDay && !Returned.isPinned(m)) {
       const g = dayGroupOf(m.date);
       if (g !== group) {
         group = g;
@@ -7453,6 +7473,7 @@ function patchList() {
   }
   for (const [key, li] of existing) if (!kept.has(key)) li.remove();
   for (const [g, li] of heads) if (!keptHeads.has(g)) li.remove();
+  Returned.frame(ul);
   // The search footer and the pager aren't keyed rows, so the diff above
   // leaves them alone — but they have to stay LAST once rows have moved.
   const scopeRow = $('.search-scope-row', ul);
@@ -8075,7 +8096,7 @@ function stepRows() {
 }
 const listPaging = (count) => {
   const paged = !$('#msg-list .msg-row[data-open-key]');
-  return { count, page: paged ? state.page : 1, pageSize: paged ? state.pageSize || 0 : 0, total: paged ? state.total : count };
+  return { count, page: paged ? state.page : 1, pageSize: paged ? state.pageSize || 0 : 0, total: paged ? state.total : count, above: paged ? state.returnedTotal || 0 : 0 };
 };
 
 /** Open the row `delta` places from the one being read (+1 below, -1 above),
@@ -9351,6 +9372,9 @@ async function cardToggleStar(card) {
   const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
   if (row && on) row.threadFlagged = true;
   renderList();
+  // Starred is dealt with: it goes to its place in the list (js/returned.js).
+  const back = listEntry.returned ? listEntry : row;
+  if (on && back?.returned) Returned.tickOff(back);
 }
 
 async function cardToggleRead(card) {
@@ -9384,7 +9408,7 @@ function openCardMenu(card, x, y, { everything = false } = {}) {
   if (everything) {
     items.push({ label: 'Forward', icon: 'forward', onClick: () => Compose.forward(msg, msg.__folder) });
     items.push({ label: listEntry?.seen ? 'Mark as unread' : 'Mark as read', icon: listEntry?.seen ? 'mail' : 'mail-open', onClick: () => cardToggleRead(card) });
-    items.push(...snoozeMenuItems(listEntry, x, y).map((it) => ({ ...it, icon: 'snooze' })));
+    items.push(...Returned.menuItems(openRow()), ...snoozeMenuItems(listEntry, x, y).map((it) => ({ ...it, icon: 'snooze' })));
     items.push({ label: 'Move', icon: 'move', onClick: () => showMoveDialog(msg, listEntry) });
     items.push({ label: listEntry?.flagged ? 'Unstar' : 'Star', icon: 'star', onClick: () => cardToggleStar(card) });
   }
@@ -9535,6 +9559,7 @@ function syncReadingChrome() {
     b.innerHTML = iconHtml(starred ? 'star-filled' : 'star'); b.title = l; b.setAttribute('aria-label', l);
     b.setAttribute('aria-pressed', String(starred)); b.classList.toggle('on', starred);
   });
+  Returned.paintNote(view);
   const reply = $('#message-view > .mv-replybar');
   if (reply) {
     reply.hidden = !card;
@@ -10351,7 +10376,9 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
   if (gone) {
     const out = new Set(hit);
     state.messages = state.messages.filter((m) => !out.has(m));
-    state.total = all ? 0 : Math.max(0, (Number(state.total) || 0) - out.size);
+    const pins = Returned.pinned(hit).length;
+    state.total = all ? 0 : Math.max(0, (Number(state.total) || 0) - (out.size - pins));
+    state.returnedTotal = all ? 0 : Math.max(0, (state.returnedTotal || 0) - pins);
     // An emptied page says that work goes on, not "All done", until the next
     // answer from the server says which of the two it is.
     state.listPending = out.size;
@@ -10374,7 +10401,7 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
 async function actOnSelection({ op, target = null, box = null, add = [], remove = [], confirm = true, only = null }) {
   const whole = !!state.selectAllList && state.selectAllList === listSignature();
   const keys = [...state.selected].filter((k) => !only || only(k));
-  const total = whole ? Number(state.total) || 0 : keys.length;
+  const total = whole ? listTotal() : keys.length;
   if (!total) return toast('Nothing selected');
   if (op === 'delete' && confirm) {
     // The whole list is counted in rows, and a row can be a conversation.

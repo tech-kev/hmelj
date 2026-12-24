@@ -2184,7 +2184,16 @@
     "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
     "[blocked image]": "[blocked image]",
-    "Saved back to Drafts.": "Saved back to Drafts."
+    "Saved back to Drafts.": "Saved back to Drafts.",
+    "Back from snooze": "Back from snooze",
+    "stays here until you tick it off": "stays here until you tick it off",
+    "since {when}": "since {when}",
+    "Snoozed, back {since}": "Snoozed, back {since}",
+    "Tick off": "Tick off",
+    "Tick off and sort in by date": "Tick off and sort in by date",
+    "Ticked off": "Ticked off",
+    "Tick off a message back from snooze": "Tick off a message back from snooze",
+    "Nothing to tick off here": "Nothing to tick off here"
   },
   "prefixes": [
     [
