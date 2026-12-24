@@ -9302,9 +9302,10 @@ function syncReadingChrome() {
   if (reply) {
     reply.hidden = !card;
     const from = card?.__msg?.from?.[0] || {};
-    const first = String(from.name || from.address || '').trim().split(/[\s@]/)[0];
+    // The whole name: a first word is as often a title or half a company.
+    const who = String(from.name || from.address || '').trim();
     const long = $('.mv-reply-long', reply);
-    if (long) long.textContent = I18n.t('Write a reply to {name}').replace('{name}', () => first);
+    if (long) long.textContent = I18n.t('Write a reply to {name}').replace('{name}', () => who);
   }
 }
 
@@ -10205,11 +10206,20 @@ async function startSelectionTasks(keys, { op, target, add, remove }) {
   }
 }
 
+/** Which of `keys` are certainly unread. A conversation row knows how many of
+ *  its messages are, not which, so it counts only when all of them are. */
+function unreadKeys(keys) {
+  const wanted = new Set(keys);
+  return new Set(state.messages.filter((m) => (m.threadUids ? m.threadUnseen === m.threadCount : !m.seen))
+    .flatMap((m) => rowKeys(m)).filter((k) => wanted.has(k)));
+}
+
 /** The small case: one request per mailbox, straight away. */
 async function actNow(keys, { op, target, box, add, remove }, effect) {
   const run = batchOp(keys, (folder, u, acct) => (op === 'delete' ? API.deleteMsgs(folder, u, acct)
     : op === 'move' ? API.move(folder, u, target, acct)
     : op === 'refile' ? API.refile(folder, u, box, false, acct) : API.flags(folder, u, add, remove, acct)));
+  const unread = op === 'delete' ? unreadKeys(keys) : undefined;
   applyToList(new Set(keys), effect);
   let results;
   try { results = await run; } catch (e) {
@@ -10220,7 +10230,7 @@ async function actNow(keys, { op, target, box, add, remove }, effect) {
   }
   scheduleReconcile();
   if (op === 'refile') return offerUndoRefile({ box, here: false, accountId: results[0]?.account }, { moves: results.flatMap((g) => g.res?.moves || []) });
-  if (op === 'delete') return offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`);
+  if (op === 'delete') return offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`, unread);
   // The move route answers {destination, uidMap} like a delete into Trash
   // does, so the same undo works for it.
   if (op === 'move') offerUndoSelection((results || []).map((g) => ({ ...g, res: g.res && { ...g.res, destination: g.res.destination || target } })), `${I18n.t('Moved to')} ${target}`);
@@ -10233,11 +10243,10 @@ async function actNow(keys, { op, target, box, add, remove }, effect) {
  * them back by those uids. A group with no map (an expunge, a delete inside
  * Trash, a server without UIDPLUS, a write queued offline) cannot be put back,
  * and if no group can, there is no Undo button at all rather than one that
- * might not work. Unread marks are not restored — for a bulk delete the list
- * does not know which of hundreds of messages were unread; the reconcile shows
- * the truth.
+ * might not work. `unread` holds the row keys that were unread before (see
+ * unreadKeys): a delete may have marked them read on the way out.
  */
-function offerUndoSelection(results, doneText) {
+function offerUndoSelection(results, doneText, unread = new Set()) {
   const groups = (results || []).filter((g) => g.res?.destination && g.res?.uidMap)
     .map((g) => ({ ...g, landed: g.uids.map((u) => g.res.uidMap[u]).filter((u) => u !== undefined) }))
     .filter((g) => g.landed.length);
@@ -10245,7 +10254,13 @@ function offerUndoSelection(results, doneText) {
   toast(doneText, UNDO_MS * 1.5, async () => {
     let failed = 0, back = 0, lastError = '';
     for (const g of groups) {
-      try { await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account)); back += g.landed.length; } catch (e) { failed++; lastError = e.message; }
+      try {
+        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account));
+        back += g.landed.length;
+        const again = g.uids.filter((u) => unread.has(makeRowKey(g.account, g.folder, u)))
+          .map((u) => res?.uidMap?.[g.res.uidMap[u]]).filter((u) => u !== undefined);
+        if (again.length) await trackMutation(API.flags(g.folder, again, [], ['\\Seen'], g.account));
+      } catch (e) { failed++; lastError = e.message; }
     }
     loadMessages(); loadFolders(); scheduleReconcile(2);
     for (const id of new Set(groups.map((g) => g.account))) refreshOtherTree(id);
