@@ -5672,3 +5672,14 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   #message-view > .mv-returned { width: calc(100% - 32px); }
   .mv-returned .btn-sm { min-height: 44px; }
 }
+
+/* ---------- the message in its own window (message.html): what to do with it ---------- */
+.mv-popout-acts {
+  position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.mv-popout-acts .btn-sm { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; }
+.mv-popout-gone { padding: 48px 20px; text-align: center; color: var(--text-dim); }
+
+/* The newest message of a conversation does not fold: nothing follows it. */
+.mv-card:not(:has(~ .mv-card)) .mv-fold { display: none; }

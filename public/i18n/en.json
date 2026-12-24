@@ -2196,7 +2196,8 @@
     "Nothing to tick off here": "Nothing to tick off here",
     "Read: {subject}": "Read: {subject}",
     "Your message was displayed on {date}.": "Your message was displayed on {date}.",
-    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "This receipt says only that the message was opened — not that it was read, understood, or acted on."
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "This receipt says only that the message was opened — not that it was read, understood, or acted on.",
+    "Collapse this message": "Collapse this message"
   },
   "prefixes": [
     [

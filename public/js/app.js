@@ -6253,6 +6253,18 @@ async function openMessageDeepLink(accountId, folder, uid) {
   openMessage({ uid, folder, account: { id: accountId }, seen: false });
 }
 
+/** Reply to or forward a message shown in a window of its own (message.html,
+ *  which has no composer): /?compose=reply|all|forward&msgAccount=&msgFolder=&msgUid= */
+async function answerDeepLink(mode, accountId, folder, uid) {
+  try {
+    const msg = await API.message(folder, uid, false, accountId || undefined);
+    msg.__folder = folder;
+    msg.__account = accountId || null;
+    if (mode === 'forward') Compose.forward(msg, folder);
+    else Compose.reply(msg, mode === 'all');
+  } catch (e) { toast('Could not open message: ' + e.message, 6000); }
+}
+
 /** Resolve a message's own folder + account (unified view) and hand both to fn explicitly
  * — no shared-state mutation, so no risk of racing a concurrent account switch. */
 function withMsgCtx(m, fn) {
@@ -9205,6 +9217,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
         <div class="mv-sender-side">
           <span class="mv-date" title="${escAttr(fmtDate(msg.date, { long: true }))}">${esc(readerDate(msg.date))}</span>
           <div class="mv-header-icons">
+            ${inThread ? `<button type="button" class="icon-btn mv-fold" title="${escAttr(I18n.t('Collapse this message'))}" aria-label="${escAttr(I18n.t('Collapse this message'))}">${iconHtml('collapse-all')}</button>` : ''}
             <button type="button" class="icon-btn mv-head-toggle" aria-expanded="${startCollapsed ? 'false' : 'true'}" title="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}" aria-label="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}">${iconHtml(startCollapsed ? 'chevron-down' : 'chevron-up')}</button>
             <button type="button" class="icon-btn mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
           </div>
@@ -9338,6 +9351,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
       saveServerSettings({ messageHeaderCollapsed: on }).catch(() => {});
     }
   }
+  $('.mv-fold', card)?.addEventListener('click', (e) => { e.stopPropagation(); foldCard(card); });
   $('.mv-head-toggle', card).addEventListener('click', (e) => {
     e.stopPropagation();
     setHeadCollapsed(!$('.mv-header-card', card).classList.contains('mv-head-collapsed'));
@@ -9861,6 +9875,18 @@ async function expandThreadStub(stub, entry, { collapsed = true } = {}) {
   stub.replaceWith(card);
   scheduleMarkRead(entry);
   return card;
+}
+
+/** Back to the one line it was before it was opened. Offered on every message
+ *  of a conversation but the newest (app.css): that one is what the pane, the
+ *  reply bar and the toolbar are about. */
+function foldCard(card) {
+  const stub = buildThreadStub(card.__listEntry);
+  card.replaceWith(stub);
+  // Folded from further down a long message, its line is above the screen now.
+  const pane = stub.closest('.reading-pane');
+  if (pane && stub.getBoundingClientRect().top < pane.getBoundingClientRect().top + 60) scrollCardToTop(stub);
+  $('.mv-stub-btn', stub).focus({ preventScroll: true });
 }
 
 /** Scrolls the reading pane so this card's header sits at the top of it. */
@@ -11263,7 +11289,9 @@ function initListHeader() {
   const qs = new URLSearchParams(startQuery);
   const go = (fn) => booted.then(() => { try { sessionStorage.removeItem(START_QUERY_KEY); } catch { /* none kept */ } return fn(); });
   const msgAccount = qs.get('msgAccount'), msgFolder = qs.get('msgFolder'), msgUid = qs.get('msgUid');
-  if (qs.get('compose')) go(() => Compose.open());
+  const answer = { reply: 'reply', all: 'all', forward: 'forward' }[qs.get('compose')];
+  if (answer && msgFolder && msgUid) go(() => answerDeepLink(answer, msgAccount, msgFolder, msgUid));
+  else if (qs.get('compose')) go(() => Compose.open());
   else if (msgAccount && msgFolder && msgUid !== null) go(() => openMessageDeepLink(msgAccount, msgFolder, msgUid));
   else if (qs.get('view') === 'calendar') go(() => openFolder(CALENDAR_FOLDER));
   else if (qs.get('view') === 'followup') go(() => openFolder(FOLLOWUP_FOLDER));

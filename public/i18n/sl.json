@@ -2196,7 +2196,8 @@
     "Nothing to tick off here": "Tukaj ni ničesar za odkljukati",
     "Read: {subject}": "Prebrano: {subject}",
     "Your message was displayed on {date}.": "Vaše sporočilo je bilo prikazano {date}.",
-    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "To potrdilo pove le, da je bilo sporočilo odprto, ne pa tudi, da je bilo prebrano, razumljeno ali obravnavano."
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "To potrdilo pove le, da je bilo sporočilo odprto, ne pa tudi, da je bilo prebrano, razumljeno ali obravnavano.",
+    "Collapse this message": "Strni to sporočilo"
   },
   "prefixes": [
     [

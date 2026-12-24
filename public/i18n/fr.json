@@ -2196,7 +2196,8 @@
     "Nothing to tick off here": "Rien à cocher ici",
     "Read: {subject}": "Lu : {subject}",
     "Your message was displayed on {date}.": "Votre message a été affiché le {date}.",
-    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "Cet accusé indique seulement que le message a été ouvert, pas qu’il a été lu, compris ou traité."
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "Cet accusé indique seulement que le message a été ouvert, pas qu’il a été lu, compris ou traité.",
+    "Collapse this message": "Replier ce message"
   },
   "prefixes": [
     [
