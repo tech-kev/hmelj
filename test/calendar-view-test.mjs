@@ -50,7 +50,7 @@ console.log('a title somebody else wrote');
 const made = [];
 // Enough of an element for the escaping both files do through textContent.
 const node = () => ({ set textContent(v) { this.text = esc(v); }, get innerHTML() { return this.text; }, set innerHTML(v) { made.push(v); }, classList: { add() {} }, dataset: {}, appendChild() {}, querySelector: () => null });
-const dlg = vm.createContext({ esc, I18n: { t: (s) => s }, document: { createElement: node, body: { appendChild() {} } }, window: {}, localStorage: { getItem: () => null } });
+const dlg = vm.createContext({ esc, I18n: { t: (s) => s }, document: { addEventListener() {}, createElement: node, body: { appendChild() {} } }, window: {}, localStorage: { getItem: () => null } });
 vm.runInContext(`${src('dialog.js')}\nthis.Dialog = Dialog;`, dlg);
 await dlg.Dialog.form('<img src=x onerror=alert(1)>', '').catch(() => {});
 ok(made.length === 1 && !made[0].includes('<img') && made[0].includes('&#60;img'), 'a dialog title is text, never markup', made[0]?.slice(0, 200));
