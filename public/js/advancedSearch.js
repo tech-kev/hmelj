@@ -86,12 +86,15 @@ const AdvancedSearch = (() => {
     const lists = { from: [], to: [], subject: [], words: [], not: [], where: [] };
     let after = null;
     let before = null;
-    for (const t of SearchSyntax.tokens(q)) {
+    // Backwards, so that of two terms for one field the later one gets it and the
+    // earlier one stays with the words — in front of it, where it is written again.
+    for (const t of SearchSyntax.tokens(q).reverse()) {
       const typed = q.slice(t.start, t.end);
       const day = t.field === 'after' || t.field === 'before' ? SearchSyntax.parseDay(t.text) : null;
-      if (t.sign === '-') { lists.not.push(typed.slice(1)); continue; }
-      if (['from', 'to', 'subject'].includes(t.field) && !/^-|"/.test(t.text)) { lists[t.field].push(quote(t.text)); continue; }
-      if (t.field === 'in') { lists.where.push(typed.replace(/^\+/, '')); continue; }
+      if (t.sign === '-') { lists.not.unshift(typed.slice(1)); continue; }
+      const value = t.text.replace(/"/g, ''); // from an unclosed quote
+      if (['from', 'to', 'subject'].includes(t.field) && value && !value.startsWith('-')) { lists[t.field].unshift(quote(value)); continue; }
+      if (t.field === 'in') { lists.where.unshift(typed.replace(/^\+/, '')); continue; }
       if (t.field === 'has') { f.attachment = true; continue; }
       if (t.field === 'is' && t.text === 'unread') { f.unread = true; continue; }
       if (t.field === 'is' && t.text === 'starred') { f.starred = true; continue; }
@@ -105,9 +108,9 @@ const AdvancedSearch = (() => {
         if (t.field === 'after') after = { iso, typed }; else before = { iso, typed };
         continue;
       }
-      lists.words.push(typed);
+      lists.words.unshift(typed);
     }
-    if (f.period) lists.words.push(...[after, before].filter(Boolean).map((x) => x.typed));
+    if (f.period) lists.words.unshift(...[after, before].filter(Boolean).map((x) => x.typed));
     else if (after || before) {
       Object.assign(f, (after && before && findPeriod(after.iso, before.iso))
         || { period: 'custom', after: after?.iso || '', before: before?.iso || '' });
