@@ -4084,7 +4084,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .account-list { display: flex; flex-direction: column; flex: 0 0 auto; margin: 0; padding: 0; border: 0; gap: 2px; }
 .acct-stack { position: relative; }
 .acct-stack.open:not(:last-child) { margin-bottom: 8px; }
-.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; }
+.acct-head { position: relative; display: flex; align-items: center; min-height: calc(44px * max(1, var(--ui-scale))); padding-right: 0; border-radius: 10px; cursor: pointer; }
 .acct-head:hover { background: var(--hover); }
 .acct-toggle {
   flex: 1; min-width: 0; min-height: calc(44px * max(1, var(--ui-scale))); display: flex; align-items: center; gap: 10px; padding: 0 0 0 6px;

@@ -966,11 +966,19 @@ function ensureFolders(accountId, { maxAge = Infinity } = {}) {
 
 /** Re-reads the folder lists of the OTHER accounts whose stacks are open, so
  *  their numbers move with everything else. Throttled: loadFolders() runs
- *  after nearly every action, and these are a request per account. */
+ *  after nearly every action, and these are a request per account. An account
+ *  the server has just reported a change for is asked again at once (see
+ *  foldersOutdated). */
 function refreshOpenStacks(maxAge = 20e3) {
   const want = activeAccounts().filter((a) => a.id !== state.currentAccount && isStackOpen(a));
   if (!want.length) return;
-  Promise.all(want.map((a) => ensureFolders(a.id, { maxAge }))).then(() => renderAccounts());
+  Promise.all(want.map((a) => ensureFolders(a.id, { maxAge: folderLoadedAt.has(a.id) ? maxAge : 0 }))).then(() => renderAccounts());
+}
+
+/** Something changed in this mailbox (every one, without an id): its cached
+ *  folder list is drawn until the next refresh, but counts as too old for it. */
+function foldersOutdated(accountId) {
+  if (accountId) folderLoadedAt.delete(accountId); else folderLoadedAt.clear();
 }
 
 /**
@@ -1201,6 +1209,9 @@ function buildAccountStacks(host) {
       setOpenFlags([[treeKey(a.id), !open]]);
       renderAccounts();
     });
+    // The arrow and the count beside it are not part of that button (the menu
+    // button sits between them), but look like it.
+    head.addEventListener('click', (e) => { if (!e.target.closest('button')) $('.acct-toggle', head).click(); });
     $('.row-more', head).addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       menuAt(r.left, r.bottom + 4);
@@ -5885,6 +5896,7 @@ function connectEvents() {
     // through to the reconcile below, same as before.
     try {
       const d = JSON.parse(e.data || '{}');
+      foldersOutdated(d.account);
       // Skipped while one of our own writes is in flight: this total was
       // computed server-side before that write landed, so applying it here is
       // exactly the "badge bounces back to the old number" case.
