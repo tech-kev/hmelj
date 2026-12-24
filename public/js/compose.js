@@ -2671,7 +2671,7 @@ const Compose = (() => {
         const status = document.getElementById('draft-status');
         status.textContent = (r?.queued
           ? I18n.t('Draft saved on this device ')
-          : 'Draft saved ') + new Date().toLocaleTimeString();
+          : 'Draft saved ') + clockOf(new Date());
         // A full-screen phone composer has no room for the status in its head
         // (app.css), so an explicit save says so the other way.
         if (!silent && !status.offsetParent) toast(status.textContent.trim());

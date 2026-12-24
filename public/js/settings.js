@@ -73,6 +73,9 @@ const Settings = (() => {
    * draft editors keep a Save button on their own page instead. */
   const AUTOSAVE_TABS = new Set(['appearance', 'general', 'reading', 'compose', 'offline']);
   const EDITOR_TABS = new Set(['identities', 'filters', 'subject', 'saved', 'templates', 'contacts']);
+  /* Pages where some or all fields wait for a button of their own (change
+   * password, special folders, an OAuth client): no blanket promise there. */
+  const MIXED_TABS = new Set(['security', 'folders', 'admin']);
   const narrow = () => matchMedia('(max-width: 900px)').matches;
   let isAdminUser = false;
 
@@ -367,7 +370,7 @@ const Settings = (() => {
       ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the theme and fonts — and only on a phone or tablet, where it means something.', { sub: 'While Hmelj is open, on this device' })}
       ${field('Week starts on', sel('s-weekstart', [['monday', 'Monday'], ['sunday', 'Sunday']], draft.weekStart || 'monday'))}
       ${field('Time format', sel('s-time', [['24', '24-hour (14:30)'], ['12', '12-hour (2:30 PM)']], draft.timeFormat))}
-      ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', '31 Dec 2026']], draft.dateFormat))}
+      ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', `31 ${I18n.months()[11]} 2026`]], draft.dateFormat))}
       <hr class="set-divider">
       ${field('Unread first', chk('s-unreadfirst', !!draft.unreadFirst), 'Lists unread mail at the top, then everything already read, each in date order. A message you open stays where it is until you close it or open another. Not applied to search results. Also on the button above the message list.')}
       ${field('Conversation view', chk('s-convview', draft.conversationView), 'Groups a message and its replies into one row, opened as the whole conversation with the newest message at the end. Needs the local cache; a search or an unread/starred filter always lists messages one by one.', { sub: 'A message and its replies as one row' })}
@@ -6035,7 +6038,7 @@ const Settings = (() => {
     el.textContent = I18n.t(text);
     foot?.classList.toggle('is-error', kind === 'error');
     foot?.classList.toggle('is-editor', !kind && EDITOR_TABS.has(tab));
-    foot?.classList.toggle('is-log', tab === 'log');
+    foot?.classList.toggle('is-log', tab === 'log' || (!kind && MIXED_TABS.has(tab)));
     if (kind === 'saved') statusTimer = setTimeout(() => paintStatus(), 1600);
   }
 

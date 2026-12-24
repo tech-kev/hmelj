@@ -94,7 +94,7 @@ const Analytics = (() => {
     return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
   }
   function fmtNum(n) { return (n || 0).toLocaleString(); }
-  function fmtWhen(ms) { return ms ? new Date(ms).toLocaleDateString() : ''; }
+  function fmtWhen(ms) { return ms ? dayOf(ms) : ''; }
   function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
   /** For values going into a quoted HTML attribute — esc() alone leaves double
    * quotes intact, which would end the attribute early (folder names and row

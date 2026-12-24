@@ -143,7 +143,10 @@ function toast(msg, ms = 2600, onTap = null, actionLabel = '') {
   t.textContent = '';
   const label = document.createElement('span');
   label.className = 'toast-msg';
-  label.textContent = msg;
+  // "Could not …: <reason>" arrives with its first half translated and the
+  // reason still as the server (or api.js) words it. Whole phrases only: a
+  // single word after the colon may be a name the user gave something.
+  label.textContent = String(msg ?? '').replace(/: (\S+ .+)$/, (all, reason) => `: ${I18n.t(reason)}`);
   t.appendChild(label);
   const withAction = !!(onTap && actionLabel);
   if (withAction) {
@@ -6616,6 +6619,11 @@ function clockOf(d) {
   return fmtDate(d, { long: true }).split(' ').slice(state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
 }
 
+/** Just the date, in the chosen order. */
+function dayOf(d) {
+  return fmtDate(d, { long: true }).split(' ').slice(0, state.settings?.timeFormat === '12' ? -2 : -1).join(' ');
+}
+
 /** The heading over one day group. Not a .msg-row: renderedRows(), the
  *  keyboard cursor and Shift-range selection all walk .msg-row only. */
 function dayHeadRow(group) {
@@ -8614,7 +8622,7 @@ function eventFromMessage(msg) {
   // Where it came from, as the last line of the notes — the message is how
   // anyone looking at the event later finds out what it was about.
   const sender = fromList[0] ? (fromList[0].name || fromList[0].address) : '';
-  const when = msg.date ? new Date(msg.date).toLocaleString() : '';
+  const when = fmtDate(msg.date, { long: true });
   const origin = `${I18n.t('Message')}: ${msg.subject || I18n.t('(no subject)')}${sender ? ' — ' + sender : ''}${when ? ', ' + when : ''}`;
   // 2000 characters is a long note and a short email. Past that it is being
   // stored rather than read.

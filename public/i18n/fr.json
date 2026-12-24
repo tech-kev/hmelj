@@ -2102,7 +2102,12 @@
     "In a new window": "Dans une nouvelle fenêtre",
     "{i} of {n}": "{i} sur {n}",
     "This is the last message": "C’est le dernier message",
-    "This is the first message": "C’est le premier message"
+    "This is the first message": "C’est le premier message",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Les contacts Exchange sont en lecture seule dans Hmelj — modifiez-les dans Outlook, la prochaine synchronisation les reprendra.",
+    "No server address given": "Aucune adresse de serveur indiquée",
+    "No senders selected": "Aucun expéditeur sélectionné",
+    "A calendar needs a name": "Un calendrier doit avoir un nom",
+    "not a valid regular expression": "expression régulière non valide"
   },
   "prefixes": [
     [

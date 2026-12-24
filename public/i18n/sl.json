@@ -2102,7 +2102,12 @@
     "In a new window": "V novem oknu",
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
-    "This is the first message": "To je prvo sporočilo"
+    "This is the first message": "To je prvo sporočilo",
+    "Exchange contacts are read-only in Hmelj — change them in Outlook and the next sync will pick it up.": "Stiki Exchange so v Hmelju samo za branje – spremenite jih v Outlooku, naslednja sinhronizacija jih bo prevzela.",
+    "No server address given": "Naslov strežnika ni naveden",
+    "No senders selected": "Ni izbranih pošiljateljev",
+    "A calendar needs a name": "Koledar potrebuje ime",
+    "not a valid regular expression": "neveljaven regularni izraz"
   },
   "prefixes": [
     [
