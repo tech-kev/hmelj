@@ -65,7 +65,7 @@ const Offline = (() => {
   /* ---------- small helpers ---------- */
 
   function deviceSettings() {
-    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY) || '{}') }; }
+    try { return SettingLimits.repairAll({ ...DEFAULTS, ...JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY) || '{}') }); }
     catch { return { ...DEFAULTS }; }
   }
   function enabled() { return deviceSettings().offlineEnabled !== false; }
