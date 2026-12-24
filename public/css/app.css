@@ -4867,3 +4867,47 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-theme-name { font-size: calc(15px * var(--ui-scale)); }
   #settings-modal .set-theme-note { margin: 0 4px 14px; }
 }
+
+/* ===== Settings → Notifications (notifications.js) =====
+   On top one card that says whether this device is told about new mail, why not
+   and what to do about it; below it every device with how it has been doing. */
+.nt-state { background: var(--surface-2); border-radius: 18px; padding: 18px; margin: 4px 0 6px; }
+.nt-head { display: flex; gap: 14px; align-items: flex-start; }
+.nt-ic { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 14px; font-size: 22px; background: var(--surface); color: var(--text-dim); }
+.nt-state.is-on .nt-ic, .nt-state.is-warn .nt-ic { background: var(--accent-soft); color: var(--accent-ink); }
+.nt-words { min-width: 0; flex: 1; }
+.nt-words h3 { margin: 0 0 2px; font-size: calc(17px * var(--ui-scale)); font-weight: 650; line-height: 1.3; }
+.nt-text { margin: 0; color: var(--text-dim); font-size: calc(14px * var(--ui-scale)); line-height: 1.45; overflow-wrap: anywhere; }
+.nt-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 14px 0 0; font-size: calc(14px * var(--ui-scale)); line-height: 1.4; }
+.nt-warn > .app-icon { flex: none; font-size: 18px; color: var(--danger); }
+.nt-warn > span:not(.app-icon) { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.nt-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.nt-actions:empty { display: none; }
+.nt-actions button { min-height: 40px; padding: 0 16px; border-radius: 11px; font-size: calc(14px * var(--ui-scale)); }
+.nt-dev { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.nt-dev:last-child { border-bottom: 0; }
+.nt-dev-ic { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 11px; font-size: 17px; background: var(--surface-2); color: var(--text-dim); }
+.nt-dev-text { flex: 1; min-width: 0; }
+.nt-dev-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: calc(15px * var(--ui-scale)); font-weight: 500; overflow-wrap: anywhere; }
+.nt-mine { padding: 1px 8px; border-radius: 9px; font-size: calc(12px * var(--ui-scale)); font-weight: 600; background: var(--accent-soft); color: var(--accent-ink); }
+.nt-dev-note, .nt-test, .nt-none { font-size: calc(13px * var(--ui-scale)); line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
+.nt-dev-note.is-bad, .nt-test.is-bad { color: var(--danger); }
+.nt-test { display: flex; gap: 6px; align-items: flex-start; }
+.nt-test > .app-icon { flex: none; margin-top: 2px; font-size: 14px; }
+.nt-test.is-ok { color: var(--accent-ink); font-weight: 600; }
+.nt-none { margin: 6px 0; }
+.nt-remove { flex: none; width: 36px; height: 36px; border-radius: 10px; font-size: 18px; color: var(--text-dim); }
+.nt-line { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; font-size: calc(14px * var(--ui-scale)); }
+.nt-line > button { flex: none; }
+.nt-help { margin: 6px 0 12px; padding-left: 20px; font-size: calc(14px * var(--ui-scale)); line-height: 1.5; color: var(--text-dim); }
+.nt-help li + li { margin-top: 4px; }
+.nt-guide { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: calc(14px * var(--ui-scale)); font-weight: 600; color: var(--accent); text-decoration: none; }
+.nt-guide:hover span { text-decoration: underline; }
+@media (max-width: 900px) {
+  .nt-state, .nt-devices { background: var(--surface); border-radius: 18px; }
+  .nt-devices { padding: 2px 8px 2px 16px; }
+  .nt-dev { min-height: 64px; box-sizing: border-box; }
+  .nt-actions button { flex: 1 1 100%; min-height: 48px; font-size: calc(16px * var(--ui-scale)); }
+  .nt-remove, .nt-line > button { min-width: 44px; min-height: 44px; }
+  .nt-guide { min-height: 44px; }
+}

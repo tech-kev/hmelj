@@ -5375,19 +5375,19 @@ async function pollSyncStatus() {
  * Notification permission:
  *  - Web Push (server/push.js + sw.js's 'push' listener) — real background
  *    delivery, works even with Hmelj fully closed. This is now the primary
- *    path on any device where the browser supports it (pushActive below).
+ *    path on any device where the browser supports it. Registering for it is
+ *    notifications.js; `Notifications.active` says whether it works here.
  *  - This foreground poll-driven notifier — the ONLY thing this app had
  *    before push existed, kept as a fallback for browsers without Push API
  *    support (or where subscribing failed for some other reason). Gated off
  *    below once a device has an active push subscription, so a push-capable
  *    device never gets the same message notified twice. */
-let pushActive = false; // this device has a live push subscription — set once at boot, see detectPushActive()
 const lastUnseenByAccount = {}; // accountId -> unseen count as of the last check
 const notifiedUids = new Map(); // accountId -> Set(uid) already popped, so a steady unseen count doesn't re-notify every poll
 
 async function checkNewMailNotifications(accountIds) {
-  if (pushActive) return; // push already covers this device — avoid double-notifying
-  if (!state.settings?.desktopNotifications) return;
+  if (Notifications.active) return; // push already covers this device — avoid double-notifying
+  if (!Notifications.wanted) return;
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   // One request covering every account, from the same authoritative source
   // the badges use — this used to fetch each account's whole folder list and
@@ -5404,7 +5404,7 @@ async function checkNewMailNotifications(accountIds) {
     // support per-folder notifications at all — a limitation this feature doesn't
     // widen). Real Web Push delivery is fully covered server-side regardless; this
     // path only ever runs on a device with no active push subscription at all
-    // (the pushActive check above).
+    // (the check at the top).
     // A temporary Mute on the INBOX silences this fallback too — the server
     // already refuses to push for it (sync.js#notifyNewMail), and a device
     // without push would otherwise be the one place a muted folder still pops
@@ -5918,233 +5918,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   connectEvents();
   scheduleReconcile();
-  recheckPushRegistration();
+  Notifications.recheck();
   // The browser drops a screen wake lock whenever the page goes away; coming
   // back is the only moment a new one can be taken.
   applyKeepScreenOn();
 });
-
-/**
- * Push registrations don't only get created — they get LOST. A push service
- * expires an endpoint it hasn't been able to deliver to, the browser rotates
- * one on its own (profile restore, quota churn), and the server prunes
- * whatever comes back dead. The repair for all of that ran only at boot
- * (ensurePushRegistered), which on a machine where Hmelj lives in a pinned
- * tab for weeks is approximately never — so a device could quietly fall out
- * of Settings' device list and stop receiving anything, while the
- * notifications checkbox still read as on, because that's ONE setting shared
- * by the whole login rather than a per-device fact. Re-checking when you come
- * back to the tab costs one small request at most a few times a day.
- */
-const PUSH_RECHECK_MS = 6 * 3600e3;
-let lastPushCheck = Date.now(); // boot's own ensurePushRegistered() counts as the first check
-function recheckPushRegistration() {
-  if (Date.now() - lastPushCheck < PUSH_RECHECK_MS) return;
-  lastPushCheck = Date.now();
-  ensurePushRegistered().catch(() => { /* offline, or logged out — the next visibility change tries again */ });
-}
-
-/* ---------- Web Push subscribe/unsubscribe ----------
- * The actual notification is shown by sw.js's 'push' listener (works even
- * with this page closed) — everything here is just device registration:
- * turning OS/browser permission + a VAPID key into a PushSubscription the
- * server can target (server/push.js), and telling the server about it. */
-
-// Standard conversion — pushManager.subscribe() needs the VAPID public key
-// (base64url, as served by /api/session) as a raw Uint8Array, not a string.
-function urlBase64ToUint8Array(base64) {
-  const padding = '='.repeat((4 - (base64.length % 4)) % 4);
-  const b64 = (base64 + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(b64);
-  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
-}
-
-// CodexaPush: injected only by the native Android WebView shell wrapping
-// this app — real browsers/desktop never define window.CodexaPush at all,
-// so every branch below is a strict no-op there. Android's WebView has no
-// Service Worker Push API (no navigator.serviceWorker push support), which
-// is the whole reason this second path exists — see the bridge's own
-// isSupported()/subscribe() contract. Everything else about notifications
-// (foreground `new Notification(...)`, `Notification.requestPermission()`)
-// is untouched — the shell polyfills those itself.
-function codexaPushSupported() {
-  return !!(window.CodexaPush && window.CodexaPush.isSupported());
-}
-
-function pushSupported() {
-  return codexaPushSupported() || ('serviceWorker' in navigator && 'PushManager' in window && !!state.session?.vapidPublicKey);
-}
-
-/** Sets the module-level `pushActive` flag from this device's actual current
- * subscription state — called once at boot, and again after subscribe/
- * unsubscribe so the foreground-fallback gate (checkNewMailNotifications)
- * always reflects reality. */
-async function detectPushActive() {
-  if (codexaPushSupported()) {
-    // The bridge exposes no "am I currently subscribed" query (only
-    // isSupported()/subscribe()), so this asks the SERVER whether the token
-    // this device last registered is still on file. That matters because the
-    // old proxy — the shared desktopNotifications setting — is per-account,
-    // not per-device: it's on for every device the moment it's on for one, so
-    // pushActive was true by definition here, which (a) made the boot
-    // re-registration below unreachable in the app and (b) silenced the
-    // foreground fallback too. A device whose FCM token was rotated and
-    // pruned server-side therefore went permanently quiet with the checkbox
-    // still showing "on".
-    const token = localStorage.getItem(CODEXA_TOKEN_KEY);
-    if (!token) { pushActive = false; return; }
-    try {
-      const devices = await API.pushSubscriptions();
-      pushActive = devices.some((d) => d.token === token);
-    } catch {
-      pushActive = !!state.settings?.desktopNotifications; // can't ask — assume the setting, and let ensurePushRegistered retry
-    }
-    return;
-  }
-  if (!pushSupported()) { pushActive = false; return; }
-  try {
-    const reg = await navigator.serviceWorker.getRegistration();
-    const sub = await reg?.pushManager.getSubscription();
-    if (!sub) { pushActive = false; return; }
-    // A live local subscription isn't enough — Settings' device list can drop
-    // one server-side (and the server prunes dead endpoints on its own).
-    // Locally it still looks subscribed, which used to leave the device
-    // getting neither push NOR the foreground fallback, forever, with nothing
-    // in the UI explaining why.
-    try {
-      const devices = await API.pushSubscriptions();
-      pushActive = devices.some((d) => d.endpoint === sub.endpoint);
-    } catch { pushActive = true; }
-  } catch { pushActive = false; }
-}
-
-/** The id this device is registered under — a Web Push endpoint, or the
- * native shell's FCM token. Settings uses it to mark which row of the device
- * list is the machine you're actually looking at; two laptops running the
- * same browser version are otherwise indistinguishable there, and a device
- * that has silently lost its registration looks the same as one that was
- * never there. null when this device isn't registered at all. */
-async function currentPushDeviceId() {
-  if (codexaPushSupported()) return localStorage.getItem(CODEXA_TOKEN_KEY);
-  if (!pushSupported()) return null;
-  try {
-    // getRegistration() answers only for THIS page's scope. getRegistrations()
-    // is the fallback for a subscription living under a different one (an
-    // older build's registration, an install under a subdirectory) — it is
-    // still this browser's one push subscription, which is all we're after.
-    const regs = [];
-    const scoped = await navigator.serviceWorker.getRegistration();
-    if (scoped) regs.push(scoped);
-    for (const r of (await navigator.serviceWorker.getRegistrations?.()) || []) if (!regs.includes(r)) regs.push(r);
-    for (const r of regs) {
-      const sub = await r.pushManager?.getSubscription();
-      if (sub?.endpoint) return sub.endpoint;
-    }
-    return null;
-  } catch { return null; }
-}
-
-/**
- * Make sure this device is registered with the server for push, re-doing it
- * if the registration went missing. Runs on every boot.
- *
- * This is the single most important fix for "notifications worked for a
- * while, then stopped": push registrations expire on their own. The browser
- * rotates a PushSubscription (cert/quota churn, profile restore) and Android
- * rotates the FCM token (reinstall, app-data clear, periodic refresh). Either
- * way the server's copy stops working, gets pruned as dead, and nothing ever
- * registered a replacement — the app only ever subscribed at the moment the
- * user first ticked the Settings checkbox.
- */
-async function ensurePushRegistered() {
-  if (!state.settings?.desktopNotifications) return;          // user doesn't want them
-  if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') return; // no OS permission — enableNotifications() is the path back
-  await detectPushActive();
-  if (pushActive) return;
-  await subscribeForPush();
-}
-
-// Device-local only (localStorage, not synced anywhere) — needed because
-// unsubscribeFromPush() below has to tell the server which FCM token to drop,
-// and (unlike a real PushSubscription) the bridge gives no way to ask for
-// the current token back later; this is the only place it's ever recorded.
-const CODEXA_TOKEN_KEY = 'hmelj-codexa-push-token';
-
-async function subscribeForPush() {
-  if (codexaPushSupported()) {
-    try {
-      const token = await window.CodexaPush.subscribe();
-      await API.pushSubscribe({ type: 'fcm', token }, navigator.userAgent);
-      localStorage.setItem(CODEXA_TOKEN_KEY, token);
-      pushActive = true;
-      return true;
-    } catch (e) {
-      console.warn('CodexaPush subscribe failed:', e); // denied, or unavailable — same UI/error state as declining the browser permission prompt
-      return false;
-    }
-  }
-  if (!pushSupported()) return false;
-  try {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(state.session.vapidPublicKey),
-    });
-    await API.pushSubscribe(sub.toJSON(), navigator.userAgent);
-    pushActive = true;
-    return true;
-  } catch (e) {
-    console.warn('Push subscribe failed:', e);
-    return false;
-  }
-}
-
-async function unsubscribeFromPush() {
-  pushActive = false;
-  if (codexaPushSupported()) {
-    // No native revoke exposed by the bridge either — this can only drop
-    // our own server-side registration (stop targeting this device), same
-    // limitation a plain website already has toward browser Notification
-    // permission (there's no way to un-grant that from JS either). If there
-    // was never a recorded token (e.g. subscribe failed earlier), there's
-    // nothing to remove server-side.
-    const token = localStorage.getItem(CODEXA_TOKEN_KEY);
-    if (token) {
-      await API.pushUnsubscribe(token).catch(() => {});
-      localStorage.removeItem(CODEXA_TOKEN_KEY);
-    }
-    return;
-  }
-  if (!pushSupported()) return;
-  try {
-    const reg = await navigator.serviceWorker.getRegistration();
-    const sub = await reg?.pushManager.getSubscription();
-    if (!sub) return;
-    const endpoint = sub.endpoint;
-    await sub.unsubscribe();
-    await API.pushUnsubscribe(endpoint).catch(() => {});
-  } catch (e) { console.warn('Push unsubscribe failed:', e); }
-}
-
-/** Turns notifications on: Notification permission first (the OS-level gate
- * both paths need), then a push subscription where the browser supports one
- * — falling back to the old foreground-only behavior otherwise, silently,
- * so "not supported here" isn't a dead end. Shared by both places that ask
- * (the once-per-device auto-prompt and the Settings checkbox) so they can't
- * drift out of sync with each other. */
-async function enableNotifications() {
-  if (typeof Notification === 'undefined') return false;
-  const perm = await Notification.requestPermission();
-  if (perm !== 'granted') return false;
-  await subscribeForPush(); // best-effort — desktopNotifications still turns on below even if this fails/isn't supported
-  state.settings = await saveServerSettings({ desktopNotifications: true }).catch(() => state.settings);
-  return true;
-}
-
-async function disableNotifications() {
-  await unsubscribeFromPush();
-  state.settings = await saveServerSettings({ desktopNotifications: false }).catch(() => state.settings);
-}
 
 /** Messages from sw.js — see its 'push' and 'notificationclick' handlers. */
 if ('serviceWorker' in navigator) {
@@ -7739,14 +7517,15 @@ function watchKeyboard() {
  * adds or hides (Admin for non-admins) is right here without this list being
  * told. Pages it does not know sort into the first group. */
 const MORE_GROUPS = [
-  ['App', ['appearance', 'general', 'scheduler', 'security']],
+  ['App', ['appearance', 'general', 'notifications', 'scheduler', 'security']],
   ['Reading and writing', ['reading', 'compose', 'identities', 'templates']],
   ['Organisation', ['folders', 'filters', 'subject', 'saved']],
   ['Accounts and data', ['accounts', 'contacts', 'calendars', 'offline', 'storage']],
   ['System', ['admin', 'log']],
 ];
 const MORE_PAGES = {
-  appearance: ['Appearance', 'theme'], general: ['General', 'globe'], scheduler: ['Scheduler', 'bell'],
+  appearance: ['Appearance', 'theme'], general: ['General', 'globe'],
+  notifications: ['Notifications', 'bell'], scheduler: ['Scheduler', 'mute'],
   security: ['Login', 'key'], reading: ['Reading', 'reading'], compose: ['Writing', 'compose'],
   identities: ['Identities', 'signature'], templates: ['Templates', 'file'], folders: ['Folders', 'folder'],
   filters: ['Filters', 'filter'], subject: ['Subject', 'subject-rules'], saved: ['Saved searches', 'search'],
@@ -10574,6 +10353,8 @@ async function boot() {
     if (Outbox.count() && !await Dialog.confirm(
       I18n.t('{n} action(s) have not been sent yet. Logging out will discard them.').replace('{n}', Outbox.count()),
       { title: I18n.t('Log out'), okLabel: I18n.t('Log out'), danger: true })) return;
+    // While the session still exists: this device leaves the login's list.
+    await Notifications.logout();
     // `redirect`: the identity provider's logout page, when this session came
     // from single sign-on and the server is set to end that one too
     // (OIDC_IDP_LOGOUT, server/oidc.js#logoutUrl).
@@ -10767,64 +10548,15 @@ async function boot() {
   // A quiet top-up while the app stays open, so a laptop that has been sitting
   // on a desk all afternoon is still worth closing the lid on.
   setInterval(() => { if (Connection.isOnline() && !document.hidden) Offline.prefetch(); }, 10 * 60 * 1000);
-  // `desktopNotifications` is one shared setting per Hmelj login (see
-  // store.js) — turning it on on one device makes the Settings checkbox
-  // render pre-checked on every OTHER device too, without ever firing the
-  // `change` handler that actually subscribes THIS device. A push
-  // subscription is inherently per-device though, and expires on its own
-  // besides (browser endpoint rotation, Android FCM token rotation). This
-  // re-registers whenever the server no longer has a working registration
-  // for this device — see ensurePushRegistered.
-  // Caught, like the other call site: these are server round trips (the push
-  // registration asks which subscriptions the server still holds), and with no
-  // connection they throw. Nothing after this point is worth failing the whole
-  // boot for — least of all offline, where the app is already up and usable.
-  await ensurePushRegistered().catch(() => { /* offline, or logged out — the next visibility change tries again */ });
-  maybePromptNotifications();
-  checkAndroidHealth();
-}
-
-/**
- * Nudge the one Android setting that most often silently breaks background
- * notifications. The native shell has always exposed both of these bridge
- * methods and declares the permission, but nothing ever called them — so no
- * user was ever offered the Doze exemption, which on Xiaomi/Huawei/Oppo/
- * Samsung is a leading cause of high-priority data pushes simply never being
- * delivered to a backgrounded app.
- *
- * Asked at most once per install; declining is remembered so this never
- * becomes nagging.
- */
-function checkAndroidHealth() {
-  const bridge = window.AndroidApp;
-  if (!bridge?.isIgnoringBatteryOptimizations || !state.settings?.desktopNotifications) return;
-  if (localStorage.getItem('hmelj-battery-prompted')) return;
-  let exempt = true;
-  try { exempt = !!bridge.isIgnoringBatteryOptimizations(); } catch { return; }
-  if (exempt) return;
-  localStorage.setItem('hmelj-battery-prompted', '1');
-  toast(I18n.t('Android may delay new-mail notifications for this app. Tap to allow background delivery.'), 12000, () => {
-    try { bridge.requestIgnoreBatteryOptimizations(); } catch { /* OEM blocked the intent — the bridge falls back to the settings screen itself */ }
-  });
+  // Is this device still registered for notifications? If not, it is now — and
+  // where it never was, that is offered once. Not awaited by anything: these are
+  // server round trips, and nothing here is worth holding up or failing a boot.
+  Notifications.boot().catch(() => { /* offline — recheck() tries again */ });
 }
 
 /* ---------- native (Android shell) callbacks ----------
- * The shell calls these on the page; both were previously undefined here, so
- * the native side's work was silently discarded.
- *
- * onCodexaPushToken is the important one: FCM rotates a device's token
- * (reinstall, app-data clear, periodic refresh) and the shell forwards the new
- * one here. With no listener, the server kept pushing to the old token, FCM
- * reported it unregistered, the server pruned it — and that device never
- * received another notification, with the Settings checkbox still on. */
-window.onCodexaPushToken = async (token) => {
-  if (!token) return;
-  try {
-    await API.pushSubscribe({ type: 'fcm', token }, navigator.userAgent);
-    localStorage.setItem(CODEXA_TOKEN_KEY, token);
-    pushActive = true;
-  } catch (e) { console.warn('Re-registering rotated FCM token failed:', e); }
-};
+ * The shell calls these on the page. onCodexaPushToken, the other one, is in
+ * notifications.js. */
 
 /** Tapping a native notification hands its routing data here (the same payload
  * sw.js gets) — the browser equivalent of the ?msgAccount= deep link handled at
@@ -10839,29 +10571,6 @@ window.onCodexaPushTapped = (data) => {
   if (!d.folder || d.uid === undefined) return;
   openMessageDeepLink(d.accountId, d.folder, d.uid);
 };
-
-/** Offer the browser's native notification-permission prompt once per
- * device on first load — same pattern Telegram Web/WhatsApp Web use —
- * rather than making the user dig into Settings to discover the feature
- * exists. Only actually asks once: if the user dismisses without choosing,
- * Notification.permission stays 'default' forever and we'd otherwise ask
- * again on every reload, so a localStorage flag remembers "already
- * offered" independently of what they actually decided. Granting here
- * flips the desktopNotifications setting on to match; declining leaves it
- * off but doesn't prevent turning it on later from Settings > General,
- * which asks again itself since permission is still 'default' at that point. */
-async function maybePromptNotifications() {
-  if (typeof Notification === 'undefined') return;
-  if (Notification.permission !== 'default') return;
-  if (localStorage.getItem('hmelj-notif-prompted')) return;
-  await enableNotifications();
-  // Latched AFTER the attempt, not before: the flag is meant to record "we
-  // already asked", and setting it first meant an attempt that never actually
-  // reached a prompt (Safari refuses requestPermission() outside a user
-  // gesture outright, and Chrome can apply quiet UI) was permanently recorded
-  // as asked — so that device could never be offered notifications again.
-  if (Notification.permission !== 'default') localStorage.setItem('hmelj-notif-prompted', '1');
-}
 
 /* ---------- resizable columns ---------- */
 function applyColumnWidths() {

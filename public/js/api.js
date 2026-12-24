@@ -631,9 +631,13 @@ const API = {
   adminDeleteFontStyle: (id, style) => API.del('/api/admin/fonts/' + id + '/' + style),
 
   pushSubscriptions: () => API.get('/api/push/subscriptions'),
-  pushSubscribe: (subscription, ua) => API.post('/api/push/subscribe', { subscription, ua }),
+  // `replaces`: the endpoint this browser had until now (server/push.js).
+  pushSubscribe: (subscription, ua, replaces) => API.post('/api/push/subscribe', { subscription, ua, replaces }),
+  pushAddDevice: (device) => API.post('/api/push/devices', device),
+  pushMissed: () => API.get('/api/push/missed'),
   pushUnsubscribe: (endpoint) => API.del('/api/push/subscribe/' + encodeURIComponent(endpoint)),
   pushTest: () => API.post('/api/push/test'),
+  pushTestStatus: (id) => API.get('/api/push/test/' + encodeURIComponent(id)),
 
   adminUsers: () => API.get('/api/admin/users'),
   adminSetUserDisabled: (id, disabled) => API._req('PATCH', '/api/admin/users/' + id, { disabled }),

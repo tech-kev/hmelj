@@ -404,7 +404,7 @@ async function handlePush(data) {
  * profile restore, a browser update — and there was no handler at all, so the
  * server kept its now-dead endpoint, every notification to it failed, it got
  * pruned as gone, and this device silently never received another one. The
- * page-side ensurePushRegistered() repairs it on the next load; this repairs
+ * page-side Notifications.ensure() repairs it on the next load; this repairs
  * it immediately, without needing the app to be opened.
  *
  * `newSubscription` is populated by some browsers and not others, so this
@@ -426,7 +426,7 @@ self.addEventListener('pushsubscriptionchange', (e) => {
       }
       if (!sub) return;
       await apiPost('/api/push/subscribe', { subscription: sub.toJSON(), ua: self.navigator.userAgent, replaces: e.oldSubscription?.endpoint });
-    } catch { /* no session, or offline — ensurePushRegistered() catches it on the next page load */ }
+    } catch { /* no session, or offline — Notifications.ensure() catches it on the next page load */ }
   })());
 });
 

@@ -509,5 +509,6 @@ const Notifications = (() => {
   return {
     boot, ensure, recheck, turnOn, turnOff, logout, explain, renderPage, transport, deviceId,
     get active() { return active; },
+    get wanted() { return wanted(); },
   };
 })();
