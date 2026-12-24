@@ -2386,7 +2386,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 /* ---------- attachment viewer ---------- */
 .attach-viewer-backdrop {
   position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 300;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; outline: none;
 }
 .attach-viewer-bar {
   flex: 0 0 auto; display: flex; align-items: center; gap: 4px;
