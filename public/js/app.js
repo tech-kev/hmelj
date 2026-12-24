@@ -1255,6 +1255,13 @@ async function reloadFoldersOf(accountId) {
   refreshUnread();
   renderAccounts();
 }
+/** The tree of an account other than the one on screen, now. In "All inboxes"
+ *  those come from a cache that is otherwise up to 20 seconds old
+ *  (refreshOpenStacks), which shows when mail was just dropped on one of their
+ *  folders or brought back from it. */
+function refreshOtherTree(accountId) {
+  if (accountId && accountId !== state.currentAccount) reloadFoldersOf(accountId).catch(() => {});
+}
 /** Whether the list on screen shows this very folder. */
 const viewingFolder = (accountId, path) => state.currentAccount === accountId && state.currentFolder === path;
 
@@ -2962,6 +2969,7 @@ function offerUndoDelete(m, folder, accountId, res, uids = [m.uid]) {
       try { await fn(); } catch (e) { failed++; lastError = e.message; }
     }
     scheduleReconcile();
+    refreshOtherTree(accountId);
     if (!failed) toast(batch.items.length === 1 ? I18n.t('Message restored') : `${I18n.t('Messages restored')} (${batch.items.length})`);
     else if (failed === batch.items.length) toast('Restore failed: ' + lastError, 4000);
     else toast(`${I18n.t('Some messages could not be restored')} (${failed}/${batch.items.length})`, 4000);
@@ -3075,6 +3083,7 @@ function offerUndoRefile(r, res) {
         if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId));
       }
       scheduleReconcile();
+      refreshOtherTree(r.accountId);
       toast(I18n.t('Message restored'));
     } catch (e) {
       scheduleReconcile();
@@ -10163,6 +10172,7 @@ function offerUndoSelection(results, doneText) {
       try { await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account)); back += g.landed.length; } catch (e) { failed++; lastError = e.message; }
     }
     loadMessages(); loadFolders(); scheduleReconcile(2);
+    for (const id of new Set(groups.map((g) => g.account))) refreshOtherTree(id);
     if (!failed) toast(`${I18n.t('Messages restored')} (${back})`);
     else toast('Restore failed: ' + lastError, 5000);
   }, I18n.t('Undo'));

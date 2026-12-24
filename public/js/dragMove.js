@@ -326,9 +326,7 @@ const DragMove = (() => {
       } else if (action === 'move') await moveSelectionTo(path, { only });
       else await refileSelection(action, account, only);
     }
-    // In "All inboxes" the folder trees come from a cache refreshed every 20
-    // seconds, and the one just dropped on is in plain sight.
-    if (account !== state.currentAccount) reloadFoldersOf(account).catch(() => {});
+    refreshOtherTree(account);
   }
 
   /** quickRefile for a selection: the same route, one call per folder. */
