@@ -6068,6 +6068,12 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+/** Settled once boot() has the first list on screen (or has given up). Whatever
+ * a notification asks for waits for this: boot ends by opening the inbox, and
+ * that closed the message a tap on a slow phone had opened just before. */
+let markListReady;
+const listReady = new Promise((resolve) => { markListReady = resolve; });
+
 /** Open a specific message by raw ids alone — no list-row object on hand
  * (the notification that sent us here only carries account/folder/uid), used
  * both by the SW message listener above and the ?msgAccount=/msgFolder=/
@@ -6075,6 +6081,7 @@ if ('serviceWorker' in navigator) {
  * Hmelj tab was found to postMessage into instead — see sw.js). */
 async function openMessageDeepLink(accountId, folder, uid) {
   if (!accountId || !folder || uid === undefined) return;
+  await listReady;
   if (state.currentAccount !== accountId) await switchAccount(accountId);
   window.focus();
   openMessage({ uid, folder, account: { id: accountId }, seen: false });
@@ -10836,6 +10843,7 @@ async function boot() {
   // launch sitting at rest has no history entry of ours to catch that
   // press at all yet (see the block above closeMessage()).
   navPush();
+  markListReady();
 
   // periodic refresh of folder counts — skipped entirely while the server is
   // unreachable, so an outage doesn't turn into a "Cannot load folders" toast
@@ -10906,8 +10914,8 @@ window.onCodexaPushTapped = (data) => {
   if (!d) return;
   // A calendar reminder carries no folder at all, so the mail check below would
   // silently swallow it — the tap would do nothing and nothing would say why.
-  if (d.kind === 'calendar') { openFolder(CALENDAR_FOLDER); return; }
-  if (d.kind === 'followup') { openFolder(FOLLOWUP_FOLDER); return; }
+  if (d.kind === 'calendar') { listReady.then(() => openFolder(CALENDAR_FOLDER)); return; }
+  if (d.kind === 'followup') { listReady.then(() => openFolder(FOLLOWUP_FOLDER)); return; }
   if (!d.folder || d.uid === undefined) return;
   openMessageDeepLink(d.accountId, d.folder, d.uid);
 };
@@ -11000,17 +11008,18 @@ if (new URLSearchParams(location.search).get('compose')) {
   const qs = new URLSearchParams(location.search);
   const msgAccount = qs.get('msgAccount'), msgFolder = qs.get('msgFolder'), msgUid = qs.get('msgUid');
   if (msgAccount && msgFolder && msgUid !== null) {
-    addEventListener('load', () => setTimeout(() => openMessageDeepLink(msgAccount, msgFolder, msgUid), 300));
+    openMessageDeepLink(msgAccount, msgFolder, msgUid);
   }
   // The same thing for a tapped calendar reminder, which sw.js opens as
   // /?view=calendar when it found no tab to hand the event to instead.
   if (qs.get('view') === 'calendar') {
-    addEventListener('load', () => setTimeout(() => openFolder(CALENDAR_FOLDER), 300));
+    listReady.then(() => openFolder(CALENDAR_FOLDER));
   }
   // …and for a tapped follow-up reminder, opened as /?view=followup.
   if (qs.get('view') === 'followup') {
-    addEventListener('load', () => setTimeout(() => openFolder(FOLLOWUP_FOLDER), 300));
-  }  // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
+    listReady.then(() => openFolder(FOLLOWUP_FOLDER));
+  }
+  // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
   // sends a code, never text, so only these sentences can appear.
   const linkResult = qs.get('oidc_link');
   if (qs.get('settings') === 'security' && linkResult) {
@@ -11048,4 +11057,4 @@ boot().catch((e) => {
   // reloads by itself the moment the server answers.
   if (!Connection.isOnline()) return Connection.showBootOffline();
   toast('Startup error: ' + e.message, 8000);
-});
+}).finally(markListReady);
