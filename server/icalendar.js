@@ -376,14 +376,16 @@ function parseAlarm(comp, tzOffsets) {
     const at = dateProp(trigger, tzOffsets);
     return at ? { action, absolute: at, minutesBefore: null, related: null, description: propValue(comp, 'DESCRIPTION') } : null;
   }
-  const ms = parseDuration(trigger.value);
+  // parseDuration calls zero "no duration"; for a reminder it is a real answer,
+  // "at the time of the event".
+  const ms = /^[+-]?P(T?0+[WDHMS])+$/.test(trigger.value.trim()) ? 0 : parseDuration(trigger.value);
   if (ms === null) return null;
   return {
     action,
     absolute: null,
     // Negative durations are the normal case ("15 minutes BEFORE"), so a
     // positive `minutesBefore` reads the way a person says it.
-    minutesBefore: Math.round(-ms / 60000),
+    minutesBefore: Math.round(-ms / 60000) || 0, // never -0, which is what negating a zero gives
     // RELATED=END is rare but real, and a reminder measured from the wrong end
     // of a two-hour meeting is off by two hours.
     related: (trigger.params.RELATED || 'START').toUpperCase(),

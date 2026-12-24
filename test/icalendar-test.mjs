@@ -56,6 +56,8 @@ ok(parseDate('nonsense') === null, 'something that is not a date at all');
 console.log('duration');
 ok(parseDuration('PT1H30M') === 5400000, 'an hour and a half');
 ok(parseDuration('P1D') === 86400000, 'a day');
+ok(parseCalendar('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nBEGIN:VALARM\r\nTRIGGER:-PT0M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR').events[0].alarms[0]?.minutesBefore === 0,
+  'a reminder at the very time of the event is one');
 ok(parseDuration('PT0S') === null && parseDuration('') === null, 'nothing, and zero, are both "no duration"');
 
 console.log('a real Exchange invitation');
