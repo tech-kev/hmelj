@@ -10679,6 +10679,10 @@ async function boot() {
   // #app starts `hidden` (see index.html) so a not-logged-in visitor never sees the
   // full mail UI flash before the redirect above fires — reveal it now that we
   // actually know a session exists, before the rest of boot() renders into it.
+  // On a phone with the folder sheet shut. It is open in the markup, which is right
+  // for a desktop's sidebar, and what shuts it comes only after the settings, the
+  // language and the accounts have loaded: every start showed an empty sheet first.
+  if (isMobileViewport()) $('#sidebar').classList.add('collapsed');
   $('#app').hidden = false;
   // displayUsername preserves the case actually typed at signup/rename (see
   // server/session.js) — login itself stays case-insensitive either way
