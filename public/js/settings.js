@@ -1050,7 +1050,7 @@ const Settings = (() => {
       const a = state.accounts.find((x) => x.id === id);
       b.disabled = true;
       try {
-        const r = await OAuthFlow.signIn({ provider: (a.graph || a.oauth).provider, email: a.email, accountId: id });
+        const r = await OAuthFlow.signIn({ provider: (a.graph || a.oauth).provider, email: a.email, accountId: id, onStatus: cardSignInStatus(b) });
         await API.oauthAttach(r.state, id);
         toast(I18n.t('Signed in again') + ' ✓');
         await reloadAccounts();
@@ -1076,7 +1076,7 @@ const Settings = (() => {
       if (!go) return;
       b.disabled = true;
       try {
-        const r = await OAuthFlow.signIn({ provider, email: a.email, accountId: id });
+        const r = await OAuthFlow.signIn({ provider, email: a.email, accountId: id, onStatus: cardSignInStatus(b) });
         await API.oauthAttach(r.state, id);
         toast(I18n.t('Now signing in instead of using a password') + ' ✓');
         await reloadAccounts();
@@ -1164,6 +1164,17 @@ const Settings = (() => {
     clearInterval(statusPollTimer);
     statusPollTimer = setInterval(refreshAccountStatuses, 15000);
   }
+
+  /** What to show when the sign-in window could not be opened: a link the user
+   *  taps themselves is always allowed. */
+  const manualSignInHtml = (detail) => `${esc(I18n.t('Your browser blocked the sign-in window.'))} <a href="${escAttr(detail.authUrl)}"${detail.sameTab ? '' : ' target="_blank" rel="noopener"'}>${esc(I18n.t('Open the sign-in page'))}</a>`;
+
+  /** OAuthFlow's onStatus for a button on an account card: without the link a
+   *  blocked window left the button greyed out for ten minutes, saying nothing. */
+  const cardSignInStatus = (btn) => (kind, detail) => {
+    const hint = btn.closest('.row')?.querySelector('.set-hint');
+    if (kind === 'manual' && hint) hint.innerHTML = manualSignInHtml(detail);
+  };
 
   async function reloadAccounts() {
     const before = new Set(state.accounts.map((a) => a.id));
@@ -1565,7 +1576,7 @@ const Settings = (() => {
               // bridge. A link the user taps themselves is always allowed —
               // and on that older Android build a same-tab navigation is what
               // the native shell punts to the system browser.
-              setOAuthStatus('ok', `${esc(I18n.t('Your browser blocked the sign-in window.'))} <a href="${escAttr(detail.authUrl)}"${detail.sameTab ? '' : ' target="_blank" rel="noopener"'}>${esc(I18n.t('Open the sign-in page'))}</a>`);
+              setOAuthStatus('ok', manualSignInHtml(detail));
             } else if (kind === 'waiting') {
               setOAuthStatus('ok', esc(I18n.t('Waiting for you to finish signing in…')));
             }
