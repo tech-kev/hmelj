@@ -4033,7 +4033,7 @@ function paintSnoozed() {
   renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
   if (!list.length) {
     ul.innerHTML = '';
-    ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
+    ul.appendChild(listEmptyRow({ title: 'All done', text: isMobileViewport() ? 'Nothing snoozed. Press and hold a message to snooze it.' : 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
     return;
   }
   ul.innerHTML = '';

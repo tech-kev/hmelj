@@ -2109,8 +2109,8 @@
     "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati",
     "That time has already passed": "Ta čas je že mimo",
     "Follow up on a message": "Vrni se k sporočilu",
-    "Snoozed in Hmelj.": "Odloženo v Hmelju.",
-    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Odloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}.",
+    "Snoozed in Hmelj.": "Preloženo v Hmelju.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Preloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}.",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Nova različica Hmelja je pripravljena. Naložila se bo sama, ko ne bo odprto nič neshranjenega.",
     "Reload now": "Osveži zdaj",
     "Reload anyway?": "Vseeno osvežiti?",
@@ -2132,7 +2132,8 @@
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
-    "Your mailbox password": "Vaše geslo poštnega predala"
+    "Your mailbox password": "Vaše geslo poštnega predala",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite."
   },
   "prefixes": [
     [

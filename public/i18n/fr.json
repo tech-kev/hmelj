@@ -2109,8 +2109,8 @@
     "Special folders cannot be renamed or deleted": "Les dossiers spéciaux ne peuvent être ni renommés ni supprimés",
     "That time has already passed": "Cette heure est déjà passée",
     "Follow up on a message": "Relancer un message",
-    "Snoozed in Hmelj.": "Mis en attente dans Hmelj.",
-    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Mis en attente dans Hmelj : dans {folder} jusque-là, puis de retour dans {target}.",
+    "Snoozed in Hmelj.": "Reporté dans Hmelj.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Reporté dans Hmelj : dans {folder} jusque-là, puis de retour dans {target}.",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Une nouvelle version de Hmelj est prête. Elle se chargera d’elle-même dès que plus rien de non enregistré ne sera ouvert.",
     "Reload now": "Recharger maintenant",
     "Reload anyway?": "Recharger quand même ?",
@@ -2132,7 +2132,8 @@
     "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
     "Device": "Appareil",
     "This file is not a font": "Ce fichier n'est pas une police",
-    "Your mailbox password": "Votre mot de passe de messagerie"
+    "Your mailbox password": "Votre mot de passe de messagerie",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Rien de reporté. Appuyez longuement sur un message pour le reporter."
   },
   "prefixes": [
     [
