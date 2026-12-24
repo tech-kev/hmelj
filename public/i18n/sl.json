@@ -2130,7 +2130,8 @@
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
-    "Your mailbox password": "Vaše geslo poštnega predala"
+    "Your mailbox password": "Vaše geslo poštnega predala",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Nečesa v odhodni pošti ni bilo mogoče izvesti. Odpri odhodno pošto, tam je razlog."
   },
   "prefixes": [
     [

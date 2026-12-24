@@ -4677,7 +4677,7 @@ function renderOutbox() {
       title: esc(d.title), translateTitle: true,
       time: esc(fmtListTime(op.at)), timeTitle: fmtDate(op.at, { long: true }),
       sub: esc(d.detail || ''),
-      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(op.lastError)}</span>` : '',
+      snip: op.lastError ? `<span class="outbox-error" data-no-i18n>${esc(I18n.t(op.lastError))}</span>` : '',
     });
     const menu = (x, y) => openCtxMenu(outboxMenuItems(op), x, y, { title: d.title, subtitle: d.detail || '' });
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
@@ -5742,7 +5742,8 @@ async function flushOutbox() {
       `${I18n.t('Some queued actions could not be applied — those messages are no longer where they were')} (${dropped.length})`,
       6000),
   });
-  if (r.sent) toast(r.sent === 1
+  if (r.refused) toast(I18n.t('Something in the Outbox could not be done. Open the Outbox to see why.'), 8000);
+  else if (r.sent) toast(r.sent === 1
     ? I18n.t('Queued action sent')
     : `${I18n.t('Queued actions sent')} (${r.sent})`);
   scheduleReconcile();

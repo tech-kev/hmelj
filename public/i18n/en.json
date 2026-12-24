@@ -2130,7 +2130,8 @@
     "That code was already used — wait for the next one": "That code was already used — wait for the next one",
     "Device": "Device",
     "This file is not a font": "This file is not a font",
-    "Your mailbox password": "Your mailbox password"
+    "Your mailbox password": "Your mailbox password",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why."
   },
   "prefixes": [
     [

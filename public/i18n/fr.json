@@ -2126,11 +2126,12 @@
     "A snoozed message could not come back": "Un message mis en attente n’a pas pu revenir",
     "it is still in {folder}": "il se trouve toujours dans {folder}",
     "This date does not exist": "Cette date n’existe pas",
-    "First turn on “Keep mail available offline”": "Active d’abord « Garder les messages disponibles hors ligne »",
+    "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
     "That code was already used — wait for the next one": "Ce code a déjà été utilisé — attendez le suivant",
     "Device": "Appareil",
     "This file is not a font": "Ce fichier n'est pas une police",
-    "Your mailbox password": "Votre mot de passe de messagerie"
+    "Your mailbox password": "Votre mot de passe de messagerie",
+    "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison."
   },
   "prefixes": [
     [

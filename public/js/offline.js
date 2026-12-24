@@ -61,6 +61,8 @@ const Offline = (() => {
   let user = null;
   let ready = null;           // Promise<boolean> — the bindUser handshake
   let envSnapshot = null;     // in-memory copy of the envelopes store (see envelopes())
+  let envEpoch = 0;           // counts the writes that made such a copy stale
+  const dropSnapshot = () => { envSnapshot = null; envEpoch++; };
 
   /* ---------- small helpers ---------- */
 
@@ -97,7 +99,7 @@ const Offline = (() => {
     // it in place would show the previous user's message list to this one until
     // the next reload. Records are user-prefixed as a second line of defence,
     // but this is the first.
-    envSnapshot = null;
+    dropSnapshot();
     try { localStorage.setItem(USER_KEY, user); } catch { /* private mode */ }
     ready = OfflineDb.bindUser(user).then((ok) => {
       if (ok) OfflineDb.requestPersistence(); // fire-and-forget; a refusal is fine
@@ -108,7 +110,7 @@ const Offline = (() => {
 
   /** Everything gone — logout, a different user, or the Settings button. */
   async function wipe() {
-    envSnapshot = null;
+    dropSnapshot();
     await OfflineDb.wipe();
     try { localStorage.removeItem(USER_KEY); } catch {}
     user = null;
@@ -121,7 +123,7 @@ const Offline = (() => {
   async function clearMail() {
     for (const s of ['lists', 'envelopes', 'bodies', 'bodyIndex']) await OfflineDb.clear(s);
     for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
-    envSnapshot = null;
+    dropSnapshot();
   }
 
   async function usable() {
@@ -203,8 +205,10 @@ const Offline = (() => {
     if (envSnapshot) return envSnapshot;
     if (!await usable()) return [];
     const prefix = OfflineDb.k(currentUser()) + '\u0000';
-    envSnapshot = await OfflineDb.getAllByPrefix('envelopes', prefix);
-    return envSnapshot;
+    const epoch = envEpoch;
+    const rows = await OfflineDb.getAllByPrefix('envelopes', prefix);
+    if (epoch === envEpoch) envSnapshot = rows; // written to meanwhile: right for now, not worth keeping
+    return rows;
   }
 
   /** Text an offline search matches against. Built once, at write time — a
@@ -257,7 +261,7 @@ const Offline = (() => {
     await OfflineDb.putMany('envelopes', records);
     // The snapshot is now stale in a way that matters immediately (the row the
     // user is about to search for). Cheapest correct answer: drop it.
-    envSnapshot = null;
+    dropSnapshot();
   }
 
   /* ---------- inline (cid:) images ---------- */
@@ -561,7 +565,7 @@ const Offline = (() => {
     const next = `${searchTextOf(env.msg)} ${text}`;
     if (next === env.search && env.text) return;
     await OfflineDb.put('envelopes', { ...env, text, search: next });
-    envSnapshot = null;
+    dropSnapshot();
   }
 
   /* ---------- recall (the offline path) ---------- */
@@ -876,13 +880,17 @@ const Offline = (() => {
       if (!window.Connection?.isOnline?.()) return;
       await waitForQuiet();
       let data;
+      const url = `/api/messages/INBOX?page=${page}&account=${encodeURIComponent(accountId)}`;
       try {
         // Through API.get, so the response lands in the `lists` cache and its
         // rows in `envelopes` by exactly the same path a real page view takes.
         // `background` keeps it out of the reachability decision, and the
         // timeout keeps a slow answer from holding a connection — see api.js.
-        data = await API.get(`/api/messages/INBOX?page=${page}&account=${encodeURIComponent(accountId)}`,
+        data = await API.get(url,
           { background: true, timeoutMs: BODIES_TIMEOUT_MS });
+        // api.js does not wait for the rows to be stored, and the next step
+        // reads them back: on a fresh device it found none and saved nothing.
+        await harvest(url, data);
       } catch (e) {
         if (e?.timedOut) standDown();
         return; // offline again, slow, or this account can't be listed
@@ -981,7 +989,7 @@ const Offline = (() => {
       await OfflineDb.deleteBody(key);
       await OfflineDb.del('envelopes', key);
     }
-    envSnapshot = null;
+    dropSnapshot();
   }
 
   /** Kick a pass shortly from now, collapsing a burst of callers into one. */

@@ -5669,6 +5669,14 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
+  // From the outbox of a device that was offline: it sends again whatever it got
+  // no answer for, including a message that did arrive. Once is enough. Here and
+  // not further up: a request refused above has sent nothing.
+  if (payload.sendKey) {
+    const key = String(payload.sendKey).slice(0, 100);
+    delete payload.sendKey;
+    if (!cache.claimFilterSend(currentUser().viewerKey, '', key, 'outbox')) return res.json({ queued: true, already: true });
+  }
   // The Message-ID, minted now — before the message is held back, queued or
   // sent — so that whichever of the three exits below it takes, the id rides
   // along in the payload and is the one that goes out. Always minted here,
