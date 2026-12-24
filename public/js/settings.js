@@ -3827,8 +3827,8 @@ const Settings = (() => {
     const vals = await Dialog.form(I18n.t('New app password'), `
       ${field(I18n.t('What is it for?'), '<input id="ap-label" placeholder="iPhone">',
         I18n.t('A name you will recognise later, so you can revoke the right one.'))}
-      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
-      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
+      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-cal" checked> <span>${esc(I18n.t('Calendars'))}</span></label>
+      <label class="mini-toggle" style="gap:6px"><input type="checkbox" id="ap-scope-card" checked> <span>${esc(I18n.t('Contacts'))}</span></label>
       <p class="set-hint" style="grid-column:auto">${esc(I18n.t('Give it only what that device needs — a credential for calendars cannot read your address book.'))}</p>
       ${apPublications.length ? `
         <div class="set-section">${esc(I18n.t('Which shared collections?'))}</div>
@@ -3848,23 +3848,23 @@ const Settings = (() => {
           const list_ = root.querySelector('#ap-pubs');
           all?.addEventListener('change', () => { list_.hidden = all.checked; });
         },
-        getValue: () => ({
-          label: document.getElementById('ap-label').value.trim(),
+        getValue: (root) => ({
+          label: root.querySelector('#ap-label').value.trim(),
           scopes: [
-            ...(document.getElementById('ap-cal').checked ? ['caldav'] : []),
-            ...(document.getElementById('ap-card').checked ? ['carddav'] : []),
+            ...(root.querySelector('#ap-scope-cal').checked ? ['caldav'] : []),
+            ...(root.querySelector('#ap-scope-card').checked ? ['carddav'] : []),
           ],
-          // Empty means "all of them", which is what every password meant
-          // before this choice existed — see appPasswords.create.
-          pubIds: document.getElementById('ap-all')?.checked === false
-            ? [...document.querySelectorAll('.ap-pub')].filter((b) => b.checked).map((b) => b.value)
-            : [],
+          everything: root.querySelector('#ap-all')?.checked !== false,
+          pubIds: [...root.querySelectorAll('.ap-pub')].filter((b) => b.checked).map((b) => b.value),
         }),
       });
     if (!vals || vals === 'cancel') return;
-    if (!vals.scopes.length) { toast(I18n.t('Choose at least one thing for it to reach')); return; }
+    // Without a collection picked it would be the opposite of what was meant:
+    // to the server an empty list is "all of them", which is what every password
+    // was before this choice existed — see appPasswords.create.
+    if (!vals.scopes.length || (!vals.everything && !vals.pubIds.length)) { toast(I18n.t('Choose at least one thing for it to reach')); return; }
     try {
-      const { secret } = await API.createAppPassword(vals.label, vals.scopes, vals.pubIds);
+      const { secret } = await API.createAppPassword(vals.label, vals.scopes, vals.everything ? [] : vals.pubIds);
       await loadAppPasswords();
       renderAppPasswords();
       // Shown once, and said so. The secret goes in `bodyHtml` — Dialog.alert's
@@ -6578,6 +6578,7 @@ const Settings = (() => {
     if (!vals.sources.length) { toast(I18n.t('Choose at least one to share')); return; }
     try {
       await API.saveDavPublished(vals, existing?.id);
+      apList = null; // the app password dialog offers these
       await loadDavPublished();
       renderCalendars();
     } catch (e) { toast(e.message, 8000); }
@@ -6590,6 +6591,7 @@ const Settings = (() => {
       { title: I18n.t('Stop sharing'), okLabel: I18n.t('Stop sharing'), danger: true })) return;
     try {
       await API.deleteDavPublished(id);
+      apList = null;
       await loadDavPublished();
       renderCalendars();
     } catch (e) { toast(e.message, 6000); }
@@ -6952,6 +6954,7 @@ const Settings = (() => {
     calSources = null;
     calSyncing = new Set();
     apList = null;
+    totpState = null;
     davInfo = null;
     pristine = {};
     pending = {};

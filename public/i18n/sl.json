@@ -2103,7 +2103,8 @@
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
-    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakaj na naslednjo"
+    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakaj na naslednjo",
+    "Device": "Naprava"
   },
   "prefixes": [
     [

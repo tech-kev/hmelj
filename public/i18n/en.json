@@ -2103,7 +2103,8 @@
     "{i} of {n}": "{i} of {n}",
     "This is the last message": "This is the last message",
     "This is the first message": "This is the first message",
-    "That code was already used — wait for the next one": "That code was already used — wait for the next one"
+    "That code was already used — wait for the next one": "That code was already used — wait for the next one",
+    "Device": "Device"
   },
   "prefixes": [
     [
