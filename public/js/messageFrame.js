@@ -354,10 +354,13 @@ html.hmelj-zoomed body{overflow:visible!important;display:flow-root!important;}
    message. */
 html.hmelj-pan-ready,html.hmelj-pan-ready *{cursor:grab!important;}
 html.hmelj-panning,html.hmelj-panning *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important;}
+@media (hover:hover) and (pointer:fine){
 html{scrollbar-color:${dim} transparent;scrollbar-width:thin;}
 ::-webkit-scrollbar{width:9px;height:9px;}
 ::-webkit-scrollbar-track{background:transparent;}
 ::-webkit-scrollbar-thumb{background:${dim};border-radius:8px;}
+}
+html{-webkit-tap-highlight-color:rgba(128,128,128,.2);}
 body{font-family:${fontFamilyCss(fontFamily)},system-ui,sans-serif;font-size:${cssSafe(fontSize)}px;color:${fg};background:${bg};word-wrap:break-word;overflow-wrap:break-word;}
 ${fontOverride ? `/* Settings > Reading > "Also use them for formatted mail".
    Without this the two font controls are only a DEFAULT, and an HTML message

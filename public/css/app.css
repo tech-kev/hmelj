@@ -279,11 +279,17 @@ body {
    scroll container. Firefox/current Chrome+Edge read scrollbar-color
    directly; the ::-webkit-scrollbar rules are for engines that don't (or
    want finer width control than scrollbar-width:thin gives). */
-:root { scrollbar-color: var(--text-dim) var(--surface-2); scrollbar-width: thin; }
-::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-track { background: var(--surface-2); }
-::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* With a mouse only: a phone's own bar is thin and fades away, and any styling
+   (a WebView especially) turns it into a wide one that never does. */
+@media (hover: hover) and (pointer: fine) {
+  :root { scrollbar-color: var(--text-dim) var(--surface-2); scrollbar-width: thin; }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-track { background: var(--surface-2); }
+  ::-webkit-scrollbar-thumb { background: var(--text-dim); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+}
+/* The flash under a finger in the app's own colour; Android's default is teal. */
+:root { -webkit-tap-highlight-color: color-mix(in srgb, var(--accent) 16%, transparent); }
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 /* Native dropdown lists are drawn by the browser, not by our rules above. A
