@@ -2103,10 +2103,10 @@
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
-    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakaj na naslednjo",
+    "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
-    "Your mailbox password": "Tvoje geslo poštnega predala"
+    "Your mailbox password": "Vaše geslo poštnega predala"
   },
   "prefixes": [
     [
