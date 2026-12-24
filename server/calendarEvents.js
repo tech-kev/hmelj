@@ -115,7 +115,10 @@ function occurrence(row, ev, startMs, durationMs, viewerZone, colors = null) {
     uid: row.uid,
     // Which occurrence of the series this is, for opening or (later) editing it.
     recurrenceId: row.recurrence_id || '',
-    recurring: !!row.rrule || !!row.recurrence_id,
+    // Microsoft and Exchange store every occurrence by itself, with no rule but
+    // a mark. An exception counts through its master's rule; one whose series
+    // is not here (invited to that date only) stands alone.
+    recurring: !!row.rrule || !!ev.recurring,
     // The SERIES' rule, on every occurrence of it.
     //
     // eventDetail() below already attached this and says why: opening one
@@ -158,6 +161,7 @@ function occurrence(row, ev, startMs, durationMs, viewerZone, colors = null) {
     // never sees it.
     providerId: ev.providerId || '',
     itemId: ev.itemId || '',
+    seriesId: ev.seriesId || '',
     categories: ev.categories || [],
     // The event's OWN colour, when it has one. Hmelj's own store first (see
     // calendarStore.js's per-event colours section for why it is not kept in
@@ -165,7 +169,7 @@ function occurrence(row, ev, startMs, durationMs, viewerZone, colors = null) {
     // that a colour set by some OTHER client, on a server that does preserve
     // it, is honoured rather than ignored. Empty means "take the calendar's",
     // which is what the browser falls back to (public/js/calendar.js#colorOf).
-    color: colors?.[`${row.calendar_id}:${row.uid}`] || ev.color || '',
+    color: store.eventColorOf(colors, row.calendar_id, { uid: row.uid, occurrence: row.recurrence_id || startMs, seriesId: ev.seriesId }) || ev.color || '',
     // Only when it is not the viewer's own: naming the zone is the honest way
     // to show a meeting somebody else scheduled somewhere else.
     zone: ev.allDay ? null : (ev.start?.zone || null),
@@ -214,7 +218,7 @@ export function occurrencesIn(uKey, calendarIds, from, to, { timezone = 'UTC', m
     // The provider's opaque ids are only ever needed by eventDetail, which
     // reads them off the stored component itself — a month of them would be
     // several kilobytes of identifiers the browser has no use for.
-    const { providerId: _p, itemId: _i, ...row_ } = occurrence(row, ev, startMs, durationMs, timezone, colors);
+    const { providerId: _p, itemId: _i, seriesId: _s, ...row_ } = occurrence(row, ev, startMs, durationMs, timezone, colors);
     out.push(row_);
   };
 
@@ -297,7 +301,7 @@ export function eventDetail(uKey, calendarId, uid, { occurrenceStart = null, tim
         const oev = JSON.parse(override.json);
         const startMs = refInstant(oev.start, zoneOf(oev, timezone));
         return {
-          ...occurrence(override, oev, startMs, durationOf(oev), timezone, colors),
+          ...occurrence({ ...override, rrule: row.rrule }, oev, startMs, durationOf(oev), timezone, colors),
           // `row` is the master here, so this is the SERIES' rule — an
           // exception carries none of its own.
           rrule: row.rrule || null,

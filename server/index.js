@@ -2619,7 +2619,7 @@ app.get('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   // routinely carries every attendee's address. The provider's own opaque ids
   // go with it — they are how a write would be addressed, and the browser has
   // no use for them.
-  const { ical, providerId, itemId, ...safe } = detail;
+  const { ical, providerId, itemId, seriesId, ...safe } = detail;
   res.json(safe);
 }));
 
@@ -2678,9 +2678,13 @@ async function afterCalendarWrite(uKey, calendarId) {
  * iCalendar COLOR property any more — Google's CalDAV drops it, and Microsoft
  * and Exchange never stored iCalendar in the first place.
  */
-function applyEventColor(uKey, calendarId, uid, input) {
-  if (input?.color === undefined || !uid) return;
-  calendarStore.setEventColorFor(uKey, calendarId, uid, calendarWrite.normalizeEventColor(input.color) || '');
+function applyEventColor(uKey, calendarId, uid, input, edit = {}) {
+  if (!uid) return;
+  let color = input?.color === undefined ? undefined : calendarWrite.normalizeEventColor(input.color) || '';
+  // The form sends the colour it was opened with. Unchanged is not a choice:
+  // a new title for all events must not paint them like the one that was open.
+  if (color !== undefined && edit.was && color === (edit.was.color || '')) color = undefined;
+  calendarStore.recolorEventFor(uKey, calendarId, { uid, ...edit, color });
 }
 
 app.post('/api/calendar/events', wrap(async (req, res) => {
@@ -2708,13 +2712,18 @@ app.put('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   if (!calendarWrite.SCOPES.includes(scope)) {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
+  const was = calendarEvents.eventDetail(uKey, calendarId, req.params.uid, { occurrenceStart, timezone: viewerTimezone(req) });
   const result = await calendarWrite.updateEventFor(uKey, calendarId, req.params.uid, input, {
     scope, occurrenceStart, ...writeDeps(req),
   });
   // `result.uid` rather than the one in the URL: a "this and following" split
   // writes a NEW series under a new uid, and the colour belongs to the half the
   // edit produced.
-  applyEventColor(uKey, calendarId, result?.uid || req.params.uid, input);
+  applyEventColor(uKey, calendarId, req.params.uid, input, {
+    was, scope, newUid: result?.uid || req.params.uid, seriesId: was?.seriesId, recurring: !!was?.recurring,
+    occurrence: Number(occurrenceStart) || was?.start,
+    shift: was && Number.isFinite(Number(input.start ?? NaN)) ? Number(input.start) - was.start : 0,
+  });
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
 }));
@@ -2726,6 +2735,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   if (!calendarWrite.SCOPES.includes(scope)) {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
+  const { seriesId } = calendarEvents.eventDetail(uKey, calendarId, req.params.uid) || {};
   const result = await calendarWrite.deleteEventFor(uKey, calendarId, req.params.uid, {
     scope,
     occurrenceStart: req.query.start ? Number(req.query.start) : null,
@@ -2733,7 +2743,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   });
   // Only when the whole event went. Deleting ONE occurrence, or capping a
   // series, leaves the rest of it on the calendar still wanting its colour.
-  if (scope === 'all') calendarStore.forgetEventColorFor(uKey, calendarId, req.params.uid);
+  if (scope === 'all') for (const uid of [req.params.uid, seriesId]) if (uid) calendarStore.forgetEventColorFor(uKey, calendarId, uid);
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
 }));

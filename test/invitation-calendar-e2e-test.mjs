@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startImap, startSmtp, startHmelj, imapClient, api, freePort, sleep } from './filter-e2e-harness.mjs';
+import { simpleParser } from 'mailparser';
 import { startMockDav } from './mock-dav-server.js';
 
 const ME = 'me@test.local', PASS = 'secret', PETRA = 'petra@org.example';
@@ -172,6 +173,41 @@ try {
       await call('POST', `${forTom}/invitation/apply?${q}`);
       assert.equal(await status('tom@org.example'), 'DECLINED');
       assert.equal(smtp.sent.length, before, 'none of this mails anybody');
+
+      // Taken off the list: told so, and nobody else is.
+      const put = (ev, body) => call('PUT', `/api/calendar/event/${ev.calendarId}/${encodeURIComponent(ev.uid)}`, { occurrenceStart: Number(ev.recurrenceId) || ev.start, ...body });
+      const since = (k) => smtp.sent.slice(k).map((m) => `${/method=(\w+)/i.exec(m.raw)?.[1]} ${m.to.join()}`).sort();
+      await put((await agenda(own.uid))[0], { scope: 'all', attendees: [PETRA] });
+      assert.deepEqual(since(before), ['CANCEL tom@org.example', `REQUEST ${PETRA}`]);
+      const standup = await call('POST', '/api/calendar/events', { calendarId, summary: 'Runde', start: FROM + 9 * 3600e3, end: FROM + 10 * 3600e3, rrule: 'FREQ=DAILY;COUNT=4', attendees: [PETRA, 'tom@org.example'] });
+      let k = smtp.sent.length;
+      await put((await agenda(standup.uid))[1], { scope: 'one', attendees: [PETRA], color: '#d93025' });
+      assert.deepEqual(since(k), ['CANCEL tom@org.example', `REQUEST ${PETRA}`]);
+      const cancel = (await simpleParser(smtp.sent.slice(k).find((m) => /method=CANCEL/i.test(m.raw)).raw)).attachments[0].content.toString();
+      assert.ok(/RECURRENCE-ID/.test(cancel) && !/RRULE/.test(cancel), 'for that one date');
+      assert.deepEqual((await agenda(standup.uid)).map((x) => x.color), ['', '#d93025', '', ''], 'nor does its colour reach the others');
+      k = smtp.sent.length;
+      await put((await agenda(standup.uid))[2], { scope: 'future', attendees: [PETRA], color: '' });
+      assert.deepEqual(since(k).filter((x) => x.includes('tom@')), ['REQUEST tom@org.example'], 'for them the series now ends earlier');
+
+      // Somebody else's meeting, retitled here: their next update still counts.
+      const theirs = await deliver(mail(PETRA, 'REQUEST', ics('REQUEST', 'f@org', { seq: 1 })));
+      await answer(theirs, 'accept', false);
+      k = smtp.sent.length;
+      for (const summary of ['Mein Titel', 'Noch einer']) await put((await agenda('f@org'))[0], { scope: 'all', summary, reminders: [15] });
+      await deliver(mail(PETRA, 'REQUEST', ics('REQUEST', 'f@org', { seq: 2, hour: 15 })));
+      await until('the update after an edit', async () => at((await agenda('f@org'))[0]) === '01-14T15');
+      assert.deepEqual((await agenda('f@org'))[0].alarms.map((x) => x.minutesBefore), [15]);
+
+      // Invited to two dates of a series, never to the series.
+      for (const day of ['20', '21']) await answer(await deliver(mail(PETRA, 'REQUEST', ics('REQUEST', 'o@org', { day, rec: `202701${day}T090000Z` }))), 'accept', false);
+      const lone = await agenda('o@org');
+      assert.deepEqual(lone.map((x) => x.recurring), [false, false]);
+      await put(lone[0], { scope: 'all', summary: 'Nur dieser' });
+      assert.deepEqual((await agenda('o@org')).map((x) => x.summary), ['Nur dieser', 'Planung']);
+      await call('DELETE', `/api/calendar/event/${lone[0].calendarId}/${encodeURIComponent('o@org')}?scope=all&start=${Number(lone[0].recurrenceId)}`);
+      assert.deepEqual((await agenda('o@org')).map(at), ['01-21T09']);
+      assert.equal(smtp.sent.length, k, 'none of which mails anybody');
       console.log(`  ✓ ${where}`);
     } finally {
       app.close();

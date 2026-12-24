@@ -391,31 +391,68 @@ export function deleteSource(id) {
 // version could not: there is no longer a class of calendar where the colour
 // picker has to be hidden because the server would silently swallow it.
 //
-// Keyed by (calendar, uid) — the SERIES, not the occurrence. Colouring one
-// Tuesday of a weekly series differently is not what this is for; "paper is
-// blue" is a property of the series.
+// Keyed by (calendar, uid) for an event or a whole series, and by (calendar,
+// uid, occurrence) for one date coloured by itself. Microsoft and Exchange give
+// every occurrence a uid of its own; there the series goes by its series id.
 
-const colorKey = (calendarId, uid) => `${calendarId}:${uid}`;
+const colorKey = (calendarId, uid, occurrence = null) => `${calendarId}:${uid}${occurrence == null ? '' : `:${occurrence}`}`;
+const colorFile = (uKey) => path.join(userDirFor(uKey), 'calendar-event-colors.json');
 
 export function eventColorsFor(uKey) {
-  return readJson(path.join(userDirFor(uKey), 'calendar-event-colors.json'), {});
+  return readJson(colorFile(uKey), {});
 }
 
-/** `color` empty removes the entry rather than storing '', so the file does not
- *  accumulate a row for every event whose colour was set and then cleared. */
-export function setEventColorFor(uKey, calendarId, uid, color) {
-  const file = path.join(userDirFor(uKey), 'calendar-event-colors.json');
-  const all = readJson(file, {});
-  const key = colorKey(calendarId, uid);
-  if (color) all[key] = color; else delete all[key];
-  writeJson(file, all);
-  return all;
+/** The colour of one occurrence: its own, else the series'. '' is an answer
+ *  too — "like the calendar", in a series that has a colour. */
+export function eventColorOf(all, calendarId, { uid, occurrence = null, seriesId = '' }) {
+  if (!all) return '';
+  return all[colorKey(calendarId, uid, occurrence)] ?? all[colorKey(calendarId, uid)] ?? (seriesId && all[colorKey(calendarId, seriesId)]) ?? '';
 }
 
-/** Drops an event's colour — called when the event itself is deleted, so the
+/** The dates of a series that have an entry of their own, as `[key, occurrence]`. */
+function datesOf(all, calendarId, uid) {
+  const base = `${colorKey(calendarId, uid)}:`;
+  return Object.keys(all).filter((k) => k.startsWith(base) && /^-?\d+$/.test(k.slice(base.length))).map((k) => [k, Number(k.slice(base.length))]);
+}
+
+/**
+ * Records what an edit did to an event's colour.
+ *
+ * `color` undefined means it was not changed; the entries still have to follow
+ * a series that moved (`shift`, ms) or was split (`newUid`, from `occurrence`
+ * on). An empty colour removes the entry rather than storing '', except where
+ * the series would shine through.
+ */
+export function recolorEventFor(uKey, calendarId, { uid, newUid = uid, seriesId = '', scope = 'all', occurrence = null, recurring = false, shift = 0, color }) {
+  const all = eventColorsFor(uKey);
+  const before = JSON.stringify(all);
+  const put = (key, value, behind) => { if (value || (value === '' && behind)) all[key] = value; else delete all[key]; };
+  const series = seriesId || uid;
+  if (recurring && scope === 'one') {
+    const key = seriesId ? colorKey(calendarId, uid) : colorKey(calendarId, uid, occurrence);
+    if (color !== undefined) put(key, color, all[colorKey(calendarId, series)]);
+  } else {
+    const split = scope === 'future' && newUid !== uid;
+    if (split) put(colorKey(calendarId, newUid), color ?? all[colorKey(calendarId, series)]);
+    else if (color !== undefined) put(colorKey(calendarId, series), color);
+    if (seriesId && color !== undefined && !split) delete all[colorKey(calendarId, uid)];
+    const moving = datesOf(all, calendarId, uid).filter(([, at]) => !split || at >= occurrence).map(([key, at]) => {
+      const value = all[key];
+      delete all[key];
+      return [colorKey(calendarId, newUid, at + shift), value];
+    });
+    if (color === undefined) for (const [key, value] of moving) all[key] = value;
+  }
+  if (JSON.stringify(all) !== before) writeJson(colorFile(uKey), all);
+}
+
+/** Drops an event's colours — called when the event itself is deleted, so the
  *  file does not grow a permanent entry for something that no longer exists. */
 export function forgetEventColorFor(uKey, calendarId, uid) {
-  return setEventColorFor(uKey, calendarId, uid, '');
+  const all = eventColorsFor(uKey);
+  const keys = [colorKey(calendarId, uid), ...datesOf(all, calendarId, uid).map(([k]) => k)].filter((k) => k in all);
+  for (const k of keys) delete all[k];
+  if (keys.length) writeJson(colorFile(uKey), all);
 }
 
 /* ---------------- local calendars ---------------- */

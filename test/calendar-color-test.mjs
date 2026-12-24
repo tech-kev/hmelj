@@ -111,5 +111,27 @@ console.log('the colour Hmelj writes is NOT in the event');
      'while everything that IS the provider\'s business still goes in');
 }
 
+console.log('one date of a series');
+{
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-color-'));
+  const { recolorEventFor, eventColorsFor, eventColorOf, forgetEventColorFor } = await import('../server/calendarStore.js');
+  const at = (uid, occurrence) => eventColorOf(eventColorsFor('u'), 'c', { uid, occurrence });
+  const edit = (e) => recolorEventFor('u', 'c', { uid: 's', recurring: true, ...e });
+  edit({ scope: 'all', color: '#111111' });
+  edit({ scope: 'one', occurrence: 200, color: '#222222' });
+  edit({ scope: 'one', occurrence: 300, color: '' });
+  eq([at('s', 100), at('s', 200), at('s', 300)].join(), '#111111,#222222,', 'has a colour of its own, or explicitly none');
+  edit({ scope: 'all', shift: 5 });
+  eq([at('s', 105), at('s', 205), at('s', 305)].join(), '#111111,#222222,', 'and keeps it when the series moves');
+  edit({ scope: 'future', newUid: 't', occurrence: 205 });
+  eq([at('s', 105), at('t', 205), at('t', 305), at('t', 405)].join(), '#111111,#222222,,#111111', 'or is split');
+  edit({ uid: 't', scope: 'all', color: '#333333' });
+  eq([at('t', 205), at('t', 405), at('s', 105)].join(), '#333333,#333333,#111111', 'a colour for all events is for all of them');
+  forgetEventColorFor('u', 'c', 's'); forgetEventColorFor('u', 'c', 't');
+  eq(JSON.stringify(eventColorsFor('u')), '{}', 'nothing is left of a deleted event');
+  fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

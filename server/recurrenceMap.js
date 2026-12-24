@@ -26,7 +26,8 @@
 // "the last day an occurrence may start on". Converting one to the other is a
 // date extraction, not a subtraction — and doing the subtraction (a common
 // off-by-one) silently drops the final occurrence of every series.
-import { parseRRule } from './rrule.js';
+import { parseRRule, expand, sameRule } from './rrule.js';
+import { instantToWall, wallToInstant } from './icalendar.js';
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const ICAL_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -86,6 +87,14 @@ function untilToDate(until, zone) {
 export function toGraph(rrule, { startMs, zone = 'UTC' } = {}) {
   const r = parseRRule(rrule);
   if (!r) return null;
+  // "Every week" on its own means the weekday it starts on, "every month" the
+  // date. iCalendar leaves that unsaid; Microsoft wants it spelled out.
+  if (Number.isFinite(startMs) && !r.byweekno?.length && !r.byyearday?.length) {
+    const w = instantToWall(startMs, zone || 'UTC');
+    if (r.freq === 'WEEKLY' && !r.byday?.length) r.byday = [{ n: 0, day: new Date(Date.UTC(w.y, w.mo - 1, w.d)).getUTCDay() }];
+    if (['MONTHLY', 'YEARLY'].includes(r.freq) && !r.byday?.length && !r.bymonthday?.length) r.bymonthday = [w.d];
+    if (r.freq === 'YEARLY' && !r.bymonth?.length) r.bymonth = [w.mo];
+  }
   const pattern = graphPattern(r);
   const range = { type: 'noEnd', startDate: dateOnly(startMs, zone), recurrenceTimeZone: zone || 'UTC' };
   if (r.count) { range.type = 'numbered'; range.numberOfOccurrences = r.count; }
@@ -436,4 +445,72 @@ export function cappedBefore(rrule, beforeMs, zone = 'UTC') {
     .filter((p) => !/^(UNTIL|COUNT)=/i.test(p.trim()));
   parts.push(`UNTIL=${until}`);
   return parts.join(';');
+}
+
+/* ==================== "all events" and "this and following" ==================== */
+
+const DAY = 86400000;
+const clock = (ms, allDay, zone) => {
+  const w = instantToWall(ms, allDay ? 'UTC' : zone);
+  return Date.UTC(w.y, w.mo - 1, w.d, w.h, w.mi, w.s);
+};
+const dow = (wall) => new Date(wall).getUTCDay();
+
+/** `rule` for a series whose occurrences go from the wall clock `from` to `to`:
+ *  Mondays become Tuesdays, the 9th becomes the 10th, the last day moves along. */
+function movedRule(rule, from, to, days) {
+  if (!days) return rule;
+  const r = parseRRule(rule);
+  const t = new Date(to);
+  if (r.freq === 'MONTHLY' || r.freq === 'YEARLY') {
+    if (r.byday?.length || r.bymonthday?.length !== 1 || r.bymonthday[0] < 1) {
+      throw Object.assign(new Error('This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.'), { status: 400 });
+    }
+  }
+  return String(rule).split(';').map((p) => {
+    const [name, value] = p.split('=');
+    if (name === 'BYDAY') return `BYDAY=${[...new Set(value.split(',').map((d) => (d === ICAL_DAYS[dow(from)] ? ICAL_DAYS[dow(to)] : d)))].join(',')}`;
+    if (name === 'BYMONTHDAY') return `BYMONTHDAY=${t.getUTCDate()}`;
+    if (name === 'BYMONTH') return `BYMONTH=${t.getUTCMonth() + 1}`;
+    if (name === 'UNTIL') return `UNTIL=${new Date(Date.UTC(+value.slice(0, 4), value.slice(4, 6) - 1, +value.slice(6, 8)) + days * DAY).toISOString().slice(0, 10).replace(/-/g, '')}`;
+    return p;
+  }).join(';');
+}
+
+/**
+ * What an edit of a whole series says about its times.
+ *
+ * The times in `next` are those of the occurrence that was open (`detail`),
+ * rarely the first. The series moves by as much as that one did; writing them
+ * as its beginning would cut off everything before. Times and rule come back
+ * undefined where nothing changed, so that nothing is sent.
+ */
+export function wholeSeries({ detail, next: asked, masterStart, oldRule, zone }) {
+  const next = { ...asked, start: asked.start ?? detail.start, end: asked.end ?? detail.end, allDay: asked.allDay ?? !!detail.allDay };
+  // No longer a series: what remains is the occurrence that was open.
+  if (next.rrule === null) return next;
+  const moved = next.start !== detail.start || next.end !== detail.end || !!next.allDay !== !!detail.allDay;
+  const newRule = next.rrule !== undefined && !(oldRule && sameRule(next.rrule, oldRule));
+  if (!moved && !newRule) return { ...asked, start: undefined, end: undefined, rrule: undefined };
+
+  const from = clock(detail.start, detail.allDay, zone), to = clock(next.start, next.allDay, zone);
+  const first = clock(masterStart, detail.allDay, zone);
+  const days = Math.floor(to / DAY) - Math.floor(from / DAY);
+  // One weekday of several moved: the others stay on theirs.
+  const stays = !newRule && dow(first) !== dow(from) && parseRRule(oldRule)?.freq === 'WEEKLY';
+  const wall = first + (to - from) - (stays ? days * DAY : 0);
+  const start = next.allDay ? Math.floor(wall / DAY) * DAY : wallToInstant(instantToWall(wall, 'UTC'), zone);
+  return { ...next, start, end: start + (next.end - next.start), rrule: newRule ? next.rrule : (oldRule ? movedRule(oldRule, from, to, days) : undefined) };
+}
+
+/** The rule of the series that carries a split on: the one asked for, or the
+ *  old one with what is left of its count. */
+export function restOfRule({ detail, next, masterStart, oldRule, zone }) {
+  if (next.rrule === null || (next.rrule !== undefined && !sameRule(next.rrule, oldRule))) return next.rrule;
+  const { count } = parseRRule(oldRule);
+  const at = detail.allDay ? 'UTC' : zone;
+  const before = count ? expand({ start: instantToWall(masterStart, at), zone: at, rrule: oldRule }, { from: -8.64e15, to: detail.start, max: count }).length : 0;
+  const rule = count ? oldRule.replace(/COUNT=\d+/i, `COUNT=${Math.max(1, count - before)}`) : oldRule;
+  const from = clock(detail.start, detail.allDay, zone), to = clock(next.start ?? detail.start, next.allDay ?? detail.allDay, zone);
+  return movedRule(rule, from, to, Math.floor(to / DAY) - Math.floor(from / DAY));
 }

@@ -45,7 +45,7 @@ import {
   dateLine, icalUtc, icalDate, instantToWall, wallToInstant, ianaZone,
 } from './icalendar.js';
 import { escapeText, foldLine } from './contentLine.js';
-import { parseRRule, expand, untilInstant } from './rrule.js';
+import { parseRRule, expand, untilInstant, sameRule } from './rrule.js';
 import { log } from './log.js';
 
 const clog = log.scope('calendar-write');
@@ -247,17 +247,6 @@ const ruleWithout = (rrule, names) => String(rrule).split(';').filter((p) => !na
  *  UTC instant for a timed one. */
 const untilText = (ms, allDay) => `UNTIL=${allDay ? icalDate(ms, 'UTC') : icalUtc(ms)}`;
 
-/** Two rules that mean the same, however they were spelled. The form rebuilds
- *  its rule from the controls, so an untouched one need not come back verbatim. */
-function sameRule(a, b) {
-  const norm = (r) => {
-    const p = parseRRule(r);
-    return p ? JSON.stringify(Object.entries({ ...p, byday: p.byday?.map((d) => `${d.n}${d.day}`).sort() })
-      .filter(([, v]) => v !== undefined).sort(([x], [y]) => x.localeCompare(y))) : '';
-  };
-  return norm(a) === norm(b);
-}
-
 /** What the edit actually changed, with everything it merely repeated left out.
  *  The form sends every field back, and "all events" opened from ONE edited
  *  occurrence must not write that occurrence's own title over the series. */
@@ -422,7 +411,7 @@ export function planEdit({ scope, original, occurrenceStart, next, organizer, sh
 
   // Nothing to choose between in a one-off event; and "this and following" from
   // the first occurrence on IS the whole series.
-  if (!master.rrule || scope === 'all' || (scope === 'future' && occurrenceStart <= masterStart)) {
+  if (!master.recurrenceId && (!master.rrule || scope === 'all' || (scope === 'future' && occurrenceStart <= masterStart))) {
     const at = master.rrule ? occurrenceStart : masterStart;
     const open = shown || { start: at, end: at + durationOf(master), allDay: master.allDay };
     const ical = withTimezones(bump(editWhole(original, { occurrenceStart: at, next, shown: open, organizer, foreign })));
@@ -647,7 +636,16 @@ export async function updateEventFor(uKey, calendarId, uid, input, { scope = 'al
   if (backend.nativeWrite) {
     const detail = calendarEvents.eventDetail(uKey, calendar.id, uid, { occurrenceStart });
     if (!detail) throw Object.assign(new Error('No such event'), { status: 404 });
-    const next = normalizeInput(input, { existing: detail });
+    // What is filled in below for a field the edit did not mention. The notes
+    // stored here are a preview at best, and an occurrence does not know its
+    // rule: writing either back would be a loss. The new series a split makes
+    // is written whole, so for that the rest is fetched.
+    const existing = { ...detail, rrule: detail.recurring ? undefined : detail.rrule };
+    if (detail.partialDescription) {
+      existing.description = undefined;
+      if (scope === 'future') Object.assign(existing, await ctxRun((ctx) => backend.fetchDetail?.(ctx, detail)));
+    }
+    const next = normalizeInput(input, { existing });
     return {
       uid, scope,
       ...await ctxRun((ctx) => backend.updateEventNative(ctx, calendar, { detail, scope }, next)),
