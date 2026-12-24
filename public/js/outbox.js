@@ -159,10 +159,12 @@ const Outbox = (() => {
     // second one — otherwise a ten-minute offline compose replays as a dozen
     // near-identical drafts.
     if (type === 'draft') {
-      const same = ops.find((o) => o.type === 'draft'
-        && (o.payload?.payload?.previousUid ?? null) === (payload.payload?.previousUid ?? null));
-      if (same) await drop(same.id);
+      // By the message's own key: two new messages written offline both have no
+      // previousUid, and the second one used to replace the first.
+      await dropDraft(payload.payload?.draftKey);
     }
+    // Sent after all: its waiting draft would otherwise be stored next to it.
+    if (type === 'send') await dropDraft(payload.payload?.draftKey);
     const id = await OfflineDb.put('outbox', op);
     op.id = typeof id === 'number' ? id : Date.now();
     ops.push(op);
@@ -189,6 +191,12 @@ const Outbox = (() => {
   }
 
   /* ---------- the queue's own edits ---------- */
+
+  /** Takes back the waiting draft of one compose window (compose.js, `draft.key`). */
+  async function dropDraft(key) {
+    if (!key) return;
+    for (const o of ops.filter((x) => x.type === 'draft' && x.payload?.payload?.draftKey === key)) await drop(o.id);
+  }
 
   async function drop(id) {
     await OfflineDb.del('outbox', id);
@@ -272,8 +280,11 @@ const Outbox = (() => {
       for (const op of pending()) {
         if (!window.Connection?.isOnline?.()) break;
         try {
-          await send(op);
+          const r = await send(op);
           await drop(op.id);
+          // The window it was written in may still be open: its next save has to
+          // replace this copy, not stand next to it.
+          if (op.type === 'draft' && r?.uid && typeof Compose !== 'undefined') Compose.draftStored(op.payload?.payload?.draftKey, r.uid, op.account);
           sent++;
         } catch (e) {
           if (e?.offline) break;
@@ -412,7 +423,7 @@ const Outbox = (() => {
 
   return {
     init, onChange, count, list, pending, isReady, isReplaying, shouldQueue,
-    enqueue, drop, retry, clear, replay,
+    enqueue, drop, dropDraft, retry, clear, replay,
     decorateList, decorateRow, decorateMessage, decorateUnread, decorateFolders,
   };
 })();

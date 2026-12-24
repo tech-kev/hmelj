@@ -8129,7 +8129,7 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
   // `state.currentAccount` is 'all' in the unified view.
   const rowAccount = state.accounts.find((x) => x.id === msgAccount);
   if (rowAccount && msgFolder === rowAccount.draftsFolder) {
-    Compose.editDraft(msg);
+    Compose.editDraft(msg, [...draftLinks.values()].find((l) => l.draftAccountId === msgAccount && l.draftUid === String(msg.uid)));
     state.openMessage = null;
     closeMessage(); // nothing is open in the pane, so nothing may claim to be
     return;

@@ -2120,7 +2120,8 @@
     "No senders selected": "Izbran ni noben pošiljatelj",
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več običajnega gesla. Vklopite preverjanje v dveh korakih, nato na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in to 16-mestno kodo prilepite spodaj kot geslo. Ali pa vse to preskočite: izberite vrsto računa »Gmail (prijava z Googlom)« in se preprosto prijavite — isti strežniki, brez gesla za aplikacijo (enkrat je treba v Nastavitve → Skrbništvo nastaviti odjemalca OAuth).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
-    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), preden se povezava vzpostavi. Uporabniško ime je vaš celoten naslov GMX."
+    "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), preden se povezava vzpostavi. Uporabniško ime je vaš celoten naslov GMX.",
+    "Attachments are still loading…": "Priponke se še nalagajo …"
   },
   "prefixes": [
     [
@@ -2354,6 +2355,10 @@
     [
       "To: ",
       "Za: "
+    ],
+    [
+      "Not a valid email address: ",
+      "Neveljaven e-poštni naslov: "
     ]
   ],
   "regexes": [
