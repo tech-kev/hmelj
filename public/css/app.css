@@ -4531,16 +4531,8 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   }
   .sheet-backdrop.open #user-menu-sheet { opacity: 1; }
   #user-menu-sheet .ctx-grip { display: none; }
-  #user-menu-sheet .bottom-sheet-header { padding: 0 52px 16px 0; gap: 14px; }
+  #user-menu-sheet .bottom-sheet-header { padding: 0 0 16px; gap: 14px; }
   #user-menu-username { font-size: calc(21px * var(--ui-scale)); line-height: 1.2; }
-  /* Log out is the head's corner button (an icon, still named). */
-  #user-menu-sheet .sheet-sec-logout {
-    position: absolute; top: calc(24px + var(--sat)); right: calc(16px + var(--sar)); padding: 0; margin: 0;
-    background: none; border: 0;
-  }
-  #btn-logout { width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; color: var(--text-dim); }
-  #btn-logout > span:nth-child(2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #btn-logout::before, #btn-logout::after { content: none; }
   .more-search {
     display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; margin-bottom: 4px;
     border-radius: 16px; background: var(--surface); color: var(--text-dim);
@@ -4866,4 +4858,91 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   #settings-modal .set-theme-pv .pv-ln { height: 6px; }
   #settings-modal .set-theme-name { font-size: calc(15px * var(--ui-scale)); }
   #settings-modal .set-theme-note { margin: 0 4px 14px; }
+}
+
+/* ===== App: account switcher, Log out, message text size (SOF-205/207/208) =====
+   accountSwitcher.js, logout.js and messageZoom.js. */
+
+/* --- account switcher: the row on top of the list, phones only --- */
+.acct-switch { display: none; }
+.as-row { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; }
+.as-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.as-row-name, .as-row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-row-name { font-weight: 600; }
+.as-row-sub { font-size: calc(13px * var(--ui-scale)); font-weight: 400; color: var(--text-dim); }
+.as-count { flex: none; font-size: calc(14px * var(--ui-scale)); font-weight: 700; font-variant-numeric: tabular-nums; }
+.as-check { flex: none; font-size: calc(18px * var(--ui-scale)); }
+.acct-avatar.as-all, .acct-avatar.as-manage { background: var(--surface-2); color: var(--text); }
+.ctx-label:has(> .as-row) { min-width: 0; flex: 1; }
+.ctx-item.sel .acct-avatar.as-all { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 900px) {
+  .acct-switch:not([hidden]) {
+    order: -1; display: flex; align-items: center; gap: 8px; min-width: 0; margin: -6px 0 -8px; min-height: 48px;
+    /* Sideways is ours (the swipe); up and down stays the browser's. */
+    touch-action: pan-y;
+  }
+  .msg-list-pane.select-mode .acct-switch { display: none; }
+  .as-current {
+    flex: 0 1 auto; min-width: 0; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 5px; margin-left: -5px;
+    border-radius: 14px; color: var(--text); font: inherit; font-weight: 600; font-size: calc(16px * var(--ui-scale)); text-align: left;
+  }
+  .as-current:active { background: var(--hover); }
+  .as-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .as-chev { flex: none; color: var(--text-dim); font-size: calc(16px * var(--ui-scale)); }
+  .acct-switch .acct-avatar { width: 32px; height: 32px; border-radius: 11px; }
+  .acct-switch .as-all { background: var(--surface); }
+  .as-quick { flex: none; display: flex; margin-left: auto; margin-right: -6px; }
+  .as-other { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; }
+  .as-other:active { background: var(--hover); }
+  .as-other .acct-avatar { opacity: .8; }
+  .as-dot { position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+  .as-current:focus-visible, .as-other:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .as-from-right { animation: as-in-right .2s ease-out; }
+  .as-from-left { animation: as-in-left .2s ease-out; }
+}
+@keyframes as-in-right { from { transform: translateX(36px); opacity: 0; } }
+@keyframes as-in-left { from { transform: translateX(-36px); opacity: 0; } }
+/* The account being left, until the new one's list is here. */
+#msg-list.as-leaving { opacity: .45; transition: opacity .12s ease; }
+
+/* --- Log out: named, with whom, and apart from everything else --- */
+.logout-label { display: flex; flex-direction: column; line-height: 1.25; padding: 6px 0; }
+.logout-who { font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logout-ask p { margin: 0 0 10px; font-size: calc(14.5px * var(--ui-scale)); line-height: 1.5; }
+.logout-ask p:last-child { margin-bottom: 0; }
+.logout-ask .logout-who { font-weight: 600; font-size: calc(14.5px * var(--ui-scale)); color: var(--text); }
+/* White on these two themes' light red is unreadable (2:1). */
+:is([data-theme="dark"], [data-theme="midnight"]) .send-btn.danger { color: var(--bg); }
+.logout-ask .logout-warn { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--danger); color: var(--danger); font-weight: 600; }
+@media (max-width: 900px) {
+  #user-menu-sheet .sheet-sec-logout { margin-top: 28px; padding: 4px; border: 0; border-radius: 18px; background: var(--surface); }
+  #user-menu-sheet .sheet-sec-logout:has(.more-miss) { display: none; }
+  #btn-logout { min-height: 60px; padding: 0 12px 0 20px; gap: 22px; }
+  #btn-logout .logout-label > span:first-child { font-weight: 600; }
+  .logout-who { font-size: calc(14px * var(--ui-scale)); }
+}
+
+/* --- message text size: the small bar over the message (messageZoom.js) --- */
+.mail-zoom {
+  position: fixed; z-index: 44; transform: translateX(-50%);
+  display: flex; align-items: center; padding: 4px; border-radius: 18px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-pop);
+  animation: mz-in .14s ease-out;
+}
+.mail-zoom button {
+  min-width: 48px; height: 44px; padding: 0 12px; border-radius: 14px; color: inherit; font: inherit; font-weight: 600;
+  display: flex; align-items: baseline; justify-content: center; gap: 1px; line-height: 44px;
+}
+.mail-zoom button:hover:not(:disabled) { background: var(--hover); }
+.mail-zoom button:disabled { opacity: .35; cursor: default; }
+.mail-zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mail-zoom .mz-small { font-size: calc(14px * var(--ui-scale)); }
+.mail-zoom .mz-large { font-size: calc(21px * var(--ui-scale)); }
+.mail-zoom .mz-sign { font-size: calc(14px * var(--ui-scale)); }
+.mail-zoom [data-zoom="0"] { min-width: 76px; font-size: calc(15px * var(--ui-scale)); font-variant-numeric: tabular-nums; }
+.mail-zoom:not(.is-100) [data-zoom="0"] { color: var(--accent-ink); background: var(--accent-soft); }
+@keyframes mz-in { from { opacity: 0; } }
+.message-popout .mv-sender-side { display: flex; align-items: center; gap: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .mail-zoom, .as-from-right, .as-from-left { animation: none; }
 }

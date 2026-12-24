@@ -38,6 +38,7 @@ const SHELL = [
   // that runs for everyone, not a missing feature.
   '/js/scheduleUtil.js',
   '/js/messageFrame.js',
+  '/js/messageZoom.js',
   '/js/messageFind.js',
   '/js/attachmentViewer.js',
   '/js/oauth.js',
@@ -56,6 +57,8 @@ const SHELL = [
   '/js/fromAddress.js',
   '/js/calendar.js',
   '/js/shortcuts.js',
+  '/js/accountSwitcher.js',
+  '/js/logout.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/app.js',

@@ -2658,6 +2658,20 @@ const Compose = (() => {
     return !el().hidden && !el().classList.contains('minimized');
   }
 
+  /** Is there text in here that exists nowhere else yet — a minimized window
+   *  counts, the draft in it is just as unsaved. Asked before logging out. */
+  function hasUnsavedText() {
+    return !el().hidden && dirty && JSON.stringify(payload()) !== pristinePayload;
+  }
+  /** Saves it to Drafts now. False when that did not reach the server: a draft
+   *  only queued on this device would go with the rest of the offline store. */
+  async function saveOpenDraft() {
+    if (inFlightSave) await inFlightSave;
+    if (!hasUnsavedText()) return true;
+    const waiting = Outbox.count();
+    return await saveDraftNow(true) && Outbox.count() <= waiting;
+  }
+
   /** Deletes the persisted draft this compose window is attached to, if
    * any (draftUid — set once either an explicit Save, an autosave tick, or
    * opening an existing draft has actually put one on the server). Goes
@@ -3352,7 +3366,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, reopen, reply, forward, editDraft, setIdentities, setTemplates, requestClose, isOpen, pickSendTime, sendTimePage,
+  return { init, open, reopen, reply, forward, editDraft, setIdentities, setTemplates, requestClose, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see

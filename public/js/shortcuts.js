@@ -24,7 +24,7 @@
 //      messageFrame.js forwards those out as a postMessage; see onFrameKey.
 /* global $, $$, state, quickToggleRead, quickDelete, quickRefile, refileFor,
    openMessage, closeMessage, navCollapseOneLevel, renderedRows, snoozeRow,
-   Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame,
+   Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame, MessageZoom,
    I18n, toast, esc, openFolder, rowUids, listedFolderFor, showMessageMenu */
 
 const Shortcuts = (() => {
@@ -165,6 +165,12 @@ const Shortcuts = (() => {
     { keys: ['r'], help: 'Reply', run: () => replyFromCursor(false) },
     { keys: ['a'], help: 'Reply to all', run: () => replyFromCursor(true) },
     { keys: ['f'], help: 'Forward', run: () => forwardFromCursor() },
+
+    // Text size of the message being read. Not Ctrl with these keys: that is
+    // the browser's own zoom, and it stays the browser's.
+    { keys: ['+', '='], help: 'Larger message text', run: () => MessageZoom.step(1) },
+    { keys: ['-'], help: 'Smaller message text', run: () => MessageZoom.step(-1) },
+    { keys: ['0'], help: 'Message text at 100 %', run: () => MessageZoom.reset() },
 
     { keys: ['?', 'shift+/'], help: 'This list', run: () => showHelp() },
   ];

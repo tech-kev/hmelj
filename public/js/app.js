@@ -1051,6 +1051,7 @@ async function openSmartInbox(starred) {
   if (starred) state.unreadOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
+  if (!starred) AccountSwitcher.remember(target);
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
   else await openFolder('INBOX');
 }
@@ -1236,6 +1237,7 @@ async function openAccountFolder(accountId, path) {
   // "Starred" is a destination in the sidebar, so leaving it for a folder
   // leaves its filter behind too — or the folder would look all but empty.
   if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
+  AccountSwitcher.visited(accountId);
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
 }
@@ -1342,13 +1344,15 @@ function listTitleInfo() {
   return {
     title: folder ? folderLabel(folder) : String(f || '').split(/[/.]/).pop(),
     unread: folder?.unseen || 0,
-    account: singleAccount() ? '' : acct()?.label || '',
+    // On a phone the switcher right above the title already names it.
+    account: singleAccount() || isMobileViewport() ? '' : acct()?.label || '',
   };
 }
 
 function paintListTitle() {
   const h = $('#list-title');
   if (!h) return;
+  AccountSwitcher.render();
   const { title, unread = 0, account = '' } = listTitleInfo();
   if (h.textContent !== title) h.textContent = title;
   const sub = $('#list-sub');
@@ -5381,6 +5385,7 @@ async function pollSyncStatus() {
  *    support (or where subscribing failed for some other reason). Gated off
  *    below once a device has an active push subscription, so a push-capable
  *    device never gets the same message notified twice. */
+const isPushActive = () => pushActive;
 let pushActive = false; // this device has a live push subscription — set once at boot, see detectPushActive()
 const lastUnseenByAccount = {}; // accountId -> unseen count as of the last check
 const notifiedUids = new Map(); // accountId -> Set(uid) already popped, so a steady unseen count doesn't re-notify every poll
@@ -7516,11 +7521,17 @@ function navCollapseOneLevel() {
   if (isSidebarSheetOpen()) { setSidebarOpen(false); return true; }
   //  7. …then in-page navigation proper: the open message, then a selection,
   //     then the calendar (back to the mail it was opened from, the bottom
-  //     bar's other area), then a single account back to All inboxes.
+  //     bar's other area), then back to where the app starts.
   if (state.openKey) { closeMessage(); return true; }
   if (state.selectMode) { setSelectMode(false); return true; }
   if (inCalendar()) { openFolder('INBOX'); return true; }
-  if (state.currentAccount !== 'all' && activeAccounts().length > 1) { switchAccount('all'); return true; }
+  //     The last stop is the view the app starts with: All inboxes, or the
+  //     account chosen in the switcher, whose own Inbox comes first.
+  if (activeAccounts().length > 1) {
+    const home = AccountSwitcher.home();
+    if (state.currentAccount !== home) { switchAccount(home); return true; }
+    if (home !== 'all' && state.currentFolder !== 'INBOX') { openFolder('INBOX'); return true; }
+  }
   return false;
 }
 // Every press re-arms the trap, whether it closed something or not. Only some
@@ -7801,7 +7812,6 @@ function filterMorePage() {
   const q = $('#more-search').value.trim().toLocaleLowerCase();
   let any = false;
   for (const b of $$('#user-menu-sheet .sheet-item')) {
-    if (b.id === 'btn-logout') continue;
     const hit = !q || b.textContent.toLocaleLowerCase().includes(q);
     b.classList.toggle('more-miss', !hit);
     if (hit && !b.classList.contains('more-dup')) any = true;
@@ -7826,6 +7836,7 @@ function openUserMenu() {
   $('#user-menu-sub').textContent = state.isAdmin && !isMobileViewport()
     ? I18n.t('Signed in as admin')
     : I18n.t(n === 1 ? '1 account connected' : '{n} accounts connected').replace('{n}', n);
+  $('#logout-who').textContent = I18n.t('Signed in as {name}').replace('{name}', () => state.username || '');
   // The current theme, beside the entry that changes it.
   const theme = THEMES.find((t) => t.id === (state.settings?.theme || 'system'));
   $('#user-menu-theme').textContent = theme ? I18n.t(theme.label) : '';
@@ -7870,6 +7881,7 @@ function closeMessage() {
   // The find bar belongs to the frame it was searching — and that frame is
   // about to be gone.
   MessageFind.close();
+  MessageZoom.close();
   const hadOpen = state.openKey !== null;
   state.openKey = null;
   $('#message-view').hidden = true;
@@ -9175,6 +9187,9 @@ function openCardMenu(card, x, y, { everything = false } = {}) {
   // key. Scoped to THIS message's frame: in a conversation the pane holds
   // several, and "search in message" means the one whose menu was opened.
   items.push({ label: 'Search in message', icon: 'search', onClick: () => MessageFind.open($('iframe.mv-body-frame', card)) });
+  // The text size of every message body on this device, with the current one
+  // beside it. Pinching does the same; this is the way that can be seen.
+  items.push({ label: 'Text size', icon: 'text-size', hint: MessageZoom.percent(), onClick: () => MessageZoom.open({ ms: 8000 }) });
   // Offered only where there is somewhere to put it — a read-only calendar
   // cannot take one, and neither can no calendar at all.
   if (hasWritableCalendar()) items.push({ label: 'Add to calendar', icon: 'calendar', onClick: () => eventFromMessage(msg) });
@@ -10505,7 +10520,7 @@ function acceptSearchSuggestion() {
 }
 
 /** Paints every place the username appears: the sidebar footer, the user
- * menu's header, the avatar letters, and the Log out tooltip.
+ * menu's header and the avatar letters.
  *
  * A function rather than four lines inside boot() because a username can
  * change while the app is running — changing only its capitalization
@@ -10521,7 +10536,6 @@ function acceptSearchSuggestion() {
  * show the username itself. */
 function applyUsername() {
   const name = state.username || '';
-  $('#btn-logout').title = I18n.t('Log out') + ' (' + name + ')';
   const initial = ([...name][0] || '?').toUpperCase();
   $('#user-avatar').textContent = initial;
   $('#user-menu-avatar-lg').textContent = initial;
@@ -10567,24 +10581,7 @@ async function boot() {
   // (matched against the lowercase-normalized username under the hood).
   state.username = session.displayUsername || session.username;
   state.session = session;
-  $('#btn-logout').addEventListener('click', async () => {
-    // Anything still queued is about to become unreachable: logging out is the
-    // last moment somebody can be told, and sending it after a logout is not
-    // something this app should decide to do on its own.
-    if (Outbox.count() && !await Dialog.confirm(
-      I18n.t('{n} action(s) have not been sent yet. Logging out will discard them.').replace('{n}', Outbox.count()),
-      { title: I18n.t('Log out'), okLabel: I18n.t('Log out'), danger: true })) return;
-    // `redirect`: the identity provider's logout page, when this session came
-    // from single sign-on and the server is set to end that one too
-    // (OIDC_IDP_LOGOUT, server/oidc.js#logoutUrl).
-    const out = await fetch('/api/logout', { method: 'POST' }).then((r) => r.json()).catch(() => ({}));
-    // The offline store holds this person's mail in plain form on this device.
-    // Logging out is the one unambiguous "I am done here", so it goes — a
-    // session that merely expired does not wipe it (see api.js's 401 path),
-    // because re-logging in as the same user should not cost a re-download.
-    await Offline.wipe();
-    location.replace(/^https?:\/\//.test(out?.redirect || '') ? out.redirect : '/login.html');
-  });
+  $('#btn-logout').addEventListener('click', Logout.ask);
   applyUsername();
   if (session.version) {
     $('#brand-version').textContent = 'v' + session.version;
@@ -10630,6 +10627,7 @@ async function boot() {
   // Last of the four, and deliberately: every shortcut calls into one of the
   // modules above, and its guard asks each of them whether it is open.
   Shortcuts.init();
+  AccountSwitcher.init();
   Settings.setAdmin(!!session.isAdmin);
   state.isAdmin = !!session.isAdmin; // the user menu's head says so
   // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the
@@ -10697,7 +10695,9 @@ async function boot() {
   // active[0]?.id falls back to 'all' when every account is disabled — an
   // edge case, but must not crash (unified view over zero accounts just
   // shows nothing, rather than throwing on active[0] being undefined).
-  state.currentAccount = active.length > 1 ? 'all' : (active[0]?.id || 'all');
+  // The account chosen last on this device (accountSwitcher.js), or All
+  // inboxes when that was the choice, or nothing was ever chosen.
+  state.currentAccount = AccountSwitcher.home();
   API.account = state.currentAccount === 'all' ? null : state.currentAccount;
   const savedLast = localStorage.getItem('hmelj-last-account');
   state.lastAccount = state.currentAccount !== 'all' ? state.currentAccount
