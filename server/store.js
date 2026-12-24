@@ -386,8 +386,65 @@ export function reconcileIdentities(list, accts) {
   return { ids, changed };
 }
 
+/**
+ * What each numeric setting may be: [min, max]. The client has the same table
+ * (public/js/settingLimits.js, for its fields); this one is the authority, since
+ * PUT /api/settings takes whatever it is sent. The columns are only bounded far
+ * enough out that the list cannot be dragged or posted out of existence.
+ */
+export const NUMBER_LIMITS = {
+  messagesPerPage: [10, 200],
+  syncBackfillLimit: [50, 5000],
+  contentCacheLimit: [0, 1000],
+  searchIndexMaxMb: [0, 100000],
+  autoMarkReadDelay: [0, 120],
+  messageFontSize: [11, 24],
+  autosaveDraftSeconds: [0, 600],
+  undoSendSeconds: [0, 120],
+  uiFontSize: [11, 24],
+  offlineMessages: [0, 5000],
+  offlineMaxMb: [8, 20000],
+  folderColWidth: [60, 2000],
+  listColWidth: [60, 2000],
+  listColFrom: [40, 1000],
+  listColDate: [40, 1000],
+};
+
+/** A whole number, or null for anything that is not one. '' and null are not
+ *  0: an emptied field must not read as "none at all". */
+function wholeNumber(v) {
+  if (typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) return null;
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? n : null;
+}
+
+/** A settings patch on its way in: numbers brought into range, and what is no
+ *  number dropped, so the value saved before stays. */
+export function cleanSettingsPatch(patch) {
+  const out = { ...patch };
+  for (const [key, [min, max]] of Object.entries(NUMBER_LIMITS)) {
+    if (!(key in out)) continue;
+    const n = wholeNumber(out[key]);
+    if (n === null) delete out[key];
+    else out[key] = Math.min(max, Math.max(min, n));
+  }
+  return out;
+}
+
+/** Stored settings on their way out, over the defaults. Values saved before
+ *  they were checked are repaired here rather than migrated: too large becomes
+ *  the maximum, too small (what an emptied field left: 0) the default. */
+export function readSettings(stored) {
+  const out = { ...DEFAULT_SETTINGS, ...stored };
+  for (const [key, [min, max]] of Object.entries(NUMBER_LIMITS)) {
+    const n = wholeNumber(out[key]);
+    out[key] = n === null || n < min ? DEFAULT_SETTINGS[key] : Math.min(max, n);
+  }
+  return out;
+}
+
 export const store = {
-  getSettings: () => ({ ...DEFAULT_SETTINGS, ...load('settings', {}) }),
+  getSettings: () => readSettings(load('settings', {})),
   /**
    * The settings of the OWNER of the mail account this request is operating on —
    * for a shared account, deliberately NOT the caller's own.
@@ -403,16 +460,16 @@ export const store = {
    * currentUser().userKey is already the owner's key here: that is exactly what
    * requireAuth's ownership swap (session.js) put there.
    */
-  getOwnerSettings: () => ({ ...DEFAULT_SETTINGS, ...loadFor(currentUser().userKey, 'settings', {}) }),
+  getOwnerSettings: () => readSettings(loadFor(currentUser().userKey, 'settings', {})),
 
   // Explicit-userKey variant, for callers that must read the VIEWER's own
   // settings while ALS may be swapped into a mail account owner's context
   // (requireAuth's ownership swap on a shared account) — server/unread.js and
   // the /api/folders decoration, both of which apply the viewer's `showMuted`
   // to accounts they may not own. Same reasoning as getPushSubscriptionsFor.
-  getSettingsFor: (uKey) => ({ ...DEFAULT_SETTINGS, ...loadFor(uKey, 'settings', {}) }),
+  getSettingsFor: (uKey) => readSettings(loadFor(uKey, 'settings', {})),
   saveSettings(patch) {
-    const next = { ...this.getSettings(), ...patch };
+    const next = { ...this.getSettings(), ...cleanSettingsPatch(patch) };
     save('settings', next);
     return next;
   },
