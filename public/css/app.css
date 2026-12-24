@@ -4844,7 +4844,6 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .as-quick { flex: none; display: flex; margin-left: auto; margin-right: -6px; }
   .as-other { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; }
   .as-other:active { background: var(--hover); }
-  .as-other .acct-avatar { opacity: .8; }
   .as-dot { position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
   .as-current:focus-visible, .as-other:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .as-from-right { animation: as-in-right .2s ease-out; }
