@@ -113,7 +113,7 @@ const API = {
       throw new Error('Not authenticated');
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at
@@ -651,7 +651,7 @@ const API = {
       throw new Error('Not authenticated');
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
       try { msg = (await res.json()).error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at

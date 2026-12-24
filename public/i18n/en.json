@@ -48,6 +48,7 @@
     "Send this message at": "Send this message at",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Your server has to be running then — if it is not, the message goes out as soon as it is back.",
     "That is not a valid date": "That is not a valid date",
+    "That time has already passed": "That time has already passed",
     "Open": "Open",
     "Remove from contacts?": "Remove from contacts?",
     "press Del again": "press Del again",
@@ -2103,8 +2104,6 @@
     "{i} of {n}": "{i} of {n}",
     "This is the last message": "This is the last message",
     "This is the first message": "This is the first message",
-    "the file is empty": "the file is empty",
-    "the file is damaged or in a format that cannot be shown here": "the file is damaged or in a format that cannot be shown here",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.",
     "Reload now": "Reload now",
     "Reload anyway?": "Reload anyway?",
@@ -2123,19 +2122,13 @@
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "The username is your full email address (e.g. ime.priimek@t-2.net), and the password is the one for T-2 webmail.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.",
+    "Attachments are still loading…": "Attachments are still loading…",
+    "That is not a web or email address": "That is not a web or email address",
+    "Too large for the server": "Too large for the server",
     "That code was already used — wait for the next one": "That code was already used — wait for the next one",
     "Device": "Device",
     "This file is not a font": "This file is not a font",
     "Your mailbox password": "Your mailbox password",
-    "That is not a valid folder name": "That is not a valid folder name",
-    "Delete the folder “{name}” and every message in it?": "Delete the folder “{name}” and every message in it?",
-    "This cannot be empty": "This cannot be empty",
-    "Special folders cannot be renamed or deleted": "Special folders cannot be renamed or deleted",
-    "That time has already passed": "That time has already passed",
-    "Follow up on a message": "Follow up on a message",
-    "Snoozed in Hmelj.": "Snoozed in Hmelj.",
-    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.",
-    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it.",
     "The invitation names no organizer to answer": "The invitation names no organizer to answer",
     "The connection to the mail server was lost": "The connection to the mail server was lost",
     "Choose a folder": "Choose a folder",
@@ -2153,7 +2146,21 @@
     "Unknown time zone": "Unknown time zone",
     "Delete “{title}”?": "Delete “{title}”?",
     "Stop sharing {name}?": "Stop sharing “{name}”?",
-    "A merged collection is always read-only.": "A merged collection is always read-only."
+    "A merged collection is always read-only.": "A merged collection is always read-only.",
+    "Every identity needs an email address": "Every identity needs an email address",
+    "Untitled": "Untitled",
+    "Not sent: {subject}. The message is in Drafts.": "Not sent: {subject}. The message is in Drafts.",
+    "{subject} did not reach {addresses}": "“{subject}” did not reach {addresses}",
+    "the file is empty": "the file is empty",
+    "the file is damaged or in a format that cannot be shown here": "the file is damaged or in a format that cannot be shown here",
+    "That is not a valid folder name": "That is not a valid folder name",
+    "Delete the folder “{name}” and every message in it?": "Delete the folder “{name}” and every message in it?",
+    "This cannot be empty": "This cannot be empty",
+    "Special folders cannot be renamed or deleted": "Special folders cannot be renamed or deleted",
+    "Follow up on a message": "Follow up on a message",
+    "Snoozed in Hmelj.": "Snoozed in Hmelj.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nothing snoozed. Press and hold a message to snooze it."
   },
   "prefixes": [
     [
@@ -2389,6 +2396,10 @@
       "To: "
     ],
     [
+      "Not a valid email address: ",
+      "Not a valid email address: "
+    ],
+    [
       "The mail server refused: ",
       "The mail server refused: "
     ]
@@ -2553,6 +2564,10 @@
     [
       "^Scheduled message \"(.*)\" could not be sent$",
       "Scheduled message \"$1\" could not be sent"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "\"$1\" was not accepted for every recipient"
     ],
     [
       "^Filters could not run on (.*)$",

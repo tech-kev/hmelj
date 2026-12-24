@@ -12,7 +12,7 @@ import multer from 'multer';
 import { config } from './config.js';
 import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
-import { sendMail, buildRaw, resolveIdentityAndAccount, sendRawMessage, assertComposePayload } from './smtpClient.js';
+import { sendMail, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
 import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
@@ -2019,7 +2019,7 @@ app.post('/api/proofread', wrap(async (req, res) => {
   // express.json's limit is 50mb, which is nowhere near a sane bound for this.
   const list = words.slice(0, PROOFREAD_MAX_WORDS).filter((w) => typeof w === 'string' && w);
   const custom = new Set((store.getSettings().customDictionary || []).map((w) => String(w).toLowerCase()));
-  res.json(await proofread.check(list, language, custom));
+  res.json(await proofread.check(list, language, custom, store.getSettings().language));
 }));
 
 // ---------- the user's own log (see server/userLog.js) ----------
@@ -2104,7 +2104,23 @@ app.get('/api/identities', (req, res) => {
   const { ids, changed } = reconcileIdentities(store.getIdentities(), accounts.listAccounts());
   res.json(changed ? store.saveIdentities(ids) : ids);
 });
-app.put('/api/identities', (req, res) => res.json(store.saveIdentities(req.body || [])));
+app.put('/api/identities', (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : [];
+  // An identity without a usable address cannot send, and every mail written as
+  // it would fail. What is already stored passes, so an old entry does not
+  // block saving the others.
+  const stored = new Map(store.getIdentities().map((i) => [i.id, i]));
+  for (const i of list) {
+    const before = stored.get(i?.id);
+    const email = String(i?.email || '').trim();
+    if (!email && i?.accountId && before?.email !== i.email) return res.status(400).json({ error: 'Every identity needs an email address' });
+    const reply = String(i?.replyTo || '').trim();
+    const wrong = email !== before?.email && email && !/^[^\s@"<>(),;]+@[^\s@"<>(),;]+$/.test(email) ? email
+      : reply !== before?.replyTo && invalidRecipients(reply).length ? reply : '';
+    if (wrong) return res.status(400).json({ error: `Not a valid email address: ${wrong}` });
+  }
+  res.json(store.saveIdentities(list));
+});
 
 // ---------- contacts ----------
 /**
@@ -5393,7 +5409,36 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
  * the request's own ambient context may no longer reliably line up — see
  * sendMail()'s own identity-resolved account, which isn't necessarily the
  * same account `?account=` on the URL pointed at). */
+/**
+ * The draft copy this message replaces: `{uid, acc, ownerUser}`, or null.
+ *
+ * `previousAccountId` says which account it was saved in, because that need not
+ * be the one the message is written from by now — picking another sender in the
+ * From row moves it to another mailbox. A uid only names a message inside its
+ * own mailbox: looked up in the new one, it is somebody else's draft, and that
+ * is what used to be deleted. An account the caller may not use, or a request
+ * without the field for a draft elsewhere, deletes nothing.
+ */
+function previousDraft(payload, acc, previousUid = payload.previousUid) {
+  if (previousUid == null || previousUid === '') return null;
+  try {
+    const found = accounts.resolveAccountForSending(payload.previousAccountId || acc.id);
+    return { uid: previousUid, ...found };
+  } catch { return null; }
+}
+
+/** Deletes it. `count: false` when a new copy just took its place. */
+async function dropPreviousDraft(previous, { count = true } = {}) {
+  if (!previous) return;
+  const { uid, acc, ownerUser } = previous;
+  await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [uid])).catch(() => {});
+  if (!count) return;
+  noteDraftRemoved(userKey(ownerUser.username), acc);
+  events.broadcastForAccount(userKey(ownerUser.username), acc.id);
+}
+
 async function saveDraft(payload, acc, previousUid) {
+  const previous = previousDraft(payload, acc, previousUid);
   assertComposePayload(payload); // a 400 with a reason, not a TypeError 500 from Buffer.from
   const identities = store.getIdentities();
   const identity = identities.find((i) => i.id === payload.identityId) || identities[0] || { email: acc.email };
@@ -5408,6 +5453,12 @@ async function saveDraft(payload, acc, previousUid) {
     to: payload.to || undefined,
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
+    // Everything the composer needs to go on with it later, from any device:
+    // what it answers, its priority and the receipt it asks for.
+    inReplyTo: payload.inReplyTo || undefined,
+    references: payload.references || undefined,
+    priority: ['high', 'low'].includes(payload.priority) ? payload.priority : undefined,
+    headers: payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : undefined,
     subject: payload.subject || '',
     html: payload.html || undefined,
     text: payload.text || undefined,
@@ -5424,10 +5475,7 @@ async function saveDraft(payload, acc, previousUid) {
       contentType: a.contentType,
       cid: a.cid || undefined,
     })),
-  });
-  if (previousUid) {
-    await imap.hardDelete(acc.draftsFolder, [previousUid]).catch(() => {});
-  }
+  }, { keepBcc: true });
   let uid;
   try {
     ({ uid } = await imap.appendMessage(acc.draftsFolder, raw, ['\\Draft', '\\Seen']));
@@ -5458,7 +5506,10 @@ async function saveDraft(payload, acc, previousUid) {
   // cached `total` the sidebar and "Open drafts" both read has no other way of
   // learning that a draft was added. Only for a genuinely new one: an autosave
   // replaces its predecessor (hardDelete + append above), which is net zero.
-  if (config.cacheEnabled && !previousUid) {
+  // The old copy goes only now that the new one is stored: a refused APPEND
+  // (mailbox full) must not leave neither.
+  await dropPreviousDraft(previous, { count: previous?.acc.id !== acc.id });
+  if (config.cacheEnabled && previous?.acc.id !== acc.id) {
     cache.adjustFolderCounts(currentUser().userKey, acc.id, acc.draftsFolder, { totalDelta: 1 });
   }
   events.broadcastForAccount(currentUser().userKey, acc.id);
@@ -5631,7 +5682,7 @@ app.post('/api/drafts', wrap(async (req, res) => {
     draftUid: uid,
     draftFolder: acc.draftsFolder,
     draftAccountId: acc.id,
-    previousUid: req.body.previousUid,
+    previousUid: (req.body.previousAccountId || acc.id) === acc.id ? req.body.previousUid : null,
     subject: req.body.subject,
     inReplyTo: req.body.inReplyTo,
     references: req.body.references,
@@ -5706,6 +5757,8 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
+  const wrong = invalidRecipients(payload.to, payload.cc, payload.bcc);
+  if (wrong.length) return res.status(400).json({ error: `Not a valid email address: ${wrong.join(', ')}` });
   let acc, ownerUser, identity;
   try {
     ({ acc, ownerUser, identity } = resolveIdentityAndAccount(payload));
@@ -5727,6 +5780,8 @@ app.post('/api/send', wrap(async (req, res) => {
     const domain = from.includes('@') ? from.split('@').pop().replace(/[^A-Za-z0-9.-]/g, '') : '';
     payload.messageId = `<${crypto.randomUUID()}@${domain || 'hmelj.local'}>`;
   }
+  // Resolved with the caller's own access, like originalTarget below.
+  const previous = previousDraft(payload, acc);
   // Only the values the composer offers; anything else means no reminder.
   if (!followUps.ALLOWED_DAYS.includes(Number(payload.followUpDays))) delete payload.followUpDays;
   // Resolved here, while the request's own ALS context is still the caller's —
@@ -5740,7 +5795,7 @@ app.post('/api/send', wrap(async (req, res) => {
   // writes a NEW recovery draft further down, which links itself again.
   forgetDraftLink((table) => {
     draftLinks.unlinkOriginal(table, payload.original);
-    if (payload.previousUid != null) draftLinks.unlinkDraft(table, acc.id, payload.previousUid);
+    if (previous) draftLinks.unlinkDraft(table, previous.acc.id, previous.uid);
   });
 
   // Send later. Everything above still runs first on purpose: a message with no
@@ -5755,11 +5810,7 @@ app.post('/api/send', wrap(async (req, res) => {
   const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
   if (undoSeconds > 0) {
     const rec = scheduledSend.schedule(currentUser().viewerKey, { ...payload, undo: true }, Date.now() + undoSeconds * 1000);
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-      events.broadcastForAccount(userKey(ownerUser.username), acc.id);
-    }
+    await dropPreviousDraft(previous);
     // `undo` rather than `scheduled` so the composer knows to show a countdown
     // toast instead of the "queued for later" one — same record either way.
     return res.json({ undo: rec, undoSeconds });
@@ -5769,11 +5820,7 @@ app.post('/api/send', wrap(async (req, res) => {
     const rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt);
     // The draft this was composed from is finished with, exactly as it would be
     // after an immediate send.
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-      events.broadcastForAccount(userKey(ownerUser.username), acc.id);
-    }
+    await dropPreviousDraft(previous);
     return res.json({ scheduled: rec });
   }
 
@@ -5795,6 +5842,7 @@ app.post('/api/send', wrap(async (req, res) => {
     // fail the send itself.
     try { followUps.register(currentUser().viewerKey, sent?.ownerKey, payload, sent?.accountId || acc.id); }
     catch (e) { log.warn('Could not keep the follow-up reminder:', e.message); }
+    scheduledSend.noteRejected(senderKey, sent, payload);
     // Everyone it went to becomes a contact (opt-out: settings.autoAddContacts).
     // After the send, not before — a message that bounced at the handshake is no
     // evidence the address was typed right. See server/contacts.js.
@@ -5806,10 +5854,7 @@ app.post('/api/send', wrap(async (req, res) => {
       await markOriginal(originalTarget).catch((e) =>
         log.debug(`Could not mark ${originalTarget.folder}/${originalTarget.uid} as ${originalTarget.kind}:`, e.message));
     }
-    if (payload.previousUid) {
-      await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [payload.previousUid])).catch(() => {});
-      noteDraftRemoved(userKey(ownerUser.username), acc);
-    }
+    await dropPreviousDraft(previous);
     events.broadcastForAccount(ownerKey, acc.id); // Sent folder (and the now-gone draft, if any) changed — let other open tabs (owner's and every grantee's) know
   } catch (e) {
     log.warn(`Background send failed for ${acc.label}:`, e.message);
@@ -5834,6 +5879,7 @@ app.post('/api/send', wrap(async (req, res) => {
     } catch (e2) {
       log.error('Also failed to save the failed send as a draft:', e2.message);
     }
+    events.sendFailed(senderKey, { subject: payload.subject || '', error: e.message });
     // Reaches you even if the compose window (and the whole tab/device) is
     // long gone by the time this resolves — reuses the Web Push
     // infrastructure rather than a second, foreground-only notification

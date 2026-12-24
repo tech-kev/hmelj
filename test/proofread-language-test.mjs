@@ -45,6 +45,12 @@ console.log('\na short sample is not enough to call a language unsupported');
 {
   const r = await check(words('Merci, à demain'), 'auto');
   ok(!r.unsupported, 'three French words are not yet a verdict');
+  const de = await check(words('Hallo Lena, danke für'), 'auto', new Set(), 'de');
+  ok(de.unsupported && !de.confident && !Object.keys(de.bad).length, 'German UI: the first German words are not underlined as English');
+  const pinned = await check(words('Hallo Lenna'), 'en', new Set(), 'de');
+  ok(!pinned.unsupported && pinned.language === 'en', '…unless English was picked');
+  const en = await check(words(TEXTS.english), 'auto', new Set(), 'de');
+  ok(!en.unsupported && en.language === 'en', '…and an English message is still checked once there is enough of it');
 }
 
 console.log('\nan unsupported verdict is only final on enough text');

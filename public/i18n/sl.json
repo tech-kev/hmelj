@@ -48,6 +48,7 @@
     "Send this message at": "Pošlji to sporočilo ob",
     "Your server has to be running then — if it is not, the message goes out as soon as it is back.": "Strežnik mora takrat delovati — če ne, bo sporočilo poslano takoj, ko bo spet na voljo.",
     "That is not a valid date": "To ni veljaven datum",
+    "That time has already passed": "Ta čas je že minil",
     "Open": "Odpri",
     "Remove from contacts?": "Odstranim iz stikov?",
     "press Del again": "ponovno pritisnite Del",
@@ -2103,8 +2104,6 @@
     "{i} of {n}": "{i} od {n}",
     "This is the last message": "To je zadnje sporočilo",
     "This is the first message": "To je prvo sporočilo",
-    "the file is empty": "datoteka je prazna",
-    "the file is damaged or in a format that cannot be shown here": "datoteka je poškodovana ali v obliki, ki je tu ni mogoče prikazati",
     "A new version of Hmelj is ready. It loads by itself once nothing unsaved is open.": "Nova različica Hmelja je pripravljena. Naložila se bo sama, ko ne bo odprto nič neshranjenega.",
     "Reload now": "Osveži zdaj",
     "Reload anyway?": "Vseeno osvežiti?",
@@ -2123,19 +2122,13 @@
     "Google no longer accepts your normal password here. Turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste that 16-character code as the password below. Or skip all of that: pick the \"Gmail (sign in with Google)\" account type instead and just sign in — same servers, no app password (needs an OAuth client set up under Settings → Admin once).": "Google tukaj ne sprejema več običajnega gesla. Vklopite preverjanje v dveh korakih, nato na myaccount.google.com/apppasswords ustvarite geslo za aplikacijo in to 16-mestno kodo prilepite spodaj kot geslo. Ali pa vse to preskočite: izberite vrsto računa »Gmail (prijava z Googlom)« in se preprosto prijavite — isti strežniki, brez gesla za aplikacijo (enkrat je treba v Nastavitve → Skrbništvo nastaviti odjemalca OAuth).",
     "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.": "Uporabniško ime je vaš celoten e-poštni naslov (npr. ime.priimek@t-2.net), geslo pa je geslo za T-2 webmail.",
     "POP3/IMAP access must be switched on once in GMX webmail (Settings → POP3 & IMAP) before this will connect. Username is your full GMX address.": "Dostop POP3/IMAP je treba enkrat vklopiti v spletni pošti GMX (Nastavitve → POP3 & IMAP), preden se povezava vzpostavi. Uporabniško ime je vaš celoten naslov GMX.",
+    "Attachments are still loading…": "Priponke se še nalagajo …",
+    "That is not a web or email address": "To ni spletni ali e-poštni naslov",
+    "Too large for the server": "Preveliko za strežnik",
     "That code was already used — wait for the next one": "Ta koda je že bila uporabljena – počakajte na naslednjo",
     "Device": "Naprava",
     "This file is not a font": "Ta datoteka ni pisava",
     "Your mailbox password": "Vaše geslo poštnega predala",
-    "That is not a valid folder name": "To ni veljavno ime mape",
-    "Delete the folder “{name}” and every message in it?": "Izbrišem mapo »{name}« in vsa sporočila v njej?",
-    "This cannot be empty": "To ne sme biti prazno",
-    "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati",
-    "That time has already passed": "Ta čas je že mimo",
-    "Follow up on a message": "Vrni se k sporočilu",
-    "Snoozed in Hmelj.": "Preloženo v Hmelju.",
-    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Preloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}.",
-    "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite.",
     "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili",
     "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena",
     "Choose a folder": "Izberite mapo",
@@ -2153,7 +2146,21 @@
     "Unknown time zone": "Neznan časovni pas",
     "Delete “{title}”?": "Izbrišem »{title}«?",
     "Stop sharing {name}?": "Preneham deliti »{name}«?",
-    "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje."
+    "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje.",
+    "Every identity needs an email address": "Vsaka identiteta potrebuje e-poštni naslov",
+    "Untitled": "Brez imena",
+    "Not sent: {subject}. The message is in Drafts.": "Ni poslano: {subject}. Sporočilo je v osnutkih.",
+    "{subject} did not reach {addresses}": "»{subject}« ni prispelo do {addresses}",
+    "the file is empty": "datoteka je prazna",
+    "the file is damaged or in a format that cannot be shown here": "datoteka je poškodovana ali v obliki, ki je tu ni mogoče prikazati",
+    "That is not a valid folder name": "To ni veljavno ime mape",
+    "Delete the folder “{name}” and every message in it?": "Izbrišem mapo »{name}« in vsa sporočila v njej?",
+    "This cannot be empty": "To ne sme biti prazno",
+    "Special folders cannot be renamed or deleted": "Posebnih map ni mogoče preimenovati ali izbrisati",
+    "Follow up on a message": "Vrni se k sporočilu",
+    "Snoozed in Hmelj.": "Preloženo v Hmelju.",
+    "Snoozed in Hmelj: waiting in {folder} until then, when it moves back to {target}.": "Preloženo v Hmelju: do takrat čaka v mapi {folder}, nato se vrne v {target}.",
+    "Nothing snoozed. Press and hold a message to snooze it.": "Nič ni preloženo. Pridržite sporočilo, da ga preložite."
   },
   "prefixes": [
     [
@@ -2389,6 +2396,10 @@
       "Za: "
     ],
     [
+      "Not a valid email address: ",
+      "Neveljaven e-poštni naslov: "
+    ],
+    [
       "The mail server refused: ",
       "Poštni strežnik je zavrnil: "
     ]
@@ -2553,6 +2564,10 @@
     [
       "^Scheduled message \"(.*)\" could not be sent$",
       "Načrtovanega sporočila »$1« ni bilo mogoče poslati"
+    ],
+    [
+      "^\"(.*)\" was not accepted for every recipient$",
+      "»$1« ni bilo sprejeto za vse prejemnike"
     ],
     [
       "^Filters could not run on (.*)$",
