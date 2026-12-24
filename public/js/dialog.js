@@ -101,12 +101,11 @@ const Dialog = (() => {
       // A text prompt without a text stays open and says so, instead of
       // vanishing as if it had done something.
       const ok = () => {
-        const empty = [...backdrop.querySelectorAll('.dialog-input[required]')].find((el) => !el.value.trim());
-        if (empty) {
-          empty.focus();
-          empty.setCustomValidity(I18n.t('This cannot be empty'));
-          empty.addEventListener('input', () => empty.setCustomValidity(''), { once: true });
-          empty.reportValidity();
+        if (input?.required && !input.value.trim()) {
+          input.focus();
+          input.setCustomValidity(I18n.t('This cannot be empty'));
+          input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
+          input.reportValidity();
           return;
         }
         finish(opts.getValue ? opts.getValue(backdrop) : true);
