@@ -6170,6 +6170,12 @@ const Settings = (() => {
   // the raw category next to the method+path in the entry's own detail, so a
   // new category added server-side degrades to something readable rather than
   // to blank.
+  /** The server's own lines in a detail; what a mail server said stays as it is. */
+  const logDetail = (text) => String(text).split('\n').map((line) => {
+    const m = /^(Message|Folder|To): (.*)$/.exec(line);
+    return m ? `${I18n.t(m[1])}: ${m[2]}` : I18n.t(line);
+  }).join('\n');
+
   const LOG_CATEGORY = {
     filter: 'Filters', sync: 'Account sync', send: 'Sending', flags: 'Marking read/unread',
     move: 'Moving messages', delete: 'Deleting messages', folder: 'Folders',
@@ -6204,11 +6210,11 @@ const Settings = (() => {
         <span class="log-when">${esc(logAgo(e.at))}${e.count > 1 ? ` <span class="log-count">×${e.count}</span>` : ''}</span>
       </button>
       ${open ? `<div class="log-detail">
-        ${e.detail ? `<pre>${esc(e.detail)}</pre>` : ''}
+        ${e.detail ? `<pre>${esc(logDetail(e.detail))}</pre>` : ''}
         <div class="log-meta">
           <span>${I18n.t('Last')}: ${esc(fmtDate(when, { long: true }))}</span>
           ${e.count > 1 ? `<span>${I18n.t('First')}: ${esc(fmtDate(new Date(e.firstAt), { long: true }))}</span>` : ''}
-          <span>${I18n.t('Category')}: ${esc(e.category)}</span>
+          <span>${I18n.t('Category')}: ${esc(cat)}</span>
         </div>
       </div>` : ''}
     </div>`;

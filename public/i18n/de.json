@@ -2150,7 +2150,8 @@
     "Delete “{title}”?": "„{title}“ löschen?",
     "Stop sharing {name}?": "„{name}“ nicht mehr teilen?",
     "A merged collection is always read-only.": "Eine zusammengeführte Sammlung ist immer schreibgeschützt.",
-    "[blocked image]": "[blockiertes Bild]"
+    "[blocked image]": "[blockiertes Bild]",
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert."
   },
   "prefixes": [
     [
@@ -2590,6 +2591,10 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "der zu suchende Text ist länger als $1 Zeichen"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter „$1“: Aktion fehlgeschlagen ($2)"
     ]
   ]
 }

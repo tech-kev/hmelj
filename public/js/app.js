@@ -5159,6 +5159,9 @@ async function loadMessages() {
   const loadingTimer = setTimeout(() => {
     if (seq === loadMessagesSeq) ul.innerHTML = listLoadingHtml();
   }, 150);
+  // The views below paint themselves and return, so they get here what the mail
+  // list gets further down: a new view starts at its top.
+  if ([SCHEDULED_FOLDER, TODAY_FOLDER, ATTACH_FOLDER, OUTBOX_FOLDER].includes(state.currentFolder)) scrollListToTopOnNavigation();
   if (state.currentFolder === SCHEDULED_FOLDER) {
     clearTimeout(loadingTimer);
     return renderScheduled();

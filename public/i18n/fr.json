@@ -2150,7 +2150,8 @@
     "Delete “{title}”?": "Supprimer « {title} » ?",
     "Stop sharing {name}?": "Ne plus partager « {name} » ?",
     "A merged collection is always read-only.": "Une collection fusionnée est toujours en lecture seule.",
-    "[blocked image]": "[image bloquée]"
+    "[blocked image]": "[image bloquée]",
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
   },
   "prefixes": [
     [
@@ -2590,6 +2591,10 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "le texte à rechercher dépasse $1 caractères"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filtre « $1 » : échec de l’action ($2)"
     ]
   ]
 }

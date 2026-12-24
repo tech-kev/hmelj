@@ -2150,7 +2150,8 @@
     "Delete “{title}”?": "Izbrišem »{title}«?",
     "Stop sharing {name}?": "Preneham deliti »{name}«?",
     "A merged collection is always read-only.": "Združena zbirka je vedno samo za branje.",
-    "[blocked image]": "[blokirana slika]"
+    "[blocked image]": "[blokirana slika]",
+    "Saved back to Drafts.": "Znova shranjeno med osnutke."
   },
   "prefixes": [
     [
@@ -2590,6 +2591,10 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "iskano besedilo je daljše od $1 znakov"
+    ],
+    [
+      "^Filter \"(.*)\": (\\w+) failed$",
+      "Filter »$1«: dejanje ni uspelo ($2)"
     ]
   ]
 }
