@@ -4835,6 +4835,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
    whole width, under a search field of its own; an opened message replaces it
    (#content.mobile-show-message, set by singlePane.js on every screen size).
    Desktop only: up to 900px the phone rules above do the same job. */
+#search-input::-webkit-search-cancel-button { display: none; } /* the field has its own */
 .list-check, .mv-tb-nav { display: none; }
 .list-pager-slot { display: contents; }
 .list-pager-slot[hidden] { display: none; }
