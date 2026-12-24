@@ -8021,7 +8021,9 @@ async function openMessage(m, { stepped = false } = {}) {
   const msgAccount = m.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null);
   // Never on a phone: a window is a tab there, with no way back to the list.
   if (s.readingPane === 'window' && !isMobileViewport()) {
-    window.open(`/message.html#${encodeURIComponent(msgFolder)}/${encodeURIComponent(m.uid)}/${encodeURIComponent(msgAccount || '')}`, '_blank', 'width=860,height=720');
+    const win = window.open(`/message.html#${encodeURIComponent(msgFolder)}/${encodeURIComponent(m.uid)}/${encodeURIComponent(msgAccount || '')}`, '_blank', 'width=860,height=720');
+    // Nothing opened, so nothing was read either.
+    if (!win) { toast('Pop-up blocked — allow pop-ups for Hmelj to open a new view'); return; }
     scheduleMarkRead(m);
     return;
   }
@@ -9975,7 +9977,7 @@ async function showHeadersDialog(msg) {
       <div class="dialog-body">
         <div class="dialog-wide">
           <div class="headers-table-wrap">
-            <table class="headers-table">
+            <table class="headers-table" data-no-i18n>
               ${data.list.map((h) => `<tr><th>${esc(h.name)}</th><td>${esc(h.value)}</td></tr>`).join('')}
             </table>
           </div>
@@ -10025,7 +10027,7 @@ function openMessageInNewView(msg) {
 /* ---------- print ---------- */
 function printMessage(msg) {
   const from = msg.from?.[0] || {};
-  const toLine = (msg.to || []).map((t) => t.name || t.address).join(', ') || 'me';
+  const toLine = (msg.to || []).map((t) => t.name || t.address).join(', ') || I18n.t('me');
   const ccLine = (msg.cc || []).length ? msg.cc.map((t) => t.name || t.address).join(', ') : '';
   // Linkified like the reading pane (MessageFrame.linkifyText) — a plain-text
   // mail printed to PDF keeps working links instead of flat text.
