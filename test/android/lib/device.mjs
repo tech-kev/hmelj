@@ -252,8 +252,12 @@ export const isAirplane = () => shq('settings get global airplane_mode_on') === 
 
 export function notifications(pkg) {
   const d = shq('dumpsys notification --noredact');
-  const list = d.slice(0, d.indexOf('Snoozed notifications') > 0 ? d.indexOf('Snoozed notifications') : undefined);
-  return list.split(/(?=NotificationRecord\(0x)/).slice(1).filter((b) => b.includes(`pkg=${pkg} `)).map((b) => {
+  const seen = new Set(); // dieselbe steht in mehreren Listen des Abzugs
+  return d.split(/(?=NotificationRecord\()/).slice(1).filter((b) => {
+    const key = /\bkey=(\S+?)[: )]/.exec(b)?.[1] || b.slice(0, 200);
+    if (!b.slice(0, 200).includes(`pkg=${pkg}`) || !/android\.title=/.test(b) || seen.has(key)) return false;
+    return seen.add(key);
+  }).map((b) => {
     const s = (k) => (new RegExp(`${k}=(?:String|SpannableString) \\((.*)\\)`).exec(b) || [])[1] || '';
     return {
       id: /\bid=(-?\d+)/.exec(b)?.[1], channel: /channel=(\S+?)[ ,)]/.exec(b)?.[1] || '',

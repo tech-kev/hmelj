@@ -36,6 +36,7 @@ if (!sections.length) { console.log('Kein Abschnitt für diesen Teil'); process.
 const OUT = path.resolve(arg('out', 'e2e-out'));
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'shots'), { recursive: true });
+process.env.E2E_OUT = OUT;
 
 class Skip extends Error {}
 const results = [];

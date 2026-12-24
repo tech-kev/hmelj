@@ -70,7 +70,7 @@ export async function startEnv({ logFile }) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
-  child.stdout.on('data', (d) => { out += d; log.write(d); for (const m of String(d).matchAll(/SMTP accepted message \((\d+) bytes\) to (.*)/g)) smtp.push({ bytes: +m[1], to: m[2].trim(), at: Date.now() }); });
+  child.stdout.on('data', (d) => { out += d; log.write(d); for (const m of String(d).matchAll(/SMTP accepted message \((\d+) bytes\) to (.*)/g)) smtp.push({ bytes: +m[1], to: m[2].split(' — ')[0].trim(), at: Date.now() }); });
   child.stderr.on('data', (d) => log.write(d));
   await until('Mock-Instanz', () => { if (child.exitCode !== null) throw new Error('beendet, siehe mock.log'); return /Mock IMAP ports: .*/.test(out); }, { timeout: 180000, every: 500 });
   const imapPorts = Object.fromEntries([...out.matchAll(/(privat|arbeit|verein)=(\d+)/g)].map((m) => [m[1], +m[2]]));

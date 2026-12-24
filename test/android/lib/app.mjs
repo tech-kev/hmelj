@@ -1,4 +1,5 @@
 // Die App als Ganzes: Ausgangszustände herstellen und wiederkehrende Abläufe.
+import fs from 'node:fs';
 import { MAIN_ACTIVITY, UI, WEB } from '../selectors.mjs';
 import { LOGIN, URLS } from './env.mjs';
 import * as D from './device.mjs';
@@ -103,7 +104,8 @@ export class App {
   async notified(env, label, timeout = 45000) {
     const subject = `${label} ${Date.now() % 100000}`; const t0 = Date.now();
     await env.deliver({ subject });
-    await until('Benachrichtigung', () => this.findNotification(subject).length, { timeout, every: 1000 });
+    await until('Benachrichtigung', () => this.findNotification(subject).length, { timeout, every: 1000 })
+      .catch((e) => { const d = D.shq('dumpsys notification --noredact'); if (process.env.E2E_OUT) fs.writeFileSync(`${process.env.E2E_OUT}/notif-${label}.txt`, d); throw new Error(`${e.message}${d.includes(subject) ? ' (steht aber im Abzug des Systems)' : ''}`); });
     const s = Math.round((Date.now() - t0) / 1000);
     await sleep(2500);
     const all = this.findNotification(subject);
