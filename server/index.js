@@ -4293,6 +4293,11 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
   return { clean, blockedRemote };
 }
 
+/** What an attachment is called for the person looking. The calendar part of an
+ *  invitation rarely has a name, and messageParse.js only numbers it. */
+const attachmentName = (a) => (/^attachment-\d+$/.test(a.filename || '') && /^text\/calendar/i.test(a.contentType || '')
+  ? pushI18n.t(store.getSettings().language, 'invitation.ics') : a.filename);
+
 /** An invitation as the reading pane gets it: with the answer given and what
  *  became of it in the calendar, without the raw document. */
 function invitationView(msg) {
@@ -4409,6 +4414,7 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
   // The same for an invitation that was answered from here.
   if (msg.invitation) msg.invitation = invitationView(msg);
+  if (msg.attachments) msg.attachments = msg.attachments.map((a) => ({ ...a, filename: attachmentName(a) }));
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4785,7 +4791,7 @@ function sendAttachment(req, res, key, a, inline) {
   res.setHeader('ETag', etag);
   res.setHeader('Cache-Control', 'private, max-age=86400, immutable');
   res.setHeader('Content-Type', a.contentType || 'application/octet-stream');
-  if (inline !== null) res.setHeader('Content-Disposition', contentDisposition(inline ? 'inline' : 'attachment', a.filename));
+  if (inline !== null) res.setHeader('Content-Disposition', contentDisposition(inline ? 'inline' : 'attachment', attachmentName(a)));
   if (etagMatches(req.headers['if-none-match'], etag)) return res.status(304).end();
   // Explicit, so the viewer's progress bar has a total to count towards —
   // res.send would set it anyway, but this is load-bearing now, not incidental.
@@ -4920,7 +4926,7 @@ app.get('/api/message/:folder/:uid/attachments.zip', wrap(async (req, res) => {
     // sweepLive walks folders one at a time rather than in parallel.
     const got = await cachedAttachment(key, () => imap.getAttachment(folder, uid, a.index));
     files.push({
-      name: a.filename || `attachment-${a.index}`,
+      name: attachmentName(a) || `attachment-${a.index}`,
       data: Buffer.isBuffer(got.content) ? got.content : Buffer.from(got.content || ''),
       date: msg.date ? new Date(msg.date) : new Date(),
     });

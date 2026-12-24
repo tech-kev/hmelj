@@ -6697,7 +6697,8 @@ const Settings = (() => {
       ${!davInfo.hasPassword ? `<p class="set-hint" style="grid-column:auto;color:var(--danger)">${
         esc(I18n.t('You will also need an app password — create one under Settings › Login. Your Hmelj password is not accepted for this.'))}</p>` : ''}
       ${pubs.length ? `<div class="set-hint" style="margin:0 0 8px">
-        ${esc(I18n.t('Server address'))}: <code>${esc(davInfo.baseUrl)}</code> · ${esc(I18n.t('Username'))}: <code>${esc(state.username)}</code>
+        ${esc(I18n.t('Server address'))}: <code>${esc(davInfo.baseUrl)}</code>
+        <button type="button" class="link-btn" id="dav-copy" title="${escAttr(I18n.t('Copy address'))}">${esc(I18n.t('Copy'))}</button> · ${esc(I18n.t('Username'))}: <code>${esc(state.username)}</code>
       </div>` : ''}
       ${!pubs.length ? `<p class="set-hint" style="grid-column:auto">${esc(I18n.t('Nothing published yet.'))}</p>` : `
       <div class="card-list">${pubs.map((p) => `
@@ -6714,6 +6715,10 @@ const Settings = (() => {
           esc(I18n.t('Some sources show only that the time is taken, with no details.'))}</div>` : ''}
         </div>`).join('')}</div>`}`;
 
+    document.getElementById('dav-copy')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(davInfo.baseUrl); toast(I18n.t('Copied')); }
+      catch { toast(I18n.t('Could not copy to clipboard')); }
+    });
     document.getElementById('dav-add-cal').addEventListener('click', () => editDavPublished(null, 'calendar'));
     document.getElementById('dav-add-card').addEventListener('click', () => editDavPublished(null, 'addressbook'));
     host.querySelectorAll('.dav-edit').forEach((b) => b.addEventListener('click', () =>

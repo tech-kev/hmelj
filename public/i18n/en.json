@@ -2184,7 +2184,9 @@
     "First turn on “Keep mail available offline”": "First turn on “Keep mail available offline”",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
     "[blocked image]": "[blocked image]",
-    "Saved back to Drafts.": "Saved back to Drafts."
+    "Saved back to Drafts.": "Saved back to Drafts.",
+    "Busy": "Busy",
+    "invitation.ics": "invitation.ics"
   },
   "prefixes": [
     [
@@ -2744,6 +2746,26 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "the text to find is longer than $1 characters"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 did not answer within $2s."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "The certificate of $1 has expired."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "The certificate of $1 belongs to another server name — check the address."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "The certificate of $1 is not trusted."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 does not offer a secure connection (https) there — check the address and port."
     ]
   ]
 }

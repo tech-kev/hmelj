@@ -2184,7 +2184,9 @@
     "First turn on “Keep mail available offline”": "Schalte zuerst „Mails offline verfügbar halten“ ein",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Etwas im Postausgang konnte nicht ausgeführt werden. Öffne den Postausgang, dort steht der Grund.",
     "[blocked image]": "[blockiertes Bild]",
-    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert."
+    "Saved back to Drafts.": "Wieder unter Entwürfe gespeichert.",
+    "Busy": "Belegt",
+    "invitation.ics": "Einladung.ics"
   },
   "prefixes": [
     [
@@ -2748,6 +2750,26 @@
     [
       "^Filter \"(.*)\": (\\w+) failed$",
       "Filter „$1“: Aktion fehlgeschlagen ($2)"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 hat nicht innerhalb von $2 s geantwortet."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "Das Zertifikat von $1 ist abgelaufen."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "Das Zertifikat von $1 gehört zu einem anderen Servernamen. Prüfe die Adresse."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "Das Zertifikat von $1 ist nicht vertrauenswürdig."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 bietet dort keine sichere Verbindung (https) an. Prüfe Adresse und Port."
     ]
   ]
 }
