@@ -19,4 +19,12 @@
     <string name="notification_action_delete">Supprimer</string>
     <string name="notification_action_read_failed">Impossible de marquer ce message comme lu — il est inchangé</string>
     <string name="notification_action_delete_failed">Impossible de supprimer ce message — il est inchangé</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Connexion en arrière-plan</string>
+    <string name="push_channel_description">Garde la connexion à votre serveur pour que les nouveaux messages arrivent aussitôt. Vous pouvez masquer cette notification, les messages arrivent quand même.</string>
+    <string name="push_status_connected">Connecté, les nouveaux messages arrivent aussitôt</string>
+    <string name="push_status_connecting">Connexion à votre serveur…</string>
+    <string name="push_status_retrying">Serveur injoignable, nouvel essai en cours</string>
+    <string name="push_status_offline">Pas de réseau</string>
+    <string name="push_action_hide">Masquer</string>
 </resources>

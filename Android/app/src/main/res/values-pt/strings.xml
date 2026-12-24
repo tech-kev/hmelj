@@ -19,4 +19,12 @@
     <string name="notification_action_delete">Eliminar</string>
     <string name="notification_action_read_failed">Não foi possível marcar a mensagem como lida — está inalterada</string>
     <string name="notification_action_delete_failed">Não foi possível eliminar a mensagem — está inalterada</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Ligação em segundo plano</string>
+    <string name="push_channel_description">Mantém a ligação ao seu servidor para que o correio novo chegue logo. Pode ocultar esta notificação, o correio continua a chegar.</string>
+    <string name="push_status_connected">Ligado, o correio novo chega logo</string>
+    <string name="push_status_connecting">A ligar ao seu servidor…</string>
+    <string name="push_status_retrying">Servidor inacessível, nova tentativa em breve</string>
+    <string name="push_status_offline">Sem rede</string>
+    <string name="push_action_hide">Ocultar</string>
 </resources>

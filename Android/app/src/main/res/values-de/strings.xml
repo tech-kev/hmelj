@@ -19,4 +19,12 @@
     <string name="notification_action_delete">Löschen</string>
     <string name="notification_action_read_failed">Nachricht konnte nicht als gelesen markiert werden — sie ist unverändert</string>
     <string name="notification_action_delete_failed">Nachricht konnte nicht gelöscht werden — sie ist unverändert</string>
+    <!-- The permanent notification of the background connection (PushConnectionService). -->
+    <string name="push_channel_name">Verbindung im Hintergrund</string>
+    <string name="push_channel_description">Hält die Verbindung zu deinem Server, damit neue Mails sofort ankommen. Du kannst diese Benachrichtigung ausblenden, Mails kommen trotzdem an.</string>
+    <string name="push_status_connected">Verbunden, neue Mails kommen sofort an</string>
+    <string name="push_status_connecting">Verbindung zu deinem Server wird aufgebaut…</string>
+    <string name="push_status_retrying">Server nicht erreichbar, neuer Versuch folgt</string>
+    <string name="push_status_offline">Kein Netz</string>
+    <string name="push_action_hide">Ausblenden</string>
 </resources>

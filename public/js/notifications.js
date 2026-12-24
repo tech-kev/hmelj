@@ -124,7 +124,7 @@ const Notifications = (() => {
       const token = await window.CodexaPush.subscribe();
       await API.pushSubscribe({ type: 'fcm', token, installId: bridgeState()?.installId }, navigator.userAgent);
       store.set(FCM_TOKEN_KEY, token);
-      try { window.AndroidPush?.stop(); } catch { /* an app without its own connection */ }
+      try { window.AndroidPush?.stop(); window.AndroidPush?.setFirebaseWanted(true); } catch { /* an app without its own connection */ }
     } else if (how === 'app') {
       const s = bridgeState();
       const d = await API.pushAddDevice({ installId: s.installId, name: s.deviceName, ua: navigator.userAgent });
@@ -222,7 +222,9 @@ const Notifications = (() => {
     const how = transport();
     const id = await deviceId();
     active = false;
-    if (how === 'app') { try { window.AndroidPush.stop(); } catch { /* the server drops the device either way */ } }
+    // setFirebaseWanted: the app uploads its Firebase token by itself as well, and
+    // would put this device back on the list the next time it is opened.
+    if (inApp()) { try { window.AndroidPush.stop(); window.AndroidPush.setFirebaseWanted(false); } catch { /* the server drops the device either way */ } }
     if (how === 'web') await (await webSubscription())?.unsubscribe().catch(() => {});
     if (id) await API.pushUnsubscribe(id).catch(() => {});
     store.del(FCM_TOKEN_KEY);

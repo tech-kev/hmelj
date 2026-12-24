@@ -643,6 +643,7 @@ class MainActivity : AppCompatActivity() {
         // whose token rotated while the app was closed — including installs that
         // predate PushTokenWorker and have been silently unregistered for a while.
         if (BuildConfig.PUSH_ENABLED) reRegisterPushToken()
+        PushControl.onForeground(applicationContext)
     }
 
     /** Ask FCM for the current token and hand it to PushTokenWorker to upload. */
@@ -941,6 +942,7 @@ class MainActivity : AppCompatActivity() {
         val jsBridge = JsBridge()
         webView.addJavascriptInterface(jsBridge, "AndroidApp")
         webView.addJavascriptInterface(jsBridge, "AndroidCodexa") // back-compat alias
+        webView.addJavascriptInterface(PushBridge(applicationContext), "AndroidPush")
 
         // Without a DownloadListener the WebView silently drops EVERY download —
         // it ignores <a download> entirely and has nowhere else to send the
@@ -1525,6 +1527,7 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putString(PREF_URL, url)
             .apply()
+            .also { PushControl.onServerChosen(applicationContext, url) }
 
     /** Forwards a fresh FCM token (or null on failure) to the currently-open page, if any. */
     private fun deliverPushTokenToJs(token: String?) {

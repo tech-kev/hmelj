@@ -13,3 +13,10 @@
 # Same reasoning for MailActionWorker, which backs the "Mark as read" / "Delete"
 # buttons on a mail notification and the "Snooze" button on a calendar reminder.
 -keep class com.hmelj.app.MailActionWorker { *; }
+
+# The page calls these by name (window.AndroidPush, public/js/notifications.js).
+-keepclassmembers class com.hmelj.app.PushBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+# Created by WorkManager from its class name, like the two above.
+-keep class com.hmelj.app.PushCatchupWorker { *; }
