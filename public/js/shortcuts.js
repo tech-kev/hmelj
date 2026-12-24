@@ -24,7 +24,7 @@
 //      messageFrame.js forwards those out as a postMessage; see onFrameKey.
 /* global $, $$, state, quickToggleRead, quickDelete, quickRefile, refileFor,
    openMessage, closeMessage, stepMessage, openRow, SinglePane, navCollapseOneLevel, renderedRows, snoozeRow,
-   Compose, Dialog, Settings, AttachmentViewer, Analytics, MessageFind, MessageFrame, MessageZoom,
+   Compose, Dialog, Settings, AttachmentViewer, Analytics, AdvancedSearch, Tasks, isUserMenuOpen, MessageFind, MessageFrame, MessageZoom,
    I18n, toast, esc, openFolder, rowUids, listedFolderFor, showMessageMenu */
 
 const Shortcuts = (() => {
@@ -52,6 +52,9 @@ const Shortcuts = (() => {
     if (typeof Settings !== 'undefined' && Settings.isOpen()) return true;
     if (typeof Analytics !== 'undefined' && Analytics.isOpen()) return true;
     if (typeof MessageFind !== 'undefined' && MessageFind.isOpen()) return true;
+    if (typeof AdvancedSearch !== 'undefined' && AdvancedSearch.isOpen()) return true;
+    if (typeof Tasks !== 'undefined' && Tasks.isOpen()) return true;
+    if (typeof isUserMenuOpen === 'function' && isUserMenuOpen()) return true;
     return false;
   }
 
@@ -305,7 +308,10 @@ const Shortcuts = (() => {
   }
 
   function init() {
-    document.addEventListener('keydown', (e) => handle(e));
+    // A key something else has already answered is spent: the Enter that
+    // confirms a dialog closes it before it gets here, so busy() no longer sees
+    // one, and the same press also opened the message under the cursor.
+    document.addEventListener('keydown', (e) => { if (!e.defaultPrevented) handle(e); });
     // Keys pressed with the caret inside the message body land in the frame's
     // OWN document and never reach the listener above — messageFrame.js posts
     // them out. Without this, clicking into a message to read it silently turns
