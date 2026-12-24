@@ -150,7 +150,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Drag and drop** — drop one message or a whole selection on a folder to move it
 - **Large jobs run in the background** — deleting or moving hundreds of messages shows its progress and does not block anything
 - **Subject rules** — shorten machine-generated subjects in the list and in notifications, without touching what is on the server
-- **Folders** — one stack per account with the full tree to any depth, hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
+- **Folders** — one stack per account with the full tree to any depth (its name opens the Inbox, the arrow folds it), hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
 - **Archive by date** — *Archive before…* on any folder asks for a date, tells you how many messages that is, and then moves them. Or set **auto-archive** per account and mail older than N days leaves the Inbox once a day on its own, logged each time. Mail that arrived *on* the date you pick stays
 
 ### Calendar & contacts
@@ -166,7 +166,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Web Push (VAPID)** for browsers and PWAs, working with Hmelj fully closed, with no keys to set up
 - **Android push** over the app's own connection to your server (Firebase is optional), with *Mark as read* / *Delete* on the notification and an unread badge
 - **A status line and a test per device** — Settings › Notifications says whether this device is notified, and if not, why ([how-to, German](docs/benachrichtigungen.md))
-- **Quiet hours** per account and per folder, with weekday selection and a holiday calendar
+- **Quiet hours** per account and per folder, with weekday selection and a public holiday calendar (Germany nationwide or by state, Slovenia, or just your own dates)
 - **Mute a folder** for an hour, until morning, or until a time you pick
 - **Per-device** — see and remove every registered device
 

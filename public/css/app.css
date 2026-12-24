@@ -5638,4 +5638,16 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 @media (max-width: 900px) { .rf-filter { min-height: 48px; } }
 
 /* One ring, on the pill, as in the settings' own search. */
-.more-search input:focus, .more-search input:focus-visible { outline: none; }
+#user-menu-sheet .more-search input:focus, #user-menu-sheet .more-search input:focus-visible { outline: none; }
+
+/* Large text on a phone: "+ Add alias" and the numbers of the storage page
+   go to a line of their own instead of out of the screen. */
+.id-group-header { flex-wrap: wrap; }
+.id-group-header > * { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .st-row { display: flex; flex-wrap: wrap; }
+  .st-label { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .st-num { margin-left: auto; }
+  .st-row .st-bar { flex: 0 0 100%; }
+  .st-row .btn-sm { order: 4; margin-left: auto; }
+}

@@ -1213,10 +1213,6 @@ const Settings = (() => {
       API.allowedMailHosts().then((r) => r.hosts).catch(() => null),
     ]);
     const v = (x, d = '') => escAttr(x ?? d);
-    // The shipped presets' help is a catalogue text: read here in the user's
-    // language, and stored as it was unless somebody rewrites it, so everybody
-    // else goes on reading it in theirs.
-    const helpText = (typed) => (p?.helpText && typed === I18n.t(p.helpText).trim() ? p.helpText : typed);
     // A JMAP account has no SMTP block — switching it back to IMAP starts from
     // the same defaults a new account gets.
     const sameServer = e?.smtp ? !!e.smtp.sameServer : true;
@@ -3783,7 +3779,7 @@ const Settings = (() => {
             // the sidebar menu; this tab never creates one.
             const mutedUntil = ScheduleUtil.folderMutedUntil(account, f.path);
             return `<div class="card"><div class="row">
-              <span data-no-i18n>${esc(folderPathLabel(f))}</span>
+              <span data-no-i18n>${esc(folderPathLabel(f, schedulerFolderList))}</span>
               <span class="spacer"></span>
               ${mutedUntil ? `<span class="set-hint" style="margin:0 10px 0 0">${iconHtml('bell-off')} ${I18n.t('muted until')} ${esc(fmtDate(mutedUntil))}</span>
               <button class="link-btn sch-folder-unmute" data-path="${escAttr(f.path)}">${I18n.t('Unmute')}</button>` : ''}
@@ -3920,7 +3916,7 @@ const Settings = (() => {
       // Dialog.form() is called (Dialog.build() has already appended it to document.body
       // by then, even though the returned Promise itself hasn't resolved) rather than only
       // after the user clicks OK.
-      const formPromise = Dialog.form(I18n.t('Folder notification schedule') + ': ' + folderPathLabel(schedulerFolderList.find((f) => f.path === path) || { path, name: '' }), scheduleEditorHtml(current), {
+      const formPromise = Dialog.form(I18n.t('Folder notification schedule') + ': ' + folderPathLabel(schedulerFolderList.find((f) => f.path === path) || { path, name: path }, schedulerFolderList), scheduleEditorHtml(current), {
         wide: true,
         getValue: (r) => r,
       });
@@ -5874,6 +5870,10 @@ const Settings = (() => {
   /** Add/edit one account preset. Resolves the saved preset, or null on cancel. */
   async function presetEditor(p = null) {
     const v = (x, d = '') => escAttr(x ?? d);
+    // The shipped presets' help is a catalogue text: read here in the user's
+    // language, and stored as it was unless somebody rewrites it, so everybody
+    // else goes on reading it in theirs.
+    const helpText = (typed) => (p?.helpText && typed === I18n.t(p.helpText).trim() ? p.helpText : typed);
     const bodyHtml = `<div class="wiz-grid">
       <div class="full"><label>Name</label><input id="pe-name" value="${v(p?.name)}" placeholder="My provider"></div>
       <div><label>IMAP server</label><input id="pe-ihost" value="${v(p?.imapHost)}" placeholder="imap.example.com"></div>

@@ -1118,12 +1118,16 @@ function folderLabel(f) {
   return I18n.lang() !== 'en' && isDefault?.test(f.name) ? I18n.t(name) : f.name;
 }
 
-/** The same for a whole path: "Posteingang/Rechnungen" rather than
- *  "INBOX/Rechnungen". Only its first and last part can be ours to name. */
-function folderPathLabel(f) {
-  const inside = /^INBOX(?=[^\p{L}\p{N}])/iu;
-  const path = folderLabel(f) === f.name || !f.name || !f.path.endsWith(f.name) ? f.path : f.path.slice(0, -f.name.length) + folderLabel(f);
-  return f.path.toUpperCase() === 'INBOX' ? folderLabel(f) : path.replace(inside, () => I18n.t('Inbox'));
+/** The same for a whole path, part by part: "Posteingang/Rechnungen" rather
+ *  than "INBOX/Rechnungen". `list` is the account's folders. */
+function folderPathLabel(f, list = []) {
+  const d = f.delimiter || list.find((x) => x.delimiter)?.delimiter;
+  if (!d) return folderLabel(f);
+  const parts = f.path.split(d);
+  return parts.map((part, i) => {
+    const path = parts.slice(0, i + 1).join(d);
+    return folderLabel(path === f.path ? f : list.find((x) => x.path === path) || { path, name: part });
+  }).join(d);
 }
 
 /** One row of the fixed views. */

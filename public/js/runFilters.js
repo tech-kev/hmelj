@@ -68,7 +68,7 @@ const RunFilters = (() => {
       const list = folders.get(a.id).filter((f) => !f.system);
       return (list.length ? list : [{ path: 'INBOX', name: 'INBOX' }]).map((f) => {
         const value = a.id + SEP + f.path;
-        return `<option value="${escAttr(value)}"${value === start ? ' selected' : ''}>${esc(folderPathLabel(f))}</option>`;
+        return `<option value="${escAttr(value)}"${value === start ? ' selected' : ''}>${esc(folderPathLabel(f, list))}</option>`;
       }).join('');
     };
     const unticked = new Set();
