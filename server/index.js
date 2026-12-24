@@ -5780,9 +5780,10 @@ app.post('/api/send', wrap(async (req, res) => {
     // mechanism. If push isn't set up anywhere, the draft is still sitting
     // in Drafts either way — never silent data loss, just less immediate.
     // Always to the person who actually clicked send, not the account owner.
+    const senderLang = store.getSettingsFor(senderKey).language || 'en';
     await push.sendPushToUser(senderKey, {
-      title: 'Message failed to send',
-      body: `${payload.subject || '(no subject)'} — ${e.message}`,
+      title: pushI18n.t(senderLang, 'Message failed to send'),
+      body: `${payload.subject || pushI18n.t(senderLang, '(no subject)')} — ${e.message}`,
       icon: '/icons/icon-192.png',
       tag: `hmelj-send-fail-${Date.now()}`,
       data: draftUid ? { accountId: acc.id, folder: acc.draftsFolder, uid: draftUid } : {},
@@ -5796,6 +5797,7 @@ app.post('/api/send', wrap(async (req, res) => {
 // body preview — which is why this runs at startup rather than waiting for
 // whichever page happens to re-register next.
 push.reconcileSubscriptionOwners();
+push.resumePending().catch((e) => log.warn('Resuming notifications failed:', e.message));
 
 app.listen(config.port, config.host, () => {
   console.log(`\n  🌿  Hmelj webmail running at http://${config.host}:${config.port}`);

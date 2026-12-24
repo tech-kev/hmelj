@@ -19,6 +19,7 @@
 // needed at most once per notification, and a user directory can be renamed or
 // retired under a running server — a stale copy would hand one person's
 // subjects to whoever gets the name next.
+import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { config } from './config.js';
@@ -37,14 +38,16 @@ const MAX_AGE_MS = 48 * 3600e3;
 export const MAX_REPLAY = 5;
 const TEST_AGE_MS = 2 * 60e3;
 const CALENDAR_GRACE_MS = 10 * 60e3;
+/** Mail remembered as dealt with (mailKey below), newest last. */
+const MAX_TOLD = 1000;
 
 const fileFor = (uKey) => path.join(config.dataDir, 'users', uKey, 'push-journal.json');
 
 function load(uKey) {
   try {
     const d = JSON.parse(fs.readFileSync(fileFor(uKey), 'utf8'));
-    return { last: Number(d.last) || 0, entries: Array.isArray(d.entries) ? d.entries : [] };
-  } catch { return { last: 0, entries: [] }; }
+    return { last: Number(d.last) || 0, entries: Array.isArray(d.entries) ? d.entries : [], told: Array.isArray(d.told) ? d.told : [] };
+  } catch { return { last: 0, entries: [], told: [] }; }
 }
 
 function save(uKey, data) {
@@ -68,16 +71,43 @@ function save(uKey, data) {
  *
  * `owner` is whose cache the message lives in (a shared account's owner, not
  * the person being told), `messageId` finds it again after a move, `target`
- * limits the entry to one device.
+ * limits the entry to one device. `told` are the mailKey()s this notification
+ * covers.
  */
-export function append(uKey, payload, { owner = uKey, messageId = null, target = null } = {}, now = Date.now()) {
+export function append(uKey, payload, { owner = uKey, messageId = null, target = null, told = [] } = {}, now = Date.now()) {
   const data = load(uKey);
   const prev = [...data.entries].reverse().find((e) => !e.target)?.seq || 0;
   const entry = { seq: Math.max(data.last + 1, now), at: now, owner, messageId, target, payload };
   data.last = entry.seq;
   data.entries = [...data.entries.filter((e) => now - e.at < MAX_AGE_MS), entry].slice(-MAX_ENTRIES);
+  if (told.length) data.told = [...data.told, ...told].slice(-MAX_TOLD);
   save(uKey, data);
   return { ...entry, prev };
+}
+
+/* ---------- one mail, one notification ----------
+ * To the poller a message is new when its uid is, and a uid changes with every
+ * move: an unread mail filed from the phone turned up as new mail in the other
+ * folder and rang again, and so did the half of a burst that had gone out
+ * before a restart. What has been dealt with is therefore remembered by what a
+ * move leaves alone. The arrival time is part of it because some senders
+ * (printers, cron jobs) use one Message-ID for everything they ever send.
+ */
+export function mailKey(accountId, m) {
+  if (!m.messageId) return null;
+  const at = Math.floor(new Date(m.internalDate || m.date || 0).getTime() / 1000) || 0;
+  return crypto.createHash('sha256').update(`${accountId}\0${m.messageId}\0${at}`).digest('base64url').slice(0, 16);
+}
+
+export const toldSet = (uKey) => new Set(load(uKey).told);
+
+/** Dealt with without a notification: it arrived while things were to stay quiet. */
+export function markTold(uKey, keys) {
+  const data = load(uKey);
+  const add = keys.filter((k) => k && !data.told.includes(k));
+  if (!add.length) return;
+  data.told = [...data.told, ...add].slice(-MAX_TOLD);
+  save(uKey, data);
 }
 
 /** Where a device that starts now begins: nothing before this is news to it. */
