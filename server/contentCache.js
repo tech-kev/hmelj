@@ -199,6 +199,15 @@ export async function getMessage(uKey, accountId, folder, uid) {
   return normalize(msg);
 }
 
+/** Notes a flag on the cached copy of one message, so the next read says it too.
+ *  Best-effort like every other write in here. */
+export function addCachedFlag(uKey, accountId, folder, uid, flag) {
+  if (!config.cacheEnabled) return;
+  try { cache.addMessageContentFlag(uKey, accountId, folder, uid, flag); } catch (e) {
+    slog.warn(`Could not note ${flag} on ${folder}/${uid}:`, e.message);
+  }
+}
+
 /**
  * Fixes up a parsed message on the way out, for fields whose SHAPE has changed
  * since it might have been cached. Cached content is JSON written by whatever

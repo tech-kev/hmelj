@@ -25,11 +25,11 @@ let pass = 0, fail = 0;
 const ok = (cond, name, extra = '') => { if (cond) pass++; else fail++; console.log(`${cond ? '  ok   ' : '  FAIL '} ${name}${cond ? '' : ` ${extra}`}`); };
 const is = (url, want, name) => { const got = { ...F.parseMailto(url) }; ok(JSON.stringify(got) === JSON.stringify(want), name, JSON.stringify(got)); };
 
-is('mailto:ana@example.com', { to: 'ana@example.com', cc: '', subject: '', body: '' }, 'just an address');
-is('mailto:list+unsub@example.com?subject=a+b%20c', { to: 'list+unsub@example.com', cc: '', subject: 'a+b c', body: '' }, 'a plus stays a plus');
-is('MAILTO:a@x.test,b@x.test?CC=c@x.test&Subject=Gr%C3%BC%C3%9Fe&body=1%0D%0A2', { to: 'a@x.test,b@x.test', cc: 'c@x.test', subject: 'Grüße', body: '1\r\n2' }, 'several addresses, copy, umlauts, two lines');
-is('mailto:?to=a@x.test', { to: 'a@x.test', cc: '', subject: '', body: '' }, 'address in the query');
-is('mailto:100%@x.test', { to: '100%@x.test', cc: '', subject: '', body: '' }, 'a broken escape is taken as it is');
+is('mailto:ana@example.com', { to: 'ana@example.com', cc: '', bcc: '', subject: '', text: '' }, 'just an address');
+is('mailto:list+unsub@example.com?subject=a+b%20c', { to: 'list+unsub@example.com', cc: '', bcc: '', subject: 'a+b c', text: '' }, 'a plus stays a plus');
+is('MAILTO:a@x.test,b@x.test?CC=c@x.test&Subject=Gr%C3%BC%C3%9Fe&body=1%0D%0A2', { to: 'a@x.test,b@x.test', cc: 'c@x.test', bcc: '', subject: 'Grüße', text: '1\n2' }, 'several addresses, copy, umlauts, two lines');
+is('mailto:?to=a@x.test', { to: 'a@x.test', cc: '', bcc: '', subject: '', text: '' }, 'address in the query');
+is('mailto:100%@x.test', { to: '100%@x.test', cc: '', bcc: '', subject: '', text: '' }, 'a broken escape is taken as it is');
 
 F.openLink('mailto:a@x.test?body=%3Cimg%20src=x%3E%0Azwei');
 ok(opened.length === 1 && opened[0].to === 'a@x.test', 'openLink opens the composer');

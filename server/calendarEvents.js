@@ -190,13 +190,19 @@ export function occurrencesIn(uKey, calendarIds, from, to, { timezone = 'UTC', m
 
   // Exceptions first: the master's expansion needs to know which occurrences
   // they replace before it emits any of them.
-  const overrides = new Map(); // `${calendarId}~${uid}` -> Set of overridden instants
-  for (const row of rows) {
-    if (!row.recurrence_id) continue;
-    const key = `${row.calendar_id}~${row.uid}`;
-    if (!overrides.has(key)) overrides.set(key, new Set());
-    overrides.get(key).add(Number(row.recurrence_id));
-  }
+  //
+  // Asked per series rather than taken from `rows`: an occurrence moved out of
+  // this window is not a candidate here, and the date it was moved AWAY from
+  // would be drawn as if nothing had happened.
+  const overridesOf = (row, zone) => new Set(cache.calendarExceptions(uKey, row.calendar_id, row.uid).map((x) => {
+    // A floating RECURRENCE-ID means the viewer's clock, like the series does;
+    // the column was filled in without knowing whose that would be.
+    if (zone === 'UTC') return Number(x.recurrence_id);
+    try { return refInstant(JSON.parse(x.json).recurrenceId, zone); } catch { return Number(x.recurrence_id); }
+  }));
+  // An exception has no rule of its own, but it is still part of a series, and
+  // the edit form has to know that — see `rrule` in occurrence().
+  const masterRule = (row) => cache.calendarEvent(uKey, row.calendar_id, row.uid, '')?.rrule || null;
 
   const out = [];
   const emit = (row, ev, startMs, durationMs) => {
@@ -225,7 +231,7 @@ export function occurrencesIn(uKey, calendarIds, from, to, { timezone = 'UTC', m
     if (row.recurrence_id) {
       if (ev.status === 'CANCELLED') continue;
       const startMs = refInstant(ev.start, zone);
-      if (startMs != null) emit(row, ev, startMs, durationMs);
+      if (startMs != null) emit({ ...row, rrule: masterRule(row) }, ev, startMs, durationMs);
       continue;
     }
 
@@ -237,7 +243,7 @@ export function occurrencesIn(uKey, calendarIds, from, to, { timezone = 'UTC', m
       continue;
     }
 
-    const skip = overrides.get(`${row.calendar_id}~${row.uid}`);
+    const skip = overridesOf(row, zone);
     let starts;
     try {
       starts = expand({
@@ -257,7 +263,7 @@ export function occurrencesIn(uKey, calendarIds, from, to, { timezone = 'UTC', m
     for (const startMs of starts) {
       // The occurrence an exception replaces is emitted by that exception, at
       // its own moved time — never here as well.
-      if (skip?.has(startMs)) continue;
+      if (skip.has(startMs)) continue;
       emit(row, ev, startMs, durationMs);
     }
   }

@@ -39,6 +39,37 @@ const Calendar = (() => {
   const el = (id) => document.getElementById(id);
   const body = () => el('cal-body');
 
+  /* ---------- the zone everything is drawn in ----------
+   *
+   * Settings › Calendars › Time zone, which need not be this device's. All the
+   * drawing below works with the browser's own Date, so an instant is turned
+   * once into the local moment that READS the same as the clock over there
+   * (`vs`/`ve` on an event, for "view start/end") and a form's time is turned
+   * back. Both do nothing when the two zones agree, which is nearly always. */
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const otherZone = () => { const z = API.calendarZone(); return z && z !== deviceZone ? z : null; };
+  function toView(ms) {
+    const z = otherZone();
+    if (!z || !Number.isFinite(ms)) return ms;
+    try {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+        timeZone: z, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+      }).formatToParts(ms).map((x) => [x.type, +x.value]));
+      return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second).getTime();
+    } catch { return ms; }
+  }
+  function fromView(local) {
+    if (!otherZone() || !Number.isFinite(local)) return local;
+    let ms = local;
+    for (let i = 0; i < 2; i++) ms += local - toView(ms); // twice: the first guess can sit across a DST change
+    return ms;
+  }
+  const nowHere = () => new Date(toView(Date.now()));
+
+  /** What names this occurrence to the server: where the series puts it, which
+   *  is not where it is once it has been moved by itself. */
+  const occurrenceOf = (ev) => (ev.recurrenceId ? Number(ev.recurrenceId) : ev.start);
+
   /* ---------- periods ---------- */
 
   const startOfDay = (d) => { const t = new Date(d); t.setHours(0, 0, 0, 0); return t; };
@@ -85,7 +116,7 @@ const Calendar = (() => {
       }
       case 'agenda': {
         const from = startOfDay(anchor);
-        return { from, to: addDays(from, 30), fetchFrom: from, fetchTo: addDays(from, 60) };
+        return { from, to: addDays(from, 30), fetchFrom: addDays(from, -1), fetchTo: addDays(from, 60) };
       }
       default: {
         const first = addMonths(anchor, 0);
@@ -141,7 +172,7 @@ const Calendar = (() => {
         API.calendars(),
       ]);
       if (seq !== loadSeq) return; // a newer navigation owns the view
-      events = evRes.events || [];
+      events = (evRes.events || []).map((ev) => ({ ...ev, vs: ev.allDay ? ev.start : toView(ev.start), ve: ev.allDay ? ev.end : toView(ev.end) }));
       timezone = evRes.timezone || timezone;
       calendars = calRes.calendars || [];
       windowInfo = calRes.window || null;
@@ -180,16 +211,16 @@ const Calendar = (() => {
       const nextDay = utc
         ? (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1))
         : (d) => addDays(startOfDay(d), 1);
-      let d = new Date(ev.start);
+      let d = new Date(ev.vs);
       // Half-open: an event ending at midnight is not on the next day.
-      const end = new Date(Math.max(ev.end - 1, ev.start));
+      const end = new Date(Math.max(ev.ve - 1, ev.vs));
       for (let i = 0; i < 400 && d <= end; i++, d = nextDay(d)) {
         const key = i === 0 ? ev.day : keyOf(d);
         if (map.has(key)) map.get(key).push({ ...ev, continued: i > 0 });
       }
     }
     for (const list of map.values()) {
-      list.sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.start - b.start);
+      list.sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.vs - b.vs);
     }
     return map;
   }
@@ -243,7 +274,7 @@ const Calendar = (() => {
   function render() {
     el('cal-period').textContent = periodLabel();
     // The design's quiet "Heute, Mittwoch 23." — here it is also the way back.
-    const now = new Date();
+    const now = nowHere();
     el('cal-today').title = I18n.t('Today');
     el('cal-today').textContent = isNarrow() ? I18n.t('Today')
       : `${I18n.t('Today')}, ${intl(now, { weekday: 'long' })} ${now.getDate()}.`;
@@ -270,7 +301,7 @@ const Calendar = (() => {
 
   function renderMonth(r) {
     const groups = byDay(r.from, r.to);
-    const today = dayKeyOf(new Date());
+    const today = dayKeyOf(nowHere());
     const month = anchor.getMonth();
     const dow = weekOrdered(I18n.t('Mon Tue Wed Thu Fri Sat Sun').split(' '));
     // On a phone the grid shows dots rather than titles: six rows of seven
@@ -314,10 +345,10 @@ const Calendar = (() => {
   }
 
   function chip(ev) {
-    const time = ev.allDay || ev.continued ? '' : `<span class="cal-chip-time">${esc(timeLabel(ev.start))}</span>`;
+    const time = ev.allDay || ev.continued ? '' : `<span class="cal-chip-time">${esc(timeLabel(ev.vs))}</span>`;
     return `<button type="button" class="cal-chip${ev.allDay ? ' all-day' : ''}" data-event="${escAttr(ev.id)}"
       style="${escAttr(colorVars(ev))}" title="${escAttr(ev.summary || I18n.t('(no title)'))}">
-      <span class="cal-chip-title" data-no-i18n>${esc(ev.summary || I18n.t('(no title)'))}</span>${time}</button>`;
+      ${time}<span class="cal-chip-title" data-no-i18n>${esc(ev.summary || I18n.t('(no title)'))}</span></button>`;
   }
 
   /** Week and Day share one time grid — Day is a week of one column, which is
@@ -327,7 +358,7 @@ const Calendar = (() => {
     const days = [];
     for (let d = new Date(r.from); d < r.to; d = addDays(d, 1)) days.push(new Date(d));
     const groups = byDay(r.from, r.to);
-    const today = dayKeyOf(new Date());
+    const today = dayKeyOf(nowHere());
     const m = I18n.months ? I18n.months() : null;
     const dowNames = I18n.t('Mon Tue Wed Thu Fri Sat Sun').split(' ');
 
@@ -353,19 +384,25 @@ const Calendar = (() => {
         ? `${((h + 11) % 12) + 1}${h < 12 ? 'am' : 'pm'}` : String(h).padStart(2, '0')}</span></div>`).join('');
 
     const cols = days.map((d) => {
-      const dayStart = startOfDay(d).getTime();
+      const dayStart = startOfDay(d).getTime(), dayEnd = addDays(startOfDay(d), 1).getTime();
+      // By the clock, not by the hours gone since midnight: on the day the
+      // clocks change those differ, and everything after 3:00 sat an hour off.
+      const hour = (ms) => { const t = new Date(ms); return t.getHours() + t.getMinutes() / 60; };
       const list = (groups.get(dayKeyOf(d)) || []).filter((ev) => !ev.allDay);
       const blocks = layout(list).map(({ ev, col, cols: n }) => {
-        const top = Math.max(0, (ev.start - dayStart) / 3600000);
-        const bottom = Math.min(24, (ev.end - dayStart) / 3600000);
+        const top = ev.vs <= dayStart ? 0 : hour(ev.vs);
+        const bottom = ev.ve >= dayEnd ? 24 : hour(ev.ve);
         // A zero-length event still has to be clickable, and one that runs past
         // midnight is clipped to this day rather than overflowing the column.
         const height = Math.max(0.45, bottom - top);
-        return `<button type="button" class="cal-block" data-event="${escAttr(ev.id)}"
+        const title = ev.summary || I18n.t('(no title)');
+        // Under three quarters of an hour there is one line's height: the time
+        // and the title share it, or only the time would be left to read.
+        return `<button type="button" class="cal-block${height < 0.75 ? ' short' : ''}" data-event="${escAttr(ev.id)}" title="${escAttr(title)}"
           style="--c:${escAttr(colorOf(ev))};top:${(top / 24) * 100}%;height:${(height / 24) * 100}%;
                  left:${(col / n) * 100}%;width:${(1 / n) * 100}%">
-          <span class="cal-block-time">${esc(timeLabel(ev.start))}</span>
-          <span class="cal-block-title">${esc(ev.summary || I18n.t('(no title)'))}</span>
+          <span class="cal-block-time">${esc(timeLabel(ev.vs))}</span>
+          <span class="cal-block-title" data-no-i18n>${esc(title)}</span>
         </button>`;
       }).join('');
       return `<div class="cal-daycol" data-day="${dayKeyOf(d)}">${blocks}</div>`;
@@ -389,7 +426,7 @@ const Calendar = (() => {
 
   /** A red line at the current time, when today is on screen. */
   function nowLine(days) {
-    const now = new Date();
+    const now = nowHere();
     const key = dayKeyOf(now);
     if (!days.some((d) => dayKeyOf(d) === key)) return '';
     const frac = (now.getHours() * 60 + now.getMinutes()) / 1440;
@@ -405,23 +442,28 @@ const Calendar = (() => {
    * which is the only thing that makes a busy day readable at all.
    */
   function layout(list) {
-    const cols = [];   // per column, the end of its last event
     const placed = [];
-    for (const ev of [...list].sort((a, b) => a.start - b.start || b.end - a.end)) {
-      let col = cols.findIndex((end) => end <= ev.start);
+    // Everything in one overlap group — events joined by an unbroken chain of
+    // overlaps — shares its widest column count, so two events that overlap are
+    // as wide as each other and one that overlaps nothing has the whole day.
+    let group = [], cols = [];   // cols: per column, the end of its last event
+    const close = () => { for (const p of group) p.cols = cols.length; group = []; cols = []; };
+    for (const ev of [...list].sort((a, b) => a.vs - b.vs || b.ve - a.ve)) {
+      if (cols.every((end) => end <= ev.vs)) close();
+      let col = cols.findIndex((end) => end <= ev.vs);
       if (col === -1) { col = cols.length; cols.push(0); }
-      cols[col] = Math.max(ev.end, ev.start + 900000); // a zero-length event still occupies its slot
-      placed.push({ ev, col });
+      cols[col] = Math.max(ev.ve, ev.vs + 27 * 60000); // as tall as a short event is drawn, see `height`
+      const p = { ev, col };
+      group.push(p);
+      placed.push(p);
     }
-    // Everything shares the widest column count in its own overlap group, so
-    // two events that overlap are the same width as each other.
-    const n = Math.max(1, cols.length);
-    return placed.map((p) => ({ ...p, cols: n }));
+    close();
+    return placed;
   }
 
   function renderAgenda(r) {
     const groups = byDay(r.from, r.to);
-    const today = dayKeyOf(new Date());
+    const today = dayKeyOf(nowHere());
     const dow = I18n.t('Mon Tue Wed Thu Fri Sat Sun').split(' ');
     const rows = [];
     let month = r.from.getMonth(); // the first month is the title itself
@@ -441,7 +483,7 @@ const Calendar = (() => {
             <span class="cal-dot" aria-hidden="true"></span>
             <span class="cal-agenda-text" data-no-i18n><span class="cal-agenda-title">${esc(ev.summary || I18n.t('(no title)'))}</span>
             ${ev.location ? `<span class="cal-agenda-loc">${esc(ev.location)}</span>` : ''}</span>
-            ${ev.allDay || ev.continued ? '' : `<span class="cal-agenda-time">${esc(timeLabel(ev.start))}</span>`}
+            ${ev.allDay || ev.continued ? '' : `<span class="cal-agenda-time">${esc(timeLabel(ev.vs))}</span>`}
           </button>`).join('')}</div>
       </div>`);
     }
@@ -496,6 +538,19 @@ const Calendar = (() => {
       .replace(/\n/g, '<br>');
   }
 
+  /** "25.12.2026 14:00 – 15:00", with the end's date only when it is another day. */
+  function whenText(ev) {
+    if (ev.allDay) {
+      // The stored end is the day AFTER the last one.
+      const last = Math.max(ev.start, ev.end - 86400000);
+      return `${I18n.t('All day')} · ${fmtDay(ev.start)}${last > ev.start ? ` – ${fmtDay(last)}` : ''}`;
+    }
+    const from = fmtDate(ev.vs, { long: true });
+    if (ev.ve <= ev.vs) return from;
+    const sameDay = dayKeyOf(new Date(ev.vs)) === dayKeyOf(new Date(ev.ve));
+    return `${from} – ${sameDay ? fmtTime(ev.ve) : fmtDate(ev.ve, { long: true })}`;
+  }
+
   async function openEvent(id) {
     const ev = events.find((e) => e.id === id);
     if (!ev) return;
@@ -507,16 +562,15 @@ const Calendar = (() => {
     // knew, which is what it would have shown anyway.
     if (ev.partialDescription && !ev.__full) {
       try {
-        const full = await API.calendarEvent(ev.calendarId, ev.uid, ev.start);
+        const full = await API.calendarEvent(ev.calendarId, ev.uid, occurrenceOf(ev));
         Object.assign(ev, full, { __full: true });
       } catch { ev.__full = true; }
     }
-    const when = ev.allDay
-      ? `${I18n.t('All day')} · ${ev.day}`
-      : `${fmtDate(ev.start, { long: true })} – ${timeLabel(ev.end)}`;
+    const when = whenText(ev);
     const row = (label, value) => (value
       ? `<div class="cal-detail-row"><span>${esc(label)}</span><div>${value}</div></div>` : '');
     const who = (p) => esc(p.name ? `${p.name} <${p.address}>` : p.address);
+    const guest = (p) => who(p) + (INVITE_ANSWER[p.status] ? ` <span class="set-hint" style="margin:0">· ${esc(I18n.t(INVITE_ANSWER[p.status]))}</span>` : '');
 
     const bodyHtml = `
       <div class="cal-detail">
@@ -525,7 +579,7 @@ const Calendar = (() => {
         ${row(I18n.t('Calendar'), `<span class="cal-swatch" style="--c:${escAttr(cal?.color || '')}"></span>${esc(cal?.displayName || '')}`)}
         ${row(I18n.t('Where'), esc(ev.location))}
         ${row(I18n.t('Organizer'), ev.organizer ? who(ev.organizer) : '')}
-        ${ev.attendees?.length ? row(I18n.t('Attendees'), ev.attendees.map(who).join('<br>')) : ''}
+        ${ev.attendees?.length ? row(I18n.t('Attendees'), ev.attendees.map(guest).join('<br>')) : ''}
         ${ev.joinUrl ? row(I18n.t('Join'),
           `<a class="cal-join" href="${escAttr(ev.joinUrl)}" target="_blank" rel="noopener noreferrer">${esc(I18n.t('Join the call'))}</a>`) : ''}
         ${ev.url && ev.url !== ev.joinUrl && /^https?:/i.test(ev.url)
@@ -550,6 +604,7 @@ const Calendar = (() => {
       // conference ID, a legal footer — and reading that through a 440px
       // column is most of a screen of scrolling. The choice is remembered.
       expandable: true,
+      cancelLabel: 'Close',
       buttons: editable
         ? [{ label: I18n.t('Delete'), value: 'delete', danger: true }, { label: I18n.t('Edit'), value: 'edit', primary: true }]
         : [],
@@ -639,7 +694,7 @@ const Calendar = (() => {
    * The label is one letter, because seven of them have to fit on a phone. */
   const WEEKDAYS = [['MO', 'Mon'], ['TU', 'Tue'], ['WE', 'Wed'], ['TH', 'Thu'], ['FR', 'Fri'], ['SA', 'Sat'], ['SU', 'Sun']];
   /** The BYDAY code for the weekday an instant falls on. */
-  const dayCodeOf = (ms) => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][new Date(ms).getDay()];
+  const dayCodeOf = (ms, allDay = false) => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][allDay ? new Date(ms).getUTCDay() : new Date(toView(ms)).getDay()];
 
   /**
    * A custom rule split back into the two controls that make it, or null if it
@@ -711,16 +766,17 @@ const Calendar = (() => {
   function rruleFromForm() {
     const picked = document.getElementById('ce-rrule').value;
     if (picked !== CUSTOM) return picked || null;
-    const n = Math.max(2, Math.min(999, parseInt(document.getElementById('ce-interval').value, 10) || 2));
+    // One is a real answer: "every week, on Monday and Wednesday".
+    const n = Math.max(1, Math.min(999, parseInt(document.getElementById('ce-interval').value, 10) || 1));
     const freq = document.getElementById('ce-unit').value;
-    let rule = `FREQ=${freq};INTERVAL=${n}`;
+    let rule = `FREQ=${freq}${n > 1 ? `;INTERVAL=${n}` : ''}`;
     if (freq === 'WEEKLY') {
       const days = [...document.querySelectorAll('.ce-day.on')].map((b) => b.dataset.day);
       // Only when it says something the start does not already: a weekly rule
       // lands on its own start's weekday anyway, so BYDAY=MO on an event that
       // starts on a Monday is noise — and noise Microsoft has to translate.
       // Several days, or a day other than the start's, is a real instruction.
-      if (days.length && !(days.length === 1 && days[0] === dayCodeOf(currentFormStart()))) {
+      if (days.length && !(days.length === 1 && days[0] === dayCodeOf(currentFormStart(), document.getElementById('ce-allday').checked))) {
         rule += `;BYDAY=${days.join(',')}`;
       }
     }
@@ -732,7 +788,7 @@ const Calendar = (() => {
    *  off again brings back the time that was there. `ms` is a timed instant;
    *  `day` the 'YYYY-MM-DD' of an all-day one. */
   function dateTimeFields(id, ms, day, allDay) {
-    const html = TimeField.dateTimeHtml(id, ms, { timeAttrs: allDay ? 'hidden' : '' });
+    const html = TimeField.dateTimeHtml(id, ms == null ? null : toView(ms), { timeAttrs: allDay ? 'hidden' : '' });
     return day ? html.replace(`id="${id}-date" value=""`, `id="${id}-date" value="${day}"`) : html;
   }
 
@@ -741,7 +797,7 @@ const Calendar = (() => {
   function formInstant(id, allDay) {
     if (allDay) return fromLocalInput(document.getElementById(`${id}-date`)?.value || '', true);
     const t = TimeField.readDateTime(id);
-    return t == null ? NaN : t;
+    return t == null ? NaN : fromView(t);
   }
 
   /** The start the form currently holds, for deciding whether a BYDAY adds
@@ -762,8 +818,36 @@ const Calendar = (() => {
     if (sel && row) sel.addEventListener('change', () => { row.hidden = sel.value !== CUSTOM; });
     if (unit && days) unit.addEventListener('change', () => { days.hidden = unit.value !== 'WEEKLY'; });
     for (const b of document.querySelectorAll('.ce-day')) {
-      b.addEventListener('click', () => b.classList.toggle('on'));
+      b.addEventListener('click', () => { b.classList.toggle('on'); days.dataset.picked = '1'; });
     }
+  }
+
+  /**
+   * What follows when the start is changed: the end, which keeps its distance —
+   * an appointment put off to Friday does not end last Tuesday — and the
+   * preselected weekday, as long as nobody has picked days of their own.
+   */
+  function bindStart(root, { ownDays }) {
+    const allDay = () => root.querySelector('#ce-allday').checked;
+    let start = formInstant('ce-start', allDay());
+    for (const el of root.querySelectorAll('#ce-start-date, #ce-start-time')) {
+      el.addEventListener('change', () => {
+        const was = start;
+        const now = formInstant('ce-start', allDay());
+        if (!Number.isFinite(now)) return;
+        start = now;
+        const days = root.querySelector('#ce-days');
+        if (!ownDays && !days.dataset.picked) {
+          for (const b of days.querySelectorAll('.ce-day')) b.classList.toggle('on', b.dataset.day === dayCodeOf(now, allDay()));
+        }
+        const end = formInstant('ce-end', allDay());
+        if (!Number.isFinite(was) || !Number.isFinite(end) || end < was) return;
+        const to = now + (end - was);
+        root.querySelector('#ce-end-date').value = toLocalInput(allDay() ? to : toView(to), allDay()).slice(0, 10);
+        if (!allDay()) root.querySelector('#ce-end-time').value = TimeField.format(toLocalInput(toView(to)).slice(11));
+      });
+    }
+    root.querySelector('#ce-allday').addEventListener('change', () => { start = formInstant('ce-start', allDay()); });
   }
 
   /** Click-to-pick for the swatch strip above. Bound after the dialog is drawn,
@@ -798,6 +882,10 @@ const Calendar = (() => {
     const custom = customParts(rrule);
     const known = REPEATS.some(([v]) => v === rrule);
     const reminder = existing?.alarms?.[0]?.minutesBefore;
+    // A reminder another app set need not be one of ours, and a list without it
+    // would show "No reminder" for an event that has one.
+    const reminders = REMINDERS.some(([v]) => v === String(reminder ?? '')) ? REMINDERS
+      : [...REMINDERS, [String(reminder), `${reminder} ${I18n.t('minutes before')}`]];
 
     const bodyHtml = `
       ${field(I18n.t('Title'), `<input id="ce-summary" value="${escAttr(existing?.summary ?? prefill.summary ?? '')}" placeholder="${escAttr(I18n.t('Title'))}">`)}
@@ -813,23 +901,23 @@ const Calendar = (() => {
       <div id="ce-custom" class="ce-custom"${custom ? '' : ' hidden'}>
         <div class="ce-custom-row">
           <span>${esc(I18n.t('Every'))}</span>
-          <input id="ce-interval" type="number" min="2" max="999" step="1" value="${custom?.interval ?? 4}">
+          <input id="ce-interval" type="number" min="1" max="999" step="1" value="${custom?.interval ?? 4}">
           <select id="ce-unit">${opt(CUSTOM_UNITS, custom?.freq || 'DAILY')}</select>
         </div>
         <div id="ce-days" class="ce-days"${custom?.freq === 'WEEKLY' ? '' : ' hidden'}>
           ${weekOrdered(WEEKDAYS).map(([code, label]) => `<button type="button" class="ce-day${
-            (custom?.byday?.length ? custom.byday.includes(code) : code === dayCodeOf(start)) ? ' on' : ''
+            (custom?.byday?.length ? custom.byday.includes(code) : code === dayCodeOf(start, allDay)) ? ' on' : ''
           }" data-day="${escAttr(code)}">${esc(I18n.t(label))}</button>`).join('')}
         </div>
       </div>
       ${colorPickerHtml(existing)}
-      ${field(I18n.t('Remind me'), `<select id="ce-remind">${opt(REMINDERS, reminder ?? '')}</select>`)}
+      ${field(I18n.t('Remind me'), `<select id="ce-remind">${opt(reminders, reminder ?? '')}</select>`)}
       ${field(I18n.t('Where'), `<input id="ce-location" value="${escAttr(existing?.location ?? prefill.location ?? '')}">`)}
       ${field(I18n.t('Attendees'), `<input id="ce-attendees" value="${escAttr((existing?.attendees || prefill.attendees || []).map((a) => a.address).join(', '))}" placeholder="a@example.com, b@example.com">`,
         I18n.t('Everyone listed here is emailed an invitation when you save.'))}
       ${field(I18n.t('Notes'), `<textarea id="ce-description" rows="3">${esc(existing?.description ?? prefill.description ?? '')}</textarea>`)}`;
 
-    const vals = await Dialog.form(existing ? I18n.t('Edit event') : I18n.t('New event'), bodyHtml, {
+    await Dialog.form(existing ? I18n.t('Edit event') : I18n.t('New event'), bodyHtml, {
       okLabel: I18n.t('Save'),
       wide: true,
       // The all-day box can be ticked AFTER the form is drawn, and it decides
@@ -861,6 +949,15 @@ const Calendar = (() => {
           if (!sd.value) sd.value = toLocalInput(Date.now(), true);
           if (!ed.value) ed.value = sd.value;
         });
+        // Last, so it sees the times the box has just filled in.
+        bindStart(root, { ownDays: !!custom?.byday?.length });
+      },
+      validate: () => {
+        if (!document.getElementById('ce-summary').value.trim()) return I18n.t('An event needs a title');
+        const isAllDay = document.getElementById('ce-allday').checked;
+        const [s, e] = ['ce-start', 'ce-end'].map((id) => formInstant(id, isAllDay));
+        if (!Number.isFinite(s) || !Number.isFinite(e)) return I18n.t('That is not a valid date');
+        return e < s ? I18n.t('The end is before the start') : '';
       },
       getValue: () => {
         const isAllDay = document.getElementById('ce-allday').checked;
@@ -885,24 +982,28 @@ const Calendar = (() => {
           // rather than being cleared on every save.
           ...(document.getElementById('ce-color')
             ? { color: document.getElementById('ce-color').value } : {}),
-          reminders: rem === '' ? [] : [Number(rem)],
+          // Left out when untouched: an event can carry several, or one this
+          // list cannot show, and saving a new title must not cost it those.
+          ...(existing && rem === String(reminder ?? '') ? {} : { reminders: rem === '' ? [] : [Number(rem)] }),
           attendees: document.getElementById('ce-attendees').value
             .split(',').map((x) => x.trim()).filter((x) => x.includes('@')),
-          // The browser's own zone: the form collects a wall-clock time, and
-          // this is what says which clock it was.
-          zone: isAllDay ? null : Intl.DateTimeFormat().resolvedOptions().timeZone,
+          // The form collects a wall-clock time, and this is what says which
+          // clock it was.
+          zone: API.calendarZone(),
         };
       },
+      submit: (vals) => saveEvent(existing, vals),
     });
-    if (!vals || vals === 'cancel') return;
-    if (!Number.isFinite(vals.start)) { toast(I18n.t('That is not a valid date')); return; }
-    if (!vals.summary) { toast(I18n.t('An event needs a title')); return; }
+  }
 
+  /** Stores what the form holds, or throws and leaves it open: nothing was
+   *  saved then, and what was typed is still good. */
+  async function saveEvent(existing, vals) {
     // A recurring event being edited has to say WHICH occurrences are meant.
     let scope = 'all';
     if (existing?.recurring) {
       scope = await askScope(I18n.t('This event repeats. Which occurrences should change?'));
-      if (!scope) return;
+      if (!scope) throw new Error('');
     }
 
     const { calendarId, ...event } = vals;
@@ -912,23 +1013,26 @@ const Calendar = (() => {
     // series first and leave two halves in two places. Refused rather than
     // half-done.
     if (movingTo && scope !== 'all') {
-      toast(I18n.t('A repeating event can only be moved to another calendar as a whole. Choose "All events", or move it after the change.'), 8000);
-      return;
+      throw new Error(I18n.t('A repeating event can only be moved to another calendar as a whole. Choose "All events", or move it after the change.'));
     }
 
     try {
       if (movingTo) await moveEvent(existing, movingTo, event);
       else if (existing) {
         await API.updateCalendarEvent(existing.calendarId, existing.uid, event,
-          { scope, occurrenceStart: existing.start });
+          { scope, occurrenceStart: occurrenceOf(existing) });
       } else {
         await API.createCalendarEvent(calendarId, event);
       }
       toast(existing ? I18n.t('Event saved') : I18n.t('Event created'));
-      await load({ quiet: true });
     } catch (e) {
+      // Closed all the same in two cases. The copy did land: saving the form
+      // again would make another one. Or somebody else changed the event: what
+      // is shown next is theirs, and this form would overwrite it unseen.
+      if (!e.copied && e.status !== 412) throw e;
       toast(e.message, 8000);
     }
+    load({ quiet: true });
   }
 
   /**
@@ -948,12 +1052,15 @@ const Calendar = (() => {
    * will make a second one.
    */
   async function moveEvent(existing, toCalendarId, event) {
-    await API.createCalendarEvent(toCalendarId, event);
+    // `copyOf` lets the server start from the stored event instead of from this
+    // form, which knows neither a series' beginning nor its exceptions.
+    await API.createCalendarEvent(toCalendarId, { ...event,
+      copyOf: { calendarId: existing.calendarId, uid: existing.uid, occurrenceStart: occurrenceOf(existing) } });
     try {
       await API.deleteCalendarEvent(existing.calendarId, existing.uid,
-        { scope: 'all', occurrenceStart: existing.start });
+        { scope: 'all', occurrenceStart: occurrenceOf(existing) });
     } catch (e) {
-      throw new Error(`${I18n.t('The event was copied to the new calendar, but the original could not be removed')}: ${e.message}`);
+      throw Object.assign(new Error(`${I18n.t('The event was copied to the new calendar, but the original could not be removed')}: ${e.message}`), { copied: true });
     }
   }
 
@@ -981,11 +1088,11 @@ const Calendar = (() => {
       scope = await askScope(I18n.t('This event repeats. Which occurrences should be deleted?'));
       if (!scope) return;
     } else if (!await Dialog.confirm(
-      `${I18n.t('Delete')} “${ev.summary || I18n.t('(no title)')}”?`,
+      I18n.t('Delete “{title}”?').replace('{title}', () => ev.summary || I18n.t('(no title)')),
       { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
 
     try {
-      await API.deleteCalendarEvent(ev.calendarId, ev.uid, { scope, occurrenceStart: ev.start });
+      await API.deleteCalendarEvent(ev.calendarId, ev.uid, { scope, occurrenceStart: occurrenceOf(ev) });
       toast(I18n.t('Event deleted'));
       await load({ quiet: true });
     } catch (e) {
@@ -1036,7 +1143,9 @@ const Calendar = (() => {
     // calendar is a filter over events already on screen, and a round trip for
     // it would make the toggle feel broken.
     render();
-    try { await API.setCalendarVisible(id, cal.visible); } catch { /* the next load corrects it */ }
+    try { await API.setCalendarVisible(id, cal.visible); } catch { /* the load below corrects it */ }
+    // One that was off when the events were fetched has none here to show.
+    load({ quiet: true });
   }
 
   /* ---------- navigation ---------- */
@@ -1057,7 +1166,7 @@ const Calendar = (() => {
     load({ quiet: true });
   }
 
-  function today() { anchor = new Date(); load({ quiet: true }); }
+  function today() { anchor = nowHere(); load({ quiet: true }); }
 
   /**
    * A new event, starting at a sensible moment for whatever is on screen.
@@ -1067,12 +1176,12 @@ const Calendar = (() => {
    * next March, not one this afternoon.
    */
   function newEventHere() {
-    const now = new Date();
+    const now = nowHere();
     const r = range();
     const inView = now >= r.from && now < r.to;
     const start = inView
-      ? Math.ceil(now.getTime() / 1800000) * 1800000
-      : new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 9, 0).getTime();
+      ? Math.ceil(Date.now() / 1800000) * 1800000
+      : fromView(new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 9, 0).getTime());
     editEvent(null, { start, end: start + 3600000 });
   }
 
@@ -1091,7 +1200,7 @@ const Calendar = (() => {
   function showDay(ms) {
     const wasOpen = opened;
     if (!opened) openFolder(CALENDAR_FOLDER);
-    setTimeout(() => { anchor = new Date(ms); setView('day'); }, wasOpen ? 0 : 300);
+    setTimeout(() => { anchor = new Date(toView(ms)); setView('day'); }, wasOpen ? 0 : 300);
   }
 
   const isOpen = () => opened;
@@ -1105,7 +1214,7 @@ const Calendar = (() => {
     // Agenda on a phone: see the header. A view the user explicitly chose is
     // respected, so this is only the default they start from.
     view = VIEWS.includes(saved) ? saved : (isNarrow() ? 'agenda' : 'month');
-    anchor = new Date();
+    anchor = nowHere();
     load();
   }
 
@@ -1181,5 +1290,6 @@ const Calendar = (() => {
     });
   }
 
-  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, newEvent: newEventHere };
+  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, newEvent: newEventHere,
+    __test: { layout, toView, fromView, whenText } };
 })();

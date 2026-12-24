@@ -192,12 +192,14 @@ async function newImapConnection(acc, ownerKey) {
   const auth = acc.oauth
     ? { user: acc.imap.user, accessToken: await oauth.accessTokenFor(acc, ownerKey) }
     : { user: acc.imap.user, pass: acc.imap.pass };
-  return new ImapFlow({
+  // A logger only to hear refusals (see `changing` below); it writes nothing.
+  const refusal = { err: null };
+  const client = new ImapFlow({
     host: acc.imap.host,
     port: acc.imap.port,
     secure: acc.imap.secure,
     auth,
-    logger: false,
+    logger: { ...SILENT, warn: (e) => { if (e?.err) refusal.err = e.err; } },
     tls: { rejectUnauthorized: acc.imap.tlsRejectUnauthorized },
     // ImapFlow's own default is 300000 (5 minutes) — reasonable for a
     // long-lived background worker, much too long for a connection that
@@ -224,6 +226,36 @@ async function newImapConnection(acc, ownerKey) {
     //    run took 26.3s, inside this window only by luck. Hence withLongTimeout.
     socketTimeout: SOCKET_TIMEOUT_MS,
   });
+  refusals.set(client, refusal);
+  return client;
+}
+
+const SILENT = Object.fromEntries(['trace', 'debug', 'info', 'warn', 'error', 'fatal'].map((l) => [l, () => {}]));
+const refusals = new WeakMap(); // ImapFlow -> { err }: the last command it saw fail
+
+/**
+ * Runs one step that must not fail unnoticed.
+ *
+ * ImapFlow does not throw when the server answers NO (over quota, no such
+ * folder, read-only mailbox) or the connection dies in the middle of a command:
+ * it logs that and resolves to `false`. Taken at face value a refused delete
+ * was reported as done and its messages vanished from the list until the next
+ * full sync, and a filter that could not file a message said nothing at all.
+ */
+const WRITES = /\b(MOVE|COPY|STORE|EXPUNGE|SEARCH)\b/i;
+async function changing(c, fn) {
+  const seen = refusals.get(c) || { err: null };
+  seen.err = null;
+  const result = await fn();
+  const { err } = seen;
+  // Commands that need no mailbox (STATUS, LIST) share the connection, and
+  // their failures are none of this step's business.
+  if (err && (!err.executedCommand || WRITES.test(err.executedCommand.slice(0, 40)))) {
+    throw Object.assign(new Error(err.executedCommand
+      ? `The mail server refused: ${err.responseText || err.response || err.message}`
+      : 'The connection to the mail server was lost'), { status: 502, code: err.code, cause: err });
+  }
+  return result;
 }
 
 async function getClient() {
@@ -577,7 +609,7 @@ export async function emptyFolder(path) {
   return withMailbox(path, async (c) => {
     const uids = await c.search({ all: true }, { uid: true });
     if (!uids || !uids.length) return { deleted: 0 };
-    await withLongTimeout(c, EMPTY_FOLDER_TIMEOUT_MS, () => c.messageDelete(uids, { uid: true })); // flags \Deleted + expunge
+    await withLongTimeout(c, EMPTY_FOLDER_TIMEOUT_MS, () => changing(c, () => c.messageDelete(uids, { uid: true }))); // flags \Deleted + expunge
     return { deleted: uids.length };
   });
 }
@@ -601,7 +633,7 @@ export async function emptyFolder(path) {
  */
 export async function findOlderThan(path, before) {
   return withMailbox(path, async (c) => {
-    const uids = await c.search({ before: new Date(before) }, { uid: true });
+    const uids = await changing(c, () => c.search({ before: new Date(before) }, { uid: true }));
     return uids || [];
   }, true); // read-only: this only ever reads, and the caller does the moving
 }
@@ -613,9 +645,9 @@ export async function findOlderThan(path, before) {
  * message for no reason here. */
 export async function markAllRead(path) {
   return withMailbox(path, async (c) => {
-    const uids = await c.search({ seen: false }, { uid: true });
+    const uids = await changing(c, () => c.search({ seen: false }, { uid: true }));
     if (!uids || !uids.length) return { marked: 0, uids: [] };
-    await c.messageFlagsAdd(uids, ['\\Seen'], { uid: true });
+    await changing(c, () => c.messageFlagsAdd(uids, ['\\Seen'], { uid: true }));
     return { marked: uids.length, uids };
   });
 }
@@ -955,7 +987,7 @@ const SCAN_BATCH = 500;
 export async function scanMessages(path, { sinceUid = 0, batchSize = SCAN_BATCH, onBatch } = {}) {
   return withMailbox(path, async (c) => {
     const t0 = Date.now();
-    const found = await c.search(sinceUid > 0 ? { uid: `${sinceUid + 1}:*` } : { all: true }, { uid: true });
+    const found = await changing(c, () => c.search(sinceUid > 0 ? { uid: `${sinceUid + 1}:*` } : { all: true }, { uid: true }));
     // Some servers answer `uid: n+1:*` with the last UID even when it's <= n.
     const uids = (found || []).filter((u) => u > sinceUid).sort((a, b) => a - b);
     let scanned = 0;
@@ -1152,8 +1184,8 @@ export async function getAttachment(path, uid, index) {
 
 export async function setFlags(path, uids, { add = [], remove = [] }) {
   return withMailbox(path, async (c) => {
-    if (add.length) await c.messageFlagsAdd(uids, add, { uid: true });
-    if (remove.length) await c.messageFlagsRemove(uids, remove, { uid: true });
+    if (add.length) await changing(c, () => c.messageFlagsAdd(uids, add, { uid: true }));
+    if (remove.length) await changing(c, () => c.messageFlagsRemove(uids, remove, { uid: true }));
     return { ok: true };
   });
 }
@@ -1177,16 +1209,27 @@ function uidMapOf(res) {
   return Object.keys(out).length ? out : null;
 }
 
+/** ImapFlow stands in for a missing MOVE with COPY + expunge, and expunges
+ *  even when the COPY was refused — which destroys the messages. So the two
+ *  steps are taken here, the second only after the first has worked. */
+async function moveOn(c, uids, target) {
+  if (!target) throw new Error('No destination folder given'); // ImapFlow would do nothing and not say so
+  if (c.capabilities.has('MOVE')) return changing(c, () => c.messageMove(uids, target, { uid: true }));
+  const res = await changing(c, () => c.messageCopy(uids, target, { uid: true }));
+  await changing(c, () => c.messageDelete(uids, { uid: true }));
+  return res;
+}
+
 export async function moveMessages(path, uids, target) {
   return withMailbox(path, async (c) => {
-    const res = await c.messageMove(uids, target, { uid: true });
+    const res = await moveOn(c, uids, target);
     return { ok: true, destination: target, uidMap: uidMapOf(res) };
   });
 }
 
 export async function copyMessages(path, uids, target) {
   return withMailbox(path, async (c) => {
-    const res = await c.messageCopy(uids, target, { uid: true });
+    const res = await changing(c, () => c.messageCopy(uids, target, { uid: true }));
     // Same COPYUID map moveMessages returns, and for the same reason: a filter's
     // copy lands in a folder the poller also watches, where it looks like new
     // mail and would be run through the filters again. filters.js#noteFiled
@@ -1217,15 +1260,15 @@ export async function deleteMessages(path, uids) {
     let destination = null;
     let uidMap = null;
     if (mode === 'trash' && path !== acc.trashFolder) {
-      const res = await c.messageMove(uids, acc.trashFolder, { uid: true });
+      const res = await moveOn(c, uids, acc.trashFolder);
       action = 'moved';
       destination = acc.trashFolder;
       uidMap = uidMapOf(res);
     } else if (mode === 'flag') {
-      await c.messageFlagsAdd(uids, ['\\Deleted'], { uid: true });
+      await changing(c, () => c.messageFlagsAdd(uids, ['\\Deleted'], { uid: true }));
       action = 'flagged';
     } else {
-      await c.messageDelete(uids, { uid: true });
+      await changing(c, () => c.messageDelete(uids, { uid: true }));
       action = 'expunged';
     }
     return { ok: true, mode, action, destination, uidMap };
@@ -1235,7 +1278,7 @@ export async function deleteMessages(path, uids) {
 /** Permanently remove messages (used for replacing draft autosaves). */
 export async function hardDelete(path, uids) {
   return withMailbox(path, async (c) => {
-    await c.messageDelete(uids, { uid: true });
+    await changing(c, () => c.messageDelete(uids, { uid: true }));
     return { ok: true };
   });
 }

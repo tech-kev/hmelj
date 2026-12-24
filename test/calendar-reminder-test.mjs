@@ -90,10 +90,10 @@ try {
   console.log('the first run after start announces nothing');
   // Every one of these has a reminder whose moment has passed: a fresh process
   // must not open with a burst of them.
-  // Both are OVERDUE: `soon` by five minutes, `tomorrow` by four hours. That is
+  // Both are OVERDUE: `soon` by ten minutes, `tomorrow` by four hours. That is
   // what makes them the priming case — an event whose reminder has not come due
   // yet is simply not due and would be primed by nothing.
-  storeEvent('soon', now + 5 * MIN, ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT10M', 'END:VALARM']);
+  storeEvent('soon', now + 5 * MIN, ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM']);
   storeEvent('tomorrow', now + 20 * 3600000, ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-P1D', 'END:VALARM']);
   let r = await run(now);
   ok(r.sent === 0, 'nothing is sent on the priming run', JSON.stringify(r));
@@ -131,6 +131,38 @@ try {
   await run(now);                      // prime
   r = await run(now + MIN);
   ok(r.sent === 0, 'a meeting that started ten minutes ago is not announced — you are in it', JSON.stringify(r));
+
+  console.log('a short restart loses nothing');
+  cache.deleteCalendar(UK, SRC, CAL);
+  reminders._resetPriming(UK);
+  storeEvent('restart', now + 8 * MIN, ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT10M', 'END:VALARM']);
+  r = await run(now);
+  ok(r.sent === 1, 'what came due two minutes ago is still announced by the first run', JSON.stringify(r));
+  reminders._resetPriming(UK);
+  r = await run(now + MIN);
+  ok(r.sent === 0, 'but not by a second restart as well', JSON.stringify(r));
+
+  console.log('at the time of the event');
+  cache.deleteCalendar(UK, SRC, CAL);
+  storeEvent('moment', now + 3 * MIN, ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT0S', 'END:VALARM']);
+  cache.upsertCalendarEvents([{ ...cache.calendarEvent(UK, CAL, 'moment', ''), dtend_ms: now + 3 * MIN,
+    json: JSON.stringify({ ...JSON.parse(cache.calendarEvent(UK, CAL, 'moment', '').json), end: null }) }]);
+  r = await run(now + 3.5 * MIN);
+  ok(r.sent === 1, 'an event with no length is announced once it has begun', JSON.stringify(r));
+
+  console.log('all-day events begin at midnight here, not in Greenwich');
+  cache.deleteCalendar(UK, SRC, CAL);
+  fs.writeFileSync(path.join(TMP, 'users', UK, 'settings.json'), JSON.stringify({ timezone: 'Europe/Berlin' }));
+  const day = Date.UTC(2026, 5, 12);
+  const allDay = parseCalendar(ics(...vevent('UID:holiday', 'SUMMARY:holiday', 'DTSTART;VALUE=DATE:20260612', 'DTEND;VALUE=DATE:20260613',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-P1D', 'END:VALARM'))).events[0];
+  cache.upsertCalendarEvents([{ user_key: UK, source_id: SRC, calendar_id: CAL, uid: 'holiday', recurrence_id: '', href: '/c/h.ics', etag: '"1"',
+    dtstart_ms: day, dtend_ms: day + 86400000, all_day: 1, until_ms: null, rrule: null, summary: 'holiday', json: JSON.stringify(allDay), ical: '', updated_at: Date.now() }]);
+  const eve = Date.UTC(2026, 5, 10, 22, 0); // midnight in Berlin, a day ahead
+  r = await run(eve - MIN);
+  ok(r.sent === 0, 'silent the minute before', JSON.stringify(r));
+  r = await run(eve);
+  ok(r.sent === 1, '"1 day before" comes at midnight, not at two in the morning', JSON.stringify(r));
 
   console.log('a long outage does not replay the night');
   cache.deleteCalendar(UK, SRC, CAL);
