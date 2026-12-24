@@ -167,7 +167,7 @@ function recurrenceLine({ iso, allDay, floating }) {
  *  SEQUENCE is a changed meeting, and that one has not been answered yet. */
 export const answerKey = (inv) => [inv.uid, inv.recurrenceId?.iso || '', inv.sequence || 0].join('|');
 
-const ANSWERS = {
+export const ANSWERS = {
   accept: { partstat: 'ACCEPTED', word: 'Accepted' },
   tentative: { partstat: 'TENTATIVE', word: 'Maybe' },
   decline: { partstat: 'DECLINED', word: 'Declined' },
@@ -178,8 +178,8 @@ const ANSWERS = {
  * a mail to the organizer, sent as the address that was invited — an answer
  * from any other one is an answer from a stranger to most calendars.
  *
- * Without `sendResponse` there is nothing to do: with no server-side calendar
- * behind the account there is nowhere to record it.
+ * The calendar's side of an answer is server/invitations.js's, and happens with
+ * `sendResponse` off just the same.
  */
 export async function answerByMail({ acc, uKey, msg, action, comment = '', sendResponse = true }) {
   if (!sendResponse) return { sent: false, consumed: false };

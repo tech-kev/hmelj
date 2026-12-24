@@ -21,6 +21,7 @@ import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
 import { answerByMail, answerKey } from './itip.js';
+import * as invitations from './invitations.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
@@ -4282,6 +4283,19 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
   return { clean, blockedRemote };
 }
 
+/** An invitation as the reading pane gets it: with the answer given and what
+ *  became of it in the calendar, without the raw document. */
+function invitationView(msg) {
+  const { ical, ...invitation } = msg.invitation;
+  let answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
+  let calendar = null;
+  try { calendar = invitations.statusFor(currentUser().viewerKey, accounts.currentAccount(), msg, answered); }
+  catch (e) { log.warn(`Could not tell what became of an invitation: ${e.message}`); } // the message still opens
+  // Moved after it was answered, without a new number: that is a new question.
+  if (calendar?.timeChanged && answered?.at < calendar.at) answered = null;
+  return { ...invitation, answered, calendar };
+}
+
 /**
  * One message, rendered the way a client wants it: sanitized HTML, the quoted
  * half marked, the unsubscribe-link guess, and whether this sender has already
@@ -4384,7 +4398,7 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // button was sitting there with no record of anything.
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
   // The same for an invitation that was answered from here.
-  if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
+  if (msg.invitation) msg.invitation = invitationView(msg);
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4549,8 +4563,9 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
  * later thing.
  *
  * An IMAP or JMAP account has no such server-side operation: there the answer is
- * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail). The
- * invitation itself stays in the mailbox.
+ * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail), and the
+ * calendar entry is ours to make (invitations.js#fileAnswer). The invitation
+ * itself stays in the mailbox.
  */
 app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
@@ -4572,6 +4587,17 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const result = imap.canRespondToMeeting()
     ? await imap.respondToMeeting(folder, uid, answer)
     : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
+
+  // After the mail, so a failed send leaves nothing half done. A calendar that
+  // cannot be reached does not undo the answer; the card says so.
+  let filed = null;
+  if (!imap.canRespondToMeeting() && msg.invitation.ical && msg.invitation.uid) {
+    try { filed = await invitations.fileAnswer(currentUser().viewerKey, acc, msg, action); }
+    catch (e) {
+      log.scope('invitations').warn(`Could not file the answer in the calendar: ${e.message}`);
+      filed = { did: 'failed', error: e.message };
+    }
+  }
 
   store.noteInvitationAnswer(answerKey(msg.invitation), action);
   userLog.record(currentUser().viewerKey, {
@@ -4599,7 +4625,16 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
     catch (e) { log.warn(`Could not re-sync "${folder}" after answering an invitation:`, e.message); }
   }
   events.broadcastForAccount(uKey, currentUserAccountId());
-  res.json({ ok: true, ...result });
+  res.json({ ok: true, ...result, filed, invitation: result.consumed ? null : invitationView(msg) });
+}));
+
+/** The card's button for a change that did not happen by itself. */
+app.post('/api/message/:folder/:uid/invitation/apply', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  const msg = await contentCache.getMessage(currentUser().userKey, acc.id, decodeURIComponent(req.params.folder), decodeURIComponent(req.params.uid));
+  if (!msg.invitation?.ical || !msg.invitation.uid) return res.status(400).json({ error: 'This message is not a meeting invitation that can be answered' });
+  const filed = await invitations.applyMail(currentUser().viewerKey, acc, msg);
+  res.json({ ok: true, filed, invitation: invitationView(msg) });
 }));
 
 /**

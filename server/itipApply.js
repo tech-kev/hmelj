@@ -326,6 +326,20 @@ export function recordReply(stored, incoming, { from }) {
   return answers.length ? { ical: joinDoc(doc.head, blocks), answers } : null;
 }
 
+/** Whether that date (or, with '', the event) is in the calendar. */
+export function hasDate(ical, key) {
+  const { blocks } = splitDoc(ical);
+  const master = masterOf(blocks);
+  return !!blockFor(blocks, key) || (!!key && !!master && occursAt(master.ev, Number(key), { deleted: false }));
+}
+
+/** A message without some of its components: the ones that are out of date. */
+export function withoutKeys(ical, keys) {
+  if (!keys.length) return ical;
+  const doc = splitDoc(ical);
+  return [...doc.head.filter((l) => !/^END:VCALENDAR/i.test(l)), ...doc.blocks.filter((b) => !keys.includes(recKey(b.ev))).flatMap((b) => b.lines), 'END:VCALENDAR'].map(foldLine).join('\r\n') + '\r\n';
+}
+
 /** A date to look at: the changed one, or the next one of a series. */
 export function dateToShow(ical, key = '', now = Date.now()) {
   const blocks = splitDoc(ical)?.blocks || [];

@@ -666,6 +666,13 @@ export const store = {
     const kept = Object.entries(load('invitation-answers', {})).filter(([k]) => k !== key).slice(-499);
     save('invitation-answers', { ...Object.fromEntries(kept), [key]: { action, at: Date.now() } });
   },
+  // What calendar mails did to the calendar, and the newest version seen of
+  // each meeting (server/invitations.js).
+  getInvitationLog: () => ({ done: {}, seen: {}, ...load('invitation-log', {}) }),
+  saveInvitationLog(log) {
+    const last = (o) => Object.fromEntries(Object.entries(o).slice(-500));
+    save('invitation-log', { done: last(log.done), seen: last(log.seen) });
+  },
 
   // One Hmelj login can have several registered devices (phone, desktop,
   // tablet...) — see server/push.js for the add/remove/send logic built on
