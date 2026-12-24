@@ -114,5 +114,24 @@ console.log('what is drawn');
   ok(desk.nodes['#acct-switch'].hidden, 'nothing on a desktop');
 }
 
+console.log('the "All inboxes" row of the folder column');
+{
+  // The function itself, out of app.js: a name in it that nothing declares
+  // made the row do nothing at all, which no other suite noticed.
+  const app = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const fn = /async function openSmartInbox\(\) \{[\s\S]*?\n\}/.exec(app)[0];
+  const go = async (accounts, current) => {
+    const state = { currentAccount: current, starredOnly: true }, calls = [];
+    const ctx = vm.createContext({ state, requireAccount: () => true, syncFilterButtons() {}, activeAccounts: () => accounts,
+      singleAccount: () => accounts.length === 1, AccountSwitcher: { remember: (id) => calls.push('remember:' + id) },
+      switchAccount: async (id) => calls.push('switch:' + id), openFolder: async (f) => calls.push('open:' + f) });
+    await vm.runInContext(fn + '\nopenSmartInbox()', ctx);
+    return state.starredOnly ? 'starred filter left on' : calls.join(' ');
+  };
+  ok(await go([A, B], 'a') === 'remember:all switch:all', 'from an account to all of them, remembered as the start view');
+  ok(await go([A, B], 'all') === 'remember:all open:INBOX', 'from another view of all accounts');
+  ok(await go([A], 'a') === 'remember:a open:INBOX', 'one account: its Inbox');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

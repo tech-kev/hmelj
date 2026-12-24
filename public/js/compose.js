@@ -3100,7 +3100,7 @@ const Compose = (() => {
         const value = await Dialog.form(
           I18n.t(snoozing ? 'Snooze until' : 'Send later'),
           `<label class="dialog-label">${I18n.t(snoozing ? 'Bring this message back at' : 'Send this message at')}</label>
-           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
+           <div class="dialog-datetime">${TimeField.dateTimeHtml('pick-at', current || nextLocalAt(8, 0, 1), { future: true, dateAttrs: 'class="dialog-input"', timeAttrs: 'class="dialog-input"' })}</div>
            <div class="set-hint">${I18n.t(snoozing
              ? 'If your server is not running then, the message comes back as soon as it is.'
              : 'Your server has to be running then — if it is not, the message goes out as soon as it is back.')}</div>`,
