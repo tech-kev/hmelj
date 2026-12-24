@@ -309,6 +309,7 @@ function queues() {
  * transient thing there is.
  */
 export function isPermanent(e) {
+  if (e?.permanent) return true;
   const code = Number(e?.responseCode);
   return Number.isFinite(code) && code >= 500 && code < 600;
 }
@@ -411,7 +412,7 @@ async function giveUp(uKey, user, rec, e, permanent) {
     level: 'error',
     category: 'send',
     message: `Scheduled message "${subject}" could not be sent`,
-    detail: `${permanent ? 'Rejected by the mail server' : `Gave up after ${rec.attempts} attempts`}: ${e.message}\n`
+    detail: `${e.permanent ? '' : permanent ? 'Rejected by the mail server: ' : `Gave up after ${rec.attempts} attempts: `}${e.message}\n`
       + `To: ${rec.payload.to}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
   });
   await push.sendPushToUser(uKey, {

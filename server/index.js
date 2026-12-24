@@ -3711,7 +3711,7 @@ app.get('/api/out-of-office', wrap(async (req, res) => {
   const live = acc.ews ? await ewsClient.getOof().catch(() => null)
     : acc.jmap ? await jmapClient.getOof().catch(() => null) : null;
   const rec = live ? { ...saved, ...live, subject: acc.jmap ? live.subject : saved.subject } : saved;
-  res.json({ ...rec, repliedTo: undefined, replied: (saved.repliedTo || []).length,
+  res.json({ ...rec, repliedTo: undefined, skipped: undefined, replied: (saved.repliedTo || []).length,
     via: oooVia(acc), active: outOfOffice.isActive(rec),
     canEdit: currentUser().viewerKey === uKey });
 }));
@@ -3723,7 +3723,7 @@ app.put('/api/out-of-office', wrap(async (req, res) => {
   if (acc.ews) await ewsClient.setOof(rec);
   if (acc.jmap) await jmapClient.setOof(rec);
   const saved = outOfOffice.save(uKey, acc.id, rec);
-  res.json({ ...saved, repliedTo: undefined, via: oooVia(acc), active: outOfOffice.isActive(saved) });
+  res.json({ ...saved, repliedTo: undefined, skipped: undefined, via: oooVia(acc), active: outOfOffice.isActive(saved) });
 }));
 /** Who sends this account's replies: Exchange, the JMAP mail server, or Hmelj. */
 function oooVia(acc) {
@@ -5469,7 +5469,7 @@ app.delete('/api/scheduled/:id', wrap(async (req, res) => {
 // idle.js's activity callback. Both run inside runAsUser(sender).
 scheduledSend.setHooks({
   saveFailedDraft: async (payload) => {
-    const { acc, ownerUser } = resolveIdentityAndAccount(payload);
+    const { acc, ownerUser } = resolveIdentityAndAccount(payload, { anyIdentity: true });
     return runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
   },
   markOriginal: async (original) => {

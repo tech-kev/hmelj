@@ -145,11 +145,20 @@ function accountForIdentity(identity) {
  * validate) the account up front, before backgrounding the actual send.
  * `ownerUser` ({id, username}) must be threaded through to
  * every IMAP/EWS-touching call below (runAsAccount, not runWithAccount) —
- * for a shared account it's its owner, not whoever's sending. */
-export function resolveIdentityAndAccount(payload) {
+ * for a shared account it's its owner, not whoever's sending.
+ * An identity that was named but is gone (its account was removed, or a share
+ * taken back, since the message was scheduled) is refused: sending it from some
+ * other address would show the recipient one the writer never chose. `anyIdentity`
+ * is for keeping the message as a draft, where any mailbox will do.
+ */
+export function resolveIdentityAndAccount(payload, { anyIdentity = false } = {}) {
   const identities = store.getIdentities();
+  const chosen = identities.find((i) => i.id === payload.identityId);
+  if (payload.identityId && !chosen && !anyIdentity) {
+    throw Object.assign(new Error('The address this message was to be sent from no longer exists'), { status: 400, permanent: true });
+  }
   const identity =
-    identities.find((i) => i.id === payload.identityId) ||
+    chosen ||
     identities.find((i) => i.default) ||
     identities[0];
   const { acc, ownerUser } = accountForIdentity(identity);
