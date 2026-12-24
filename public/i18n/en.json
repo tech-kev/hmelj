@@ -2093,7 +2093,16 @@
     "Not connected. It gets the notification as soon as it is.": "Not connected. It gets the notification as soon as it is.",
     "Not delivered": "Not delivered",
     "No longer exists and was removed from the list": "No longer exists and was removed from the list",
-    "The server cannot reach the push service": "The server cannot reach the push service"
+    "The server cannot reach the push service": "The server cannot reach the push service",
+    "Views": "Views",
+    "Open messages": "Open messages",
+    "In place of the list": "In place of the list",
+    "Next to the list": "Next to the list",
+    "Below the list": "Below the list",
+    "In a new window": "In a new window",
+    "{i} of {n}": "{i} of {n}",
+    "This is the last message": "This is the last message",
+    "This is the first message": "This is the first message"
   },
   "prefixes": [
     [

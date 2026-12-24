@@ -4,18 +4,18 @@
      The same values as [data-theme="light"] in public/css/app.css: change both
      together, or the step from the native screen to the login page shows. -->
 <resources>
-    <color name="color_bg">#ecefe6</color>
+    <color name="color_bg">#f4f6fa</color>
     <color name="color_surface">#ffffff</color>
-    <color name="color_surface_2">#f5f7f1</color>
-    <color name="color_text">#1a221b</color>
-    <color name="color_text_muted">#566056</color>
-    <color name="color_border">#dee3d6</color>
-    <color name="color_accent">#2a5c39</color>
+    <color name="color_surface_2">#eef1f7</color>
+    <color name="color_text">#171b26</color>
+    <color name="color_text_muted">#586074</color>
+    <color name="color_border">#e0e5ee</color>
+    <color name="color_accent">#3157d5</color>
     <color name="color_on_accent">#ffffff</color>
-    <color name="color_accent_soft">#d9e8c2</color>
-    <color name="color_accent_ink">#1d472a</color>
-    <color name="color_danger">#b3261e</color>
+    <color name="color_accent_soft">#e2e9fe</color>
+    <color name="color_accent_ink">#21409f</color>
+    <color name="color_danger">#b42318</color>
     <!-- Tints the app name and the icon in the notification shade. One value for
          both modes: Android adjusts its contrast to the shade by itself. -->
-    <color name="notification_accent">#2a5c39</color>
+    <color name="notification_accent">#3157d5</color>
 </resources>

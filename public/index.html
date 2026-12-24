@@ -209,14 +209,21 @@
         <button type="button" class="compose-btn" id="btn-compose"><span class="app-icon" style="--icon:url(/images/compose.svg)" aria-hidden="true"></span><span>New message</span></button>
       </div>
       <div class="sidebar-scroll">
-        <!-- The fixed views (All inboxes, Starred, Snoozed, …) on top, then one
-             stack per account with its folder tree, then the saved searches. -->
-        <ul class="folder-list smart-list" id="folder-list"></ul>
+        <!-- One stack per account with its folder tree on top, then the fixed
+             views (All inboxes, Snoozed, …) and the saved searches, each in a
+             section that folds away. -->
         <div class="accounts-head" id="accounts-head">
           <span class="accounts-head-label">Accounts</span>
           <button type="button" class="icon-btn" id="btn-tree-toggle" title="Collapse everything" aria-label="Collapse everything"></button>
         </div>
         <div class="account-list" id="account-list"></div>
+        <div class="saved-section views-section" id="views-section">
+          <button type="button" class="saved-head" id="btn-views-toggle" aria-expanded="true" aria-controls="folder-list">
+            <span class="saved-head-label">Views</span>
+            <span class="saved-chev" aria-hidden="true"></span>
+          </button>
+          <ul class="folder-list smart-list" id="folder-list"></ul>
+        </div>
         <div class="saved-section" id="saved-section" hidden>
           <button type="button" class="saved-head" id="btn-saved-toggle" aria-expanded="false" aria-controls="saved-list">
             <span class="saved-head-label">Saved searches</span>
@@ -253,6 +260,9 @@
                menu. The connection dot and the refresh spinner only show up
                when there is something to say. -->
           <div class="list-title-row" id="list-title-row">
+            <!-- Wide list only: ticks every row on the page, above the rows'
+                 own boxes. -->
+            <button type="button" class="list-check" id="btn-select-page" title="Select all" aria-label="Select all"></button>
             <h1 class="list-title" id="list-title" data-no-i18n></h1>
             <!-- Phone only: the title opens the folders (mobil-01); this chevron
                  is the real button for it, the title itself only forwards taps. -->
@@ -261,6 +271,8 @@
             <button type="button" id="conn-status" class="conn" title="Connection status" aria-label="Connection status"></button>
             <button type="button" class="icon-btn list-spin" id="btn-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
             <span class="spacer"></span>
+            <!-- The pager moves in here while the list has the whole width. -->
+            <span class="list-pager-slot" id="list-pager-slot"></span>
             <button type="button" class="icon-btn" id="btn-view" title="View" aria-label="View" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/view.svg)" aria-hidden="true"></span></button>
           </div>
           <div class="list-chips" id="list-chips" role="group" aria-label="Filter">
@@ -327,7 +339,7 @@
       </section>
 
       <div class="col-resizer" id="resizer-list" title="Drag to resize"></div>
-      <section class="reading-pane" id="reading-pane">
+      <section class="reading-pane" id="reading-pane" tabindex="-1">
         <!-- Mobile-only sticky header for an open message (the whole row is
              display:none above the phone breakpoint). Two controls, so it is a
              row containing a button rather than a button pretending to be a
@@ -668,6 +680,7 @@
 <script src="/js/dragMove.js"></script>
 <script src="/js/advancedSearch.js"></script>
 <script src="/js/notifications.js"></script>
+<script src="/js/singlePane.js"></script>
 <script src="/js/app.js"></script>
 <script>
 if ('serviceWorker' in navigator) {

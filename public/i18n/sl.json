@@ -2093,7 +2093,16 @@
     "Not connected. It gets the notification as soon as it is.": "Ni povezana. Obvestilo prejme takoj, ko se poveže.",
     "Not delivered": "Ni dostavljeno",
     "No longer exists and was removed from the list": "Ne obstaja več in je bila odstranjena s seznama",
-    "The server cannot reach the push service": "Strežnik ne doseže storitve push"
+    "The server cannot reach the push service": "Strežnik ne doseže storitve push",
+    "Views": "Pogledi",
+    "Open messages": "Odpiranje sporočil",
+    "In place of the list": "Namesto seznama",
+    "Next to the list": "Poleg seznama",
+    "Below the list": "Pod seznamom",
+    "In a new window": "V novem oknu",
+    "{i} of {n}": "{i} od {n}",
+    "This is the last message": "To je zadnje sporočilo",
+    "This is the first message": "To je prvo sporočilo"
   },
   "prefixes": [
     [

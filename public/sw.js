@@ -64,6 +64,7 @@ const SHELL = [
   '/js/accountSwitcher.js',
   '/js/logout.js',
   '/js/dragMove.js',
+  '/js/singlePane.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/advancedSearch.js',
@@ -79,7 +80,7 @@ const SHELL = [
   // without a word (test/client-scripts-load-test.mjs checks both).
   ...[
      'alert', 'align-center', 'align-left', 'align-right', 'all-inboxes', 'analytics', 'archive',
-     'arrow-down', 'arrow-up', 'attachment', 'bell', 'bell-off', 'calendar', 'check', 'chevron-down',
+     'arrow-down', 'arrow-left', 'arrow-up', 'attachment', 'bell', 'bell-off', 'calendar', 'check', 'chevron-down',
      'chevron-left', 'chevron-right', 'chevron-up', 'close', 'cloud', 'code', 'collapse-all', 'compose',
      'contacts', 'copy', 'delete', 'download', 'enlarge', 'eraser', 'expand-all', 'external', 'eye', 'file',
      'filter', 'folder', 'folder-plus', 'format', 'forward', 'globe', 'image', 'inbox', 'indent', 'key',

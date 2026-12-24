@@ -127,7 +127,11 @@ const MessageFind = (() => {
 
   function onFrameMessage(f, data) {
     if (data.type === 'hmelj-find-open') { open(f); return; }
-    if (data.type === 'hmelj-find-close') { close(); return; }
+    if (data.type === 'hmelj-find-close') {
+      // Escape in the message with nothing to search away: app.js's to act on.
+      if (isOpen()) close(); else document.dispatchEvent(new CustomEvent('hmelj:frame-escape'));
+      return;
+    }
     if (data.type !== 'hmelj-find-result' || !bar || f !== frame) return;
     if (data.token !== token) return; // superseded by a newer keystroke/step
     count = data.count || 0;
