@@ -6173,11 +6173,12 @@ const Settings = (() => {
   function logAgo(ts) {
     const secs = Math.max(0, Math.round((Date.now() - ts) / 1000));
     if (secs < 60) return I18n.t('just now');
+    const ago = (n, unit) => new Intl.RelativeTimeFormat(uiLocale(), { style: 'short' }).format(-n, unit);
     const mins = Math.round(secs / 60);
-    if (mins < 60) return mins + ' min';
+    if (mins < 60) return ago(mins, 'minute');
     const hours = Math.round(mins / 60);
-    if (hours < 24) return hours + ' h';
-    return Math.round(hours / 24) + ' d';
+    if (hours < 24) return ago(hours, 'hour');
+    return ago(Math.round(hours / 24), 'day');
   }
 
   function logRow(e) {
@@ -6198,7 +6199,7 @@ const Settings = (() => {
         <div class="log-meta">
           <span>${I18n.t('Last')}: ${esc(fmtDate(when, { long: true }))}</span>
           ${e.count > 1 ? `<span>${I18n.t('First')}: ${esc(fmtDate(new Date(e.firstAt), { long: true }))}</span>` : ''}
-          <span>${I18n.t('Category')}: ${esc(e.category)}</span>
+          <span>${I18n.t('Category')}: ${esc(cat)}</span>
         </div>
       </div>` : ''}
     </div>`;
