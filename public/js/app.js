@@ -2036,6 +2036,7 @@ function openCtxMenu(items, x, y, { onClose = null, title = '', subtitle = '', q
   document.body.appendChild(menu);
   ctxMenu = { menu, stack: [{ title, subtitle, items, quick, search }], x, y, anchor, sheet };
   menu.addEventListener('click', ctxMenuClick);
+  if (sheet) bindSheetDrag(menu, menu, closeCtxMenu, '.ctx-top');
   menu.addEventListener('input', (e) => {
     if (!e.target.matches('.ctx-search-input')) return;
     ctxMenuTop().query = e.target.value;
@@ -7627,7 +7628,7 @@ function bindBottomNav() {
   $('#btn-title-folders').addEventListener('click', openFolderSheet);
   $('#list-title').addEventListener('click', () => { if (isMobileViewport()) openFolderSheet(); });
   $('#btn-tree-toggle-sheet').addEventListener('click', () => toggleWholeTree());
-  bindSheetDrag();
+  bindSheetDrag($('#sidebar-sheet-head'), $('#sidebar'), () => setSidebarOpen(false));
   watchKeyboard();
   // Crossing the breakpoint: the column is furniture on a desktop and a shut
   // sheet on a phone, and the user menu changes from page to popover — so
@@ -7638,31 +7639,30 @@ function bindBottomNav() {
   });
 }
 
-/** Dragging the sheet's head down puts it away, the way a sheet from the
- *  bottom edge is expected to go. A short drag snaps back. */
-function bindSheetDrag() {
-  const head = $('#sidebar-sheet-head');
-  const sb = $('#sidebar');
+/** Dragging a sheet's head down puts it away, the way a sheet from the bottom
+ *  edge is expected to go. A short drag snaps back. `head` may be redrawn at
+ *  any time: only the listener's element, `on`, has to stay. */
+function bindSheetDrag(on, sheet, close, head = '*') {
   let y0 = null, dy = 0;
-  head.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1 || e.target.closest('button')) { y0 = null; return; }
+  on.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || !e.target.closest(head) || e.target.closest('button, input')) { y0 = null; return; }
     y0 = e.touches[0].clientY; dy = 0;
   }, { passive: true });
-  head.addEventListener('touchmove', (e) => {
+  on.addEventListener('touchmove', (e) => {
     if (y0 === null) return;
     dy = Math.max(0, e.touches[0].clientY - y0);
-    sb.style.transition = 'none';
-    sb.style.transform = `translateY(${dy}px)`;
+    sheet.style.transition = 'none';
+    sheet.style.transform = `translateY(${dy}px)`;
   }, { passive: true });
   const end = () => {
     if (y0 === null) return;
     y0 = null;
-    sb.style.transition = '';
-    sb.style.transform = '';
-    if (dy > 80) setSidebarOpen(false);
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+    if (dy > 80) close();
   };
-  head.addEventListener('touchend', end);
-  head.addEventListener('touchcancel', () => { dy = 0; end(); });
+  on.addEventListener('touchend', end);
+  on.addEventListener('touchcancel', () => { dy = 0; end(); });
 }
 
 /** body.kbd-open while the on-screen keyboard is up on a phone: the bottom bar
@@ -9787,7 +9787,9 @@ async function moveMenuPage(m, { title = 'Move' } = {}) {
           try {
             await API.createFolder(q, acc || undefined);
           } catch (e) { toast(I18n.t('Could not create the folder') + ': ' + e.message, 6000); return; }
-          if (!acc || acc === state.currentAccount) loadFolders();
+          // In "All inboxes" the row's account is not the one on screen, but its
+          // tree may well be: the new folder belongs in it straight away.
+          await reloadFoldersOf(acc || state.currentAccount);
           moveRowTo(m, q);
         },
       }),
@@ -9815,6 +9817,7 @@ async function moveRowTo(m, target) {
   if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
   renderList();
   loadMessages(); loadFolders();
+  refreshOtherTree(accountId);
   offerUndoSelection([{ folder, account: accountId, uids, res: res && { ...res, destination: res.destination || target } }],
     `${I18n.t('Moved to')} ${target}`);
 }
