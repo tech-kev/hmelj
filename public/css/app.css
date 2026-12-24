@@ -4941,6 +4941,8 @@ body:has(.dialog-backdrop) .tasks-pill, body:has(.dialog-backdrop) .tasks-panel 
 /* Room to scroll the last rows out from under it. */
 body.has-tasks #an-body { padding-bottom: 76px; }
 body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
+/* On a narrow window the composer reaches as far as the pill: it goes behind. */
+#app:has(#compose-window:not([hidden])) .tasks-pill { z-index: 45; }
 @media (prefers-reduced-motion: reduce) {
   .tasks-ring.unknown, .task-bar.unknown > span { animation: none; }
   .tasks-pill, .task-bar > span { transition: none; }
@@ -4957,6 +4959,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   #app:has(#content.mobile-show-message) .tasks-pill:not([aria-expanded="true"]),
   #app:has(#compose-window:not([hidden]):not(.minimized)) .tasks-pill,
   body.kbd-open .tasks-pill { display: none; }
+  #app:has(#compose-window.minimized:not([hidden])) .tasks-pill { bottom: calc(var(--bnav-h) + 68px); }
   /* The toast is as wide as the screen here and sits in the same place. */
   body.toast-up .tasks-pill { bottom: calc(var(--bnav-h) + 28px); }
   body.toast-up #app:has(#settings-modal:not([hidden])) .tasks-pill,

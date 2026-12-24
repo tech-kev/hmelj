@@ -157,7 +157,7 @@ function mailTicker(ownerKeyOf, accountId) {
  * the account's context. Returns { destination, uidMap } where the server said
  * where the messages went, which is what makes an undo possible.
  */
-async function applyChunk({ op, folder, uids, target, add = [], remove = [], unread = [] }) {
+async function applyChunk({ op, folder, uids, target, add = [], remove = [], unread = [], index = [] }) {
   const { userKey: uKey, accountId: acctId } = currentUser();
   let result;
   if (op === 'delete') result = await imap.deleteMessages(folder, uids);
@@ -182,7 +182,9 @@ async function applyChunk({ op, folder, uids, target, add = [], remove = [], unr
   }
   if (!stays) {
     if (op === 'move') analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);
-    else analytics.forget(uKey, acctId, folder, uids);
+    else result = { ...result, index: analytics.takeOut(uKey, acctId, folder, uids) };
+    const known = index.map((r) => ({ ...r, uid: result?.uidMap?.[r.uid] })).filter((r) => r.uid !== undefined);
+    if (known.length) analytics.putBack(uKey, acctId, target, known);
   }
   return result || {};
 }
@@ -212,7 +214,9 @@ function noteUndo(ctx, key, chunk, result) {
   if (!result.destination || !result.uidMap || result.destination === chunk.folder) return 0;
   const landed = chunk.uids.map((u) => result.uidMap[u]).filter((u) => u !== undefined);
   const unread = (result.unread || []).map((u) => result.uidMap[u]).filter((u) => u !== undefined);
-  if (landed.length) ctx.putItem('undo', key, { folder: result.destination, target: chunk.folder, uids: landed, unread });
+  // The analytics rows of what was deleted, under the uid each has now.
+  const index = (result.index || []).map((r) => ({ ...r, uid: result.uidMap[r.uid] })).filter((r) => r.uid !== undefined);
+  if (landed.length) ctx.putItem('undo', key, { folder: result.destination, target: chunk.folder, uids: landed, unread, index });
   return landed.length;
 }
 
@@ -247,7 +251,7 @@ function chunksOf(groups, { op, target, add, remove }) {
   for (const g of groups) {
     for (let i = 0; i < g.uids.length; i += CHUNK) {
       const uids = g.uids.slice(i, i + CHUNK);
-      out.push({ op, folder: g.folder, uids, target: g.target || target, add, remove, unread: g.unread?.filter((u) => uids.includes(u)) });
+      out.push({ op, folder: g.folder, uids, target: g.target || target, add, remove, unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
     }
   }
   return out;
@@ -359,7 +363,7 @@ jobs.register('mail', {
 
 /** What an undo of this job moves back, as groups for a new `mail` job. */
 export function undoGroups(jobId) {
-  return jobs.items(jobId, 'undo').map(({ folder, target, uids, unread }) => ({ folder, target, uids, unread }));
+  return jobs.items(jobId, 'undo').map(({ folder, target, uids, unread, index }) => ({ folder, target, uids, unread, index }));
 }
 
 /* ---------------------------------------------------------------------------
@@ -627,6 +631,8 @@ export function startMail(body = {}, extra = {}) {
     uids: [...new Set((Array.isArray(g?.uids) ? g.uids : []).filter((u) => (typeof u === 'number' && Number.isInteger(u) && u > 0) || (typeof u === 'string' && u)))],
     ...(g?.target ? { target: String(g.target) } : {}),
     ...(Array.isArray(g?.unread) && g.unread.length ? { unread: g.unread } : {}),
+    // Only undoGroups' own: never taken from a request (POST /api/jobs).
+    ...(extra.params?.undo && g?.index?.length ? { index: g.index } : {}),
   })).filter((g) => g.folder && g.uids.length);
   const total = groups.reduce((n, g) => n + g.uids.length, 0);
   if (!extra.resolve && !total) throw bad('No messages given');

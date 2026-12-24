@@ -115,6 +115,7 @@ try {
   eq(undo.status, 'done', 'undo is a job of its own');
   eq(from(inbox(), bySender(1)), 4, 'the mail is back where it was');
   eq(from(unread(), bySender(1)), 1, 'and the one that was unread is unread again');
+  eq((await subs()).rows.find((r) => r.address === bySender(1).address)?.messages, 4, 'its sender is on the Subscriptions page again, without a scan');
   ok(/Nothing left/.test(await refused(call('POST', `/api/jobs/${job.id}/undo`))), 'it cannot be undone twice');
   await call('POST', `/api/analytics/scan?${q}`, {});
   while ((await call('GET', `/api/analytics/scan-status?${q}`)).running) await sleep(100);

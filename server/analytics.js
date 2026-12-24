@@ -732,6 +732,20 @@ export function forget(uKey, accountId, folder, uids) {
   }
 }
 
+/** forget() that hands back what the index knew, so an undo can put it in again
+ *  (putBack) instead of leaving those senders short until the next scan. */
+export function takeOut(uKey, accountId, folder, uids) {
+  const get = db.prepare('SELECT uid, email_id, from_addr, from_name, subject, date, size, seen, bulk FROM analytics_messages WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
+  const rows = uids.map((u) => get.get(uKey, accountId, folder, cache.uidKey(u))).filter(Boolean);
+  if (rows.length) forget(uKey, accountId, folder, uids);
+  return rows;
+}
+export function putBack(uKey, accountId, folder, rows) {
+  const put = db.prepare(`INSERT OR REPLACE INTO analytics_messages (user_key, account_id, folder, uid, email_id, from_addr, from_name, subject, date, size, seen, bulk)
+    VALUES (@uKey, @accountId, @folder, @uid, @email_id, @from_addr, @from_name, @subject, @date, @size, @seen, @bulk)`);
+  db.transaction(() => { for (const r of rows) put.run({ ...r, uKey, accountId, folder, uid: cache.uidKey(r.uid) }); })();
+}
+
 /** Messages that MOVED stay indexed, under the uid they landed with — archived
  *  mail still belongs to its sender's count. Without a uidMap (a server lacking
  *  UIDPLUS) they are dropped until the next scan finds them again. */
