@@ -699,13 +699,11 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var part = r0.height ? (y - r0.top) / r0.height : 0;
     return function () { var r = rectOf(); return r.top + r.height * part; };
   }
-  /** Asks the parent to scroll so that what is now at y sits at wantedY again.
-   *  After reportHeight, always: the pane has to be tall enough first. */
-  function keepAt(y, wantedY) {
-    var dy = wantedY - y;
-    if (Math.abs(dy) < 1) return;
-    try { parent.postMessage({ type: 'hmelj-pan', dy: dy }, '*'); } catch (e) {}
-  }
+  /** Reports the new height and asks the parent to scroll so that what is now
+   *  at y sits at wantedY again. One message, because the two depend on each
+   *  other: a pane that just got shorter has already moved its own scroll
+   *  position to the new end by the time a second message could correct it. */
+  function keepAt(y, wantedY) { reportHeight(wantedY - y); }
 
   // ── pinch ──
   function dist(a, b) { var dx = a.clientX - b.clientX, dy = a.clientY - b.clientY; return Math.sqrt(dx * dx + dy * dy); }
@@ -759,14 +757,12 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
       var next = clamp(Math.round(textZoom * boost * p.s * 20) / 20, TEXT_MIN, TEXT_MAX);
       rest(1, 0);
       setTextZoom(next);
-      reportHeight();
       keepAt(p.marked(), p.m.y);
       try { parent.postMessage({ type: 'hmelj-textzoom', value: next }, '*'); } catch (e) {}
       return;
     }
     var s = Math.abs(p.s - 1) < 0.05 ? 1 : p.s;
     rest(s, p.cx * s - p.m.x);
-    reportHeight();
     keepAt(p.cy * s, p.m.y);
   }
 
@@ -783,14 +779,12 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     if (baseWide || scale !== 1 || onPicture(x, y)) {
       var s = scale === 1 ? 2 : 1, cx = (x + sideScroll()) / scale, cy = y / scale;
       rest(s, cx * s - x);
-      reportHeight();
       keepAt(cy * s, y);
       return;
     }
     var marked = mark(x, y);
     boost = boost === 1 ? 1.5 : 1;
     applyText();
-    reportHeight();
     keepAt(marked(), y);
   }
 
@@ -834,8 +828,7 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
     var y = typeof e.data.y === 'number' ? e.data.y : null;
     var marked = y === null ? null : mark(root.clientWidth / 3, y);
     setTextZoom(e.data.value);
-    reportHeight();
-    if (marked) keepAt(marked(), y);
+    if (marked) keepAt(marked(), y); else reportHeight();
   });
 
   // Turning the phone (or opening a folded card, which had no width at all
@@ -990,9 +983,11 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
   // measurement approach that caused so much trouble above: scrollHeight
   // has no equivalent "which element, which axis" ambiguity, and nothing
   // here depends on knowing whether content overflows horizontally at all.
-  function reportHeight() {
+  function reportHeight(dy) {
     try {
-      parent.postMessage({ type: 'hmelj-resize', height: document.body.scrollHeight * scale }, '*');
+      // 'dy' only from keepAt (a zoom); as an event listener this is handed an
+      // event, which is no distance.
+      parent.postMessage({ type: 'hmelj-resize', height: document.body.scrollHeight * scale, dy: typeof dy === 'number' ? dy : 0 }, '*');
     } catch (e) {}
   }
   reportHeight();
@@ -1368,8 +1363,16 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
           // horizontally *inside* the frame's own body instead — see
           // buildDoc()'s overflow-x:auto + Ctrl-drag-to-pan handling above —
           // only height is ever reported/applied here.
+          const dy = +e.data.dy || 0;
+          const before = dy ? findVerticalScroller(f) : null;
+          const top = before?.scrollTop;
           f.style.height = Math.max(40, +e.data.height || 0) + 'px';
           scrollerMemo = null; // what scrolls depends on how tall this is
+          if (dy) {
+            const el = findVerticalScroller(f);
+            // From where it was: getting shorter may have clamped it already.
+            el.scrollTop = (el === before ? top : el.scrollTop) - dy;
+          }
         } else if (e.data.type === 'hmelj-pan') {
           // The vertical half of a Ctrl-drag inside the frame — it can only
           // scroll itself sideways, so the up/down part lands here. Content
