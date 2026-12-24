@@ -18,6 +18,10 @@
   .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); }
   .login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
     padding: 40px 36px; width: min(400px, 92vw); box-shadow: var(--shadow-pop); }
+  /* The markup is English until I18n.init() has the catalog: shown only then,
+     so nobody sees it switch language. Shown after 1.5 s in any case. */
+  html:not(.i18n-ready) .login-card { opacity: 0; animation: login-show 0s 1.5s forwards; }
+  @keyframes login-show { to { opacity: 1; } }
   .login-card .logo { text-align: center; line-height: 0; }
   .login-card .logo img { width: 64px; height: 64px; }
   .login-card h1 { font-size: calc(22px * var(--ui-scale)); font-weight: 600; letter-spacing: -.01em; text-align: center; margin: 8px 0 4px; color: var(--text); }
@@ -107,7 +111,9 @@
   localStorage.setItem('hmelj-lang', lang);
   const langSel = document.getElementById('lang-select');
   langSel.value = lang;
-  await I18n.init(lang);
+  document.documentElement.dataset.theme =
+    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  try { await I18n.init(lang); } finally { document.documentElement.classList.add('i18n-ready'); }
   // <title> lives in <head>, outside the subtree the DOM-walking translator
   // watches (see i18n.js) — set it explicitly instead of leaving the
   // English fallback from the static <title> tag in place.
@@ -117,8 +123,6 @@
     location.reload();
   });
 
-  document.documentElement.dataset.theme =
-    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   const themeMeta = document.getElementById('theme-color-meta');
   if (bg && themeMeta) themeMeta.content = bg;
