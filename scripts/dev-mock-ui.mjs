@@ -16,6 +16,11 @@
 // these mocks. Mail "sent" from the instance lands in the SMTP sink and is
 // logged, never delivered.
 //
+// --newsletters 60 puts sixty newsletter senders (three mails each, --per) into
+// the "privat" Inbox, answers their unsubscribe addresses from a local mock
+// (--unsub-delay MS makes it slow) and runs the mailbox analytics scan, so the
+// Subscriptions page and the background tasks have something to work on.
+//
 // Not a suite (no -test suffix), so `npm test` leaves it alone. The server is
 // started exactly the way the e2e suites start theirs (test/filter-e2e-harness
 // .mjs#startHmelj), which also guarantees it is killed when this script exits.
@@ -25,6 +30,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { startMockMail } from '../test/mock-mail-server.js';
 import { startHmelj, api, freePort } from '../test/filter-e2e-harness.mjs';
+import { seedNewsletters, startUnsubscribeMock, unsubscribeMockEnv } from '../test/mock-newsletters.mjs';
 
 function arg(name, fallback = null) {
   const i = process.argv.indexOf(`--${name}`);
@@ -33,13 +39,14 @@ function arg(name, fallback = null) {
   return v && !v.startsWith('--') ? v : true;
 }
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
-  console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 13).map((l) => l.slice(3)).join('\n'));
+  console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 18).map((l) => l.slice(3)).join('\n'));
   process.exit(0);
 }
 
 const PORT = Number(arg('port', process.env.PORT || 4580));
 const HOST = String(arg('host', '127.0.0.1'));
 const KEEP = !!arg('keep', false);
+const NEWSLETTERS = Number(arg('newsletters', 0)) || 0;
 const givenDir = arg('data-dir', null);
 const DATA_DIR = givenDir ? path.resolve(String(givenDir)) : fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-ui-fixture-'));
 
@@ -103,6 +110,12 @@ try {
     mocks.push(m);
   }
 
+  let unsub = null;
+  if (NEWSLETTERS) {
+    seedNewsletters(mocks[0].imap, { count: NEWSLETTERS, per: Number(arg('per', 3)) || 3 });
+    unsub = await startUnsubscribeMock({ delayMs: Number(arg('unsub-delay', 0)) || 0 });
+  }
+
   app = await startHmelj({
     dataDir: DATA_DIR,
     port: PORT,
@@ -112,6 +125,7 @@ try {
       // state should show up within a minute like on a real instance.
       SYNC_INTERVAL_MS: '60000',
       LOG: process.env.LOG || 'warn',
+      ...(unsub ? unsubscribeMockEnv(unsub.port) : {}),
     },
   });
   const call = api(app.base);
@@ -141,6 +155,8 @@ try {
     }
     a.inbox = list.total ?? (list.messages || []).length;
   }
+
+  if (NEWSLETTERS) await call('POST', `/api/analytics/scan?account=${encodeURIComponent(ACCOUNTS[0].id)}`, { full: true });
 
   const shownHost = HOST === '0.0.0.0' ? os.hostname() : HOST;
   console.log(`

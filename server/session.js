@@ -609,6 +609,20 @@ export function runAsAccount(user, accountId, fn, { purpose } = {}) {
   return als.run({ userId: user.id, username: user.username, userKey: uKey, viewerKey: uKey, accountId, purpose: purpose || null }, fn);
 }
 
+/**
+ * The context of one person working in one mailbox, rebuilt outside a request —
+ * what requireAuth would have built, ownership swap included: `userKey` is the
+ * mailbox OWNER's, `viewerKey` the person's own. For background jobs
+ * (server/jobs.js), which outlive the request that started them. The caller
+ * decides whether this user may use the account at all; nothing here checks.
+ */
+export function runAsViewer(user, ownerKey, accountId, fn, { purpose } = {}) {
+  return als.run({
+    userId: user.id, username: user.username, userKey: ownerKey, viewerKey: userKey(user.username),
+    accountId, purpose: purpose || null,
+  }, fn);
+}
+
 export function parseCookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {
