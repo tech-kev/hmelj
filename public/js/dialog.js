@@ -127,7 +127,10 @@ const Dialog = (() => {
         // so Escape cancelled the prompt and compose's handler immediately
         // reopened it.
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
-        if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+        // Enter on a button presses THAT button: it used to mean OK wherever the
+        // focus was, so tabbing to "Cancel" and pressing Enter deleted, and Enter
+        // on "Copy" closed the recovery codes nobody can be shown twice.
+        if (e.key === 'Enter' && !e.target.closest('textarea, button, a[href]')) {
           e.preventDefault();
           finish(opts.getValue ? opts.getValue(backdrop) : true);
         }
@@ -138,7 +141,8 @@ const Dialog = (() => {
       // in, and getValue() runs only when it is already too late.
       try { opts.onOpen?.(backdrop); } catch (e) { console.warn('dialog onOpen failed', e); }
 
-      (input || backdrop.querySelector('.dialog-buttons button')).focus();
+      // Without a field the main button has the focus, so that Enter is OK.
+      (input || backdrop.querySelector('.dialog-buttons .send-btn:not(:disabled)') || backdrop.querySelector('.dialog-buttons button')).focus();
       if (input && input.select) input.select();
     });
   }
