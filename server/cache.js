@@ -1751,6 +1751,14 @@ export function getMaxUid(userKey, accountId, folder) {
 // RFC 3501 and servers differ on the case they echo back ($Forwarded/$forwarded).
 const FLAG_COLUMN = { '\\seen': 'seen', '\\flagged': 'flagged', '\\answered': 'answered', '$forwarded': 'forwarded', '\\deleted': 'deleted', '\\draft': 'draft' };
 
+/** Which of these messages are unread right now, as far as the cache knows. */
+export function unseenAmong(userKey, accountId, folder, uids) {
+  if (!uids.length) return [];
+  const want = new Set(uids.map(uidKey));
+  return db.prepare('SELECT uid FROM messages WHERE user_key=? AND account_id=? AND folder=? AND seen=0')
+    .all(userKey, accountId, folder).map((r) => uidOut(r.uid)).filter((u) => want.has(uidKey(u)));
+}
+
 /**
  * Mirror a flag change made through Hmelj (flags/delete routes in index.js)
  * into the cache immediately, so the very next read of this folder — a

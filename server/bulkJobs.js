@@ -157,12 +157,17 @@ function mailTicker(ownerKeyOf, accountId) {
  * the account's context. Returns { destination, uidMap } where the server said
  * where the messages went, which is what makes an undo possible.
  */
-async function applyChunk({ op, folder, uids, target, add = [], remove = [] }) {
+async function applyChunk({ op, folder, uids, target, add = [], remove = [], unread = [] }) {
   const { userKey: uKey, accountId: acctId } = currentUser();
   let result;
   if (op === 'delete') result = await imap.deleteMessages(folder, uids);
   else if (op === 'expunge') { await imap.hardDelete(folder, uids); result = { action: 'expunged' }; }
-  else if (op === 'move') result = await imap.moveMessages(folder, uids, target);
+  else if (op === 'move') {
+    result = await imap.moveMessages(folder, uids, target);
+    // An undo: what was unread before it was deleted is unread again.
+    const back = unread.map((u) => result?.uidMap?.[u]).filter((u) => u !== undefined);
+    if (back.length) await imap.setFlags(target, back, { add: [], remove: [SEEN] }).catch((e) => blog.warn('Could not restore unread marks:', e.message));
+  }
   else if (op === 'flags') result = await imap.setFlags(folder, uids, { add, remove });
   else throw new Error(`Unknown operation "${op}"`);
 
@@ -185,9 +190,14 @@ async function applyChunk({ op, folder, uids, target, add = [], remove = [] }) {
 /** applyChunk with patience: a dropped connection or a busy server gets two
  *  more tries. Throws what the last one threw. */
 async function applyWithRetry(ctx, chunk) {
+  // Asked before the first try: deleting may mark the messages read on their
+  // way to Trash (settings.markReadOnDelete), and an undo that quietly turned
+  // eighty unread messages into read ones would not be one.
+  const unread = chunk.op !== 'delete' || !config.cacheEnabled ? []
+    : await ctx.inAccount(({ ownerKey }) => cache.unseenAmong(ownerKey, ctx.job.accountId, chunk.folder, chunk.uids));
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.inAccount(() => applyChunk(chunk));
+      return { ...await ctx.inAccount(() => applyChunk(chunk)), unread };
     } catch (e) {
       if (e.fatal || ctx.cancelled || attempt >= RETRY_DELAYS_MS.length) throw e;
       blog.debug(`${chunk.op} in ${chunk.folder} failed (${e.message}), trying again`);
@@ -201,7 +211,8 @@ async function applyWithRetry(ctx, chunk) {
 function noteUndo(ctx, key, chunk, result) {
   if (!result.destination || !result.uidMap || result.destination === chunk.folder) return 0;
   const landed = chunk.uids.map((u) => result.uidMap[u]).filter((u) => u !== undefined);
-  if (landed.length) ctx.putItem('undo', key, { folder: result.destination, target: chunk.folder, uids: landed });
+  const unread = (result.unread || []).map((u) => result.uidMap[u]).filter((u) => u !== undefined);
+  if (landed.length) ctx.putItem('undo', key, { folder: result.destination, target: chunk.folder, uids: landed, unread });
   return landed.length;
 }
 
@@ -235,7 +246,8 @@ function chunksOf(groups, { op, target, add, remove }) {
   const out = [];
   for (const g of groups) {
     for (let i = 0; i < g.uids.length; i += CHUNK) {
-      out.push({ op, folder: g.folder, uids: g.uids.slice(i, i + CHUNK), target: g.target || target, add, remove });
+      const uids = g.uids.slice(i, i + CHUNK);
+      out.push({ op, folder: g.folder, uids, target: g.target || target, add, remove, unread: g.unread?.filter((u) => uids.includes(u)) });
     }
   }
   return out;
@@ -347,7 +359,7 @@ jobs.register('mail', {
 
 /** What an undo of this job moves back, as groups for a new `mail` job. */
 export function undoGroups(jobId) {
-  return jobs.items(jobId, 'undo').map(({ folder, target, uids }) => ({ folder, target, uids }));
+  return jobs.items(jobId, 'undo').map(({ folder, target, uids, unread }) => ({ folder, target, uids, unread }));
 }
 
 /* ---------------------------------------------------------------------------
@@ -614,6 +626,7 @@ export function startMail(body = {}, extra = {}) {
     folder: String(g?.folder || ''),
     uids: [...new Set((Array.isArray(g?.uids) ? g.uids : []).filter((u) => (typeof u === 'number' && Number.isInteger(u) && u > 0) || (typeof u === 'string' && u)))],
     ...(g?.target ? { target: String(g.target) } : {}),
+    ...(Array.isArray(g?.unread) && g.unread.length ? { unread: g.unread } : {}),
   })).filter((g) => g.folder && g.uids.length);
   const total = groups.reduce((n, g) => n + g.uids.length, 0);
   if (!extra.resolve && !total) throw bad('No messages given');

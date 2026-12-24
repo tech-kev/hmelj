@@ -25,6 +25,7 @@ const mail = await startMockMail({
 const senders = seedNewsletters(mail.imap, { count: 60, per: 4 });
 const bySender = (n) => senders[n - 1];
 const inbox = () => mail.imap.getMailbox('INBOX').messages;
+const unread = () => inbox().filter((m) => !m.flags.includes('\\Seen'));
 const trash = () => mail.imap.getMailbox('Trash').messages;
 const from = (list, s) => list.filter((m) => String(m.raw).includes(`<${s.address}>`)).length;
 
@@ -113,6 +114,7 @@ try {
   const undo = await finish((await call('POST', `/api/jobs/${job.id}/undo`)).id);
   eq(undo.status, 'done', 'undo is a job of its own');
   eq(from(inbox(), bySender(1)), 4, 'the mail is back where it was');
+  eq(from(unread(), bySender(1)), 1, 'and the one that was unread is unread again');
   ok(/Nothing left/.test(await refused(call('POST', `/api/jobs/${job.id}/undo`))), 'it cannot be undone twice');
   await call('POST', `/api/analytics/scan?${q}`, {});
   while ((await call('GET', `/api/analytics/scan-status?${q}`)).running) await sleep(100);
@@ -132,6 +134,7 @@ try {
   const uids = page.messages.flatMap((m) => m.threadUids || [m.uid]);
   ok(uids.length > 150, 'enough mail for several steps', String(uids.length));
   const keep = uids.slice(0, 5), gone = uids.slice(5);
+  const unreadBefore = unread().length;
   const del = await call('POST', `/api/jobs?${q}`, { op: 'delete', groups: [{ folder: 'INBOX', uids: gone }] });
   const now = await call('GET', `/api/messages/INBOX?${q}&pageSize=500`);
   ok(now.messages.every((m) => keep.includes(m.uid)), 'the list is without them from the first moment', String(now.messages.length));
@@ -150,6 +153,7 @@ try {
   app = await boot();
   const resumed = await finish(back.id);
   eq([resumed.status, resumed.done], ['done', gone.length], 'the job goes on after the restart');
+  ok(unread().length >= unreadBefore - keep.length && unreadBefore > keep.length, 'and unread mail came back unread', `${unread().length} of ${unreadBefore}`);
   eq(inbox().length, uids.length, 'and nothing is missing or there twice');
 
   console.log('\nemptying the Trash');
