@@ -55,6 +55,8 @@ const DragMove = (() => {
    * May mail from `boxes` be dropped on this folder, and what does that do?
    *
    * `account` is the target's account settings (trashFolder and so on). With
+   * `archived` says of a mailbox whether it is the Archive or lies inside it:
+   * dragging out of there into the Archive itself is an ordinary move. With
    * `unknown`, the selection reaches past the rows on screen over several
    * accounts, so its accounts cannot be told and nothing is offered.
    *
@@ -64,14 +66,14 @@ const DragMove = (() => {
    * @returns {{ok: true, action: 'move'|'delete'|'archive'|'junk'} |
    *           {ok: false, reason: 'none'|'mixed'|'account'|'same'}}
    */
-  function verdict(boxes, { path, account, folder } = {}, { unknown = false } = {}) {
+  function verdict(boxes, { path, account, folder } = {}, { unknown = false, archived = () => false } = {}) {
     if (!path || !account || String(path).startsWith('__') || !folder || folder.system) return { ok: false, reason: 'none' };
     if (spansAccounts(boxes, unknown)) return { ok: false, reason: 'mixed' };
     if (boxes[0]?.account !== account.id) return { ok: false, reason: 'account' };
     if (boxes.every((b) => b.folder === path)) return { ok: false, reason: 'same' };
     if (path === account.trashFolder) return { ok: true, action: 'delete' };
     if (path === account.junkFolder && account.hasJunk) return { ok: true, action: 'junk' };
-    if (path === account.archiveFolder && account.hasArchive) return { ok: true, action: 'archive' };
+    if (path === account.archiveFolder && account.hasArchive && !boxes.every(archived)) return { ok: true, action: 'archive' };
     return { ok: true, action: 'move' };
   }
 
@@ -173,7 +175,7 @@ const DragMove = (() => {
 
   function verdictFor(accountId, path) {
     const folder = accountId && path ? (foldersOf(accountId) || []).find((f) => f.path === path) : null;
-    return { folder, ...verdict(drag.boxes, { path, account: acctById(accountId), folder }, { unknown: drag.unknown }) };
+    return { folder, ...verdict(drag.boxes, { path, account: acctById(accountId), folder }, { unknown: drag.unknown, archived: (b) => isInArchive(b.folder, b.account) }) };
   }
 
   /** Once per frame while dragging: the pointer may be standing still while the
@@ -328,6 +330,7 @@ const DragMove = (() => {
         // the rows on screen.
         await actOnSelection({ op: 'delete', only, confirm: d.allInList || !deleteIsReversible(d.m) });
       } else if (action === 'move') await actOnSelection({ op: 'move', target: path, only });
+      else if (action === 'archive') await archiveSelection(path);
       else await actOnSelection({ op: 'refile', box: action, target: path, only });
     }
     refreshOtherTree(account);

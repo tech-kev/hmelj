@@ -21,6 +21,7 @@ const Notifications = (() => {
   // for the current one, and taking the device off the list needs it.
   const FCM_TOKEN_KEY = 'hmelj-codexa-push-token';
   const PUSH_STATE = 'hmelj-push-state';           // the service worker's memory, see sw.js
+  const LOCK = 'hmelj-push';                       // sw.js registers under the same one
   const DOCS_URL = 'https://github.com/tech-kev/hmelj/blob/main/docs/benachrichtigungen.md';
 
   const t = (s) => I18n.t(s);
@@ -117,31 +118,88 @@ const Notifications = (() => {
     return null;
   }
 
-  /** Registers this device, afresh when `renew`. Throws with the reason. */
-  async function register({ renew = false } = {}) {
+  /* One change to this device's registration at a time. Turning on, the check at
+   * the start, another tab and the service worker (which Chrome wakes the moment
+   * the permission is given again) can all come within milliseconds; each made a
+   * subscription of its own, and one of them was dead at once. The lock is
+   * handed out in the order it was asked for, so the last wish is also the last
+   * to be carried out. */
+  const JOB_MS = 30000;     // no answer by then: given up, the next one gets its turn
+  const WAIT_MS = 65000;    // a frozen tab must not keep the lock for ever
+  let tail = Promise.resolve(); // the queue where there are no locks (plain http in the app)
+  let logins = 0;           // goes up at logout: what was still under way is void
+
+  /** Runs `fn(live)` alone. `live()` turns false once it was given up or the
+   *  login ended: it must not touch the registration any more then. */
+  async function exclusive(fn) {
+    const login = logins;
+    const run = async () => {
+      let late = false, timer;
+      const live = () => !late && login === logins;
+      if (!live()) throw new Error('Logged out');
+      try {
+        return await Promise.race([fn(live), new Promise((_, no) => { timer = setTimeout(() => { late = true; no(new Error(t('Timed out'))); }, JOB_MS); })]);
+      } finally { clearTimeout(timer); }
+    };
+    if (navigator.locks) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), WAIT_MS);
+      let started = false;
+      try {
+        return await navigator.locks.request(LOCK, { signal: ctl.signal }, () => { started = true; clearTimeout(timer); return run(); });
+      } catch (e) {
+        if (started) throw e; // else: no lock to be had, on with the queue
+      } finally { clearTimeout(timer); }
+    }
+    const mine = tail.then(run);
+    tail = mine.catch(() => {});
+    return mine;
+  }
+
+  let pending = null;       // { renew, done }: the registration under way, shared by whoever wants the same
+
+  /** Registers this device. `renew`: the id the push service no longer takes,
+   *  to be replaced. Throws with the reason. */
+  function register({ renew = null } = {}) {
+    if (pending && (!renew || pending.renew === renew)) return pending.done;
+    const job = pending = { renew };
+    job.done = exclusive((live) => registerNow(renew, live)).finally(() => { if (pending === job) pending = null; });
+    return job.done;
+  }
+
+  async function registerNow(renew, live) {
+    if (store.get(OFF_KEY) === '1') return; // switched off while this was waiting
+    const login = logins;
     const how = transport();
+    const check = () => { if (!live()) throw new Error('Given up'); };
     if (how === 'fcm') {
       const token = await window.CodexaPush.subscribe();
+      check();
       await API.pushSubscribe({ type: 'fcm', token, installId: bridgeState()?.installId }, navigator.userAgent);
       store.set(FCM_TOKEN_KEY, token);
       try { window.AndroidPush?.stop(); window.AndroidPush?.setFirebaseWanted(true); } catch { /* an app without its own connection */ }
     } else if (how === 'app') {
       const s = bridgeState();
       const d = await API.pushAddDevice({ installId: s.installId, name: s.deviceName, ua: navigator.userAgent });
+      check();
       window.AndroidPush.configure(JSON.stringify(d));
       const old = store.get(FCM_TOKEN_KEY);
       if (old) { store.del(FCM_TOKEN_KEY); await API.pushUnsubscribe(old).catch(() => {}); }
     } else if (how === 'web') {
       const reg = await worker();
       const old = await webSubscription();
-      const keep = old && !renew && sameKey(old);
+      const keep = old && old.endpoint !== renew && sameKey(old);
+      check();
       if (old && !keep) await old.unsubscribe();
       const sub = keep ? old : await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(state.session.vapidPublicKey) });
+      if (login !== logins) await sub.unsubscribe().catch(() => {}); // logged out meanwhile: nobody's device
+      check();
       await API.pushSubscribe(sub.toJSON(), navigator.userAgent, old && old.endpoint !== sub.endpoint ? old.endpoint : undefined);
-      await markSeen(true);
+      markSeen(true);
     } else {
       throw new Error('Not supported here');
     }
+    check();
     active = true;
     lastError = '';
   }
@@ -160,11 +218,12 @@ const Notifications = (() => {
     const id = await deviceId();
     let mine;
     try { mine = (await API.pushSubscriptions()).find((d) => d.id === id); }
-    catch { active = !!id; return; } // cannot ask right now: what is registered stands
+    catch { active = !!id && wanted(); return; } // cannot ask right now: what is registered stands
+    if (!wanted()) return; // switched off while the server was answering
     const s = transport() === 'app' ? bridgeState() : null;
     const sub = transport() === 'web' && id ? await webSubscription() : null;
     if (id && mine && !mine.renew && !(sub && !sameKey(sub)) && !(s && !s.enabled)) { active = true; return; }
-    try { await register({ renew: !!mine?.renew }); }
+    try { await register({ renew: mine?.renew ? id : null }); }
     catch (e) { lastError = e?.message || String(e); console.warn('Registering for notifications failed:', e); }
   }
 
@@ -197,13 +256,15 @@ const Notifications = (() => {
 
   /** Asks for the permission and registers. Must be called from a tap: Firefox
    *  and Safari ask nobody anything otherwise. True when it worked. */
+  let wish = 0;             // counts presses of on and off: the last one is what holds
   async function turnOn() {
+    const mine = ++wish;
     lastError = '';
     if (permission() !== 'granted') {
       if (typeof Notification === 'undefined') return false;
       const answer = await Notification.requestPermission();
       if (answer !== 'default') store.set(PROMPTED_KEY, '1');
-      if (answer !== 'granted') return false;
+      if (answer !== 'granted' || mine !== wish) return false;
     }
     store.del(OFF_KEY);
     try { await register(); } catch (e) { lastError = e?.message || String(e); console.warn('Registering for notifications failed:', e); }
@@ -214,13 +275,16 @@ const Notifications = (() => {
 
   /** Not on this device any more. The others keep theirs. */
   async function turnOff() {
+    wish++;
     store.set(OFF_KEY, '1');
-    await unregister();
+    pending = null; // turned on again after this, it has to register anew
+    await exclusive(unregister);
   }
 
-  async function unregister() {
+  async function unregister(live = () => true) {
     const how = transport();
     const id = await deviceId();
+    if (!live()) return;
     active = false;
     // setFirebaseWanted: the app uploads its Firebase token by itself as well, and
     // would put this device back on the list the next time it is opened.
@@ -233,6 +297,8 @@ const Notifications = (() => {
   /** Logging out ends it here as well: the next person at this device must not
    *  read the last one's subjects. Never in the way of the logout itself. */
   async function logout() {
+    // Not in the queue: there is no time to wait for a registration that hangs.
+    logins++; wish++; pending = null;
     await Promise.race([unregister().catch(() => {}), sleep(3000)]);
     try { await caches.delete(PUSH_STATE); } catch { /* none */ }
   }
@@ -366,14 +432,51 @@ const Notifications = (() => {
   }
 
   /** What became of the test on one device. `seen` is the device's own word for
-   *  it; without it nobody can promise more than "accepted". */
-  function testNote(r, seen, over) {
-    if (seen) return { cls: 'ok', icon: 'check', text: t('Shown on this device') };
+   *  it; without it nobody can promise more than "accepted". A browser only
+   *  knows that it handed the notification to the system, see testHint(). */
+  function testNote(d, r, seen, over) {
+    if (seen) return { cls: 'ok', icon: 'check', text: t(d.type === 'app' || d.type === 'fcm' ? 'Shown on this device' : 'Arrived on this device') };
     if (r.status === 'gone') return { cls: 'bad', icon: 'close', text: t('No longer exists and was removed from the list') };
     if (r.status === 'failed') return { cls: 'bad', icon: 'close', text: `${t('Not delivered')}: ${r.error === 'renew' ? t('Has to be registered again: open Hmelj there once.') : reason(r.error)}` };
     if (r.status === 'waiting') return { cls: 'wait', icon: 'snooze', text: t('Not connected. It gets the notification as soon as it is.') };
     if (!over) return { cls: 'wait', icon: 'snooze', text: t('Sent, waiting for the device …') };
     return { cls: 'wait', icon: 'warning', text: t('Accepted by the push service, but the device has not confirmed it. It may be switched off, offline or set to “do not disturb”.') };
+  }
+
+  /** This browser as the system's own list of notifications has it, or ''. */
+  function browserName() {
+    const ua = navigator.userAgent;
+    if (/Edg(A|iOS)?\//.test(ua)) return /Android/.test(ua) ? 'Edge' : 'Microsoft Edge';
+    if (/OPR\//.test(ua)) return 'Opera';
+    if (/SamsungBrowser\//.test(ua)) return 'Samsung Internet';
+    if (/Vivaldi\//.test(ua)) return 'Vivaldi';
+    if (navigator.brave) return 'Brave';
+    if (/Firefox\//.test(ua)) return 'Firefox';
+    if (/Chrome\//.test(ua)) {
+      // Chromium's other children all call themselves Chrome up there.
+      const brands = navigator.userAgentData?.brands;
+      if (brands && !brands.some((b) => b.brand === 'Google Chrome')) return '';
+      return /Android/.test(ua) ? 'Chrome' : 'Google Chrome';
+    }
+    return /Version\/.*Safari\//.test(ua) ? 'Safari' : '';
+  }
+
+  /** The test arrived and still nothing was to be seen: then the system kept it
+   *  back, and no page is told so. Where to look, for the system at hand. */
+  function testHint() {
+    const ua = navigator.userAgent, browser = browserName(), mac = /Mac OS X/.test(ua) && !isIos();
+    // Installed, it may be listed under its own name or under the browser's,
+    // depending on their versions. Safari on a Mac lists each site by itself.
+    const name = isIos() || (installed() && (!browser || browser === 'Safari')) ? 'Hmelj'
+      : installed() ? `Hmelj (${browser})`
+        : mac && browser === 'Safari' ? location.hostname
+          : browser || t('your browser');
+    const text = isIos() ? t('Nothing to see? Allow notifications for {name} as banners under Settings › Notifications, and turn off Focus (“Do Not Disturb”).')
+      : /Android/.test(ua) ? t('Nothing to see? Allow notifications for {name} under Settings › Apps, and turn off “Do Not Disturb”.')
+        : mac ? t('Nothing to see? Allow notifications for {name} under System Settings › Notifications, as banners or alerts on the desktop. Focus (“Do Not Disturb”) has to be off.')
+          : /Windows/.test(ua) ? t('Nothing to see? Turn on {name} under Settings › System › Notifications, and turn off “Do not disturb”.')
+            : t('Nothing to see? Allow notifications for {name} in the system settings, and turn off “Do Not Disturb”.');
+    return text.replace('{name}', () => name);
   }
 
   let test = null;      // { results: Map(id -> result), seen: Set, over } while the page is open
@@ -437,11 +540,13 @@ const Notifications = (() => {
     host.innerHTML = sorted.map((d) => {
       const note = deviceNote(d);
       const r = test?.results.get(d.id);
-      const tn = r ? testNote(r, test.seen.has(d.id), test.over) : null;
+      const seen = !!test?.seen.has(d.id);
+      const tn = r ? testNote(d, r, seen, test.over) : null;
+      const hint = tn && seen && d.id === mine && !inApp() ? testHint() : '';
       return `<div class="nt-dev" data-id="${escAttr(d.id)}" data-no-i18n>
         <span class="nt-dev-ic">${iconHtml(d.type === 'app' || d.type === 'fcm' ? 'mail' : 'globe')}</span>
         <div class="nt-dev-text"><div class="nt-dev-name">${esc(describe(d))}${d.id === mine ? `<span class="nt-mine">${esc(t('this device'))}</span>` : ''}</div>
-          ${tn ? `<div class="nt-test is-${tn.cls}">${iconHtml(tn.icon)}<span>${esc(tn.text)}</span></div>`
+          ${tn ? `<div class="nt-test is-${tn.cls}">${iconHtml(tn.icon)}<span>${esc(tn.text)}</span></div>${hint ? `<div class="nt-dev-note nt-hint">${esc(hint)}</div>` : ''}`
             : `<div class="nt-dev-note${note.bad ? ' is-bad' : ''}">${esc(note.text)}</div>`}</div>
         <button type="button" class="icon-btn nt-remove" title="${escAttr(t('Remove'))}" aria-label="${escAttr(`${t('Remove')}: ${describe(d)}`)}">${iconHtml('delete')}</button>
       </div>`;
@@ -523,7 +628,7 @@ const Notifications = (() => {
   };
 
   return {
-    boot, ensure, recheck, turnOn, turnOff, logout, explain, renderPage, transport, deviceId,
+    boot, ensure, recheck, turnOn, turnOff, logout, explain, testHint, renderPage, transport, deviceId,
     get active() { return active; },
     get wanted() { return wanted(); },
   };

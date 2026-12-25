@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { startImap, startSmtp, startHmelj, api, freePort, rawMail, sleep } from './filter-e2e-harness.mjs';
 import { startMockEws } from './mock-ews-server.js';
 import { startMockGraph } from './mock-graph-server.js';
@@ -228,6 +229,37 @@ try {
   await call('POST', `/api/jobs/${other.id}/retry`);
   const anew = await finish(other.id);
   eq([anew.status, box('Rechnungen').length, box('Archiv').length], ['done', 80, 160], 'and trying again reads the folder anew');
+
+  console.log('\nthe Archive sorted into its subfolders, by filters for archiving');
+  const archived = { Rechnungen: 'Archive/Rechnungen', Vereine: 'Archive/Vereine' };
+  for (const f of ['Archive', ...Object.values(archived)]) if (!imap.server.getMailbox(f)) await call('POST', `/api/folders?${q}`, { path: f });
+  const subject = ['Rechnung', 'Verein', 'Hallo', 'Werbung'];
+  // Newest first nothing for the filters: what they want lies beyond the newest 200.
+  fill('Archive', range(250, (i) => `Hallo vorn ${i}`), { days: 100 });
+  fill('Archive', range(600, (i) => `${subject[i % 4]} ${i}`), { days: 500 });
+  await save([
+    filter('ar', 'Rechnung', [{ type: 'markRead' }, move(archived.Rechnungen)], { when: 'archive' }),
+    filter('av', 'Verein', [move(archived.Vereine)], { when: 'archive', accountId: null }),
+    filter('neu', 'Werbung', [move('Vereine')]),
+  ]);
+  empty('Vereine');
+  await call('GET', `/api/messages/Archive?${q}&pageSize=50`);
+  const db = new Database(path.join(dataDir, 'cache.sqlite'), { readonly: true });
+  const cached = db.prepare("SELECT COUNT(*) n FROM messages WHERE folder = 'Archive'").get().n;
+  db.close();
+  ok(cached < 850, `the cache knows only ${cached} of the 850 messages`);
+  const sorted = () => [box('Archive').length, box(archived.Rechnungen).length, box(archived.Vereine).length, box('Vereine').length];
+  const unnamed = await finish((await start('Archive')).id);
+  eq([unnamed.done, unnamed.moved, sorted()], [850, 150, [700, 0, 0, 150]], 'not named, they do not run: only the filter for new mail did');
+  const chosen = await finish((await start('Archive', ['ar', 'av'])).id);
+  eq([chosen.status, chosen.done, chosen.moved, sorted()], ['done', 700, 300, [400, 150, 150, 150]], 'chosen, they sort the whole folder');
+  ok(box(archived.Rechnungen).every((m) => m.flags.includes('\\Seen')) && box(archived.Vereine).every((m) => !m.flags.includes('\\Seen')), 'with the marks they set');
+  const twice = await finish((await start('Archive', ['ar', 'av'])).id);
+  eq([twice.done, twice.moved, sorted()], [400, 0, [400, 150, 150, 150]], 'again: nothing left to do');
+  await save([filter('ar', 'Rechnung', [move(archived.Rechnungen)], { when: 'archive' })]);
+  ok(/-> 400/.test(await refused(start('Archive'))), 'nothing but unnamed ones: refused rather than an empty run');
+  await finish((await call('POST', `/api/jobs/${chosen.id}/undo`)).id);
+  eq(sorted(), [700, 0, 0, 150], 'and undo puts them back into the Archive');
 
   console.log('\nExchange, Microsoft and JMAP');
   const ews = await startMockEws(), jm = startMockJmap(), jmUrl = await jm.start();

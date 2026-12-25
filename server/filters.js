@@ -18,6 +18,7 @@ const flog = log.scope('filters');
 /**
  * Filter shape:
  * { id, name, enabled, match: 'all' | 'any' | 'always', accountId: string | null,
+ *   when: 'arrival' (or missing) | 'archive' — the latter belong to archiveRules.js,
  *   rules: [{ field: subject|from|to|content|size|date, op: contains|notContains|is|greater|less, value }],
  *   actions: [{ type: move|copy|redirect|reply|delete|markRead|markUnread|star, value }] }
  *
@@ -267,12 +268,13 @@ function orderedActions(actions) {
   return [...(actions || [])].sort((a, b) => (TERMINAL_ACTIONS.has(a.type) ? 1 : 0) - (TERMINAL_ACTIONS.has(b.type) ? 1 : 0));
 }
 
-/** The filters that run on the current account, `only` some of them if given.
+/** The filters that run on the current account, `only` some of them if given;
+ *  those for archiving (archiveRules.js) only when they are named there.
  *  "All accounts" before the account's own, as Settings lists them and says:
  *  the stored order is the one they were created in. */
 export function activeFilters(only = null) {
   const accountId = currentUser().accountId || null;
-  return store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === accountId) && (!only || only.includes(f.id)))
+  return store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === accountId) && (only ? only.includes(f.id) : f.when !== 'archive'))
     .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
 }
 
@@ -287,8 +289,9 @@ export const sendsMail = (filter) => (filter.actions || []).some((a) => a.type =
 
 export const readsText = (filter) => filter.match !== 'always' && (filter.rules || []).some((r) => r.field === 'content' && !isBlank(r));
 
-/** matches(), reading the text only when the other rules leave it open. */
-async function wants(msg, filter, readText) {
+/** matches(), reading the text only when the other rules leave it open: that is
+ *  a download per message. */
+export async function wants(msg, filter, readText) {
   if (!readsText(filter)) return matches(msg, filter);
   const any = filter.match === 'any';
   const others = filter.rules.filter((r) => r.field !== 'content' && !isBlank(r));
@@ -329,7 +332,8 @@ const RUN_LIMIT = 200;
  *
  * `only`: a list of filter ids, for "Run filters" with some of them unticked.
  * It narrows down what would run anyway — a filter that is switched off, or
- * belongs to another account, does not run for being named here.
+ * belongs to another account, does not run for being named here. The filters for
+ * archiving (archiveRules.js) run here only when they are named.
  */
 export async function runFilters(folder, { onlyUnseen = false, messages: providedMessages = null, once = false, only = null } = {}) {
   // Always called inside an account's ALS context (sync.js's pollFolder, or

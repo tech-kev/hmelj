@@ -659,13 +659,6 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   return { total, page, pageSize, messages, ...(more ? { more } : {}) };
 }
 
-/** imapClient.js#getEnvelopes' contract. A move gives a message a new id, so
- *  one that has left the folder answers 404. */
-export async function getEnvelopes(path, uids) {
-  const bodies = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
-  return bodies.filter(Boolean).map(toGraphEnvelope);
-}
-
 // How many of the newest messages listNewMessages re-reads. Same size and same
 // reasoning as ewsClient.js's RECENT_WINDOW_SIZE.
 const RECENT_WINDOW_SIZE = 50;
@@ -749,6 +742,12 @@ export async function refreshFlags(path, uids) {
     });
   });
   return out;
+}
+
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  const rows = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
+  return rows.filter(Boolean).map(toGraphEnvelope);
 }
 
 // ---------- single message ----------

@@ -10,7 +10,7 @@
 // that forward or answer: over years of old mail that is a mass mailing. The
 // server skips them as well (server/bulkJobs.js#startFilters).
 /* global $, state, esc, escAttr, activeAccounts, ensureFolders, folderPathLabel,
-   loadMessages, loadFolders, Dialog, Settings, API, I18n, Tasks, toast */
+   loadMessages, loadFolders, isInArchive, Dialog, Settings, API, I18n, Tasks, toast */
 const RunFilters = (() => {
   const ALL = 'all';
   const SEP = '\u001f'; // between account id and folder path; in neither of them
@@ -89,20 +89,25 @@ const RunFilters = (() => {
         return `<option value="${escAttr(value)}"${value === start ? ' selected' : ''}>${esc(folderPathLabel(f, list))}</option>`;
       }).join('');
     };
-    const unticked = new Set();
+    const chosen = new Map(); // filter id -> ticked by hand
     let running = null; // the dialog's root while it is up
     const place = (root) => root.querySelector('#rf-place').value;
     const overAll = (root) => root.querySelector('#rf-scope').value === 'all';
     const placeAccounts = (root) => (place(root) === ALL ? accounts : accounts.filter((a) => a.id === place(root).split(SEP)[0]));
+
+    // Over the Archive the filters for archiving start ticked, elsewhere the others.
+    const inArchive = (root) => { const [id, path] = place(root).split(SEP); return !!path && isInArchive(path, id); };
+    const ticked = (root, f) => chosen.get(f.id) ?? (f.when === 'archive') === inArchive(root);
 
     const paint = (root) => {
       const here = applying(filters, placeAccounts(root));
       const name = (id) => accounts.find((a) => a.id === id)?.label || '';
       const off = (f) => overAll(root) && sendsMail(f);
       root.querySelector('#rf-list').innerHTML = here.map((f) => `<label class="rf-filter${off(f) ? ' rf-off' : ''}">
-          <input type="checkbox" value="${escAttr(f.id)}"${off(f) ? ' disabled' : unticked.has(f.id) ? '' : ' checked'}>
+          <input type="checkbox" value="${escAttr(f.id)}"${off(f) ? ' disabled' : ticked(root, f) ? ' checked' : ''}>
           <span class="rf-name" data-no-i18n>${esc(f.name || I18n.t('New filter'))}</span>
           ${accounts.length > 1 ? `<span class="rf-acct" data-no-i18n>${esc(f.accountId ? name(f.accountId) : I18n.t('All accounts'))}</span>` : ''}
+          ${f.when === 'archive' ? `<span class="rf-note">${esc(t('on archiving'))}</span>` : ''}
           ${sendsMail(f) ? `<span class="rf-note">${esc(t(off(f) ? 'sends mail, so not over all messages' : 'sends mail'))}</span>` : ''}
         </label>`).join('') || `<p class="set-hint">${esc(t('No filter that is switched on applies to this account.'))}</p>`;
       root.querySelector('#rf-all').hidden = boxes(root).length < 2;
@@ -168,14 +173,19 @@ const RunFilters = (() => {
       onOpen: (root) => {
         running = root;
         paint(root);
-        for (const id of ['#rf-place', '#rf-scope']) root.querySelector(id).addEventListener('change', () => paint(root));
+        let archive = inArchive(root);
+        root.querySelector('#rf-place').addEventListener('change', () => {
+          if (archive !== inArchive(root)) { archive = !archive; chosen.clear(); }
+          paint(root);
+        });
+        root.querySelector('#rf-scope').addEventListener('change', () => paint(root));
         root.querySelector('#rf-list').addEventListener('change', (e) => {
-          if (e.target.checked) unticked.delete(e.target.value); else unticked.add(e.target.value);
+          chosen.set(e.target.value, e.target.checked);
           paintAll(root);
         });
         root.querySelector('#rf-all').addEventListener('click', () => {
           const on = !boxes(root).every((b) => b.checked);
-          for (const b of boxes(root)) { b.checked = on; if (on) unticked.delete(b.value); else unticked.add(b.value); }
+          for (const b of boxes(root)) { b.checked = on; chosen.set(b.value, on); }
           paintAll(root);
         });
       },

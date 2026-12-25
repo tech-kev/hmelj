@@ -655,25 +655,6 @@ function toEwsEnvelope(it, acc, path) {
   };
 }
 
-// What a row of a listing is made of.
-const ENVELOPE_PROPS = `
-        <t:FieldURI FieldURI="item:Subject"/>
-        <t:FieldURI FieldURI="message:From"/>
-        <t:FieldURI FieldURI="message:ToRecipients"/>
-        <!-- What FindItem actually returns for recipients — see recipientsOf. -->
-        <t:FieldURI FieldURI="item:DisplayTo"/>
-        <t:FieldURI FieldURI="item:DateTimeReceived"/>
-        <t:FieldURI FieldURI="item:Size"/>
-        <t:FieldURI FieldURI="message:IsRead"/>
-        <t:FieldURI FieldURI="item:HasAttachments"/>
-        <t:FieldURI FieldURI="item:Flag"/>
-        <!-- Conversation grouping (see server/threading.js). Exchange threads
-             server-side and hands back a stable ConversationId, which beats
-             anything reconstructed from References. -->
-        <t:FieldURI FieldURI="item:ConversationId"/>
-        <t:FieldURI FieldURI="message:InternetMessageId"/>
-        ${VERB_PROP}`;
-
 export async function listMessages(path, { page = 1, pageSize = 50, query = '', unreadOnly = false, flaggedOnly = false, fullText = false } = {}) {
   const acc = currentAccount();
   const t0 = Date.now();
@@ -694,7 +675,24 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   const body = `<m:FindItem Traversal="Shallow">
     <m:ItemShape>
       <t:BaseShape>IdOnly</t:BaseShape>
-      <t:AdditionalProperties>${ENVELOPE_PROPS}</t:AdditionalProperties>
+      <t:AdditionalProperties>
+        <t:FieldURI FieldURI="item:Subject"/>
+        <t:FieldURI FieldURI="message:From"/>
+        <t:FieldURI FieldURI="message:ToRecipients"/>
+        <!-- What FindItem actually returns for recipients — see recipientsOf. -->
+        <t:FieldURI FieldURI="item:DisplayTo"/>
+        <t:FieldURI FieldURI="item:DateTimeReceived"/>
+        <t:FieldURI FieldURI="item:Size"/>
+        <t:FieldURI FieldURI="message:IsRead"/>
+        <t:FieldURI FieldURI="item:HasAttachments"/>
+        <t:FieldURI FieldURI="item:Flag"/>
+        <!-- Conversation grouping (see server/threading.js). Exchange threads
+             server-side and hands back a stable ConversationId, which beats
+             anything reconstructed from References. -->
+        <t:FieldURI FieldURI="item:ConversationId"/>
+        <t:FieldURI FieldURI="message:InternetMessageId"/>
+        ${VERB_PROP}
+      </t:AdditionalProperties>
     </m:ItemShape>
     <m:IndexedPageItemView MaxEntriesReturned="${pageSize}" Offset="${offset}" BasePoint="Beginning"/>
     ${restriction}
@@ -715,24 +713,6 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
   ilog.debug(`listMessages ${path}: total=${total} page=${page}/${Math.ceil(total / pageSize) || 1} returned=${messages.length} (${Date.now() - t0}ms)`);
   return { total, page, pageSize, messages };
-}
-
-/** imapClient.js#getEnvelopes' contract. A move gives an item a new id, so one
- *  that has left the folder is "not found". Unlike a listing, GetItem hands out
- *  the recipients with their addresses. */
-export async function getEnvelopes(path, uids) {
-  if (!uids.length) return [];
-  const acc = currentAccount();
-  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
-    <m:ItemShape>
-      <t:BaseShape>IdOnly</t:BaseShape>
-      <t:AdditionalProperties>${ENVELOPE_PROPS}</t:AdditionalProperties>
-    </m:ItemShape>
-    <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
-  </m:GetItem>`);
-  const answers = asArray(xmlParser.parse(xml)?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
-  checkResponseCodesAllowingGone(answers, 'GetItem', uids);
-  return answers.flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
 }
 
 // Used by listNewMessages below in place of a real incremental check — see
@@ -1739,6 +1719,23 @@ export async function refreshFlags(path, uids) {
     rows.push({ uid, seen: boolOf(item?.IsRead), flagged: (item?.Flag?.FlagStatus || '') === 'Flagged', ...verbState(item), deleted: false });
   });
   return rows;
+}
+
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  if (!uids.length) return [];
+  const acc = currentAccount();
+  const fields = ['item:Subject', 'message:From', 'message:ToRecipients', 'item:DateTimeReceived', 'item:Size', 'message:IsRead', 'item:Flag'];
+  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
+    <m:ItemShape>
+      <t:BaseShape>IdOnly</t:BaseShape>
+      <t:AdditionalProperties>${fields.map((f) => `<t:FieldURI FieldURI="${f}"/>`).join('')}</t:AdditionalProperties>
+    </m:ItemShape>
+    <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
+  </m:GetItem>`);
+  const answers = asArray(xmlParser.parse(xml)?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
+  checkResponseCodesAllowingGone(answers, 'GetItem', uids);
+  return answers.flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
 }
 
 /** Neither Move nor Copy nor Delete need a ChangeKey — that's only for

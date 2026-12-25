@@ -1315,7 +1315,7 @@ export async function testConnection(input) {
       draftsFolder: byUse('\\Drafts') || 'Drafts',
       trashFolder: byUse('\\Trash') || 'Trash',
       junkFolder: byUse('\\Junk') || byName(['junk', 'spam', 'junk e-mail', 'junk email', 'neželena pošta']) || '',
-      archiveFolder: byUse('\\Archive') || byName(['archive', 'archives', 'arhiv']) || '',
+      archiveFolder: byUse('\\Archive') || byName(['archive', 'archives', 'arhiv', 'archiv']) || '',
     };
     alog.debug(`IMAP test OK: ${folders.length} folders, special=`, special);
     await c.logout().catch(() => {});

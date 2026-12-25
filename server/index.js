@@ -24,9 +24,10 @@ import { answerByMail, answerKey } from './itip.js';
 import * as invitations from './invitations.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
-import { runFilters } from './filters.js';
+import { runFilters, noteFiled } from './filters.js';
 import { followRename, forgetFolder, planFolderDelete } from './folderRename.js';
 import * as archive from './archive.js';
+import * as archiveRules from './archiveRules.js';
 import * as autoArchive from './autoArchive.js';
 import * as draftFates from './draftFates.js';
 import * as followUps from './followUps.js';
@@ -1164,7 +1165,10 @@ function requireOwnAccountBody(req, res, next) {
  */
 function withRefileBoxes(a) {
   const ownerKey = a.shared && a.ownerUsername ? userKey(a.ownerUsername) : currentUser().viewerKey;
-  return { ...a, hasJunk: !!refileFolderFor(a, 'junk', ownerKey), hasArchive: !!refileFolderFor(a, 'archive', ownerKey) };
+  // The separator goes along for the same reason: without a folder list, whether a
+  // message lies in a folder inside the Archive cannot be told.
+  const delimiter = config.cacheEnabled ? cache.getFolders(ownerKey, a.id).find((f) => f.delimiter)?.delimiter : undefined;
+  return { ...a, hasJunk: !!refileFolderFor(a, 'junk', ownerKey), hasArchive: !!refileFolderFor(a, 'archive', ownerKey), delimiter };
 }
 
 /**
@@ -2087,13 +2091,14 @@ app.get('/api/events', (req, res) => {
 app.get('/api/settings', (req, res) => res.json(store.getSettings()));
 app.put('/api/settings', (req, res) => {
   const next = store.saveSettings(req.body || {});
-  // Two "same everywhere" settings that other open devices should pick up
-  // without waiting for a reload: the sidebar's account order, and the muted
-  // toggle (which changes what every badge counts, not just this tab's list).
+  // The "same everywhere" settings that other open devices should pick up
+  // without waiting for a reload: the sidebar's account order, whether All
+  // inboxes is offered, and the muted toggle (which changes what every badge
+  // counts, not just this tab's list).
   // Every other setting here is either device-local anyway or fine to pick up
   // on next boot.
   const body = req.body || {};
-  if ('accountOrder' in body || 'showMuted' in body) events.broadcastSettings(currentUser().viewerKey);
+  if ('accountOrder' in body || 'showMuted' in body || 'unifiedInbox' in body) events.broadcastSettings(currentUser().viewerKey);
   res.json(next);
 });
 
@@ -2107,14 +2112,17 @@ app.put('/api/settings', (req, res) => {
 //
 // Spelling only — no grammar. See the header of server/proofread.js.
 
-// One dictionary lookup is microseconds, but nspell's suggest() is an
-// edit-distance search per word, so a client stuck in a loop could pin a core.
+// One dictionary lookup is microseconds, but suggesting corrections is a search
+// per word, so a client stuck in a loop could pin a core. That is also why
+// suggestions are a request of their own ({suggest: word, language}), made for
+// the one word somebody opened the menu on.
 // Same in-memory-Map shape as session.js's login lockout — the only rate
 // limiting precedent in this codebase — keyed per user rather than per IP so
 // one busy tab can't lock out a housemate on the same connection.
 const PROOFREAD_WINDOW_MS = 10e3;
 const PROOFREAD_MAX_WORDS = 2000;      // per request
 const PROOFREAD_BUDGET = 20000;        // words per window, per user
+const PROOFREAD_SUGGEST_COST = 1000;   // what one suggestion request takes out of that
 const proofreadUse = new Map();        // userKey -> {until, used}
 
 function proofreadAllowed(uKey, words) {
@@ -2129,22 +2137,24 @@ function proofreadAllowed(uKey, words) {
 }
 
 app.post('/api/proofread', wrap(async (req, res) => {
-  const { words, language = 'auto', warm } = req.body || {};
+  const { words, language = 'auto', warm, suggest } = req.body || {};
   // The composer pings this with {warm:true} the moment it opens, so the
   // synchronous dictionary indexing pass (~1.6s for Slovenian) happens while
   // the user is still filling in recipients instead of mid-sentence.
   if (warm) { proofread.warm(language); return res.json({ ok: true }); }
 
-  if (!Array.isArray(words)) { const e = new Error('words must be an array'); e.status = 400; throw e; }
+  const asksSuggestions = typeof suggest === 'string' && suggest;
+  if (!asksSuggestions && !Array.isArray(words)) { const e = new Error('words must be an array'); e.status = 400; throw e; }
   if (!proofread.available()) {
     // Degraded, not broken: the client disables itself and falls back to the
     // browser's own spellchecker rather than showing an error nobody can act on.
     return res.status(503).json({ error: 'No dictionaries available', unavailable: true });
   }
   const uKey = currentUser().viewerKey;
-  if (!proofreadAllowed(uKey, words.length)) {
+  if (!proofreadAllowed(uKey, asksSuggestions ? PROOFREAD_SUGGEST_COST : words.length)) {
     const e = new Error('Too many words checked — slow down'); e.status = 429; throw e;
   }
+  if (asksSuggestions) return res.json({ suggestions: await proofread.suggest(suggest, language) });
   // express.json's limit is 50mb, which is nowhere near a sane bound for this.
   const list = words.slice(0, PROOFREAD_MAX_WORDS).filter((w) => typeof w === 'string' && w);
   const custom = new Set((store.getSettings().customDictionary || []).map((w) => String(w).toLowerCase()));
@@ -3146,7 +3156,7 @@ app.delete('/api/trusted-senders/:address', (req, res) => {
 
 // ---------- filters ----------
 app.get('/api/filters', (req, res) => res.json(store.getFilters()));
-app.put('/api/filters', (req, res) => res.json(store.saveFilters(req.body || [])));
+app.put('/api/filters', wrap(async (req, res) => res.json(store.saveFilters(req.body || []))));
 app.post('/api/filters/run', wrap(async (req, res) => {
   const { folder = 'INBOX', filterIds, all = false } = req.body || {};
   // Anything but a list must not turn into "all of them": somebody who unticked
@@ -3506,7 +3516,7 @@ app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
   // The backstop for the client's own guard: sweeping Sent or Trash into the
   // Archive is never what was meant, and this route must not be talked into it
   // just because a folder name was typed into the URL.
-  if (!archive.isArchivableFolder(acc, folder, target)) {
+  if (!archive.isArchivableFolder(acc, folder, target) || archiveRules.isArchived(acc, folder)) {
     return res.status(400).json({ error: 'That folder cannot be archived from' });
   }
 
@@ -3517,19 +3527,20 @@ app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
 
   if (background) {
     return res.status(202).json(bulkJobs.startMail({ op: 'move', target }, {
+      archive: true,
       resolve: { kind: 'older', folder, before: cutoff.toISOString() }, params: { folder, archive: true },
     }));
   }
 
   const acctId = currentUserAccountId();
-  const { moved } = await archive.sweepFolder({ uKey, acctId, folder, target, before: cutoff });
-  if (moved && config.cacheEnabled) {
-    // Once, at the end — not per batch. The destination has to be re-read for
-    // the moved mail to appear there (moveAndMirror's own comment explains
-    // why), but doing that fifty times during one sweep would cost more than
-    // the sweep.
-    try { await sync.syncFolderNow(uKey, acc, target); }
-    catch (e) { log.warn(`Could not sync "${target}" after archiving:`, e.message); }
+  const { moved, targets } = await archive.sweepFolder({ uKey, acctId, folder, target, before: cutoff });
+  // Once, at the end — not per batch. The destination has to be re-read for
+  // the moved mail to appear there (moveAndMirror's own comment explains
+  // why), but doing that fifty times during one sweep would cost more than
+  // the sweep.
+  for (const path of config.cacheEnabled ? targets : []) {
+    try { await sync.syncFolderNow(uKey, acc, path); }
+    catch (e) { log.warn(`Could not sync "${path}" after archiving:`, e.message); }
   }
   events.broadcastForAccount(uKey, acctId);
   res.json({ moved, target });
@@ -3779,6 +3790,7 @@ function startAnalyticsJob(op, acc, req, extra = {}) {
   const plan = analytics.planDelete(currentUser().userKey, acc.id, { ...req, skipFolders: extra.skipFolders });
   const senders = (Array.isArray(req.filter?.fromAny) ? req.filter.fromAny : []).map((a) => String(a).toLowerCase());
   return bulkJobs.startMail({ op, target: extra.target, groups: plan.groups }, {
+    archive: !!extra.target,
     senders, params: { ...(senders.length ? { senders: senders.length } : {}), ...(senders.length === 1 ? { name: senders[0] } : {}), ...(extra.target ? { archive: true } : {}) },
   });
 }
@@ -3792,9 +3804,11 @@ app.post('/api/analytics/archive', wrap(async (req, res) => {
   const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
   const target = refileFolderFor(acc, 'archive', uKey);
   if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
-  const specials = cache.getFolders(uKey, acc.id)
-    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse)).map((f) => f.path);
-  const skipFolders = [...new Set([target, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  const folders = cache.getFolders(uKey, acc.id);
+  const specials = folders
+    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse) || scope.isInArchive(f, acc)).map((f) => f.path);
+  // The Archive's subfolders too: what has been sorted there stays sorted.
+  const skipFolders = [...new Set([target, ...scope.doneFolders(folders, acc, target).archive, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
   if (dryRun) {
     const { groups, ...plan } = analytics.planDelete(uKey, acc.id, { filter, selection, skipFolders });
     return res.json({ dryRun: true, target, ...plan });
@@ -3829,8 +3843,12 @@ app.post('/api/analytics/subscriptions/methods', wrap(async (req, res) => {
 // stack trace and server file paths — instead of a JSON error the page can show.
 app.get('/api/analytics/subscriptions', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
+  const uKey = currentUser().userKey;
+  const done = scope.doneFolders(cache.getFolders(uKey, acc.id), acc, refileFolderFor(acc, 'archive', uKey));
   res.json({
-    ...analytics.subscriptions(currentUser().userKey, acc.id, { unsubscribed: store.getUnsubscribes() }),
+    ...analytics.subscriptions(uKey, acc.id, { unsubscribed: store.getUnsubscribes(), done }),
+    // Whether archived mail can be told from mail in the Inbox (not on Gmail).
+    archiveKnown: done.archive.length > 0,
     // Whether this account's scans can see List-Unsubscribe at all — Exchange
     // and Graph cannot, and an empty table would otherwise read as "you have
     // no subscriptions", which is not what is true.
@@ -3852,10 +3870,17 @@ app.get('/api/jobs', (req, res) => {
 });
 
 /** One mass operation from the message list, on one account (?account=):
- *  { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove }. */
+ *  { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove }.
+ *  A move with box: 'archive' archives, the target being the account's own as in
+ *  the refile route below. */
 app.post('/api/jobs', wrap(async (req, res) => {
-  const { op } = req.body || {};
+  const { op, box } = req.body || {};
   if (!['delete', 'move', 'flags'].includes(op)) return res.status(400).json({ error: 'Unknown operation' });
+  if (op === 'move' && box === 'archive') {
+    const target = refileFolderFor(accounts.currentAccount(), 'archive', currentUser().userKey);
+    if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
+    return res.status(202).json(bulkJobs.startMail({ ...req.body, target }, { archive: true, params: { archive: true } }));
+  }
   res.status(202).json(bulkJobs.startMail(req.body));
 }));
 
@@ -5275,13 +5300,15 @@ function noteDraftsDiscarded(folder, uids) {
   for (const draftId of draftFates.noteDiscarded(uKey, accountId, uids)) events.draftFate(uKey, accountId, { draftId, state: 'discarded', at: Date.now() });
 }
 
-async function moveAndMirror(folder, uids, target) {
+async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
   const result = await imap.moveMessages(folder, uids, target);
+  if (filed) noteFiled(target, result?.uidMap);
   if (target === accounts.getAccount(currentUserAccountId())?.trashFolder) noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
     sync.noteLocalWrite(uKey, acctId, target);
+    analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);
     await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids));
     // The destination doesn't self-heal until the next background sync tick
     // otherwise — a moved message gets a new UID there, which the poller's
@@ -5319,6 +5346,10 @@ app.post('/api/messages/:folder/move', wrap(async (req, res) => {
  * folder, with the Inbox for anything unrecorded. So "not spam" on a message
  * the server's own filter put in Junk — never in the ledger, and the common
  * case — still does the obvious thing.
+ *
+ * Into the Archive, a filter may send a message to a folder of its own
+ * (server/archiveRules.js), hence possibly several moves in the answer; what is
+ * in a folder inside the Archive counts as archived.
  */
 app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
@@ -5335,7 +5366,7 @@ app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
   }
   const acctId = currentUserAccountId();
 
-  let plan;
+  let plan = null;
   if (revert) {
     const ledger = store.getRefileOrigins();
     plan = planReturn(uids, (uid) => recallOrigin(ledger, acctId, folder, uid), HOME_FALLBACK)
@@ -5344,12 +5375,12 @@ app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
       .filter((g) => g.target !== folder);
     if (!plan.length) return res.status(400).json({ error: 'These messages are already there' });
   } else {
-    if (folder === home) return res.status(400).json({ error: 'These messages are already there' });
-    plan = [{ target: home, uids }];
+    if (folder === home || (box === 'archive' && archiveRules.isArchived(acc, folder))) return res.status(400).json({ error: 'These messages are already there' });
+    if (box === 'junk') plan = [{ target: home, uids }];
   }
 
-  const moves = [];
-  for (const g of plan) {
+  const moves = plan ? [] : await archiveRules.file(folder, uids, home, (some, target) => moveAndMirror(folder, some, target, { filed: true }));
+  for (const g of plan || []) {
     const r = await moveAndMirror(folder, g.uids, g.target);
     moves.push({ target: g.target, uids: g.uids, uidMap: r.uidMap || null, validity: r.validity });
   }

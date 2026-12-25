@@ -8,22 +8,29 @@
 // being sure about is the language handling (see test/compose-guards-test.mjs).
 //
 // ── Why the word lists are shaped this way ────────────────────────────────
-// The table below is modelled on server/proofread.js's STOPWORDS: one array per
-// language, so adding a third language is adding one array and nothing else.
-// Hmelj ships English and Slovenian today and the composer already detects
-// which of them is being typed (Proofread.language()).
+// One list per language, for the four languages the app itself is shown in.
 //
-// But detection is NOT trusted here, and that is the important decision. It
-// needs several words to be confident, and the message this guard exists for is
-// "Pozdravljeni, v prilogi." — four words, which is exactly when detection is
-// still guessing. So when the language is unknown, EVERY list is scanned. A
-// false positive costs one dismissed dialog; a false negative is the mail going
+// The composer detects which language is being typed (Proofread.language()), but
+// that is only half trusted here. It needs several words to be confident, and the
+// message this guard exists for is "Pozdravljeni, v prilogi." or "Anbei die
+// Rechnung." — a handful of words, which is exactly when detection is still
+// guessing. So:
+//
+//   language not known   -> EVERY list is scanned
+//   language known       -> its list AND the one of the app's own language, because
+//                           a short German mail full of English terms does get
+//                           taken for English
+//
+// A false positive costs one dismissed dialog; a false negative is the mail going
 // out without the invoice, which is the whole point.
 const ComposeGuards = (() => {
+  // A string is a stem: it matches with up to three more letters. A regular
+  // expression has to match the whole word or phrase.
   const ATTACH_WORDS = {
     en: [
       'attached', 'attaching', 'attachment', 'attachments', 'enclosed', 'enclosing',
-      'see attached', 'find attached', 'i attach', 'pfa',
+      'see attached', 'find attached', 'i attach',
+      /pfa/, // whole word only: "Pfad" is an ordinary German one
     ],
     // Slovene inflects, so these are stems matched as whole words with any
     // ending — "priloga", "prilogi", "prilogo", "prilogah" are all the same
@@ -35,11 +42,23 @@ const ComposeGuards = (() => {
       'priponka', 'priponki', 'priponko',
       'v prilogi', 'v priponki',
     ],
-    // Fork patch: German. Matched like the others (whole word, up to three more
-    // letters), so "anhang" also covers "anhangs", "anlage" covers "anlagen".
+    // German. Umlauts also written out ("angehaengt"). Regular expressions where a
+    // stem with any ending would catch too much: "Anhänger" (trailer) starts like
+    // "Anhänge", "anbeißen" like "anbei".
     de: [
-      'anhang', 'anhänge', 'angehängt', 'anbei', 'beigefügt', 'beiliegend', 'angefügt',
-      'anlage', 'im anhang', 'in der anlage', 'hänge ich', 'füge ich',
+      'angehängt', 'angehaengt', 'angehangen', 'anhängend', 'anhaengend',
+      'beigefügt', 'beigefuegt', 'angefügt', 'angefuegt', 'beiliegend',
+      /anbei/, /(?:datei|mail)?anhang(?:e?s)?/, /(?:datei|mail)?anh(?:ä|ae)ngen?/, /attachments?/,
+      /anzuh(?:ä|ae)ngen/, /(?:beizu|anzu|bei)f(?:ü|ue)gen/,
+      // "Anlage" is just as often an investment, a heating system or a park, so on
+      // its own it says nothing. Only the ways a letter refers to an enclosure.
+      /(?:in der|in den|als|siehe|s\.|laut|gem(?:ä|ae)(?:ß|ss)) anlagen?/, /anlagen?:/,
+      // Verbs whose second half goes to the end of the clause: "hänge ich die
+      // Liste an". The end matters ("ich hänge an dem Haus"), and so does the
+      // comma: "das hängt davon ab, ich rufe dich an".
+      /h(?:ä|ae)ngen? (?:(?:ich|wir) )?(?:dir|euch|ihnen)/,
+      ...[['h(?:ä|ae)ng(?:e|en|t)', 'an'], ['f(?:ü|ue)gen?', '(?:an|bei)'], ['legen?', 'bei'], ['lieg(?:t|en)', 'bei']]
+        .map(([verb, rest]) => new RegExp(`${verb}(?: [^.,;:!?\\n]{1,80})? ${rest}(?=[^\\S\\n]*(?:[.,;:!?)\\n–-]|$|(?:und|oder|sowie) ))`)),
     ],
     // French, with and without accents (many people type "piece jointe").
     // Phrases rather than "joint" alone, which is also an ordinary word.
@@ -50,28 +69,28 @@ const ComposeGuards = (() => {
     ],
   };
 
+  /** One list entry as a pattern. Unicode-aware: \b would treat "č" as a boundary
+   *  and match inside words. */
+  function pattern(entry) {
+    const body = entry instanceof RegExp
+      ? entry.source
+      : entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\p{L}{0,3}';
+    return new RegExp(`(^|[^\\p{L}])(?:${body.replace(/ /g, '\\s+')})([^\\p{L}]|$)`, 'iu');
+  }
+
   /**
    * Words that mean "attached" ANYWHERE in this text.
    *
-   * `lang` is Proofread's answer: 'en', 'sl', or anything falsy/'auto' for "not
-   * known yet", which scans everything — see the note above on why that is the
-   * safe direction to be wrong in.
+   * `lang` is Proofread's answer: a language code, or anything falsy/'auto' for
+   * "not known yet". `uiLang` is the language the app is shown in. Which lists
+   * that means is explained at the top.
    */
-  function mentionsAttachment(text, lang) {
-    const hay = ' ' + String(text || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+  function mentionsAttachment(text, lang, uiLang) {
+    // Line breaks stay: they end a clause as surely as a full stop.
+    const hay = String(text || '').normalize('NFC');
     if (!hay.trim()) return false;
-    const lists = ATTACH_WORDS[lang] ? [ATTACH_WORDS[lang]] : Object.values(ATTACH_WORDS);
-    for (const list of lists) {
-      for (const word of list) {
-        // Whole words only, so "prilog" does not fire on "prilognjen" — but a
-        // Slovene ending IS allowed to follow, which is what the stems above
-        // rely on. Unicode-aware: \b would treat "č" as a boundary and match
-        // inside words.
-        const re = new RegExp(`(^|[^\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\p{L}{0,3}([^\\p{L}]|$)`, 'iu');
-        if (re.test(hay)) return true;
-      }
-    }
-    return false;
+    const langs = ATTACH_WORDS[lang] ? new Set([lang, uiLang]) : Object.keys(ATTACH_WORDS);
+    return [...langs].some((l) => (ATTACH_WORDS[l] || []).some((entry) => pattern(entry).test(hay)));
   }
 
   /**
@@ -81,9 +100,9 @@ const ComposeGuards = (() => {
    * wrote "the invoice is attached" must not ask, because the sentence is not
    * this person's and the attachment was on the other message.
    */
-  function missingAttachment({ text, attachmentCount, lang }) {
+  function missingAttachment({ text, attachmentCount, lang, uiLang }) {
     if (attachmentCount > 0) return false;
-    return mentionsAttachment(text, lang);
+    return mentionsAttachment(text, lang, uiLang);
   }
 
   /**

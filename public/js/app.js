@@ -768,12 +768,13 @@ function allAccounts() {
  * "Move up" / "Move down" in each account's menu (showAccountMenu). This used
  * to be a separate edit mode behind a ↕ button next to Compose; with the
  * accounts drawn as stacks that each carry their own menu button, one step per
- * choice is easier to find than a mode, and it saves at once. */
+ * choice is easier to find than a mode, and it saves at once. Settings › Mail
+ * accounts has the same order to drag (settings.js#bindAccountDrag). */
 
 /** The full order to save, given `activeIds` — the ids of the rows actually on
  * screen, in the order they're now shown.
  *
- * Reorder mode only ever shows ACTIVE accounts, so a disabled one has no row to
+ * The sidebar only ever shows ACTIVE accounts, so a disabled one has no row to
  * drag and no say in the new sequence. Rather than sweeping those to the end
  * (which silently threw away a position the user had deliberately set, so
  * re-enabling the account left it stranded at the bottom), each keeps the exact
@@ -798,9 +799,26 @@ function mergedAccountOrder(activeIds) {
   return out;
 }
 
-/** Moves one account a step up (-1) or down (+1) among the visible ones and
- *  saves the new order straight away. Optimistic: the sidebar moves first, and
- *  goes back if the server refuses. */
+/** Saves a complete account order straight away. Optimistic: everything that
+ *  lists accounts follows at once, and goes back if the server refuses.
+ *  Resolves to whether it was saved. */
+async function saveAccountOrder(next) {
+  const before = state.settings.accountOrder;
+  state.settings.accountOrder = next;
+  renderAccounts();
+  try {
+    await saveServerSettings({ accountOrder: next });
+    return true;
+  } catch (e) {
+    // Unless a newer order has replaced this one meanwhile.
+    if (state.settings.accountOrder === next) state.settings.accountOrder = before;
+    renderAccounts();
+    toast('Could not save order: ' + e.message, 5000);
+    return false;
+  }
+}
+
+/** Moves one account a step up (-1) or down (+1) among the visible ones. */
 async function moveAccount(id, delta) {
   // Works purely on the visible rows; mergedAccountOrder folds the result back
   // into the full order, disabled accounts included.
@@ -809,29 +827,20 @@ async function moveAccount(id, delta) {
   const j = i + delta;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  const before = state.settings.accountOrder;
-  const next = mergedAccountOrder(ids);
-  state.settings.accountOrder = next;
-  renderAccounts();
-  try {
-    await saveServerSettings({ accountOrder: next });
-  } catch (e) {
-    state.settings.accountOrder = before;
-    renderAccounts();
-    toast('Could not save order: ' + e.message, 5000);
-  }
+  await saveAccountOrder(mergedAccountOrder(ids));
 }
 
 /** The two reorder entries for an account's menu, in the shared menu format
  *  (see openCtxMenu). Disabled at the ends rather than left out, so the menu
- *  keeps its shape and says why nothing moves. */
-function accountOrderMenuItems(accountId) {
+ *  keeps its shape and says why nothing moves. `across`: the accounts stand
+ *  side by side there (accountSwitcher.js), not one below the other. */
+function accountOrderMenuItems(accountId, { across = false } = {}) {
   const ids = activeAccounts().map((a) => a.id);
   const i = ids.indexOf(accountId);
   if (i < 0 || ids.length < 2) return [];
   return [
-    { label: 'Move up', icon: 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
-    { label: 'Move down', icon: 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
+    { label: across ? 'Move left' : 'Move up', icon: across ? 'chevron-left' : 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
+    { label: across ? 'Move right' : 'Move down', icon: across ? 'chevron-right' : 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
   ];
 }
 
@@ -1171,9 +1180,26 @@ async function openSmartInbox() {
   state.starredOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
-  AccountSwitcher.remember(target);
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
   else await openFolder('INBOX');
+}
+
+/** All inboxes was switched on or off, here or on another device: the ways in
+ *  come or go, and whoever is standing in it is taken to the first account. */
+async function applyUnifiedInbox(on) {
+  state.settings.unifiedInbox = on !== false;
+  renderSmartRows();
+  paintListTitle();
+  leaveUnifiedInbox();
+}
+
+/** Goes to the first account when the list is All inboxes and that is switched
+ *  off. A search over all accounts stays: it is not that view, only its result
+ *  is drawn in it. Returns whether it left. */
+function leaveUnifiedInbox() {
+  if (AccountSwitcher.allOn() || hasNoAccounts() || state.currentAccount !== 'all' || state.currentFolder !== 'INBOX' || state.query) return false;
+  switchAccount(AccountSwitcher.home());
+  return true;
 }
 
 async function openUnifiedSent() {
@@ -1188,8 +1214,9 @@ function renderSmartRows() {
   ul.innerHTML = '';
   // The calendar is on the rail, reachable with no mailbox at all.
   if (hasNoAccounts()) return;
-  // With one account its Inbox is the first folder of its tree already.
-  if (!singleAccount()) {
+  // With one account its Inbox is the first folder of its tree already; with
+  // several, All inboxes can be switched off (Settings › Mail accounts).
+  if (AccountSwitcher.allOn()) {
     const inbox = smartRow('inbox', 'all-inboxes', 'All inboxes', () => openSmartInbox(), { count: unreadTotal() });
     // "Mark all as read" for every account.
     const inboxMenu = (x, y) => showAccountMenu('all', x, y);
@@ -1224,7 +1251,7 @@ function paintViewsSection() {
 
 /** Folded, its header carries what "All inboxes" would show. */
 function paintViewsCount() {
-  setCount($('#btn-views-toggle'), $('#folder-list').hidden && !singleAccount() ? unreadTotal() : 0, { roll: true });
+  setCount($('#btn-views-toggle'), $('#folder-list').hidden && AccountSwitcher.allOn() ? unreadTotal() : 0, { roll: true });
 }
 
 /** Everything that decides what the account stacks LOOK like, apart from the
@@ -1389,7 +1416,6 @@ async function openAccountFolder(accountId, path) {
   // The starred filter stays behind with the folder it was set in — the next
   // one would look all but empty.
   if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
-  AccountSwitcher.visited(accountId);
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
 }
@@ -1501,7 +1527,7 @@ function listTitleInfo() {
   if (fixed[f]) return { title: I18n.t(fixed[f]) };
   if (cur === 'all') {
     if (f === '__SENT__') return { title: I18n.t('All sent') };
-    return { title: I18n.t(singleAccount() ? 'Inbox' : 'All inboxes'), unread: unreadTotal() };
+    return { title: I18n.t(singleAccount() ? 'Inbox' : AccountSwitcher.allOn() ? 'All inboxes' : 'All accounts'), unread: unreadTotal() };
   }
   const folder = (state.folders || []).find((x) => x.path === f);
   return {
@@ -1967,7 +1993,8 @@ function drawFaviconBadge(showBadge) {
   link.href = faviconCanvas.toDataURL('image/png');
 }
 
-async function switchAccount(id, target = 'INBOX') {
+/** `page` and `at` as in openFolder. */
+async function switchAccount(id, target = 'INBOX', page = 1, at = {}) {
   // Only when actually leaving "All inboxes" for a specific account — not
   // on every switch between two specific accounts, which should stay at
   // the same single "folder" depth for the hardware-back trap (see
@@ -1988,7 +2015,7 @@ async function switchAccount(id, target = 'INBOX') {
   // Something else was opened while the folders loaded: `target` is a path of
   // THIS account and must not be opened in that one.
   if (state.currentAccount !== id || state.currentFolder !== target) return;
-  await openFolder(target);
+  await openFolder(target, page, at);
 }
 
 const acctById = (id) => state.accounts.find((a) => a.id === id);
@@ -2701,7 +2728,7 @@ async function renameFolderPath(accountId, path, target, d) {
 function isArchivableFrom(path, accountId = state.currentAccount) {
   const a = acctById(accountId);
   if (!a || !path || path.startsWith('__')) return false;
-  return ![a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
+  return !isInArchive(path, accountId) && ![a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
     .filter(Boolean).includes(path);
 }
 
@@ -3197,8 +3224,26 @@ function refileFor(m, box) {
   const target = box === 'junk' ? acc.junkFolder : acc.archiveFolder;
   if (!target || !(box === 'junk' ? acc.hasJunk : acc.hasArchive)) return null;
   // `here` — the message is already in that folder, so the action is the way
-  // back rather than the way in. It is the same route either way.
-  return { box, target, folder, accountId, here: folder === target };
+  // back rather than the way in. It is the same route either way. A folder inside
+  // the Archive is the Archive too: a filter may have put it there.
+  return { box, target, folder, accountId, here: folder === target || (box === 'archive' && isInArchive(folder, acc.id)) };
+}
+
+/** Is this folder the account's Archive or one inside it? As scope.js#isInArchive
+ *  on the server. */
+function isInArchive(path, accountId = state.currentAccount) {
+  const a = acctById(accountId);
+  if (!a?.archiveFolder || a.archiveFolder.toUpperCase() === 'INBOX') return false;
+  return path === a.archiveFolder || String(path).startsWith(a.archiveFolder + (a.delimiter || '/'));
+}
+
+/** "Archived", or where to if a filter chose the folder (one for all of it). */
+function archivedText(accountId, moves) {
+  const targets = [...new Set(moves.map((mv) => mv.target))];
+  if (targets.length !== 1 || targets[0] === acctById(accountId || state.currentAccount)?.archiveFolder) return I18n.t(REFILE_TEXT.archive.doneTo);
+  const list = foldersOf(accountId || state.currentAccount) || [];
+  const f = list.find((x) => x.path === targets[0]);
+  return I18n.t('Archived in {folder}').replace('{folder}', () => (f ? folderPathLabel(f, list) : targets[0]));
 }
 
 const REFILE_TEXT = {
@@ -3271,14 +3316,24 @@ async function quickRefile(m, box) {
  */
 function offerUndoRefile(r, res) {
   const text = REFILE_TEXT[r.box];
-  const done = I18n.t(r.here ? text.doneBack : text.doneTo);
+  const done = r.box === 'archive' && !r.here ? archivedText(r.accountId, res?.moves || []) : I18n.t(r.here ? text.doneBack : text.doneTo);
   const moves = (res?.moves || []).filter((mv) => mv.uidMap);
   if (!moves.length) { toast(done); return; }
   toast(done, UNDO_MS, async () => {
     try {
       for (const mv of moves) {
         const landed = mv.uids.map((u) => mv.uidMap[u]).filter((u) => u !== undefined);
-        if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
+        if (!landed.length) continue;
+        // Taken out of a folder inside the Archive: back into that one.
+        if (r.here && r.folder !== r.target) { await trackMutation(API.move(mv.target, landed, r.folder, r.accountId, mv.validity)); continue; }
+        const back = await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
+        // The flags a filter set on the way are taken back as well.
+        for (const f of mv.restore || []) {
+          for (const to of back?.moves || []) {
+            const uids = f.uids.map((u) => to.uidMap?.[mv.uidMap[u]]).filter((u) => u !== undefined);
+            if (uids.length) await trackMutation(API.flags(to.target, uids, f.add, f.remove, r.accountId, to.validity));
+          }
+        }
       }
       scheduleReconcile();
       refreshOtherTree(r.accountId);
@@ -4484,19 +4539,22 @@ function paintSavedSearchCounts() {
   paintSavedSectionCount();
 }
 
-async function openFolder(path, page = 1) {
+/** `query`: a search to open the folder with. */
+async function openFolder(path, page = 1, { query = '' } = {}) {
+  // Not a place to go while All inboxes is switched off, only to search in.
+  if (path === 'INBOX' && !query && state.currentAccount === 'all' && !hasNoAccounts() && !AccountSwitcher.allOn()) return switchAccount(AccountSwitcher.home());
   // A search stayed active across folder/account switches otherwise — every
   // subsequent folder got silently filtered by whatever was last searched
   // for, showing "no messages" anywhere that search term doesn't happen to
   // match. Navigating to a folder (this function, always) is exactly the
   // "I'm done with those search results" signal, so drop it here rather
   // than relying on every call site to remember to.
-  state.query = '';
+  state.query = query;
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.savedSearchId = null;
   const searchInput = $('#search-input');
-  if (searchInput) searchInput.value = '';
+  if (searchInput) searchInput.value = query;
   updateSearchClearBtn();
   state.currentFolder = path;
   state.page = page;
@@ -4618,8 +4676,8 @@ async function openSavedSearch(s) {
     toast(I18n.t('That account is no longer available — edit this saved search in Settings.'), 6000);
     return;
   }
-  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX');
-  else await openFolder(s.folder || 'INBOX');
+  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX', 1, { query: s.query });
+  else await openFolder(s.folder || 'INBOX', 1, { query: s.query });
   state.savedSearchId = s.id;
   state.query = s.query;
   state.searchScope = 'folder';
@@ -6210,6 +6268,7 @@ function connectEvents() {
       state.settings.showMuted = !!s.showMuted;
       applyShowMuted();
       renderAccounts();
+      if ((s.unifiedInbox !== false) !== (state.settings.unifiedInbox !== false)) applyUnifiedInbox(s.unifiedInbox);
       // Both what the list may show and what the badges count just changed.
       if (mutedChanged) { state.page = 1; loadMessages(); refreshUnread(); }
     } catch { /* offline or logged out — next boot picks it up */ }
@@ -7866,8 +7925,8 @@ function navCollapseOneLevel() {
   if (state.selectMode) { setSelectMode(false); return true; }
   if (state.query) { endSearch(); return true; }
   if (inCalendar()) { openFolder('INBOX'); return true; }
-  //     The last stop is the view the app starts with: All inboxes, or the
-  //     account chosen in the switcher, whose own Inbox comes first.
+  //     The last stop is the view the app starts with: the first account's
+  //     Inbox.
   if (activeAccounts().length > 1) {
     const home = AccountSwitcher.home();
     if (state.currentAccount !== home) { switchAccount(home); return true; }
@@ -7957,7 +8016,7 @@ function endSearch() {
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.page = 1;
-  loadMessages();
+  if (!leaveUnifiedInbox()) loadMessages();
 }
 
 /** The folder column on a phone: a sheet from the bottom edge (mobil-02),
@@ -10287,6 +10346,9 @@ async function moveMenuPage(m, { title = 'Move' } = {}) {
 async function moveRowTo(m, target) {
   const { folder, accountId } = rowCtx(m);
   if (target === folder) return;
+  // Picking the Archive from the list is archiving like any other.
+  const archive = refileFor(m, 'archive');
+  if (archive && !archive.here && archive.target === target) return quickRefile(m, 'archive');
   const uids = rowUids(m);
   let res;
   try {
@@ -10314,7 +10376,17 @@ async function showMoveDialog(msg, listEntry, point = null) {
 
 /** Select mode's Move: every selected message to one folder of the current
  *  account. The batch logic is the one the old <select> ran on `change`. */
-function moveSelectionTo(target) { return actOnSelection({ op: 'move', target }); }
+function moveSelectionTo(target) {
+  const account = acct();
+  return account?.hasArchive && target === account.archiveFolder && !isInArchive(state.currentFolder)
+    ? archiveSelection(target) : actOnSelection({ op: 'move', target });
+}
+
+/** What is ticked into the Archive, leaving out what is in there already. */
+function archiveSelection(target) {
+  const only = (k) => { const { account, folder } = keyMailbox(k); return !isInArchive(folder, account || state.currentAccount); };
+  return actOnSelection({ op: 'refile', box: 'archive', target, only });
+}
 
 function showSelectionMoveMenu(btn) {
   // In "All inboxes" the selection can span accounts with different trees, so
@@ -10639,7 +10711,8 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
  * list changes, and only then does the work start.
  *
  * `refile` is Archive/Junk (`box`, and `target` for its folder): one request
- * keeps the way back per message, a large one is an ordinary move there.
+ * keeps the way back per message, a large one is an ordinary move there. Either
+ * way the server asks the filters for archiving (archiveRules.js).
  * `confirm: false` and `only` are for a drop on a folder (dragMove.js), which
  * has its own say on asking and leaves out what is in the target already.
  */
@@ -10683,7 +10756,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
 }
 
 /** One task per mail account — a task works in exactly one. */
-async function startSelectionTasks(keys, { op, target, add, remove }) {
+async function startSelectionTasks(keys, { op, box, target, add, remove }) {
   const byAccount = new Map();
   for (const key of keys) {
     const { account, folder } = keyMailbox(key);
@@ -10695,7 +10768,7 @@ async function startSelectionTasks(keys, { op, target, add, remove }) {
   for (const [account, boxes] of byAccount) {
     const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target)
       .map(([folder, uids]) => ({ folder, uids, uidv: API.uidvOf(folder, account) }));
-    if (groups.length) Tasks.add(await API.startJob(account, { op, groups, target, add, remove }));
+    if (groups.length) Tasks.add(await API.startJob(account, { op, box, groups, target, add, remove }));
   }
 }
 

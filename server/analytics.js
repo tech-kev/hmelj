@@ -281,12 +281,13 @@ export async function scanAccount(uKey, account, { full = false } = {}) {
  * it has one, else folder+uid), so a Gmail message carrying five labels counts
  * once, with one size, no matter how the scan scope changes later.
  * ------------------------------------------------------------------------- */
-const DEDUPED = `
+const deduped = (extra = '') => `
   SELECT COALESCE(email_id, folder || char(0) || uid) AS k,
          MAX(size) AS size, MIN(date) AS date, MIN(from_addr) AS from_addr,
          MIN(from_name) AS from_name, MIN(subject) AS subject,
-         MAX(bulk) AS bulk, MIN(seen) AS seen, MIN(folder) AS folder
+         MAX(bulk) AS bulk, MIN(seen) AS seen, MIN(folder) AS folder${extra}
     FROM analytics_messages WHERE user_key=? AND account_id=? GROUP BY k`;
+const DEDUPED = deduped();
 
 /**
  * Sortable columns, per table. A whitelist, not a passthrough: these names go
@@ -400,21 +401,31 @@ export function topSenders(uKey, accountId, { sort = 'bytes', dir = 'desc', limi
  *      that produced it. That message is what Unsubscribe acts on: its
  *      List-Unsubscribe is the sender's current one.
  *
+ * `open` and `archived` split the count by where the mail lies (`done`, from
+ * scope.js#doneFolders): neither archived nor thrown away, and archived. A
+ * message with several copies is open as long as one of them is. A sender with
+ * nothing open is one the person is through with.
+ *
  * Unbounded on purpose: the busiest real account has a few hundred bulk
  * senders, and sorting and filtering that many in the browser is instant.
  */
 const SUBSCRIPTION_WINDOW_MS = 90 * 24 * 3600e3;
-export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
+export function subscriptions(uKey, accountId, { unsubscribed = {}, done = {} } = {}) {
+  const { archive = [], away = [] } = done;
   const since = Date.now() - SUBSCRIPTION_WINDOW_MS;
   // `since` is bound FIRST: positional parameters follow the text, and the
-  // CASE sits in the SELECT list ahead of DEDUPED's own two placeholders.
+  // CASE sits in the SELECT list ahead of the subquery's own placeholders.
   const figures = db.prepare(`
     SELECT from_addr, MIN(from_name) AS from_name, COUNT(*) AS messages,
            SUM(bulk) AS bulkMessages,
            SUM(CASE WHEN date >= ? THEN 1 ELSE 0 END) AS recent,
-           MAX(date) AS lastDate, SUM(seen) AS seen, COALESCE(SUM(size), 0) AS bytes
-      FROM (${DEDUPED}) WHERE from_addr <> ''
-     GROUP BY from_addr HAVING SUM(bulk) > 0`).all(since, uKey, accountId);
+           MAX(date) AS lastDate, SUM(seen) AS seen, COALESCE(SUM(size), 0) AS bytes,
+           SUM(place = 2) AS open, SUM(place = 1) AS archived
+      FROM (${deduped(`,
+         MAX(CASE WHEN folder IN (SELECT value FROM json_each(?)) THEN 1
+                  WHEN folder IN (SELECT value FROM json_each(?)) THEN 0 ELSE 2 END) AS place`)}) WHERE from_addr <> ''
+     GROUP BY from_addr HAVING SUM(bulk) > 0`)
+    .all(since, JSON.stringify(archive), JSON.stringify(away), uKey, accountId);
 
   const newest = new Map(db.prepare(`
     SELECT from_addr, MAX(date) AS d, folder, uid
@@ -425,11 +436,13 @@ export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
 
   const rows = figures.map((f) => {
     const at = newest.get(f.from_addr);
-    const done = unsubscribed[String(f.from_addr).toLowerCase()];
+    const left = unsubscribed[String(f.from_addr).toLowerCase()];
     return {
       address: f.from_addr,
       name: f.from_name || '',
       messages: f.messages,
+      open: f.open,
+      archived: f.archived,
       // How many of `messages` carried List-Unsubscribe — what put the sender
       // on this list, shown as a detail rather than as the count.
       bulkMessages: f.bulkMessages,
@@ -442,9 +455,9 @@ export function subscriptions(uKey, accountId, { unsubscribed = {} } = {}) {
       lastBulkDate: at?.d || 0,
       folder: at?.folder || null,
       uid: at?.uid ?? null,
-      unsubscribedAt: done?.at || null,
+      unsubscribedAt: left?.at || null,
       // 'post' and 'mail' really left; 'open' only means the page was opened.
-      unsubscribedBy: done?.method || null,
+      unsubscribedBy: left?.method || null,
       // How this sender can be left: 'post' | 'mail' | 'open' | 'none', or null
       // while nobody has read its header yet (resolveUnsubscribe below).
       method: known.has(f.from_addr) ? (known.get(f.from_addr)?.method || 'none') : null,
