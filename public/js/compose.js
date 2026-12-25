@@ -3273,10 +3273,13 @@ const Compose = (() => {
         const host = ed?.querySelector(':scope > .' + BODY_CLASS) || ed;
         const clone = host.cloneNode(true);
         for (const drop of clone.querySelectorAll('.' + QUOTE_CLASS + ', .' + SIGNATURE_WRAP)) drop.remove();
+        // textContent runs lines together: "siehe Anhang" + "Gruß" would be one
+        // word, "AnhangGruß", and never be recognised.
+        for (const el of clone.querySelectorAll('br, div, p, li, tr, h1, h2, h3')) { el.before('\n'); el.after('\n'); }
         typed = clone.textContent || '';
       }
       if (!ComposeGuards.missingAttachment({
-        text: typed, attachmentCount: attachments.length, lang: Proofread.language?.() || 'auto',
+        text: typed, attachmentCount: attachments.length, lang: Proofread.language?.() || 'auto', uiLang: I18n.lang(),
       })) return true;
       return !!await Dialog.confirm(
         I18n.t('Your message mentions an attachment, but nothing is attached. Send it anyway?'),
