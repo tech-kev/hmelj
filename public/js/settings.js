@@ -2617,7 +2617,9 @@ const Settings = (() => {
       // than re-rendering the whole list and losing the scroll position.
       const mark = body().querySelector('.f-dirty');
       if (mark) mark.textContent = '';
-      toast(I18n.t('Filters saved') + ' ✓');
+      const back = filtersView === 'edit' && redirectsBack(filters.find((f) => f.id === editingFilterId));
+      if (back) toast(I18n.t('Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.').replace('{name}', () => back.name), 9000);
+      else toast(I18n.t('Filters saved') + ' ✓');
       return true;
     } catch (e) {
       toast('Save failed: ' + e.message);
@@ -2625,6 +2627,25 @@ const Settings = (() => {
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  /** Does this filter redirect to an address of that account? */
+  function redirectsTo(f, accountId) {
+    const bare = (x) => String(x || '').trim().toLowerCase().replace(/\+[^@]*(?=@)/, '');
+    const own = [allAccounts().find((a) => a.id === accountId)?.email,
+      ...(state.identities || []).filter((i) => i.accountId === accountId).map((i) => i.email)].filter(Boolean).map(bare);
+    return f.actions.some((a) => a.type === 'redirect' && String(a.value || '').split(/[,;]/).some((x) => own.includes(bare(x))));
+  }
+
+  /** Two filters that redirect to each other's mailbox. The server sends nothing
+   *  back to where it came from (server/redirectLoop.js); worth saying all the
+   *  same, since it is hardly what somebody meant to set up. */
+  function redirectsBack(f) {
+    if (!f?.enabled) return null;
+    const on = (x, id) => x.enabled && (!x.accountId || x.accountId === id);
+    const accts = allAccounts().map((a) => a.id);
+    return filters.find((other) => other.id !== f.id && accts.some((a) => on(f, a)
+      && accts.some((b) => b !== a && redirectsTo(f, b) && on(other, b) && redirectsTo(other, a)))) || null;
   }
 
   /** Why the filter in the editor cannot do anything useful yet, or ''. */
@@ -2636,6 +2657,7 @@ const Settings = (() => {
       const v = String(a.value || '').trim();
       if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
       if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
+      if (a.type === 'redirect' && f.accountId && redirectsTo(f, f.accountId)) return 'This filter would redirect to the same mailbox it watches. Choose another address.';
       if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
     }
     return '';

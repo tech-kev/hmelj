@@ -14,6 +14,7 @@ import * as sync from './sync.js';
 import * as cache from './cache.js';
 import * as events from './events.js';
 import { effectiveFrom, effectiveName } from './catchAll.js';
+import * as redirectLoop from './redirectLoop.js';
 // Only for an account that signs in instead of storing a password (Gmail).
 import * as oauth from './oauth.js';
 
@@ -235,6 +236,9 @@ export async function sendMail(payload) {
     mail.headers['Auto-Submitted'] = 'auto-replied';
     mail.headers['X-Auto-Response-Suppress'] = 'All';
   }
+
+  // A filter's redirect (server/redirectLoop.js).
+  if (/^[0-9a-f ]+$/.test(payload.redirectTrail || '')) mail.headers[redirectLoop.HEADER] = payload.redirectTrail;
 
   const prio = payload.priority || 'normal';
   if (prio !== 'normal') {

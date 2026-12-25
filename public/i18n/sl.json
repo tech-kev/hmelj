@@ -2207,7 +2207,9 @@
     "Not sent: {subject}. The message is in Scheduled mail.": "Ni poslano: {subject}. Sporočilo je pod »Načrtovano«.",
     "This message was not sent. Deleting it cannot be undone.": "To sporočilo ni bilo poslano. Brisanja ni mogoče razveljaviti.",
     "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.": "Neposlana sporočila so shranjena: {n}. Našli jih boste pod »Načrtovano«, ko bo račun spet na voljo.",
-    "It is kept in Scheduled mail.": "Shranjeno je pod »Načrtovano«."
+    "It is kept in Scheduled mail.": "Shranjeno je pod »Načrtovano«.",
+    "This filter would redirect to the same mailbox it watches. Choose another address.": "Ta filter bi preusmerjal v isti nabiralnik, ki ga nadzira. Izberite drug naslov.",
+    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Shranjeno. »{name}« preusmerja nazaj v ta nabiralnik: vsako sporočilo gre tja enkrat, nikoli nazaj."
   },
   "prefixes": [
     [

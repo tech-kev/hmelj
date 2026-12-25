@@ -111,6 +111,7 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
       auth: readAuthResults(parsed.headerLines, { authservId }),
       // What an auto-responder must check before answering (RFC 3834) — read
       // by server/outOfOffice.js#mayAnswer, never shown.
+      redirected: rawHeaderValue(parsed.headerLines, 'x-hmelj-redirected') || null, // server/redirectLoop.js
       autoSubmitted: rawHeaderValue(parsed.headerLines, 'auto-submitted') || null,
       precedence: rawHeaderValue(parsed.headerLines, 'precedence') || null,
       listId: rawHeaderValue(parsed.headerLines, 'list-id') || null,
