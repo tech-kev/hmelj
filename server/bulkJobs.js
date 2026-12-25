@@ -718,12 +718,12 @@ export function leftAt(entry, lastDate) {
   return (lastDate || 0) <= entry.at + GRACE_MS ? entry.at : null;
 }
 
-/** address -> 'unsubscribe' | 'delete' for this person's jobs still at work on
+/** address -> 'unsubscribe' | 'delete' | 'archive' for this person's jobs still at work on
  *  an account, so the Subscriptions page can say so after a reload too. */
 export function pendingSenders(userId, accountId) {
   const out = {};
   for (const job of jobs.activeFor(userId, accountId)) {
-    if (job.type === 'mail') for (const a of job.payload.senders || []) out[a] = 'delete';
+    if (job.type === 'mail') for (const a of job.payload.senders || []) out[a] = job.payload.op === 'move' ? 'archive' : 'delete';
     if (job.type !== 'unsubscribe') continue;
     const items = new Map(jobs.items(job.id, 'sender').map((i) => [i.key, i]));
     for (const s of job.payload.senders) {

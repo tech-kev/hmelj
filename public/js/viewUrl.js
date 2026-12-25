@@ -124,9 +124,10 @@ const ViewUrl = (() => {
   }
 
   /** The nearest view this login has: `accounts` are the ids that are there and
-   *  switched on, `start` is where the app opens by itself. Whether a folder
-   *  exists is asked later, once the account's folders are known (showList). */
-  function fit(v, { accounts, start }) {
+   *  switched on, `start` is where the app opens by itself, `allOn` whether All
+   *  inboxes is a place to go. Whether a folder exists is asked later, once the
+   *  account's folders are known (showList). */
+  function fit(v, { accounts, start, allOn = true }) {
     const list = (account, folder) => ({ ...v, account, folder, page: 1, filter: null, q: '', scope: 'folder', saved: null, mail: null });
     let out = v;
     const all = v.account === 'all';
@@ -135,9 +136,13 @@ const ViewUrl = (() => {
       out = list(start, isFixed(v.folder) ? v.folder : 'INBOX');
     } else if (all && start !== 'all' && accounts.length < 2) out = { ...v, account: start };
     if (out.account === 'all' ? !isFixed(out.folder) && out.folder !== 'INBOX' : out.folder === FIXED.sent) out = list(out.account, 'INBOX');
+    // Switched off it is still what a search over all accounts is shown in.
+    if (out.account === 'all' && out.folder === 'INBOX' && !out.q && !allOn) out = list(start, 'INBOX');
     if (out.mail?.folder && !accounts.includes(out.mail.account)) out = { ...out, mail: null };
     return out;
   }
+
+  const here = () => ({ accounts: activeAccounts().map((a) => a.id), start: AccountSwitcher.home(), allOn: AccountSwitcher.allOn() });
 
   /* ---------- the screen into the address ---------- */
 
@@ -277,7 +282,7 @@ const ViewUrl = (() => {
     const v = wanted;
     wanted = null;
     SinglePane.adoptEntry();
-    return v && fit(v, { accounts: activeAccounts().map((a) => a.id), start: AccountSwitcher.home() });
+    return v && fit(v, here());
   }
 
   /** The list is there; now what was open on top of it. From here on the address
@@ -318,7 +323,7 @@ const ViewUrl = (() => {
   const listOf = (v) => format({ ...v, mail: null, more: false, tasks: false, analytics: null, settings: null });
 
   async function go(asked) {
-    const v = fit(asked, { accounts: activeAccounts().map((a) => a.id), start: AccountSwitcher.home() });
+    const v = fit(asked, here());
     closeCtxMenu();
     Dialog.cancelTop();
     if (AttachmentViewer.isOpen()) AttachmentViewer.close();

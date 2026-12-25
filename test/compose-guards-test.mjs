@@ -75,7 +75,11 @@ ok(G.mentionsAttachment('V prilogi.', null), 'unknown language still catches Slo
 ok(G.mentionsAttachment('V prilogi.', 'auto'), "and so does 'auto'");
 ok(G.mentionsAttachment('See attached.', null), 'unknown language still catches English');
 ok(G.mentionsAttachment('V prilogi.', 'en') === false,
-  'but a CONFIDENT wrong language does narrow it — detection saying "en" is a real answer, not a shrug');
+  'but a CONFIDENT language does narrow it — detection saying "en" is a real answer, not a shrug');
+ok(G.mentionsAttachment('V prilogi.', 'en', 'sl'), '…except for the language the app is shown in, which is always read as well');
+ok(G.mentionsAttachment('Meeting Agenda anbei', 'en', 'de'), 'a short German mail taken for English still asks (German app)');
+ok(G.mentionsAttachment('See attached.', 'de', 'en') && G.mentionsAttachment('See attached.', 'en', 'de'), 'and the other way round');
+ok(!G.mentionsAttachment('Der Pfad stimmt nicht mehr.', 'auto'), '"Pfad" is not the English "PFA"');
 
 console.log('\nthe decision itself');
 ok(G.missingAttachment({ text: 'V prilogi je račun.', attachmentCount: 0, lang: 'sl' }) === true,
@@ -110,12 +114,34 @@ ok(G.replyAllWouldAdd({}).length === 0, 'nothing in, nothing out');
 ok(G.replyAllWouldAdd({ to: ['plain@example.com'], mine: [] })[0] === 'plain@example.com',
   'plain strings work as well as address objects');
 
-console.log('\nGerman (fork patch)');
-for (const s of [
+console.log('\nGerman');
+for (const t of [
   'Im Anhang findest du die Rechnung.', 'Anbei das Angebot.', 'Die Unterlagen habe ich angehängt.',
-  'Siehe beigefügte Datei.', 'Hiermit hänge ich dir die Liste an.', 'Details in der Anlage.',
-]) ok(G.mentionsAttachment(s, 'de'), JSON.stringify(s));
-for (const s of ['Unsere Solaranlage läuft gut.', 'Bis morgen, viele Grüße']) ok(!G.mentionsAttachment(s, 'de'), JSON.stringify(s) + ' — no false alarm');
+  'Siehe beigefügte Datei.', 'Hiermit hänge ich dir die Liste an.', 'Siehe Anhang', 'Die Anhänge sind etwas größer.',
+  'Die angehängte Datei bitte prüfen.', 'Bitte den angehängten Vertrag unterschreiben.', 'Ein angehängter Plan hilft.',
+  'Anhängend die Fotos.', 'Die Datei ist angehangen.', 'Mit beigefügtem Formular.', 'Rechnung ist beigefügt',
+  'Ich hänge die Liste von gestern noch schnell an.', 'Ich hänge die Liste an\nGruß Kevin', 'Hänge das Protokoll an und melde mich morgen.',
+  'Ich hänge dir Rechnung, Vertrag und Liste an.', 'Wir hängen Ihnen die Unterlagen gern noch einmal an.',
+  'Ich füge die Kopie bei.', 'Den Vertrag füge ich an.', 'Die Rechnung lege ich bei.', 'Die Rechnung liegt bei.',
+  'Ich habe vergessen, die Datei anzuhängen.', 'Siehe PDF-Anhang', 'Details im Dateianhang.', 'siehe Attachment',
+  'Die Fotos habe ich angehaengt.', 'Rechnung ist beigefuegt.', 'Ich haenge die Datei an.', 'Beiliegend der Vertrag.',
+  'Details in der\nAnlage.', 'Siehe Anlage 2', 'Als Anlage erhalten Sie den Bescheid.', 'Anlage: Rechnung', 'gemäß Anlage',
+  'Die Anha\u0308nge folgen.', // decomposed umlaut, as macOS pastes it
+]) ok(G.mentionsAttachment(t, 'de'), JSON.stringify(t));
+for (const t of [
+  'Unsere Solaranlage läuft gut.', 'Bis morgen, viele Grüße', 'Der Anhänger steht vor der Tür.', 'Ich bringe den Kettenanhänger mit.',
+  'Er ist Anhänger des Vereins, wie alle Anhängern dort.', 'Das kann vom Wetter abhängen.', 'Das hängt davon ab, ich rufe dich morgen an.',
+  'Den Termin füge ich hinzu.', 'Ich füge dich zur Gruppe hinzu.', 'Ich hänge an dem alten Haus.', 'Das Bild hänge ich an die Wand.',
+  'Ich hänge gerade im Stau, rufe dich gleich an.', 'Der Preis liegt bei 20 Euro.', 'Die Entscheidung liegt bei dir.',
+  'Im Zusammenhang mit gestern.', 'Das Verfahren ist anhängig.', 'Die Fische wollen nicht anbeißen.', 'Fängst du morgen an?',
+]) ok(!G.mentionsAttachment(t, 'de'), JSON.stringify(t) + ' — no false alarm');
+// "Anlage" is a decision, not an accident: alone it is a heating system, a park or
+// an investment, so it only counts in the phrases a letter uses for enclosures.
+for (const t of ['Die Anlage läuft wieder.', 'Eine Anlage in Aktien ist mir zu unsicher.', 'Die Anlagen im Park sind schön.', 'Unsere Geldanlage']) {
+  ok(!G.mentionsAttachment(t, 'de'), JSON.stringify(t) + ' — "Anlage" alone says nothing');
+}
+ok(G.mentionsAttachment('Es gab eine Störung in der Anlage.', 'de'),
+  '"in der Anlage" DOES fire for a machine too — accepted, it is the most common phrase for an enclosure');
 ok(G.mentionsAttachment('Anbei die Datei.'), 'German is found when the language is not settled (auto)');
 
 console.log('\nFrench');

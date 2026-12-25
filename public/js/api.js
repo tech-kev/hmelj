@@ -330,8 +330,8 @@ const API = {
   },
   // Composer spell checking (server/proofread.js). Word-level, not
   // document-level: {words:[...], language} in, {language, bad:{word:[…]}} out.
-  // {warm:true} instead of `words` just asks the server to start loading its
-  // dictionaries. Not account-scoped — it's the user's own vocabulary, and the
+  // {suggest:'word', language} asks for corrections of one word instead, and
+  // {warm:true} just has the server start loading its dictionaries. Not account-scoped — it's the user's own vocabulary, and the
   // message body never leaves the browser.
   proofread: (body) => API.post('/api/proofread', body),
   // The user's own activity log (Settings → Log; server/userLog.js). Paginated

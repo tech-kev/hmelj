@@ -2328,8 +2328,13 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   color: var(--text-dim); padding: 2px 4px; line-height: 1; letter-spacing: -2px;
 }
 .f-drag:hover { color: var(--text); }
-.f-row.dragging { opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.35); position: relative; z-index: 2; cursor: grabbing; }
-.f-row.dragging .f-drag { cursor: grabbing; }
+.f-row.dragging, .ac-card.dragging { opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.35); position: relative; z-index: 2; cursor: grabbing; }
+.f-row.dragging .f-drag, .ac-card.dragging .f-drag { cursor: grabbing; }
+/* Tall and full of text: see-through, it would mix with the card below it. */
+.ac-card.dragging { opacity: 1; background: var(--surface); }
+.f-drag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+/* A finger needs more than the glyph; the margin keeps the row as it was. */
+@media (pointer: coarse) { .ac-card .f-drag { padding: 12px 14px; margin: -12px -8px -12px -14px; } }
 /* The Filters tab renders straight into .modal-body, not into a .card — and
    the flex that lays a `.row` out is scoped to `.card .row`, so these two bars
    need their own. Save sits bottom-right under the whole list (and everything
@@ -2741,6 +2746,9 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    wide. Each sender is a small card instead, at every width: name and address
    across the whole first line, the numbers and the buttons on the second. */
 .an-sortbar.an-sortbar-always { display: flex; max-width: 28em; }
+.an-sub-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 0 0 8px; }
+.an-sub-top .an-sortbar { flex: 1 1 18em; margin: 0; }
+.an-sub-done { margin-left: auto; min-height: 32px; }
 .an-sub-list { border: 1px solid var(--border); border-radius: 8px; }
 .an-sub-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
@@ -4640,6 +4648,10 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
 #settings-modal .set-page-titles { flex: 1; min-width: 0; }
 #settings-modal .set-page-titles h2 { overflow-wrap: anywhere; hyphens: auto; margin: 0; font-size: calc(21px * var(--ui-scale)); font-weight: 700; line-height: 1.2; }
 #settings-modal .set-page-titles p { margin: 4px 0 0; color: var(--text-dim); }
+#settings-modal .set-page-titles .set-scope { font-size: calc(13px * var(--ui-scale)); }
+#settings-modal .set-scope:empty { display: none; }
+#settings-modal .set-device { display: inline-block; white-space: nowrap; vertical-align: middle; }
+#settings-modal .set-theme-note .set-device { margin: 0 4px 0 0; }
 #settings-modal .set-page-head .icon-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--text-dim); font-size: 20px; flex: none; }
 #settings-modal .set-back { display: none; }
 #settings-modal #settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 32px 24px; }
@@ -5284,6 +5296,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .an-subbar-acts { margin-left: 0; width: 100%; }
   .an-subbar-acts .btn-sm { flex: 1 1 auto; min-height: 40px; }
   .an-sub-acts { width: 100%; }
+  .an-sub-done { margin-left: 0; min-height: 40px; }
 }
 
 /* ===== Settings → Notifications (notifications.js) =====

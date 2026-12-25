@@ -768,12 +768,13 @@ function allAccounts() {
  * "Move up" / "Move down" in each account's menu (showAccountMenu). This used
  * to be a separate edit mode behind a ↕ button next to Compose; with the
  * accounts drawn as stacks that each carry their own menu button, one step per
- * choice is easier to find than a mode, and it saves at once. */
+ * choice is easier to find than a mode, and it saves at once. Settings › Mail
+ * accounts has the same order to drag (settings.js#bindAccountDrag). */
 
 /** The full order to save, given `activeIds` — the ids of the rows actually on
  * screen, in the order they're now shown.
  *
- * Reorder mode only ever shows ACTIVE accounts, so a disabled one has no row to
+ * The sidebar only ever shows ACTIVE accounts, so a disabled one has no row to
  * drag and no say in the new sequence. Rather than sweeping those to the end
  * (which silently threw away a position the user had deliberately set, so
  * re-enabling the account left it stranded at the bottom), each keeps the exact
@@ -798,9 +799,26 @@ function mergedAccountOrder(activeIds) {
   return out;
 }
 
-/** Moves one account a step up (-1) or down (+1) among the visible ones and
- *  saves the new order straight away. Optimistic: the sidebar moves first, and
- *  goes back if the server refuses. */
+/** Saves a complete account order straight away. Optimistic: everything that
+ *  lists accounts follows at once, and goes back if the server refuses.
+ *  Resolves to whether it was saved. */
+async function saveAccountOrder(next) {
+  const before = state.settings.accountOrder;
+  state.settings.accountOrder = next;
+  renderAccounts();
+  try {
+    await saveServerSettings({ accountOrder: next });
+    return true;
+  } catch (e) {
+    // Unless a newer order has replaced this one meanwhile.
+    if (state.settings.accountOrder === next) state.settings.accountOrder = before;
+    renderAccounts();
+    toast('Could not save order: ' + e.message, 5000);
+    return false;
+  }
+}
+
+/** Moves one account a step up (-1) or down (+1) among the visible ones. */
 async function moveAccount(id, delta) {
   // Works purely on the visible rows; mergedAccountOrder folds the result back
   // into the full order, disabled accounts included.
@@ -809,29 +827,20 @@ async function moveAccount(id, delta) {
   const j = i + delta;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  const before = state.settings.accountOrder;
-  const next = mergedAccountOrder(ids);
-  state.settings.accountOrder = next;
-  renderAccounts();
-  try {
-    await saveServerSettings({ accountOrder: next });
-  } catch (e) {
-    state.settings.accountOrder = before;
-    renderAccounts();
-    toast('Could not save order: ' + e.message, 5000);
-  }
+  await saveAccountOrder(mergedAccountOrder(ids));
 }
 
 /** The two reorder entries for an account's menu, in the shared menu format
  *  (see openCtxMenu). Disabled at the ends rather than left out, so the menu
- *  keeps its shape and says why nothing moves. */
-function accountOrderMenuItems(accountId) {
+ *  keeps its shape and says why nothing moves. `across`: the accounts stand
+ *  side by side there (accountSwitcher.js), not one below the other. */
+function accountOrderMenuItems(accountId, { across = false } = {}) {
   const ids = activeAccounts().map((a) => a.id);
   const i = ids.indexOf(accountId);
   if (i < 0 || ids.length < 2) return [];
   return [
-    { label: 'Move up', icon: 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
-    { label: 'Move down', icon: 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
+    { label: across ? 'Move left' : 'Move up', icon: across ? 'chevron-left' : 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
+    { label: across ? 'Move right' : 'Move down', icon: across ? 'chevron-right' : 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
   ];
 }
 
@@ -1171,9 +1180,26 @@ async function openSmartInbox() {
   state.starredOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
-  AccountSwitcher.remember(target);
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
   else await openFolder('INBOX');
+}
+
+/** All inboxes was switched on or off, here or on another device: the ways in
+ *  come or go, and whoever is standing in it is taken to the first account. */
+async function applyUnifiedInbox(on) {
+  state.settings.unifiedInbox = on !== false;
+  renderSmartRows();
+  paintListTitle();
+  leaveUnifiedInbox();
+}
+
+/** Goes to the first account when the list is All inboxes and that is switched
+ *  off. A search over all accounts stays: it is not that view, only its result
+ *  is drawn in it. Returns whether it left. */
+function leaveUnifiedInbox() {
+  if (AccountSwitcher.allOn() || hasNoAccounts() || state.currentAccount !== 'all' || state.currentFolder !== 'INBOX' || state.query) return false;
+  switchAccount(AccountSwitcher.home());
+  return true;
 }
 
 async function openUnifiedSent() {
@@ -1188,8 +1214,9 @@ function renderSmartRows() {
   ul.innerHTML = '';
   // The calendar is on the rail, reachable with no mailbox at all.
   if (hasNoAccounts()) return;
-  // With one account its Inbox is the first folder of its tree already.
-  if (!singleAccount()) {
+  // With one account its Inbox is the first folder of its tree already; with
+  // several, All inboxes can be switched off (Settings › Mail accounts).
+  if (AccountSwitcher.allOn()) {
     const inbox = smartRow('inbox', 'all-inboxes', 'All inboxes', () => openSmartInbox(), { count: unreadTotal() });
     // "Mark all as read" for every account.
     const inboxMenu = (x, y) => showAccountMenu('all', x, y);
@@ -1224,7 +1251,7 @@ function paintViewsSection() {
 
 /** Folded, its header carries what "All inboxes" would show. */
 function paintViewsCount() {
-  setCount($('#btn-views-toggle'), $('#folder-list').hidden && !singleAccount() ? unreadTotal() : 0, { roll: true });
+  setCount($('#btn-views-toggle'), $('#folder-list').hidden && AccountSwitcher.allOn() ? unreadTotal() : 0, { roll: true });
 }
 
 /** Everything that decides what the account stacks LOOK like, apart from the
@@ -1389,7 +1416,6 @@ async function openAccountFolder(accountId, path) {
   // The starred filter stays behind with the folder it was set in — the next
   // one would look all but empty.
   if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
-  AccountSwitcher.visited(accountId);
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
 }
@@ -1501,7 +1527,7 @@ function listTitleInfo() {
   if (fixed[f]) return { title: I18n.t(fixed[f]) };
   if (cur === 'all') {
     if (f === '__SENT__') return { title: I18n.t('All sent') };
-    return { title: I18n.t(singleAccount() ? 'Inbox' : 'All inboxes'), unread: unreadTotal() };
+    return { title: I18n.t(singleAccount() ? 'Inbox' : AccountSwitcher.allOn() ? 'All inboxes' : 'All accounts'), unread: unreadTotal() };
   }
   const folder = (state.folders || []).find((x) => x.path === f);
   return {
@@ -4485,9 +4511,14 @@ function paintSavedSearchCounts() {
   paintSavedSectionCount();
 }
 
-/** `at` is for coming back to a view (viewUrl.js): the search it had, or the
- *  calendar's view and day. */
+/** The last argument opens the folder with something already in it: a search
+ *  (`query`, its `scope`, the id of the `saved` one), or the calendar's view and
+ *  day (viewUrl.js). */
 async function openFolder(path, page = 1, { query = '', scope = 'folder', saved = null, calendar = null } = {}) {
+  // Not a place to go while All inboxes is switched off, only to search in. With
+  // every account disabled there is no other one to go to.
+  const start = AccountSwitcher.home();
+  if (path === 'INBOX' && !query && !saved && state.currentAccount === 'all' && start !== 'all' && !AccountSwitcher.allOn()) return switchAccount(start);
   // A search stayed active across folder/account switches otherwise — every
   // subsequent folder got silently filtered by whatever was last searched
   // for, showing "no messages" anywhere that search term doesn't happen to
@@ -4622,8 +4653,8 @@ async function openSavedSearch(s) {
     toast(I18n.t('That account is no longer available — edit this saved search in Settings.'), 6000);
     return;
   }
-  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX');
-  else await openFolder(s.folder || 'INBOX');
+  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX', 1, { query: s.query });
+  else await openFolder(s.folder || 'INBOX', 1, { query: s.query });
   state.savedSearchId = s.id;
   state.query = s.query;
   state.searchScope = 'folder';
@@ -6217,6 +6248,7 @@ function connectEvents() {
       state.settings.showMuted = !!s.showMuted;
       applyShowMuted();
       renderAccounts();
+      if ((s.unifiedInbox !== false) !== (state.settings.unifiedInbox !== false)) applyUnifiedInbox(s.unifiedInbox);
       // Both what the list may show and what the badges count just changed.
       if (mutedChanged) { state.page = 1; loadMessages(); refreshUnread(); }
     } catch { /* offline or logged out — next boot picks it up */ }
@@ -7873,8 +7905,8 @@ function navCollapseOneLevel() {
   if (state.selectMode) { setSelectMode(false); return true; }
   if (state.query) { endSearch(); return true; }
   if (inCalendar()) { openFolder('INBOX'); return true; }
-  //     The last stop is the view the app starts with: All inboxes, or the
-  //     account chosen in the switcher, whose own Inbox comes first.
+  //     The last stop is the view the app starts with: the first account's
+  //     Inbox.
   if (activeAccounts().length > 1) {
     const home = AccountSwitcher.home();
     if (state.currentAccount !== home) { switchAccount(home); return true; }
@@ -7969,7 +8001,7 @@ function endSearch() {
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.page = 1;
-  loadMessages();
+  if (!leaveUnifiedInbox()) loadMessages();
 }
 
 /** The folder column on a phone: a sheet from the bottom edge (mobil-02),
@@ -11338,9 +11370,7 @@ async function startMail() {
   // active[0]?.id falls back to 'all' when every account is disabled — an
   // edge case, but must not crash (unified view over zero accounts just
   // shows nothing, rather than throwing on active[0] being undefined).
-  // The account chosen last on this device (accountSwitcher.js), or All
-  // inboxes when that was the choice, or nothing was ever chosen.
-  // Unless the address says what was open before (viewUrl.js).
+  // The first account, unless the address says what was open (viewUrl.js).
   const view = ViewUrl.start();
   state.currentAccount = view ? view.account : AccountSwitcher.home();
   API.account = state.currentAccount === 'all' ? null : state.currentAccount;

@@ -62,7 +62,8 @@ Sende eine Testbenachrichtigung. Neben jedem Gerät steht dann, was daraus gewor
 
 | Meldung | Bedeutung |
 |---|---|
-| Auf diesem Gerät angezeigt | Alles in Ordnung. Fehlt nur eine bestimmte Mail, sind Ruhezeit oder ein stummer Ordner der wahrscheinlichste Grund. |
+| Auf diesem Gerät angekommen | Der Browser hat die Meldung an das System übergeben. Ist trotzdem nichts zu sehen, hält das System sie zurück: Benachrichtigungen für den Browser erlauben und „Nicht stören“ oder den Fokus ausschalten. Den genauen Weg zeigt Hmelj unter dem Gerät. |
+| Auf diesem Gerät angezeigt (App) | Alles in Ordnung. Fehlt nur eine bestimmte Mail, sind Ruhezeit oder ein stummer Ordner der wahrscheinlichste Grund. |
 | Vom Push-Dienst angenommen, aber vom Gerät nicht bestätigt | Das Gerät ist aus, offline, oder der Browser läuft nicht. Sonst die Benachrichtigungen im Betriebssystem prüfen („Nicht stören“, Fokus). Über Firebase steht das immer hier, weil die App es dann nicht zurückmeldet. |
 | Nicht verbunden (App) | App öffnen. Passiert es öfter, die Hintergrundaktivität erlauben (siehe oben). |
 | Nicht zugestellt: Der Server erreicht den Push-Dienst nicht | Der Server braucht ausgehende https-Verbindungen, zum Beispiel zu `fcm.googleapis.com`, `updates.push.services.mozilla.com` und `web.push.apple.com`. |

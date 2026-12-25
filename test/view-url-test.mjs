@@ -15,7 +15,7 @@ const SEP = '\u0000';
 const tick = () => new Promise((r) => { setTimeout(r, 0); });
 
 /** A tab: its history, its sessionStorage, and as much of the app as is asked. */
-function tab({ hash = '', user = null, stored = {}, accounts = ['a', 'b'], home = 'all', folders = ['INBOX', 'Projekte/2026'], rows = [], missing = false, pane = 'off', phone = false } = {}) {
+function tab({ hash = '', user = null, stored = {}, accounts = ['a', 'b'], home = 'all', allOn = true, folders = ['INBOX', 'Projekte/2026'], rows = [], missing = false, pane = 'off', phone = false } = {}) {
   const stack = [{ state: null, hash }]; let at = 0; let backs = 0;
   const session = new Map(Object.entries(stored));
   const calls = [];
@@ -37,7 +37,7 @@ function tab({ hash = '', user = null, stored = {}, accounts = ['a', 'b'], home 
     },
     sessionStorage: { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, v), removeItem: (k) => session.delete(k) },
     $$: () => [], activeAccounts: () => state.accounts, hasNoAccounts: () => !state.accounts.length, isMobileViewport: () => phone,
-    AccountSwitcher: { home: () => home }, SinglePane: { returning: () => false, adoptEntry() {}, forgetStaleEntry() {} },
+    AccountSwitcher: { home: () => home, allOn: () => allOn }, SinglePane: { returning: () => false, adoptEntry() {}, forgetStaleEntry() {} },
     Settings: layer('settings'), Analytics: layer('analytics'), Tasks: { ...layer('tasks'), isOpen: () => false },
     Calendar: { where: () => ({ view: 'week', date: null }) }, AttachmentViewer: { isOpen: () => false }, Dialog: { cancelTop: () => false },
     makeRowKey: (a, f, u) => [a, f, u].join(SEP), rowKey: (m) => [m.account.id, m.folder, m.uid].join(SEP),
@@ -110,6 +110,10 @@ console.log('\nwhat this login does not have');
   eq(V.fit(V.parse('#/a/~sent'), two).folder, 'INBOX', 'nor has one account the common Sent');
   eq(V.fit(V.parse('#/all/INBOX?q=x'), { accounts: ['a'], start: 'a' }), view({ account: 'a', q: 'x' }), 'one account left: its inbox');
   eq(V.fit(V.parse('#/a/INBOX'), { accounts: [], start: 'all' }).account, 'all', 'none left');
+  const off = { accounts: ['a', 'b'], start: 'a', allOn: false };
+  eq(V.fit(V.parse('#/all/INBOX?page=3&mail=9&of=b&settings=general'), off), view({ account: 'a', settings: 'general' }), 'All inboxes switched off: the first account');
+  eq(V.fit(V.parse('#/all/INBOX?q=x&saved=7'), off), view({ q: 'x', saved: '7' }), 'but a search over all accounts stays');
+  eq(['~today', '~sent', '~calendar'].map((f) => V.fit(V.parse('#/all/' + f), off).account), ['all', 'all', 'all'], 'and so do the views that never belonged to one account');
 }
 
 console.log('\nopening it');
