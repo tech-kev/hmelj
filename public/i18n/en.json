@@ -2290,7 +2290,9 @@
     "An event can repeat 1 to 999 times": "An event can repeat 1 to 999 times",
     "The repeat ends before it begins": "The repeat ends before it begins",
     "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "A repeating Microsoft or Exchange event cannot be moved to another calendar.",
-    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well."
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "The folder is read again. The mailbox analysis has to scan it once more."
   },
   "prefixes": [
     [

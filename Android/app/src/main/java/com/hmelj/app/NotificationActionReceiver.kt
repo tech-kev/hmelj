@@ -47,8 +47,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val folder = intent.getStringExtra(EXTRA_FOLDER) ?: return
         val uid = intent.getStringExtra(EXTRA_UID) ?: return
         val accountId = intent.getStringExtra(EXTRA_ACCOUNT)
+        val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID)
 
-        MailActionWorker.enqueue(context.applicationContext, action, accountId, folder, uid, notificationId)
+        MailActionWorker.enqueue(context.applicationContext, action, accountId, folder, uid, messageId, notificationId)
     }
 
     companion object {
@@ -66,6 +67,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val EXTRA_ACCOUNT = "codexa_mail_account"
         const val EXTRA_FOLDER = "codexa_mail_folder"
         const val EXTRA_UID = "codexa_mail_uid"
+        /** Finds the message when it has moved since. Absent from an older server. */
+        const val EXTRA_MESSAGE_ID = "hmelj_mail_message_id"
         const val EXTRA_NOTIFICATION_ID = "codexa_mail_notification_id"
         const val EXTRA_CALENDAR = "hmelj_calendar_id"
         /** The occurrence's start, as epoch milliseconds in a string — a Long
@@ -91,12 +94,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
             accountId: String?,
             folder: String,
             uid: String,
+            messageId: String?,
         ): PendingIntent {
             val intent = Intent(context, NotificationActionReceiver::class.java).apply {
                 putExtra(EXTRA_ACTION, action)
                 putExtra(EXTRA_ACCOUNT, accountId)
                 putExtra(EXTRA_FOLDER, folder)
                 putExtra(EXTRA_UID, uid)
+                putExtra(EXTRA_MESSAGE_ID, messageId)
                 putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             }
             return PendingIntent.getBroadcast(

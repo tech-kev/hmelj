@@ -27,6 +27,7 @@
 import * as imap from './mailClient.js';
 import { db } from './cache.js';
 import * as cache from './cache.js';
+import * as uidValidity from './uidValidity.js';
 import { isLabelOverlapProne } from './scope.js';
 import { rewriteQuery, parseSize, dateWindow, fold } from './searchQuery.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
@@ -97,6 +98,14 @@ const insertStmt = db.prepare(`
     email_id=excluded.email_id, from_addr=excluded.from_addr, from_name=excluded.from_name,
     subject=excluded.subject, date=excluded.date, size=excluded.size, seen=excluded.seen, bulk=excluded.bulk
 `);
+
+// A renumbered folder: its rows name other messages now, and this page deletes by
+// them. Its mark goes too, so the next scan reads the folder from the start.
+uidValidity.onRenumbered((uKey, accountId, folder) => {
+  for (const t of ['analytics_messages', 'analytics_scan_state', 'analytics_unsub']) {
+    db.prepare(`DELETE FROM ${t} WHERE user_key=? AND account_id=? AND folder=?`).run(uKey, accountId, folder);
+  }
+});
 
 const insertBatch = db.transaction((rows) => {
   for (const r of rows) insertStmt.run(r);
@@ -203,7 +212,7 @@ export async function scanAccount(uKey, account, { full = false } = {}) {
       // new UIDs only, so "not seen" means nothing to it).
       const seen = full ? new Set() : null;
       try {
-        await imap.scanMessages(f.path, {
+        const scan = () => imap.scanMessages(f.path, {
           sinceUid: maxUid,
           onBatch: async (rows, scanned, total) => {
             if (state.cancel) throw new Error('cancelled');
@@ -222,6 +231,11 @@ export async function scanAccount(uKey, account, { full = false } = {}) {
             state.folderTotal = total;
             state.scanned += rows.length;
           },
+        });
+        await scan().catch((e) => {
+          if (!e.renumbered) throw e;
+          maxUid = 0;
+          return scan();
         });
         // This folder is fully re-read, so anything still indexed for it that
         // the server didn't return is gone (deleted elsewhere, moved, expunged)
@@ -699,10 +713,10 @@ export async function deleteMatching(uKey, account, req = {}) {
 
   let deleted = 0;
   let action = null;
-  for (const { folder, uids } of groups) {
+  for (const { folder, uids, uidv } of groups) {
     for (let i = 0; i < uids.length; i += DELETE_CHUNK) {
       const chunk = uids.slice(i, i + DELETE_CHUNK);
-      const result = await imap.deleteMessages(folder, chunk);
+      const result = await uidValidity.holdTo(account.id, folder, uidv, () => imap.deleteMessages(folder, chunk));
       action = result?.action || action;
       // Mirror into the normal message cache exactly as the ordinary delete
       // route does, so open mail views don't keep showing what's now gone.
@@ -728,7 +742,11 @@ export async function deleteMatching(uKey, account, req = {}) {
 export function planDelete(uKey, accountId, { filter, selection, skipFolders = [] } = {}) {
   let targets;
   if (Array.isArray(selection) && selection.length) {
-    targets = selection.map((s) => ({ folder: String(s.folder), uid: cache.uidKey(s.uid) }));
+    // Only what the index still holds: a page left open may list rows of a folder
+    // that has been renumbered since, or mail that is long gone.
+    const has = db.prepare('SELECT 1 FROM analytics_messages WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
+    targets = selection.map((s) => ({ folder: String(s.folder), uid: cache.uidKey(s.uid) }))
+      .filter((t) => has.get(uKey, accountId, t.folder, t.uid));
   } else if (filter) {
     const { sql, params } = buildWhere(uKey, accountId, filter);
     targets = db.prepare(`SELECT folder, uid FROM analytics_messages WHERE ${sql}`).all(...params);
@@ -752,7 +770,7 @@ export function planDelete(uKey, accountId, { filter, selection, skipFolders = [
     messages: targets.length,
     bytes,
     folders: [...byFolder].map(([folder, uids]) => ({ folder, messages: uids.length })),
-    groups: [...byFolder].map(([folder, uids]) => ({ folder, uids: uids.map((u) => cache.uidOut(u)) })),
+    groups: [...byFolder].map(([folder, uids]) => ({ folder, uids: uids.map((u) => cache.uidOut(u)), uidv: uidValidity.current(uKey, accountId, folder) })),
   };
 }
 

@@ -206,6 +206,25 @@ try {
   ok(top(await guest('GET', '/api/unified/inbox')).map((m) => m.subject).join() === 'Mail 30', 'what they snoozed comes back at the top for them');
   ok(!top(await unified()).some((m) => m.subject === 'Mail 30'), 'and for nobody else');
 
+  console.log('\na mail server that renumbers the folder');
+  await call('PUT', '/api/settings', { conversationView: false });
+  const long = new Date(now - 30 * day);
+  await other('INBOX', (c) => c.append('INBOX', raw({ subject: 'Older lease', id: 'lease', date: long }), [], long));
+  await sync();
+  await snooze('Older lease'); await awake();
+  const wasTop = top(await folderList()).map((m) => m.subject).sort().join();
+  ok(/Older lease/.test(wasTop), 'back and at the top', wasTop);
+  // The same mail under other uids, so that every old one names another message.
+  const box = imap.server.getMailbox('INBOX');
+  const uids = box.messages.map((m) => m.uid);
+  box.messages.forEach((m, i) => { m.uid = uids[uids.length - 1 - i]; });
+  box.messages.sort((x, y) => x.uid - y.uid);
+  box.uidvalidity = 7000;
+  await sync().catch(() => {}); await sync();
+  let nowTop = '';
+  for (let i = 0; i < 60 && nowTop !== wasTop; i++) { nowTop = top(await folderList()).map((m) => m.subject).sort().join(); await sleep(100); }
+  ok(nowTop === wasTop, 'the same messages stand there, not whatever has their old numbers', `${nowTop} / ${wasTop}`);
+
   console.log(`\n${pass} passed, ${fail} failed`);
 } finally {
   app?.close?.();

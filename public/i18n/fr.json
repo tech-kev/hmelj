@@ -2290,7 +2290,9 @@
     "An event can repeat 1 to 999 times": "Un événement peut se répéter de 1 à 999 fois",
     "The repeat ends before it begins": "La répétition se termine avant de commencer",
     "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "Un événement récurrent de Microsoft ou Exchange ne peut pas être déplacé vers un autre calendrier.",
-    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Cette série se répète un jour précis de la semaine dans le mois. Pour la déplacer à un autre jour, modifiez aussi la répétition."
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Cette série se répète un jour précis de la semaine dans le mois. Pour la déplacer à un autre jour, modifiez aussi la répétition.",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Le serveur de messagerie a renuméroté ce dossier, rien n’a donc été modifié. Il est en cours de relecture. Réessayez dans un instant.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Le dossier est relu. L’analyse de la boîte doit le parcourir encore une fois."
   },
   "prefixes": [
     [
@@ -2890,6 +2892,10 @@
     [
       "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
       "$1 n’y propose pas de connexion sécurisée (https). Vérifiez l’adresse et le port."
+    ],
+    [
+      "^The mail server has renumbered \"(.*)\"$",
+      "Le serveur de messagerie a renuméroté « $1 »"
     ]
   ]
 }

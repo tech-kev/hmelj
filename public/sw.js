@@ -553,7 +553,7 @@ async function handleFollowUpClick() {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const data = e.notification.data || {};
-  const { accountId, folder, uid } = data;
+  const { accountId, folder, uid, messageId } = data;
   const action = e.action; // '' for a plain tap; 'read'/'delete'/'snooze' for the action buttons above
   e.waitUntil((async () => {
     if (data.kind === 'calendar') return handleCalendarClick(action, data);
@@ -564,10 +564,12 @@ self.addEventListener('notificationclick', (e) => {
         // as leaving it off (the server would look for an account by that id
         // and 400), and the "N more" summary push carries no accountId.
         const acct = accountId ? '?account=' + encodeURIComponent(accountId) : '';
+        // The message may have moved since: with its Message-ID the server finds it,
+        // and leaves alone whatever has that uid by now.
         if (action === 'read') {
-          await apiPost(`/api/messages/${encodeURIComponent(folder)}/flags${acct}`, { uids: [uid], add: ['\\Seen'], remove: [] });
+          await apiPost(`/api/messages/${encodeURIComponent(folder)}/flags${acct}`, { uids: [uid], messageId, add: ['\\Seen'], remove: [] });
         } else {
-          await apiPost(`/api/messages/${encodeURIComponent(folder)}/delete${acct}`, { uids: [uid] });
+          await apiPost(`/api/messages/${encodeURIComponent(folder)}/delete${acct}`, { uids: [uid], messageId });
         }
         // Handling the action from the tray changed the unread count, and
         // with no window open nothing else would correct the badge — it would

@@ -167,7 +167,7 @@ function summarize(rec) {
  * that has to outlive the request.
  */
 export function remember(uKey, {
-  accountId, ownerUsername, fromFolder, snoozeFolder, uid, messageId,
+  accountId, ownerUsername, fromFolder, snoozeFolder, uid, uidv, messageId,
   subject, fromAddr, fromName, wakeAt, calendarId, calendarUid, returnedSince = null,
 }) {
   const when = validTime(wakeAt);
@@ -191,6 +191,7 @@ export function remember(uKey, {
     // across folders, servers and restarts, so it is what the wake falls back
     // to when the uid turns out not to be there any more.
     uid,
+    uidv: uidv || null, // the folder's UIDVALIDITY that uid belongs to (uidValidity.js)
     messageId: messageId || null,
     subject: subject || '',
     fromAddr: fromAddr || '',
@@ -339,7 +340,7 @@ async function attemptWake(uKey, rec, now = Date.now()) {
       icon: '/icons/icon-192.png',
       // Per snooze, so two coming back at once do not replace each other.
       tag: `hmelj-snooze-${rec.id}`,
-      data: { accountId: rec.accountId, folder: rec.fromFolder, uid: moved?.uid ?? null, kind: 'snooze' },
+      data: { accountId: rec.accountId, folder: rec.fromFolder, uid: moved?.uid ?? null, kind: 'snooze', ...push.idForButtons(rec.messageId) },
     }).catch(() => {});
   } catch (e) {
     rec.attempts = (rec.attempts || 0) + 1;

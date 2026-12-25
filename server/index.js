@@ -107,6 +107,7 @@ import { log } from './log.js';
 import '../public/js/listSort.js';
 import * as pushI18n from './pushI18n.js';
 import * as draftLinks from './draftLinks.js';
+import * as uidValidity from './uidValidity.js';
 
 const reqLog = log.scope('http');
 const htmlLog = log.scope('html');
@@ -801,6 +802,17 @@ pushDevices.mount(app, { remove: push.removeSubscription });
 
 // Everything below /api requires a valid session.
 app.use('/api', requireAuth);
+/* What the browser does to a list it was given. `uidv` is the folder's UIDVALIDITY
+ * as that list reported it (withPendingJobs below); the mail layer refuses when
+ * the folder has been renumbered since. A client that sends none is held to
+ * what is stored now, as before. */
+app.use('/api/messages/:folder', (req, res, next) => {
+  const { accountId } = currentUser();
+  if (req.method !== 'POST' || !accountId || typeof req.body?.uidv !== 'string') return next();
+  let folder;
+  try { folder = decodeURIComponent(req.params.folder); } catch { return next(); }
+  uidValidity.holdTo(accountId, folder, req.body.uidv, next);
+});
 
 // ---------- admin (Hmelj login-account management; distinct from mail accounts) ----------
 function requireAdmin(req, res, next) {
@@ -1826,7 +1838,10 @@ function shortenSubjects(messages, fallbackAccountId = null) {
  *  (bulkJobs.js#overlayList). */
 function withPendingJobs(res, scope) {
   const json = res.json.bind(res);
-  res.json = (body) => json(bulkJobs.overlayList(body, scope));
+  res.json = (body) => {
+    const uidv = uidValidity.forList(body, scope);
+    return json(bulkJobs.overlayList(Object.keys(uidv).length ? { ...body, uidv } : body, scope));
+  };
 }
 
 app.get('/api/unified/:box', wrap(async (req, res) => {
@@ -4665,7 +4680,7 @@ app.get('/api/thread/:threadId', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
   const messages = cache.getThread(uKey, acc.id, threadId, threadScopeFolders(acc, uKey, folder));
-  res.json({ messages });
+  res.json({ messages, uidv: uidValidity.forList({ messages }, { accountId: acc.id, folder }) });
 }));
 
 /**
@@ -4920,6 +4935,21 @@ function contentDisposition(kind, filename) {
  * server reusing uids after an expunge, which UIDVALIDITY exists to prevent).
  */
 const attachBytes = createByteLru({ maxBytes: config.attachmentCacheBytes, maxEntries: 64 });
+// Keyed by uid, like the two ledgers: which folder a message was filed from, and
+// which draft answers what. A wrong entry there would move or open another
+// message; without one both fall back to what they do for mail they never saw.
+uidValidity.onRenumbered((uKey, accountId, folder) => {
+  attachBytes.clear();
+  const origins = store.getRefileOrigins();
+  const gone = Object.keys(origins).filter((k) => k.startsWith(originKey(accountId, folder, '')));
+  if (gone.length) store.saveRefileOrigins(dropOrigins(origins, gone));
+  forgetDraftLink((table) => {
+    for (const [k, v] of Object.entries(table)) {
+      if ((v?.draftAccountId === accountId && v.draftFolder === folder)
+        || (v?.original?.accountId === accountId && v.original.folder === folder)) delete table[k];
+    }
+  });
+});
 
 /** `produce()` only runs on a miss. Nothing is cached when the LRU is switched
  *  off (ATTACHMENT_CACHE_MB=0) or when a part somehow has no Buffer. */
@@ -5113,6 +5143,41 @@ app.get('/api/message/:folder/:uid/cid/:cid', wrap(async (req, res) => {
   sendAttachment(req, res, key, a, null);
 }));
 
+/**
+ * Where the message a notification is about is by now: { folder, uid }, or null.
+ *
+ * The notification names a folder and a uid, and both may be out of date by the
+ * time its button is pressed: filed on the phone, moved by a filter, a folder
+ * renumbered. Another message can have that uid then, so nothing is done to it
+ * before its Message-ID has been compared. On IMAP the server is asked, folder by
+ * folder with the likely ones first; the other backends answer from the cache.
+ */
+async function whereIsNow(folder, uid, messageId) {
+  const { userKey: uKey } = currentUser();
+  const acc = accounts.currentAccount();
+  const id = normalizeId(messageId);
+  const cached = () => cache.locateNotified(uKey, acc.id, folder, uid, id);
+  if (!imap.canFindByMessageId()) {
+    const known = cached();
+    if (known) return known;
+    await sync.syncAccountNow(uKey, acc).catch((e) => log.debug(`Sync before a notification action: ${e.message}`));
+    return cached();
+  }
+  const here = await imap.describeMessages(folder, [uid]).catch(() => null);
+  if (here?.get(Number(uid))?.messageId === id) return { folder, uid: Number(uid) };
+  let folders = cache.getFolders(uKey, acc.id);
+  if (!folders.length) folders = await imap.listFolders();
+  // Sent and Drafts hold one's own copy, never the message that came in.
+  const last = (f) => (f.path === acc.trashFolder || ['\\Trash', '\\Junk'].includes(f.specialUse) ? 2 : f.specialUse === '\\All' ? 1 : 0);
+  const rest = folders.filter((f) => ![acc.sentFolder, acc.draftsFolder].includes(f.path) && !['\\Sent', '\\Drafts'].includes(f.specialUse))
+    .sort((a, b) => last(a) - last(b)).map((f) => f.path);
+  for (const path of new Set([cached()?.folder, folder, 'INBOX', ...rest].filter(Boolean))) {
+    const found = await imap.uidOfMessageId(path, id).catch((e) => { log.debug(`${path}: ${e.message}`); return null; });
+    if (found != null) return { folder: path, uid: found };
+  }
+  return null;
+}
+
 // flags / actions on messages
 //
 // Each handler mirrors its change into the cache right after the IMAP call
@@ -5123,8 +5188,14 @@ app.get('/api/message/:folder/:uid/cid/:cid', wrap(async (req, res) => {
 // the server. The poller remains authoritative for drift from OTHER clients
 // (Roundcube, phone apps, etc.) — this is only for writes made through here.
 app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
-  const folder = decodeURIComponent(req.params.folder);
-  const { uids, add = [], remove = [] } = req.body;
+  let folder = decodeURIComponent(req.params.folder);
+  const { add = [], remove = [] } = req.body;
+  let { uids } = req.body;
+  if (req.body.messageId) {
+    const at = await whereIsNow(folder, uids?.[0], req.body.messageId);
+    if (!at) return res.json({ ok: true, gone: true });
+    folder = at.folder; uids = [at.uid];
+  }
   const result = await imap.setFlags(folder, uids, { add, remove });
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
@@ -5251,7 +5322,7 @@ app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
   const moves = [];
   for (const g of plan) {
     const r = await moveAndMirror(folder, g.uids, g.target);
-    moves.push({ target: g.target, uids: g.uids, uidMap: r.uidMap || null });
+    moves.push({ target: g.target, uids: g.uids, uidMap: r.uidMap || null, validity: r.validity });
   }
 
   // The ledger, after the fact: only messages that really moved are recorded,
@@ -5416,6 +5487,7 @@ app.post('/api/messages/:folder/snooze', wrap(async (req, res) => {
       fromFolder: folder,
       snoozeFolder: target,
       uid: landed !== undefined ? landed : null,
+      uidv: moved.validity || null,
       messageId: env.messageId || null,
       subject: env.subject || '',
       fromAddr: env.from?.address || '',
@@ -5547,17 +5619,22 @@ app.post('/api/returned/restore', (req, res) => {
  * context (server/returned.js#recheck).
  */
 async function returnedIsStillThere(rec) {
-  if (rec.uid == null) return false;
-  const [flags] = await imap.refreshFlags(rec.folder, [rec.uid]);
-  if (!flags || flags.deleted) return false;
-  const msg = await imap.getMessage(rec.folder, rec.uid);
-  const messageId = normalizeId(msg.messageId);
-  // After a rebuilt mailbox the same number can be another message.
-  if (rec.messageId && messageId && messageId !== rec.messageId) return false;
+  const read = async (uid) => {
+    const [flags] = uid == null ? [] : await imap.refreshFlags(rec.folder, [uid]);
+    if (!flags || flags.gone || flags.deleted) return null;
+    const msg = await imap.getMessage(rec.folder, uid);
+    const messageId = normalizeId(msg.messageId);
+    // After a rebuilt mailbox the same number can be another message.
+    return rec.messageId && messageId && messageId !== rec.messageId ? null : { uid, flags, msg, messageId };
+  };
+  const found = await read(rec.uid)
+    || (rec.messageId && imap.canFindByMessageId() ? await read(await imap.uidOfMessageId(rec.folder, rec.messageId)) : null);
+  if (!found) return false;
+  const { uid, flags, msg, messageId } = found;
   const ownerKey = userKey(rec.ownerUsername);
   const specialUse = cache.getFolders(ownerKey, rec.accountId).find((f) => f.path === rec.folder)?.specialUse || null;
   cache.upsertMessages(ownerKey, rec.accountId, rec.folder, specialUse, [{
-    ...flags, uid: rec.uid, subject: msg.subject, from: msg.from?.[0] || null, to: msg.to || [], date: msg.date,
+    ...flags, uid, subject: msg.subject, from: msg.from?.[0] || null, to: msg.to || [], date: msg.date,
     hasAttachment: !!msg.attachments?.some((a) => !a.inline), messageId,
     threadKey: threadKeyFrom({ messageId: msg.messageId, inReplyTo: msg.inReplyTo, references: msg.references }),
   }]);
@@ -5580,25 +5657,34 @@ app.patch('/api/snoozed/:id', wrap(async (req, res) => {
  */
 async function snoozeWakeMove(uKey, rec, { markUnread = true } = {}) {
   const ownerKey = currentUser().userKey;
-  let uid = rec.uid;
+  let { uid } = rec;
+  // Renumbered since: the uid is worthless, and only the Message-ID can say which
+  // message was meant.
+  const stale = () => !!rec.uidv && ![null, rec.uidv].includes(uidValidity.current(ownerKey, rec.accountId, rec.snoozeFolder));
   // Confirm the uid is still what the record thinks. A snooze can sit for
   // months, and in that time another client may have moved things around the
   // folder; the Message-ID is what survives that, so it is the fallback.
-  const stillThere = uid != null && config.cacheEnabled
-    && cache.getMessagesByUids(ownerKey, rec.accountId, rec.snoozeFolder, [uid]).length > 0;
+  const stillThere = uid != null && config.cacheEnabled && !stale()
+    && cache.getMessagesByUids(ownerKey, rec.accountId, rec.snoozeFolder, [uid]).some((m) => !rec.messageId || !m.messageId || m.messageId === rec.messageId);
   if (!stillThere && rec.messageId && config.cacheEnabled) {
     // Re-sync first: the cache may simply never have seen the folder, which is
     // not the same as the message being gone.
     try { await sync.syncFolderNow(ownerKey, accounts.getAccount(rec.accountId), rec.snoozeFolder); }
     catch (e) { log.debug(`Could not re-sync ${rec.snoozeFolder} before waking: ${e.message}`); }
     const found = cache.findByMessageId(ownerKey, rec.accountId, rec.snoozeFolder, rec.messageId);
-    uid = found?.uid ?? uid;
+    // Not among what the cache holds of it: ask the server, or trust the uid where
+    // that cannot be asked (and does not number its messages either).
+    uid = found?.uid ?? (imap.canFindByMessageId() ? await imap.uidOfMessageId(rec.snoozeFolder, normalizeId(rec.messageId)) : uid);
+  } else if (uid != null && stale()) {
+    throw uidValidity.renumberedError(); // nothing to recognise it by: say where it is rather than move another one
   }
   if (uid == null) return { gone: true };
 
   // Its row, before the move takes it out of the cache: see placeRow below.
   const row = config.cacheEnabled ? cache.rawRow(ownerKey, rec.accountId, rec.snoozeFolder, uid) : null;
-  const moved = await moveAndMirror(rec.snoozeFolder, [uid], rec.fromFolder);
+  // Held to the value it was noted under, unless it has just been looked up.
+  const moved = await uidValidity.holdTo(rec.accountId, rec.snoozeFolder, uid === rec.uid && !stale() ? rec.uidv : null,
+    () => moveAndMirror(rec.snoozeFolder, [uid], rec.fromFolder));
   const landed = moved.uidMap?.[uid];
   // Back as UNREAD — but only when the clock brought it back. That is the whole
   // point of a snooze: it asks for attention at the chosen time, and a message
@@ -5654,8 +5740,17 @@ app.post('/api/messages/:folder/copy', wrap(async (req, res) => {
   res.json(result);
 }));
 app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
-  const folder = decodeURIComponent(req.params.folder);
-  const result = await imap.deleteMessages(folder, req.body.uids);
+  let folder = decodeURIComponent(req.params.folder);
+  if (req.body.messageId) {
+    const at = await whereIsNow(folder, req.body.uids?.[0], req.body.messageId);
+    // Thrown away already. Deleting it in Trash would be for good, and that is
+    // not what a button on a new-mail notification asks for.
+    if (!at || at.folder === accounts.currentAccount().trashFolder) return res.json({ ok: true, gone: true });
+    folder = at.folder; req.body.uids = [at.uid];
+  }
+  // Which of them were unread, for the undo: deleting may mark them read.
+  const unread = config.cacheEnabled ? cache.unseenAmong(currentUser().userKey, currentUserAccountId(), folder, req.body.uids || []) : [];
+  const result = { ...await imap.deleteMessages(folder, req.body.uids), ...(config.cacheEnabled ? { unread } : {}) };
   // Discarding a draft — the composer's own "delete this draft" goes through
   // here — must also retire its "unfinished answer to X" marker, or the message
   // list keeps offering to open something that is gone. Cheap and unconditional
@@ -5714,15 +5809,15 @@ function previousDraft(payload, acc, previousUid = payload.previousUid) {
   if (previousUid == null || previousUid === '') return null;
   try {
     const found = accounts.resolveAccountForSending(payload.previousAccountId || acc.id);
-    return { uid: previousUid, ...found };
+    return { uid: previousUid, uidv: payload.previousUidv, ...found };
   } catch { return null; }
 }
 
 /** Deletes it. `count: false` when a new copy just took its place. */
 async function dropPreviousDraft(previous, { count = true } = {}) {
   if (!previous) return;
-  const { uid, acc, ownerUser } = previous;
-  await runAsAccount(ownerUser, acc.id, () => imap.hardDelete(acc.draftsFolder, [uid])).catch(() => {});
+  const { uid, uidv, acc, ownerUser } = previous;
+  await runAsAccount(ownerUser, acc.id, () => uidValidity.holdTo(acc.id, acc.draftsFolder, uidv, () => imap.hardDelete(acc.draftsFolder, [uid]))).catch(() => {});
   if (!count) return;
   noteDraftRemoved(userKey(ownerUser.username), acc);
   events.broadcastForAccount(userKey(ownerUser.username), acc.id);
@@ -5961,6 +6056,7 @@ app.post('/api/drafts', wrap(async (req, res) => {
   // reason to lose what somebody wrote. See contactGroups.js#expandPayloadGroups.
   expandPayloadGroups(req.body, store.getContactGroups(), { strict: false });
   const uid = await saveDraft(req.body, acc, req.body.previousUid);
+  const uidv = uidValidity.current(currentUser().userKey, acc.id, acc.draftsFolder);
   // What this draft is an answer to, if anything. `original` rides in on the
   // compose payload (it is the same field /api/send uses to mark the original
   // \\Answered), so a reply, a reply-all and a forward all carry it and a new
@@ -5978,7 +6074,7 @@ app.post('/api/drafts', wrap(async (req, res) => {
     inReplyTo: req.body.inReplyTo,
     references: req.body.references,
   }));
-  res.json({ ok: true, uid });
+  res.json({ ok: true, uid, ...(uidv && { uidv }) });
 }));
 
 // Deliberately NOT a plain `await sendMail(...)` — a send is 2-3 sequential
@@ -6009,7 +6105,7 @@ function resolveOriginalTarget(original) {
   const kind = original.kind === 'forward' ? 'forward' : 'reply';
   try {
     const { acc, ownerUser } = accounts.resolveAccountForSending(original.accountId);
-    return { acc, ownerUser, folder: String(original.folder), uid: original.uid, kind };
+    return { acc, ownerUser, folder: String(original.folder), uid: original.uid, uidv: original.uidv, kind };
   } catch {
     return null; // not ours, or gone — silently skip the marker
   }
@@ -6018,8 +6114,8 @@ function resolveOriginalTarget(original) {
 async function markOriginal(target) {
   const flag = target.kind === 'forward' ? '$Forwarded' : '\\Answered';
   const ownerKey = userKey(target.ownerUser.username);
-  await runAsAccount(target.ownerUser, target.acc.id, () =>
-    imap.setFlags(target.folder, [target.uid], { add: [flag] }));
+  await runAsAccount(target.ownerUser, target.acc.id, () => uidValidity.holdTo(target.acc.id, target.folder, target.uidv, () =>
+    imap.setFlags(target.folder, [target.uid], { add: [flag] })));
   if (config.cacheEnabled) cache.applyFlags(ownerKey, target.acc.id, target.folder, [target.uid], { add: [flag] });
   events.broadcastForAccount(ownerKey, target.acc.id);
 }
