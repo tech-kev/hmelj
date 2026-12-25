@@ -2802,7 +2802,8 @@ matches</strong>, or <strong>All messages</strong> (no conditions at all).</p>
 <ul>
 <li><strong>Automatically</strong>, as the background sync finds new mail. This is the main path.</li>
 <li><strong>On Inbox open</strong>, if <em>Run filters when opening Inbox</em> is on (Settings → General).</li>
-<li><strong>On demand</strong> — <em>Run filters</em> in the user menu: choose the folder and which of the filters to run. It checks the newest 200 messages there and says how many were affected.</li>
+<li><strong>On demand</strong> — <em>Run filters</em> in the user menu: choose the folder and which of the filters to run. It checks the newest 200 messages there and says how many were affected; <em>All messages in the folder</em> goes through every one of them as a background task that can be stopped, continued and undone. Filters that forward or answer do not take part in that.</li>
+<li><strong>When you archive</strong>, for filters whose <em>When</em> says so. The message stays where it is until you archive it, and the first filter that matches decides which folder it goes to, for example <em>Archive/Invoices</em>. When none matches it goes to the Archive as usual. These filters move and mark, nothing else.</li>
 </ul>
 <p>
   A filter that fails — an unreachable server, a folder that no longer exists — is recorded
