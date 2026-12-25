@@ -17,6 +17,10 @@ const graph = http.createServer((req, res) => {
   seen.push(token);
   res.setHeader('Content-Type', 'application/json');
   if (dead.has(token)) { res.statusCode = 401; return res.end('{"error":{"code":"InvalidAuthenticationToken","message":"Access token has expired."}}'); }
+  if (req.url === '/$batch') {
+    return void req.on('data', (d) => { req.body = (req.body || '') + d; }).on('end', () => res.end(JSON.stringify({ responses: JSON.parse(req.body).requests.map(({ id, url }) => (/gone/.test(url) ? { id, status: 404, body: {} }
+      : { id, status: 200, body: { id: /messages\/([^?]*)/.exec(url)[1], subject: 'Bill', from: { emailAddress: { name: 'Shop', address: 'shop@example.com' } }, isRead: true } })) })));
+  }
   res.end('{"value":[]}');
 });
 await new Promise((r) => graph.listen(0, '127.0.0.1', r));
@@ -39,6 +43,8 @@ const { id } = session.runAsUser(user, () => accounts.saveAccount({ type: 'graph
 const list = () => session.runAsAccount(user, id, () => graphClient.listContacts()).then(() => null, (e) => e);
 
 ok(!await list(), 'the fresh token works');
+const heads = await session.runAsAccount(user, id, () => graphClient.getEnvelopes('INBOX', ['m1', 'gone', 'm2']));
+ok(heads.map((m) => `${m.uid} ${m.subject} ${m.from.address} ${m.seen}`).join() === 'm1 Bill shop@example.com true,m2 Bill shop@example.com true', 'the list fields of given messages; one that is gone is left out', JSON.stringify(heads));
 const first = seen.at(-1);
 dead.add(first); seen.length = 0;
 const err = await list();

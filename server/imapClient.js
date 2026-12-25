@@ -1361,6 +1361,22 @@ async function describe(c, uids) {
   return out;
 }
 
+/** The list fields of the given messages, whatever the cache holds of them. For
+ *  archiveRules.js; every backend has one. Without the body structure, so
+ *  `hasAttachment` says nothing here. */
+export async function getEnvelopes(path, uids) {
+  if (!uids.length) return [];
+  return withMailbox(path, async (c) => {
+    const out = [];
+    await changing(c, async () => {
+      for await (const msg of c.fetch(uids, { uid: true, envelope: true, flags: true, size: true, internalDate: true, headers: ['from', 'to', 'subject', 'date'] }, { uid: true })) {
+        out.push(await toEnvelope(msg));
+      }
+    });
+    return out;
+  }, true, GIVEN);
+}
+
 /** The uid the next message to arrive in this folder will get at least. */
 export async function nextUid(path) {
   const c = await getClient();

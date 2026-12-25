@@ -744,6 +744,12 @@ export async function refreshFlags(path, uids) {
   return out;
 }
 
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  const rows = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
+  return rows.filter(Boolean).map(toGraphEnvelope);
+}
+
 // ---------- single message ----------
 
 // Same short-TTL cache imapClient.js keeps, and for the same reason: opening a

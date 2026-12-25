@@ -1798,7 +1798,6 @@
     "Senders and their signatures": "Pošiljatelji in njihovi podpisi",
     "Text snippets for the editor": "Besedilni gradniki za urejevalnik",
     "Special folders and what the sidebar shows": "Posebne mape in kaj kaže stranski meni",
-    "Rules for incoming mail": "Pravila za dohodno pošto",
     "Trim annoying prefixes from subject lines": "Odstrani nadležne predpone iz zadev",
     "Shown in the folder sidebar": "Prikazano v stranskem meniju map",
     "Connect, arrange and share mailboxes": "Poveži, razvrsti in deli nabiralnike",
@@ -2357,7 +2356,19 @@
     "Archiving the mail…": "Arhiviranje pošte …",
     "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.": "Deluje v nemščini, angleščini in slovenščini; jezik se zazna samodejno. Za druge jezike ali ko je možnost izklopljena, se uporablja črkovalnik vašega brskalnika. Samo črkovanje, brez slovnice.",
     "Looking for suggestions…": "Iskanje predlogov…",
-    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Pred pošiljanjem vpraša, če besedilo omenja priponko, pripeta pa ni nobena. Deluje v nemščini, angleščini, francoščini in slovenščini. Citirana sporočila in vaš podpis se ne upoštevajo."
+    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Pred pošiljanjem vpraša, če besedilo omenja priponko, pripeta pa ni nobena. Deluje v nemščini, angleščini, francoščini in slovenščini. Citirana sporočila in vaš podpis se ne upoštevajo.",
+    "Archived in {folder}": "Arhivirano v {folder}",
+    "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.": "Filter lahko tudi počaka, da sporočilo arhivirate, in ga nato da v pravo mapo. Primer: računi ostanejo v mapi Prejeto, dokler jih ne uredite, ob arhiviranju pa gredo v Arhiv/Računi. V filtru izberite »Ko arhiviram sporočilo«.",
+    "When a message arrives": "Ko prispe sporočilo",
+    "When I archive a message": "Ko arhiviram sporočilo",
+    "Runs by itself on new mail.": "Pri novi pošti se zažene sam.",
+    "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.": "Sporočilo ostane, kjer je, dokler ga ne arhivirate. Takrat ta filter izbere mapo; če noben filter ne ustreza, gre kot običajno v arhiv.",
+    "on archiving": "ob arhiviranju",
+    "Other folders": "Druge mape",
+    "On archiving a filter can only move, star or mark. The other actions were removed.": "Ob arhiviranju lahko filter samo premika ali označuje. Druga dejanja so bila odstranjena.",
+    "A filter that runs on archiving can only move, star or mark messages": "Filter, ki se zažene ob arhiviranju, lahko sporočila samo premika ali označuje",
+    "Rules for new mail and for archiving": "Pravila za novo pošto in za arhiviranje",
+    "This folder does not exist any more. Choose another one.": "Te mape ni več. Izberite drugo."
   },
   "prefixes": [
     [
@@ -2965,6 +2976,10 @@
     [
       "^The mail server has renumbered \"(.*)\"$",
       "Poštni strežnik je na novo oštevilčil »$1«"
+    ],
+    [
+      "^Filter \"(.*)\": could not archive into \"(.*)\"$",
+      "Filter »$1«: arhiviranje v »$2« ni uspelo, sporočilo je v običajnem arhivu"
     ]
   ]
 }

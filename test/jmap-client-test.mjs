@@ -91,6 +91,8 @@ await run(() => jmap.setFlags('INBOX', [S.ids.m3], { add: ['\\Seen', '\\Flagged'
 ok(S.emails.get(S.ids.m3).keywords.$seen && S.emails.get(S.ids.m3).keywords.$flagged, 'setFlags writes keywords');
 const flags = await run(() => jmap.refreshFlags('INBOX', [S.ids.m1, S.ids.m2, S.ids.m3, 'e-gone']));
 ok(flags.length === 3 && flags.find((r) => r.uid === S.ids.m3).flagged, 'refreshFlags across chunked gets; a vanished id is simply absent');
+const heads = await run(() => jmap.getEnvelopes('INBOX', [S.ids.m1, S.ids.m2, S.ids.m3, 'e-gone']));
+ok(heads.length === 3 && heads.find((m) => m.uid === S.ids.m3).subject === 'Lunch tomorrow?', 'getEnvelopes reads the list fields of given messages');
 const mv = await run(() => jmap.moveMessages('INBOX', [S.ids.m1], 'INBOX/Biblos'));
 ok(mv.uidMap[S.ids.m1] === S.ids.m1 && S.emails.get(S.ids.m1).mailboxIds['mb-biblos'] && !S.emails.get(S.ids.m1).mailboxIds['mb-inbox'], 'a move keeps the id');
 await run(() => jmap.copyMessages('INBOX/Biblos', [S.ids.m1], 'INBOX'));

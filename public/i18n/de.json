@@ -1798,7 +1798,6 @@
     "Senders and their signatures": "Absender und ihre Signaturen",
     "Text snippets for the editor": "Textbausteine für den Editor",
     "Special folders and what the sidebar shows": "Spezielle Ordner und was die Ordnerleiste zeigt",
-    "Rules for incoming mail": "Regeln für eingehende Mails",
     "Trim annoying prefixes from subject lines": "Lästige Präfixe aus Betreffzeilen kürzen",
     "Shown in the folder sidebar": "Erscheinen in der Ordnerleiste",
     "Connect, arrange and share mailboxes": "Postfächer verbinden, sortieren und teilen",
@@ -2357,7 +2356,19 @@
     "Archiving the mail…": "Mails werden archiviert…",
     "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.": "Funktioniert auf Deutsch, Englisch und Slowenisch, die Sprache wird automatisch erkannt. Bei anderen Sprachen oder wenn dies aus ist, prüft dein Browser. Nur Rechtschreibung, keine Grammatik.",
     "Looking for suggestions…": "Vorschläge werden gesucht…",
-    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Fragt vor dem Senden nach, wenn dein Text einen Anhang erwähnt, aber nichts angehängt ist. Funktioniert auf Deutsch, Englisch, Französisch und Slowenisch. Zitierte Nachrichten und deine Signatur zählen nicht mit."
+    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Fragt vor dem Senden nach, wenn dein Text einen Anhang erwähnt, aber nichts angehängt ist. Funktioniert auf Deutsch, Englisch, Französisch und Slowenisch. Zitierte Nachrichten und deine Signatur zählen nicht mit.",
+    "Archived in {folder}": "Archiviert in {folder}",
+    "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.": "Ein Filter kann auch warten, bis du eine Mail archivierst, und sie dann in den richtigen Ordner legen. Beispiel: Rechnungen bleiben im Posteingang, bis du damit fertig bist, und kommen beim Archivieren nach Archiv/Rechnungen. Wähle dafür im Filter „Wenn ich eine Mail archiviere“.",
+    "When a message arrives": "Wenn eine Mail eintrifft",
+    "When I archive a message": "Wenn ich eine Mail archiviere",
+    "Runs by itself on new mail.": "Läuft von selbst bei neuen Mails.",
+    "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.": "Die Mail bleibt, wo sie ist, bis du sie archivierst. Dann bestimmt dieser Filter den Ordner. Passt kein Filter, kommt sie wie gewohnt ins Archiv.",
+    "on archiving": "beim Archivieren",
+    "Other folders": "Andere Ordner",
+    "On archiving a filter can only move, star or mark. The other actions were removed.": "Beim Archivieren kann ein Filter nur verschieben oder markieren. Die anderen Aktionen wurden entfernt.",
+    "A filter that runs on archiving can only move, star or mark messages": "Ein Filter, der beim Archivieren läuft, kann Mails nur verschieben oder markieren",
+    "Rules for new mail and for archiving": "Regeln für neue Mails und fürs Archivieren",
+    "This folder does not exist any more. Choose another one.": "Diesen Ordner gibt es nicht mehr. Wähle einen anderen."
   },
   "prefixes": [
     [
@@ -2965,6 +2976,10 @@
     [
       "^The mail server has renumbered \"(.*)\"$",
       "Der Mailserver hat „$1“ neu nummeriert"
+    ],
+    [
+      "^Filter \"(.*)\": could not archive into \"(.*)\"$",
+      "Filter „$1“: Archivieren in „$2“ ging nicht, die Mail liegt im normalen Archiv"
     ]
   ]
 }

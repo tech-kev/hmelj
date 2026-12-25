@@ -447,6 +447,22 @@ export function readSettings(stored) {
   return out;
 }
 
+/** What a filter that runs on archiving may do. Sending, deleting and copying are
+ *  for mail that arrives, not for a click on "Archive". */
+export const ARCHIVE_ACTIONS = ['move', 'markRead', 'markUnread', 'star'];
+
+function checkFilters(list) {
+  const bad = (message) => Object.assign(new Error(message), { status: 400 });
+  if (!Array.isArray(list)) throw bad('Filters must be a list');
+  for (const f of list) {
+    if (![undefined, null, 'arrival', 'archive'].includes(f?.when)) throw bad('Unknown time for a filter to run');
+    if (f?.when === 'archive' && (f.actions || []).some((a) => !ARCHIVE_ACTIONS.includes(a?.type))) {
+      throw bad('A filter that runs on archiving can only move, star or mark messages');
+    }
+  }
+  return list;
+}
+
 export const store = {
   getSettings: () => readSettings(load('settings', {})),
   /**
@@ -529,7 +545,10 @@ export const store = {
   saveDraftLinks(table) { save('draft-links', table || {}); return table; },
 
   getFilters: () => load('filters', []),
-  saveFilters(list) { save('filters', list); return list; },
+  saveFilters(list) { save('filters', checkFilters(list)); return list; },
+  // The mailbox owner's: what archiving does in a mailbox is theirs to say, like
+  // the filters that run when mail arrives there (server/archiveRules.js).
+  getFiltersFor: (uKey) => loadFor(uKey, 'filters', []),
 
   // Searches pinned to the sidebar (public/js/app.js#appendSavedSearchRows).
   // A saved search is a QUESTION, not a folder: it stores the query text plus

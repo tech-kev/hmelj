@@ -2335,6 +2335,11 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 .f-drag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
 /* A finger needs more than the glyph; the margin keeps the row as it was. */
 @media (pointer: coarse) { .ac-card .f-drag { padding: 12px 14px; margin: -12px -8px -12px -14px; } }
+/* "on archiving" in the list, and the choice of it in the editor. */
+.f-when { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim); }
+.f-when svg { width: 15px; height: 15px; }
+.f-when-field select { margin-top: 6px; }
+.f-when-field .set-hint { margin: 6px 0 0; }
 /* The Filters tab renders straight into .modal-body, not into a .card — and
    the flex that lays a `.row` out is scoped to `.card .row`, so these two bars
    need their own. Save sits bottom-right under the whole list (and everything

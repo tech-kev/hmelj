@@ -18,6 +18,7 @@ const flog = log.scope('filters');
 /**
  * Filter shape:
  * { id, name, enabled, match: 'all' | 'any' | 'always', accountId: string | null,
+ *   when: 'arrival' (or missing) | 'archive' — the latter belong to archiveRules.js,
  *   rules: [{ field: subject|from|to|content|size|date, op: contains|notContains|is|greater|less, value }],
  *   actions: [{ type: move|copy|redirect|reply|delete|markRead|markUnread|star, value }] }
  *
@@ -70,7 +71,7 @@ const filed = new Map();
 
 const filedKey = (userKey, accountId, folder, uid) => JSON.stringify([userKey, accountId, folder, String(uid)]);
 
-function noteFiled(destination, uidMap) {
+export function noteFiled(destination, uidMap) {
   if (!uidMap) return;
   const u = currentUser();
   const now = Date.now();
@@ -102,7 +103,7 @@ export function claimFiled(userKey, accountId, folder, uid) {
  * IMAP mailbox names are case-sensitive with one exception: INBOX, which is
  * case-insensitive by RFC 3501. Trailing separators are noise either way.
  */
-function samePath(a, b) {
+export function samePath(a, b) {
   const norm = (p) => String(p || '').trim().replace(/[/.]+$/, '');
   const x = norm(a);
   const y = norm(b);
@@ -112,7 +113,7 @@ function samePath(a, b) {
 
 /** A text rule nobody has filled in yet. Every text contains "", so taken
  *  literally it matched — and moved, or deleted — every message there is. */
-const isBlank = (r) => r.op === 'contains' && !['size', 'date'].includes(r.field) && !String(r.value ?? '').trim();
+export const isBlank = (r) => r.op === 'contains' && !['size', 'date'].includes(r.field) && !String(r.value ?? '').trim();
 
 /** Does this filter want this message? `fullText` is null when the text could
  *  not be read. Without a single rule that says something, only "all messages"
@@ -279,7 +280,8 @@ const RUN_LIMIT = 200;
  *
  * `only`: a list of filter ids, for "Run filters" with some of them unticked.
  * It narrows down what would run anyway — a filter that is switched off, or
- * belongs to another account, does not run for being named here.
+ * belongs to another account, does not run for being named here. The filters for
+ * archiving (archiveRules.js) run here only when they are named.
  */
 export async function runFilters(folder, { onlyUnseen = false, messages: providedMessages = null, once = false, only = null } = {}) {
   // Always called inside an account's ALS context (sync.js's pollFolder, or
@@ -289,7 +291,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   const activeAccountId = currentUser().accountId || null;
   // "All accounts" before the account's own, as Settings lists them and says:
   // the stored order is the one they were created in.
-  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId) && (!only || only.includes(f.id)))
+  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId) && (only ? only.includes(f.id) : f.when !== 'archive'))
     .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
   if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [], wentTo: new Map() };
 

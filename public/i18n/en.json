@@ -1798,7 +1798,6 @@
     "Senders and their signatures": "Senders and their signatures",
     "Text snippets for the editor": "Text snippets for the editor",
     "Special folders and what the sidebar shows": "Special folders and what the sidebar shows",
-    "Rules for incoming mail": "Rules for incoming mail",
     "Trim annoying prefixes from subject lines": "Trim annoying prefixes from subject lines",
     "Shown in the folder sidebar": "Shown in the folder sidebar",
     "Connect, arrange and share mailboxes": "Connect, arrange and share mailboxes",
@@ -2357,7 +2356,19 @@
     "Archiving the mail…": "Archiving the mail…",
     "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.": "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.",
     "Looking for suggestions…": "Looking for suggestions…",
-    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored."
+    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.",
+    "Archived in {folder}": "Archived in {folder}",
+    "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.": "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.",
+    "When a message arrives": "When a message arrives",
+    "When I archive a message": "When I archive a message",
+    "Runs by itself on new mail.": "Runs by itself on new mail.",
+    "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.": "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.",
+    "on archiving": "on archiving",
+    "Other folders": "Other folders",
+    "On archiving a filter can only move, star or mark. The other actions were removed.": "On archiving a filter can only move, star or mark. The other actions were removed.",
+    "A filter that runs on archiving can only move, star or mark messages": "A filter that runs on archiving can only move, star or mark messages",
+    "Rules for new mail and for archiving": "Rules for new mail and for archiving",
+    "This folder does not exist any more. Choose another one.": "This folder does not exist any more. Choose another one."
   },
   "prefixes": [
     [
@@ -2957,6 +2968,10 @@
     [
       "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
       "$1 does not offer a secure connection (https) there — check the address and port."
+    ],
+    [
+      "^Filter \"(.*)\": could not archive into \"(.*)\"$",
+      "Filter \"$1\": could not archive into \"$2\""
     ]
   ]
 }
