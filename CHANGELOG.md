@@ -33,6 +33,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Android app 1.3.0: the status bar with clock and battery stays visible
 
+### Fixed: the Android app reported "Offline" for a few seconds after the phone had switched from mobile data to Wi-Fi
+
 ### Settings › Notifications says that removing a device from the list does not sign it out
 
 ### Read receipts are written in the language of the interface
