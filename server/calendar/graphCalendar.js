@@ -304,10 +304,12 @@ export function planWrite({ detail, scope, next, master, calendarId, deleting = 
   }
 
   if (!master?.id) throw Object.assign(new Error('The repeating event this belongs to could not be found on the server.'), { status: 409 });
+  if (scope === 'all' && deleting) return [{ op: 'delete', id: master.id }];
+  const zone = next?.zone || next?.clock || detail.zone || 'UTC';
+  const oldRule = recur.fromGraph(master.recurrence);
+  const masterStart = Date.parse(`${master.start?.dateTime || ''}Z`) || detail.start;
   if (scope === 'all') {
-    return deleting
-      ? [{ op: 'delete', id: master.id }]
-      : [{ op: 'patch', id: master.id, body: toGraphEvent(next, { forPatch: true }) }];
+    return [{ op: 'patch', id: master.id, body: toGraphEvent(recur.wholeSeries({ detail, next, masterStart, oldRule, zone }), { forPatch: true }) }];
   }
 
   // "This and everything after it": Microsoft has no split operation, so the
@@ -315,11 +317,8 @@ export function planWrite({ detail, scope, next, master, calendarId, deleting = 
   // the change forward. The cap is FIRST: the two series would otherwise both
   // cover this occurrence's day, and every client subscribed to the calendar
   // would show it twice until the second write landed.
-  const zone = next?.zone || detail.zone || 'UTC';
-  const oldRule = recur.fromGraph(master.recurrence);
   const capped = oldRule ? recur.cappedBefore(oldRule, detail.start, zone) : null;
   if (!capped) throw Object.assign(new Error('That repeating event does not state a rule Hmelj can split.'), { status: 400 });
-  const masterStart = Date.parse(`${master.start?.dateTime || ''}Z`) || detail.start;
 
   const ops = [{ op: 'patch', id: master.id, body: { recurrence: recur.toGraph(capped, { startMs: masterStart, zone }) } }];
   if (!deleting) {
@@ -331,7 +330,7 @@ export function planWrite({ detail, scope, next, master, calendarId, deleting = 
       // nothing.
       start: next.start ?? detail.start,
       end: next.end ?? detail.end,
-      rrule: next.rrule !== undefined ? next.rrule : oldRule,
+      rrule: recur.restOfRule({ detail, next, masterStart, oldRule, zone }),
     }) });
   }
   return ops;

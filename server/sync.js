@@ -19,6 +19,7 @@ import * as cache from './cache.js';
 import { store } from './store.js';
 import { runFilters, claimFiled } from './filters.js';
 import * as outOfOffice from './outOfOffice.js';
+import * as invitations from './invitations.js';
 import { learnSenderNames } from './contacts.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
@@ -26,6 +27,7 @@ import * as pushJournal from './pushJournal.js';
 import * as notifyPending from './notifyPending.js';
 import * as contentCache from './contentCache.js';
 import * as filterState from './filterState.js';
+import * as uidValidity from './uidValidity.js';
 import * as events from './events.js';
 import { isSyncScope } from './scope.js';
 import * as unread from './unread.js';
@@ -281,7 +283,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   if (effective) {
     const holidayOverrides = store.getHolidayOverridesFor(uKey);
     const customHolidays = store.getCustomHolidaysFor(uKey);
-    const workFreeDateSet = schedule.workFreeDateSetFor(new Date().getFullYear(), holidayOverrides, customHolidays);
+    const workFreeDateSet = schedule.workFreeDateSetFor(new Date().getFullYear(), holidayOverrides, customHolidays, store.getHolidayRegionFor(uKey));
     if (schedule.isMutedNow(effective, { now: new Date(), workFreeDateSet })) {
       keptQuiet();
       slog.debug(`${account.label}/${folder.path}: notification muted by schedule — skipping push for ${freshMessages.length} message(s)`);
@@ -350,7 +352,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
       // With the folder: uids are counted per folder, and a second message with
       // the same tag would replace the first instead of standing beside it.
       tag: `hmelj-${account.id}-${folder.path}-${m.uid}`,
-      data: { accountId: account.id, folder: m.at.folder, uid: m.at.uid },
+      data: { accountId: account.id, folder: m.at.folder, uid: m.at.uid, ...push.idForButtons(m.messageId) },
     };
     // Per RECIPIENT, not per account: the badge shows that user's total
     // across everything they can see, and a shared account's grantee has a
@@ -396,13 +398,15 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
 }
 
 /** Which cached messages a flag snapshot shows to be gone from the folder.
- *  An answer with nothing in it proves nothing, and neither does a gap in an
- *  Exchange answer (non-numeric ids): there an item is also left out when
- *  reading it failed. Both wait for the full scan, as before. */
-export function goneUids(cachedUids, flagRows) {
-  if (!flagRows.length) return [];
-  const here = new Set(flagRows.map((r) => cache.uidKey(r.uid)));
-  return cachedUids.filter((u) => /^\d+$/.test(String(u)) && !here.has(cache.uidKey(u)));
+ *  Exchange and Microsoft name them (`gone`); a mere gap in their answer (non-
+ *  numeric ids) proves nothing, there an item is also left out when reading it
+ *  failed. An answer with nothing in it proves nothing either, unless the server
+ *  says that the folder is empty (`total`, only asked for in that case). */
+export function goneUids(cachedUids, flagRows, total = null) {
+  if (!flagRows.length) return total === 0 ? [...cachedUids] : [];
+  const here = new Set(flagRows.filter((r) => !r.gone).map((r) => cache.uidKey(r.uid)));
+  const named = new Set(flagRows.filter((r) => r.gone).map((r) => cache.uidKey(r.uid)));
+  return cachedUids.filter((u) => named.has(cache.uidKey(u)) || (here.size && /^\d+$/.test(String(u)) && !here.has(cache.uidKey(u))));
 }
 
 export async function pollFolder(uKey, account, folder, { force = false, limit = null, tick = null, statusAt = 0 } = {}) {
@@ -438,13 +442,15 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // `tick` is this ACCOUNT's own cycle number (see pollAccount). null means the
   // caller isn't part of the scheduled rotation (an on-demand sync), where
   // `force` already says whether a full scan is wanted.
-  const doFullScan = force || isFirstSyncOfFolder || tick === 1 || (tick != null && tick % FULL_RESYNC_EVERY_N_TICKS === 0);
+  // A renumbered folder (uidValidity.js) has to be read again from the start.
+  let renumbered = uidValidity.knownBefore(uKey, account.id, path);
+  let doFullScan = !!renumbered || force || isFirstSyncOfFolder || tick === 1 || (tick != null && tick % FULL_RESYNC_EVERY_N_TICKS === 0);
   // A first-ever sync always backfills up to the user's full configured
   // depth regardless of what an on-demand caller asked for — `limit` caps
   // how deep a "catch up what changed" rescan of an already-cached folder
   // goes (see syncFolderNow), not someone's actual mailbox history the
   // first time it's seen.
-  const effectiveLimit = isFirstSyncOfFolder ? configuredLimit : (limit ?? configuredLimit);
+  let effectiveLimit = isFirstSyncOfFolder || renumbered ? configuredLimit : (limit ?? configuredLimit);
 
   // Sampled before anything writes, and again at the end of the cycle. A
   // full-scan tick re-upserts every message it fetched INCLUDING its current
@@ -463,8 +469,18 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   if (doFullScan) {
     ({ messages } = await imap.listMessages(path, { page: 1, pageSize: effectiveLimit }));
   } else {
-    messages = await imap.listNewMessages(path, cache.getMaxUid(uKey, account.id, path));
+    try {
+      messages = await imap.listNewMessages(path, cache.getMaxUid(uKey, account.id, path));
+    } catch (e) {
+      if (!e.renumbered) throw e;
+      doFullScan = true;
+      effectiveLimit = configuredLimit;
+      ({ messages } = await imap.listMessages(path, { page: 1, pageSize: effectiveLimit }));
+    }
   }
+  // Asked again: opening the folder is what brings a renumbering to light.
+  renumbered = uidValidity.knownBefore(uKey, account.id, path);
+  const listedUnder = uidValidity.current(uKey, account.id, path);
 
   // A full scan re-upserts every message it fetched INCLUDING its flags, so if
   // we changed this folder ourselves after the fetch went out, that answer is
@@ -486,8 +502,16 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   const arrivedAt = (m) => new Date(m.internalDate || m.date || 0).getTime();
   const catchUp = newUids.length && !isSentFolder && !isFirstSyncOfFolder ? filterState.catchUpFrom(uKey, account.id, path) : null;
   const cutoff = catchUp ? catchUp.from - (catchUp.cold ? 0 : STRAGGLER_MS) : 0;
-  const fresh = catchUp ? messages.filter((m) => newUids.includes(m.uid) && arrivedAt(m) >= cutoff) : [];
+  // After a renumbering every uid is new. What was cached before is not, and of
+  // the rest only what was also WRITTEN lately: a restored mailbox may well claim
+  // that all of it arrived today.
+  const isOld = (m) => renumbered && (renumbered.has(uidValidity.messageMark(m)) || new Date(m.date || 0).getTime() < cutoff);
+  const fresh = catchUp ? messages.filter((m) => newUids.includes(m.uid) && arrivedAt(m) >= cutoff && !isOld(m)) : [];
   if (fresh.length) notifyPending.add(uKey, account.id, path, fresh);
+  if (renumbered) {
+    uidValidity.settled(uKey, account.id, path);
+    slog.info(`${account.label}/${path}: read again after the server renumbered it — ${messages.length} message(s), ${fresh.length} of them new`);
+  }
   // Only safe when this fetch actually covers the user's full configured
   // backfill depth — pruneMissing deletes anything cached at or above the
   // *lowest* UID in `messages`, on the assumption that set is the complete
@@ -543,6 +567,8 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
     if (cachedUids.length && !scanCoveredCache) {
       const readAt = Date.now();
       const flagRows = await imap.refreshFlags(path, cachedUids);
+      // Not one of them came back: emptied on another device, or a bad answer.
+      const left = flagRows.length ? null : (await imap.folderStatus(path))?.total;
       // Stale by the time it arrived — we changed this folder ourselves after
       // the fetch started, and these rows predate that. Writing them would
       // silently revert it (see the localWrites comment above). Dropped whole
@@ -551,14 +577,14 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
       if (localWriteSince(uKey, account.id, path, readAt)) {
         slog.debug(`${account.label}/${path}: flag snapshot predates our own write — skipping this pass`);
       } else {
-        const r = cache.applyFlagsSnapshot(uKey, account.id, path, flagRows);
+        const r = cache.applyFlagsSnapshot(uKey, account.id, path, flagRows.filter((row) => !row.gone));
         flagsChanged = r.changed;
         if (r.changed) cache.adjustFolderCounts(uKey, account.id, path, { unseenDelta: r.unseenDelta });
         // Every cached UID was asked about, so one that did not come back is no
         // longer in the folder: deleted or moved by another client. Without
         // this it stayed in the list for up to ~20 minutes, refresh button
         // included, because only a full-depth scan prunes.
-        const gone = goneUids(cachedUids, flagRows);
+        const gone = goneUids(cachedUids, flagRows, left);
         if (gone.length) {
           cache.adjustFolderCounts(uKey, account.id, path, cache.removeMessages(uKey, account.id, path, gone));
           removed = gone.length;
@@ -711,12 +737,17 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
       } catch (e) {
         slog.warn(`Out-of-office check failed for ${account.label}/${path}:`, e.message);
       }
+      // Read now, before a filter can file them away; applied after the
+      // filters, because one that is thrown out must not touch the calendar.
+      const calendarMails = invitations.pick(uKey, account, folder, fresh);
+      let wentTo = null;
       try {
         // `once` makes the run idempotent (cache.js#claimFilterApplied): a
         // message this filter has already been applied to is skipped, so a
         // catch-up window that overlaps a previous one — or a wiped cache
         // re-presenting old mail as new — cannot file anything twice.
-        const r = await runFilters(path, { messages: filterable, once: true });
+        const r = await uidValidity.holdTo(account.id, path, listedUnder, () => runFilters(path, { messages: filterable, once: true }));
+        wentTo = r.wentTo;
         if (r.matched) slog.info(`${account.label}/${path}: filters matched ${r.matched} of ${filterable.length} new message(s)`);
         // Only AFTER the run, and only to the newest thing actually seen: a
         // mark advanced before the work would skip that work forever if it then
@@ -771,6 +802,12 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
           accountId: account.id,
           accountLabel: account.label,
         });
+      }
+      // Updates, cancellations and answers to meetings that are already in the
+      // calendar. Returns at once; the work goes on in the background.
+      if (calendarMails.length) {
+        invitations.takeIn(uKey, account, calendarMails.filter(({ uid }) => !wentTo?.has(uid)
+          || (wentTo.get(uid) && !invitations.isDiscarded(account, { path: wentTo.get(uid) }))));
       }
       // Same "genuinely new, not backlog/resurfaced" set filters just used —
       // a filter above may have already moved/deleted some of these, which
@@ -1153,6 +1190,21 @@ export function start() {
   // Tells idle.js how to act on a watcher event without importing sync.js back
   // (which would be a cycle) — see idle.js's own comment.
   idle.setOnActivity((user, account, folderPath, kind) => onWatcherActivity(user, account, folderPath, kind));
+  // Whoever ran into it, the folder is empty here until it is read again. After
+  // this tick, so that the sync which may just have found out is done first.
+  uidValidity.onRenumbered((uKey, accountId, folder) => {
+    const current = supervised.get(accountId);
+    if (!current) return;
+    userLog.record(uKey, {
+      level: 'warn', category: 'sync', message: `The mail server has renumbered "${folder}"`,
+      detail: 'The folder is read again. The mailbox analysis has to scan it once more.',
+      accountId, accountLabel: current.account.label,
+    });
+    setTimeout(() => {
+      const c = supervised.get(accountId);
+      if (c && uidValidity.knownBefore(uKey, accountId, folder)) onWatcherActivity(c.user, c.account, folder, 'mail').catch(() => {});
+    }, 200).unref?.();
+  });
   reschedule().catch((e) => slog.warn('Initial schedule failed:', e.message));
   setInterval(() => reschedule().catch((e) => slog.warn('Reschedule failed:', e.message)), 60e3).unref();
 }

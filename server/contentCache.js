@@ -158,7 +158,9 @@ const TOTAL_BUDGET_BYTES = 2 * 1024 * 1024 * 1024;
 // exactly the messages read most often.
 // 4 (2026-12-24): an invitation knows which date of a series it is about, and
 // the answer to it has to name that date (itip.js).
-const CONTENT_VERSION = 4;
+// 5 (2026-12-24): an invitation carries its own iCalendar document, which is
+// what is filed in the calendar (server/invitations.js).
+const CONTENT_VERSION = 5;
 
 /**
  * Cache-first parsed-message read. Returns the exact same shape

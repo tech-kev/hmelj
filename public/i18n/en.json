@@ -2214,7 +2214,102 @@
     "Mailbox already connected": "Mailbox already connected",
     "This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.": "This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.",
     "That account is switched off: you can switch it on again in the list of accounts.": "That account is switched off: you can switch it on again in the list of accounts.",
-    "Add anyway": "Add anyway"
+    "Add anyway": "Add anyway",
+    "Busy": "Busy",
+    "invitation.ics": "invitation.ics",
+    "Not entered by itself: the mail does not come from the person who is answering.": "Not entered by itself: the mail does not come from the person who is answering.",
+    "Not applied by itself: the mail does not come from the organizer.": "Not applied by itself: the mail does not come from the organizer.",
+    "Not applied by itself: the event in your calendar has a different organizer.": "Not applied by itself: the event in your calendar has a different organizer.",
+    "Not applied by itself: the sender of this mail could not be confirmed.": "Not applied by itself: the sender of this mail could not be confirmed.",
+    "Add to the calendar": "Add to the calendar",
+    "Apply the change": "Apply the change",
+    "Remove from the calendar": "Remove from the calendar",
+    "Enter the answer": "Enter the answer",
+    "Added to the calendar": "Added to the calendar",
+    "Updated in the calendar": "Updated in the calendar",
+    "Answer entered in the calendar": "Answer entered in the calendar",
+    "Not in the calendar: there is none you can add events to.": "Not in the calendar: there is none you can add events to.",
+    "This meeting has been cancelled since.": "This meeting has been cancelled since.",
+    "Not in the calendar yet": "Not in the calendar yet",
+    "This mail is out of date, the calendar has a newer version.": "This mail is out of date, the calendar has a newer version.",
+    "Cancelled, removed from the calendar": "Cancelled, removed from the calendar",
+    "Removed from the calendar": "Removed from the calendar",
+    "In the calendar": "In the calendar",
+    "Show event": "Show event",
+    "The time has changed. Does it still suit you?": "The time has changed. Does it still suit you?",
+    "Your answer so far:": "Your answer so far:",
+    "Your calendar has another organizer’s event under this identifier, it was left alone.": "Your calendar has another organizer’s event under this identifier, it was left alone.",
+    "It could not be entered in the calendar.": "It could not be entered in the calendar.",
+    "Nothing to change": "Nothing to change",
+    "Event moved": "Event moved",
+    "Move the event?": "Move the event?",
+    "Everyone invited is told the new time by email.": "Everyone invited is told the new time by email.",
+    "Repeat ends": "Repeat ends",
+    "On a date": "On a date",
+    "After a number of times": "After a number of times",
+    "Last day": "Last day",
+    "Number of events": "Number of events",
+    "An event can repeat 1 to 999 times": "An event can repeat 1 to 999 times",
+    "The repeat ends before it begins": "The repeat ends before it begins",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "A repeating Microsoft or Exchange event cannot be moved to another calendar.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.",
+    "Discard your input?": "Discard your input?",
+    "What you typed here has not been saved.": "What you typed here has not been saved.",
+    "Stay quiet on public holidays (work-free days)": "Stay quiet on public holidays (work-free days)",
+    "From and to are the same: this day stays quiet all day.": "From and to are the same: this day stays quiet all day.",
+    "Public holidays": "Public holidays",
+    "A schedule with “Stay quiet on public holidays” ticked is silent on every day marked work-free below. Untick a day to be notified on it all the same.": "A schedule with “Stay quiet on public holidays” ticked is silent on every day marked work-free below. Untick a day to be notified on it all the same.",
+    "Country": "Country",
+    "State": "State",
+    "No public holidays": "No public holidays",
+    "Germany": "Germany",
+    "Slovenia": "Slovenia",
+    "Nationwide holidays only": "Nationwide holidays only",
+    "Choose your state to add its own holidays, Corpus Christi or All Saints for example.": "Choose your state to add its own holidays, Corpus Christi or All Saints for example.",
+    "only in some Catholic municipalities": "only in some Catholic municipalities",
+    "only in the city of Augsburg": "only in the city of Augsburg",
+    "only in mostly Catholic municipalities": "only in mostly Catholic municipalities",
+    "Enter a complete date.": "Enter a complete date.",
+    "Remove device from the list?": "Remove device from the list?",
+    "This device gets no notifications until Hmelj is opened on it again: then it puts itself back on the list. To keep it off, log out of Hmelj on that device.": "This device gets no notifications until Hmelj is opened on it again: then it puts itself back on the list. To keep it off, log out of Hmelj on that device.",
+    "Filters sort your mail by themselves: move the newsletter to a folder, star what the boss writes. Here you run them over mail that has already arrived.": "Filters sort your mail by themselves: move the newsletter to a folder, star what the boss writes. Here you run them over mail that has already arrived.",
+    "All your filters are switched off.": "All your filters are switched off.",
+    "You have no filters yet.": "You have no filters yet.",
+    "Open filters": "Open filters",
+    "Create a filter": "Create a filter",
+    "sends mail": "sends mail",
+    "No filter that is switched on applies to this account.": "No filter that is switched on applies to this account.",
+    "Applies your filters to mail that is already in a folder. New mail is filtered by itself.": "Applies your filters to mail that is already in a folder. New mail is filtered by itself.",
+    "Only the newest 200 messages of a folder are checked. Whatever a filter does — move, delete, forward — happens right away.": "Only the newest 200 messages of a folder are checked. Whatever a filter does — move, delete, forward — happens right away.",
+    "Run": "Run",
+    "Running…": "Running…",
+    "Choose at least one filter.": "Choose at least one filter.",
+    "Filters run: 1 message affected": "Filters run: 1 message affected",
+    "Filters run: {n} messages affected": "Filters run: {n} messages affected",
+    "Filters run: no message matched": "Filters run: no message matched",
+    "{n} failed, see Settings › Log": "{n} failed, see Settings › Log",
+    "not reachable: {names}": "not reachable: {names}",
+    "Only the newest {held} of {total} messages were searched.": "Only the newest {held} of {total} messages were searched.",
+    "Only the newest {held} of {total} messages are sorted here.": "Only the newest {held} of {total} messages are sorted here.",
+    "Search the whole folder": "Search the whole folder",
+    "Keep more messages": "Keep more messages",
+    "\"{name}\" needs something to search for. To delete it, use Remove.": "\"{name}\" needs something to search for. To delete it, use Remove.",
+    "It has subfolders: {list}": "It has subfolders: {list}",
+    "Delete the subfolders and their messages too": "Delete the subfolders and their messages too",
+    "Otherwise the subfolders stay with their messages.": "Otherwise the subfolders stay with their messages.",
+    "Its subfolders and their messages go with it: {list}": "Its subfolders and their messages go with it: {list}",
+    "Its subfolders stay: {list}": "Its subfolders stay: {list}",
+    "This folder cannot be deleted: a special folder of the account is inside it ({name}).": "This folder cannot be deleted: a special folder of the account is inside it ({name}).",
+    "A special folder of this account is inside that folder": "A special folder of this account is inside that folder",
+    "and {n} more": "and {n} more",
+    "This folder is already empty": "This folder is already empty",
+    "Permanently delete the one message in “{name}”?": "Permanently delete the one message in “{name}”?",
+    "Permanently delete all {n} messages in “{name}”?": "Permanently delete all {n} messages in “{name}”?",
+    "1 message": "1 message",
+    "{n} messages": "{n} messages",
+    "A folder name cannot contain * or %": "A folder name cannot contain * or %",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "The folder is read again. The mailbox analysis has to scan it once more."
   },
   "prefixes": [
     [
@@ -2464,6 +2559,22 @@
     [
       "Could not delete: ",
       "Could not delete: "
+    ],
+    [
+      "Event updated from a mail: ",
+      "Event updated from a mail: "
+    ],
+    [
+      "Cancelled event removed: ",
+      "Cancelled event removed: "
+    ],
+    [
+      "Answer to an invitation noted: ",
+      "Answer to an invitation noted: "
+    ],
+    [
+      "A calendar mail could not be applied: ",
+      "A calendar mail could not be applied: "
     ]
   ],
   "regexes": [
@@ -2778,6 +2889,26 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "the text to find is longer than $1 characters"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 did not answer within $2s."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "The certificate of $1 has expired."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "The certificate of $1 belongs to another server name — check the address."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "The certificate of $1 is not trusted."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 does not offer a secure connection (https) there — check the address and port."
     ]
   ]
 }

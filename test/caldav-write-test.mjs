@@ -46,7 +46,7 @@ const mock = await startMockDav(3900 + (process.pid % 300));
 const deps = () => ({
   backendFor: backends.backendFor,
   withSource: backends.withSource,
-  organizer: { name: 'Tester', address: 'tester@example.com' },
+  organizer: { name: 'Tester', address: 'tester@example.com' }, own: ['tester@example.com'],
 });
 
 /** The document as it actually stands on the server, read back over HTTP. */

@@ -70,6 +70,7 @@ const API = {
     if (method !== 'GET') throw err;
     const hit = await window.Offline?.recall?.(url);
     if (hit === null || hit === undefined) throw err;
+    if (!background) API._learnUidv(hit);
     return hit;
   },
 
@@ -142,8 +143,27 @@ const API = {
     // as well: without that, a language chosen today was the old one again as soon
     // as the app was next opened without a connection.
     if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
+    if (!background) API._learnUidv(data);
     return data;
   },
+
+  /* ----- which numbering the uids on screen belong to -----
+   * A mail server can renumber a folder (UIDVALIDITY, server/uidValidity.js), and
+   * then every uid in a list, in a selection or in a queued action names some
+   * other message. Each list says which numbering it is from, every write sends
+   * that back, and the server refuses one from before. */
+  _uidv: new Map(),
+  _learnUidv(data) {
+    for (const [account, folders] of Object.entries(data?.uidv && typeof data.uidv === 'object' ? data.uidv : {})) {
+      for (const [folder, value] of Object.entries(folders)) {
+        const key = account + '\0' + folder;
+        const before = API._uidv.get(key);
+        API._uidv.set(key, value);
+        if (before && before !== value) window.onFolderRenumbered?.(account, folder);
+      }
+    }
+  },
+  uidvOf: (folder, accountId) => API._uidv.get(API._acctId(accountId) + '\0' + folder),
 
   /** A server message in the user's language. Here and not at the toast: most
    *  callers glue it to a prefix they have already translated, and I18n only
@@ -255,9 +275,9 @@ const API = {
   // the unified view there IS no ambient account, and every row can belong to a
   // different one, so falling back to API.account sends the request with no
   // account at all and the server answers "No mail account selected".
-  snooze: (folder, uids, wakeAt, addCalendar = false, accountId, calendarId = null, envelope = null) =>
+  snooze: (folder, uids, wakeAt, addCalendar = false, accountId, calendarId = null, envelope = null, uidv = API.uidvOf(folder, accountId)) =>
     API.post(API._acct(`/api/messages/${encodeURIComponent(folder)}/snooze`, accountId),
-      { uids, wakeAt, addCalendar, calendarId, envelope }),
+      { uids, wakeAt, addCalendar, calendarId, envelope, uidv }),
   snoozed: () => API.get('/api/snoozed'),
   wakeSnoozed: (id) => API.post(`/api/snoozed/${encodeURIComponent(id)}/wake`, {}),
   resnooze: (id, wakeAt) => API._req('PATCH', `/api/snoozed/${encodeURIComponent(id)}`, { wakeAt }),
@@ -282,6 +302,11 @@ const API = {
     if (/\b(before|after):/i.test(q || '')) params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || '');
     return params;
   },
+  /** The Table layout's column headings: left out for the ordinary order, so that
+   *  those addresses (and what is saved for offline under them) stay as they were. */
+  _listOrder: (params, sort) => {
+    if (!ListSort.isDefault(sort)) { params.set('sort', sort.by); params.set('dir', sort.dir); }
+  },
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
@@ -294,6 +319,7 @@ const API = {
     // "Search everywhere" — every folder of every account, asked live, header and
     // body (see server/index.js). Only ever set from the search footer's link.
     if (opts.scope) q.set('scope', opts.scope);
+    API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get('/api/unified/' + box + '?' + q);
   },
@@ -459,15 +485,18 @@ const API = {
   // what is on screen, including edits that have not been saved yet.
   testSubjectRules: (subject, accountId, rules) => API.post('/api/subject-rules/test', { subject, accountId, rules }),
 
-  // Notification scheduler's holiday calendar — built-in Slovenian entries
+  // Notification scheduler's holiday calendar — the built-in entries of a region
   // (server/holidays.js) plus the user's own custom ones (server/schedule.js) — see
   // Settings' Scheduler tab.
   holidays: (year) => API.get('/api/holidays?year=' + year),
   saveHolidayOverrides: (map, year) => API._req('PATCH', `/api/holidays?year=${year}`, map),
+  holidayRegion: () => API.get('/api/holidays/region'),
+  saveHolidayRegion: (region) => API._req('PUT', '/api/holidays/region', region),
   addCustomHoliday: (data) => API.post('/api/holidays/custom', data),
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
-  runFilters: (folder, accountId) => API.post(API._acct('/api/filters/run', accountId), { folder }),
+  // `filterIds`: only these of the enabled filters; without it, all of them.
+  runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds }),
 
   // Not account-scoped (see cache.js#suggestWord — one word index per Hmelj
   // login user, across every account) — no ?account= needed.
@@ -479,7 +508,9 @@ const API = {
   archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
     API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
-  deleteFolder: (path, accountId) => API.del(API._acct('/api/folders/' + encodeURIComponent(path), accountId)),
+  deleteFolder: (path, accountId, { subfolders = false } = {}) => API.del(API._acct('/api/folders/' + encodeURIComponent(path) + (subfolders ? '?subfolders=1' : ''), accountId)),
+  /** {total, unseen}, from the mail server itself. */
+  folderStatus: (path, accountId) => API.get(API._acct('/api/folders/' + encodeURIComponent(path) + '/status', accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
   /** Answers with a background task (see jobs below), not with the result. */
   emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),
@@ -532,6 +563,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
   },
@@ -588,19 +620,20 @@ const API = {
   // The five mailbox writes, each wrapped in _write so an unreachable server
   // queues them instead of failing them — see public/js/outbox.js. `run` is
   // byte-for-byte the request that always went out; nothing about the online
-  // path changed.
-  flags: (folder, uids, add, remove, accountId) => API._write(
-    'flags', API._acctId(accountId), { folder, uids, add, remove },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/flags', accountId), { uids, add, remove })),
-  move: (folder, uids, target, accountId) => API._write(
-    'move', API._acctId(accountId), { folder, uids, target },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/move', accountId), { uids, target })),
-  copy: (folder, uids, target, accountId) => API._write(
-    'copy', API._acctId(accountId), { folder, uids, target },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/copy', accountId), { uids, target })),
-  deleteMsgs: (folder, uids, accountId) => API._write(
-    'delete', API._acctId(accountId), { folder, uids },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/delete', accountId), { uids })),
+  // path changed. `uidv` is the numbering the uids are from (see _uidv): that of
+  // the list on screen, unless they come from somewhere else (an undo, the queue).
+  flags: (folder, uids, add, remove, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
+    'flags', API._acctId(accountId), { folder, uids, add, remove, uidv },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/flags', accountId), { uids, add, remove, uidv })),
+  move: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
+    'move', API._acctId(accountId), { folder, uids, target, uidv },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/move', accountId), { uids, target, uidv })),
+  copy: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
+    'copy', API._acctId(accountId), { folder, uids, target, uidv },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/copy', accountId), { uids, target, uidv })),
+  deleteMsgs: (folder, uids, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
+    'delete', API._acctId(accountId), { folder, uids, uidv },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/delete', accountId), { uids, uidv })),
   /** Mark as spam / not spam, archive / unarchive. `box` is 'junk' or
    * 'archive'; the destination folder is the account's own setting and is
    * resolved server-side, never sent from here (see server/refile.js). */
@@ -609,9 +642,12 @@ const API = {
   respondToInvitation: (folder, uid, action, comment, sendResponse, accountId) =>
     API.post(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + '/invitation', accountId),
       { action, comment, sendResponse }),
-  refile: (folder, uids, box, revert, accountId) => API._write(
-    'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert })),
+  /** Carry out what a calendar mail asks for, where that did not happen by itself. */
+  applyInvitation: (folder, uid, accountId) =>
+    API.post(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + '/invitation/apply', accountId), {}),
+  refile: (folder, uids, box, revert, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
+    'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert, uidv },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert, uidv })),
   // Queued rather than failed when there is no server: the composed message is
   // kept whole (recipients, body, attachments) and goes out on reconnect. The
   // response carries `offline: true` — compose.js says so instead of "Sending…",

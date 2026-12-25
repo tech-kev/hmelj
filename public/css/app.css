@@ -5593,6 +5593,110 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .f-row .row > b.grow { flex: 1 1 60%; }
 }
 
+/* ===== Operation: dialogs, accounts, holidays, filters (SOF-215) ===== */
+/* The account whose folders are on screen: ringed avatar. Its whole head is
+   lit instead while its tree is folded away (.active above). */
+.acct-head.current .acct-avatar { box-shadow: 0 0 0 2px var(--sidebar-ring, var(--bg)), 0 0 0 4px var(--accent); }
+.acct-head.active .acct-avatar { box-shadow: none; }
+.acct-head .acct-chev { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.acct-head .acct-chev:hover { background: var(--hover); color: var(--text); }
+.acct-chev:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 900px) {
+  .acct-head { --sidebar-ring: var(--surface); }
+  .acct-head .acct-chev { width: 44px; height: 44px; margin: 0; }
+
+  /* Account switcher: the avatars take what they need, up to three fifths of
+     the row, and the name gets the rest — so neither moves when the name
+     changes. More than fit: the strip scrolls. */
+  .as-current { flex: 1 1 0; min-width: 0; padding-left: 5px; }
+  .as-quick {
+    flex: 0 1 auto; max-width: 64%; margin-left: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    touch-action: pan-x pan-y;
+  }
+  .as-quick::-webkit-scrollbar { display: none; }
+  .as-quick .as-other { flex: none; }
+  .as-other.on .acct-avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  .as-dot[hidden] { display: none; }
+}
+
+/* Holidays of the scheduler: country and state side by side, one above the
+   other where that is too narrow. */
+.card .row.hol-region { flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; }
+.hol-region label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; max-width: 320px; min-width: 0; }
+.hol-region select { width: 100%; }
+.sched-same { grid-column: auto; margin: 6px 0 0; color: var(--danger); }
+
+/* "Run filters": the list of filters to tick. */
+.rf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.rf-list { max-height: min(38vh, 320px); overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+.rf-list > .set-hint { margin: 0; padding: 10px 12px; }
+.rf-filter { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; cursor: pointer; }
+.rf-filter + .rf-filter { border-top: 1px solid var(--border); }
+.rf-filter input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.rf-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rf-acct, .rf-note { flex: none; max-width: 40%; font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim); }
+@media (max-width: 900px) { .rf-filter { min-height: 48px; } }
+
+/* One ring, on the pill, as in the settings' own search. */
+#user-menu-sheet .more-search input:focus, #user-menu-sheet .more-search input:focus-visible { outline: none; }
+
+/* Large text on a phone: "+ Add alias" and the numbers of the storage page
+   go to a line of their own instead of out of the screen. */
+.id-group-header { flex-wrap: wrap; }
+.id-group-header > * { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .st-row { display: flex; flex-wrap: wrap; }
+  .st-label { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .st-num { margin-left: auto; }
+  .st-row .st-bar { flex: 0 0 100%; }
+  .st-row .btn-sm { order: 4; margin-left: auto; }
+}
+
+/* ---------- SOF-213: list order, search range and folders ---------- */
+/* What a sorted or searched list covers, above its rows (app.js#coverageNote). A
+   fact about the list, not a warning: quieter than the offline line it shares the
+   place and shape with. */
+#msg-list .msg-list-note.list-coverage { flex-wrap: wrap; gap: 2px 10px; background: var(--surface-2); color: var(--text-dim); }
+.list-coverage .link-btn { font-size: inherit; margin-left: -6px; }
+@media (max-width: 900px) { .list-coverage .link-btn { min-height: 36px; } }
+/* The question before a folder goes: what it takes along (js/folderDialogs.js). */
+.fd-line { margin: 0 0 10px; font-size: calc(14px * var(--ui-scale)); line-height: 1.45; overflow-wrap: anywhere; }
+.fd-check { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; font-size: calc(14px * var(--ui-scale)); }
+.fd-check + .set-hint { margin: 2px 0 0; }
+.sv-query[aria-invalid="true"] { border-color: var(--danger); }
+@media (max-width: 900px) {
+  .fd-check { min-height: 44px; }
+  /* With a large app font "Folders" and "Collapse everything" no longer fit one line. */
+  .sidebar-sheet-row { flex-wrap: wrap; }
+  .sidebar-sheet-title { flex: 1 0 auto; }
+  .sheet-link-btn { white-space: nowrap; margin-left: auto; }
+}
+
+/* ---------- calendar: invitations and moving events (js/inviteStatus.js, js/calendarDrag.js) ---------- */
+.mv-inv-cal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 12px; line-height: 1.45; }
+.mv-inv-cal .app-icon { flex: 0 0 auto; color: var(--text-dim); }
+.mv-inv-cal-text { flex: 0 1 auto; min-width: 0; }
+.mv-inv-moved { margin: 12px 0 0; font-weight: 600; }
+.mv-inv-sofar { font-weight: 400; color: var(--text-dim); }
+.mv-invite-cancelled .mv-inv-cal { opacity: 1; }
+@media (max-width: 900px) { .mv-inv-cal .link-btn, .mv-inv-cal .btn-sm { min-height: 40px; } }
+/* An empty spot is a new event; a mouse can carry an event elsewhere. */
+@media (hover: hover) {
+  .cal-month:not(.compact) .cal-cell:hover, .cal-allday-cell:hover { box-shadow: inset 0 0 0 1px var(--border); }
+}
+body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; user-select: none; }
+.cal-dragged { opacity: .35; }
+.cal-ghost { z-index: 60; pointer-events: none; box-shadow: var(--shadow); }
+.cal-cell.cal-drop, .cal-allday-cell.cal-drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.cal-daycol.cal-drop { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+/* The end of a repeat, in the event form. */
+.ce-ends { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dialog .ce-ends select { width: auto; flex: 1 1 180px; min-width: 0; }
+.dialog .ce-ends input[type="date"] { width: auto; flex: 0 1 auto; }
+.dialog .ce-ends input[type="number"] { width: 5.5em; flex: 0 0 auto; }
+#ce-count-row { display: inline-flex; align-items: center; gap: 8px; }
+.ce-ends [hidden], #ce-end-row[hidden] { display: none !important; }
+
 /* ===== Senden (SOF-214) =====
    The line in the composer that says the draft went out in another window
    (js/draftFate.js). In the flow, never over what is being written. */

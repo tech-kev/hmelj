@@ -136,10 +136,7 @@ export function createClient({ auth, reauth = null, timeoutMs = DEFAULT_TIMEOUT_
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
-      const why = e?.name === 'TimeoutError' || e?.name === 'AbortError'
-        ? `timed out after ${Math.round(timeoutMs / 1000)}s`
-        : (e?.cause?.message || e.message);
-      throw new DavError(`${method} ${url} failed — ${why}`, { method, url });
+      throw new DavError(unreachable(e, method, url, timeoutMs), { method, url });
     }
 
     if (res.status >= 300 && res.status < 400) {
@@ -339,6 +336,24 @@ function safeResolve(href, base) {
  * DAV setup is miserable: every one of these has exactly one likely cause and
  * naming it is the difference between a two-minute fix and giving up.
  */
+/** Why there was no answer at all, for the person who typed the address. What
+ *  Node says ("wrong version number:…/ssl3_record.c") is for the log. */
+function unreachable(e, method, url, timeoutMs) {
+  const code = String(e?.cause?.code || '');
+  const why = e?.cause?.message || e.message;
+  let host = url;
+  try { host = new URL(url).host; } catch { /* as typed */ }
+  dlog.debug(`${method} ${url} failed — ${code} ${why}`);
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return `${host} did not answer within ${Math.round(timeoutMs / 1000)}s.`;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `Cannot find ${host} — check the server address.`;
+  if (code === 'ECONNREFUSED') return `${host} refused the connection — check the address and port.`;
+  if (code === 'CERT_HAS_EXPIRED') return `The certificate of ${host} has expired.`;
+  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID') return `The certificate of ${host} belongs to another server name — check the address.`;
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return `The certificate of ${host} is not trusted.`;
+  if (/^(EPROTO|ERR_SSL)/.test(code)) return `${host} does not offer a secure connection (https) there — check the address and port.`;
+  return `${method} ${url} failed — ${why}`;
+}
+
 function explain(status, method, url, body) {
   // `full` is for RECOGNISING what happened, `detail` for quoting it back. They
   // are different lengths on purpose: Google's 403 runs well past 200

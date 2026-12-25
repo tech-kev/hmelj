@@ -1,7 +1,7 @@
 // Hmelj — notification scheduler: evaluates whether an account/folder should be
 // notified RIGHT NOW, per the per-account/per-folder schedule config added to
 // server/accounts.js (notificationSchedule, folderNotificationSchedules) and the
-// Slovenian holiday calendar in server/holidays.js. Consumed by server/sync.js (gates
+// public holiday calendar in server/holidays.js. Consumed by server/sync.js (gates
 // actual push delivery) and server/index.js (gates what the unified "All inbox" view
 // shows, via mutedFolderPairsFor → server/cache.js's queryUnified).
 //
@@ -84,14 +84,15 @@ function inNotifyRange(nowHHMM, from, to) {
 }
 
 /** The set of this-year's dates (YYYY-MM-DD) currently resolved as work-free: the
- *  built-in Slovenian calendar (server/holidays.js) with the user's per-date overrides
+ *  built-in calendar of the user's region (server/holidays.js; `holidayRegion`, see
+ *  store.js's getHolidayRegion()) with the user's per-date overrides
  *  applied (only entries that differ from the default are ever stored — see store.js's
  *  getHolidayOverrides()), PLUS the user's own custom holidays (store.js's
  *  getCustomHolidays() — a custom entry's own `workFree` field is authoritative, no
  *  separate override layer for those, see holidays.js#resolveHolidaysForYear). */
-export function workFreeDateSetFor(year, holidayOverrides = {}, customHolidays = []) {
+export function workFreeDateSetFor(year, holidayOverrides = {}, customHolidays = [], holidayRegion = null) {
   const set = new Set();
-  for (const h of resolveHolidaysForYear(year, customHolidays)) {
+  for (const h of resolveHolidaysForYear(year, customHolidays, holidayRegion)) {
     const workFree = h.custom ? h.workFreeDefault : (holidayOverrides[h.date] ?? h.workFreeDefault);
     if (workFree) set.add(h.date);
   }
@@ -163,11 +164,11 @@ export function isFolderMutedNow(account, folderPath, { now = new Date(), workFr
  *  extra cost beyond the initial filter. Keys join accountId/folderPath with U+0000 (not
  *  a plain space or slash) — folder paths routinely contain spaces and slashes
  *  themselves, a null character does not. */
-export function mutedFolderPairsFor(userKey, accountList, { now = new Date(), holidayOverrides = {}, customHolidays = [] } = {}) {
+export function mutedFolderPairsFor(userKey, accountList, { now = new Date(), holidayOverrides = {}, customHolidays = [], holidayRegion = null } = {}) {
   const pairs = new Set();
   const relevant = accountList.filter(hasAnySchedule);
   if (!relevant.length) return pairs;
-  const workFreeDateSet = workFreeDateSetFor(now.getFullYear(), holidayOverrides, customHolidays);
+  const workFreeDateSet = workFreeDateSetFor(now.getFullYear(), holidayOverrides, customHolidays, holidayRegion);
   for (const account of relevant) {
     const folders = cache.getFolders(userKey, account.id);
     for (const f of folders) {

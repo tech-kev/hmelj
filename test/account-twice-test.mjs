@@ -41,6 +41,10 @@ as('eins', u.id, () => {
   console.log('\nverschiedene Postfächer');
   ok(!twin(imap('bob@one.example', 'mail.one.example')), 'zweites Postfach auf demselben Server');
   ok(!twin(imap('alex@one.example', 'mail.other.example')), 'gleiche Adresse auf einem anderen Server');
+  const on = (p, i) => ({ ...i, imap: { ...i.imap, port: p } });
+  ok(twin(on(143, imap('alex@one.example', 'mail.one.example'))), 'Port 143 statt 993 ist derselbe Server');
+  accounts.saveAccount(on(1143, imap('g@six.example', '127.0.0.1', 'g')));
+  ok(!twin(on(1144, imap('h@six.example', '127.0.0.1', 'g'))), 'zwei eigene Ports auf einem Rechner sind zwei Server');
   ok(!twin(gmail('e@gmail.com')), 'zweites Gmail-Konto');
   ok(!twin(graph('b@two.example')), 'Microsoft 365 neben eigenem Exchange');
   ok(!twin({ type: 'imap', email: 'alex@one.example' }), 'ohne Server: keine Vermutung');

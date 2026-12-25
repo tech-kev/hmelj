@@ -660,7 +660,11 @@ export function mailboxTwin(input) {
   const loginOf = (a) => norm((a.type === 'jmap' ? a.jmap : a.type === 'ews' ? a.ews : a.imap)?.user).replace(/^.*\\/, '') || norm(a.email);
   const host = mailboxHost(input);
   if (!host) return null;
-  return loadOwn().find((a) => mailboxHost(a) === host
+  // 143 and 993 are two doors to one server; two ports of somebody's own choice
+  // on one machine are two servers (bridges, containers).
+  const port = (a) => (a.imap?.port && ![143, 993].includes(Number(a.imap.port)) ? Number(a.imap.port) : 0);
+  const sameServer = (a) => mailboxHost(a) === host && (!port(a) || !port(input) || port(a) === port(input));
+  return loadOwn().find((a) => sameServer(a)
     && (loginOf(a) === loginOf(input) || (norm(input.email) && norm(a.email) === norm(input.email)))) || null;
 }
 

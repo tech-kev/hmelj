@@ -64,8 +64,14 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
   let invitation = null;
   const calPart = (parsed.attachments || []).find((a) => /^text\/calendar/i.test(a.contentType || ''));
   if (calPart?.content) {
-    try { invitation = parseInvitation(calPart.content.toString('utf8')); }
-    catch { invitation = null; }
+    try {
+      const ical = calPart.content.toString('utf8');
+      invitation = parseInvitation(ical);
+      // The document itself as well: filing the meeting needs all of it — zones,
+      // changed dates, what Hmelj has no name for (server/invitations.js). Never
+      // sent to the browser (server/index.js#readMessage takes it off).
+      if (invitation && ical.length < 1024 * 1024) invitation.ical = ical;
+    } catch { invitation = null; }
   }
 
   return {

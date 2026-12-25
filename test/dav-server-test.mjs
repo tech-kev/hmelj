@@ -197,6 +197,13 @@ try {
   ok(as(() => davPublish.isWritable(UK, busyPub)) === false,
     'a busy-only publication is read-only — a write to it could not know what it was changing');
 
+  as(() => store.saveSettings({ language: 'de' }));
+  ok(parseCalendar((await client.get(busyMember.url)).body).events[0].summary === 'Belegt', 'and says so in the language of whoever shares it');
+  as(() => store.saveSettings({ language: 'en' }));
+  err = null;
+  try { as(() => davPublish.upsert({ kind: 'calendar', label: 'Nothing', sources: [{ calendarId: 'gone', detail: 'full' }] })); } catch (e) { err = e; }
+  ok(err?.status === 404, 'a calendar that does not exist cannot be shared', err?.message);
+
   console.log('AN AGGREGATE refuses a write');
   const src2 = as(() => calendarStore.saveSource({ kind: 'local', label: 'Work' }));
   const CAL2 = src2.calendars[0].id;

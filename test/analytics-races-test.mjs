@@ -39,7 +39,7 @@ const API = {
 };
 const ctx = vm.createContext({
   API, console, setTimeout, clearTimeout, state: { accounts: [{ id: 'A', label: 'A' }, { id: 'B', label: 'B' }], currentAccount: 'A', settings: {} },
-  I18n: { t: (s) => s, lang: () => 'en', num: (n, d = 0) => n.toFixed(d) }, toast() {}, iconHtml: () => '', Tasks: { add() {} }, Dialog: { confirm: async () => { ctx.asked = true; return false; } }, loadMessages() {},
+  I18n: { t: (s) => s, lang: () => 'en', num: (n, d = 0) => n.toFixed(d) }, toast() {}, iconHtml: () => '', Tasks: { add() {} }, Dialog: { onOutsideClick() {}, keepFocus: () => () => {}, confirm: async () => { ctx.asked = true; return false; } }, loadMessages() {},
   document: {
     getElementById: el,
     querySelector: () => null,

@@ -60,8 +60,11 @@ const state = {
   // messages, matched on subject/from/to only. 'account' is the escalation the
   // search footer offers — every folder of the account, asked live, matching
   // message bodies too. Reset by any new search and by leaving the folder, so
-  // it is never a mode you get stuck in (see searchScopeRow).
+  // it is never a mode you get stuck in (see searchScopeRow). 'folder-live' is
+  // the step in between: this folder only, but all of it (see coverageNote).
   searchScope: 'folder',
+  // {held, total} when a search or a sorted list covers only part of its folder.
+  covered: null,
   // What the SERVER says actually answered the last search — 'cache', 'index',
   // 'folder', 'inboxes', 'account' or 'starred' (see server/index.js's two list
   // routes). 'index' is 'cache' plus the message bodies, on an account whose
@@ -459,9 +462,12 @@ function refreshOpenMessageFonts() {
 }
 
 /* ---------- theme picker dialog ---------- */
+let themePickerFocus = null;
 function closeThemePicker() {
   $('#theme-picker-backdrop')?.remove();
   document.removeEventListener('keydown', themePickerEscHandler);
+  themePickerFocus?.();
+  themePickerFocus = null;
 }
 function themePickerEscHandler(e) { if (e.key === 'Escape') closeThemePicker(); }
 
@@ -482,6 +488,7 @@ function showThemePicker() {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop dialog-backdrop';
   backdrop.id = 'theme-picker-backdrop';
+  themePickerFocus = Dialog.keepFocus('#btn-user-menu');
   backdrop.innerHTML = `
     <div class="modal dialog" role="dialog" aria-modal="true">
       <div class="dialog-title">${I18n.t('Theme')}</div>
@@ -527,7 +534,7 @@ function showThemePicker() {
   backdrop.querySelector('#theme-custom-bg').addEventListener('input', updateCustom);
   backdrop.querySelector('#theme-custom-fg').addEventListener('input', updateCustom);
   backdrop.querySelector('.dialog-cancel').addEventListener('click', closeThemePicker);
-  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeThemePicker(); });
+  Dialog.onOutsideClick(backdrop, closeThemePicker);
   document.addEventListener('keydown', themePickerEscHandler);
 }
 
@@ -1121,6 +1128,18 @@ function folderLabel(f) {
   return I18n.lang() !== 'en' && isDefault?.test(f.name) ? I18n.t(name) : f.name;
 }
 
+/** The same for a whole path, part by part: "Posteingang/Rechnungen" rather
+ *  than "INBOX/Rechnungen". `list` is the account's folders. */
+function folderPathLabel(f, list = []) {
+  const d = f.delimiter || list.find((x) => x.delimiter)?.delimiter;
+  if (!d) return folderLabel(f);
+  const parts = f.path.split(d);
+  return parts.map((part, i) => {
+    const path = parts.slice(0, i + 1).join(d);
+    return folderLabel(path === f.path ? f : list.find((x) => x.path === path) || { path, name: part });
+  }).join(d);
+}
+
 /** One row of the fixed views. */
 function smartRow(key, icon, label, onClick, { path = null, count = 0 } = {}) {
   const li = document.createElement('li');
@@ -1237,7 +1256,12 @@ function renderAccounts() {
     sidebarShapeSig = shape;
     const scroller = host.closest('.sidebar-scroll');
     const keep = scroller?.scrollTop || 0;
+    // The keyboard stays on the control that was just pressed.
+    const at = host.contains(document.activeElement) ? document.activeElement : null;
+    const part = at && ['acct-toggle', 'acct-chev', 'tree-main', 'tree-chev', 'row-more'].find((c) => at.classList.contains(c));
+    const { acct: atAcct, path: atPath } = at?.closest('[data-acct]')?.dataset || {};
     buildAccountStacks(host);
+    if (part) [...host.querySelectorAll('.' + part)].find((b) => { const d = b.closest('[data-acct]').dataset; return d.acct === atAcct && d.path === atPath; })?.focus({ preventScroll: true });
     if (scroller) scroller.scrollTop = keep;
     // A stack is open whose folders were never fetched (first time opened, or
     // remembered open from an earlier visit): fetch, then draw again.
@@ -1275,21 +1299,27 @@ function buildAccountStacks(host) {
     const head = document.createElement('div');
     head.className = 'acct-head';
     head.dataset.acct = a.id;
-    head.innerHTML = `<button type="button" class="acct-toggle"${single ? '' : ` aria-expanded="${open}"`} title="${escAttr(shareTip || a.email || '')}">`
+    head.innerHTML = `<button type="button" class="acct-toggle" title="${escAttr(shareTip || a.email || '')}">`
       + `<span class="acct-avatar" style="--acct:${escAttr(a.color || '')}" aria-hidden="true" data-no-i18n>${esc(([...(a.label || '?')][0] || '?').toUpperCase())}</span>`
       + `<span class="acct-text"><span class="acct-name" id="${escAttr(nameId)}" data-no-i18n>${esc(a.label)}</span>`
       + `<span class="acct-mail" data-no-i18n>${esc(a.email || '')}</span></span></button>`
       + markers
       + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Account menu'))}" title="${escAttr(I18n.t('Account menu'))}">${iconHtml('more')}</button>`
-      + (single ? '' : `<span class="acct-chev" aria-hidden="true">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</span>`);
+      + (single ? '' : `<button type="button" class="acct-chev" aria-expanded="${open}" aria-label="${escAttr(`${I18n.t(open ? 'Collapse' : 'Expand')}: ${a.label}`)}" title="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}" data-no-i18n>${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`);
     const menuAt = (x, y) => showAccountMenu(a.id, x, y);
+    // Name and address open the account's Inbox and unfold it; folding away is
+    // the arrow's alone, so a second click on the name loses nothing.
     $('.acct-toggle', head).addEventListener('click', () => {
       if (single) { openSmartInbox(); return; }
+      setOpenFlags([[treeKey(a.id), true]]);
+      openAccountFolder(a.id, 'INBOX');
+    });
+    $('.acct-chev', head)?.addEventListener('click', () => {
       setOpenFlags([[treeKey(a.id), !open]]);
       renderAccounts();
     });
-    // The arrow and the count beside it are not part of that button (the menu
-    // button sits between them), but look like it.
+    // The count beside it is not part of that button (the menu button sits
+    // between them), but looks like it.
     head.addEventListener('click', (e) => { if (!e.target.closest('button')) $('.acct-toggle', head).click(); });
     $('.row-more', head).addEventListener('click', (e) => {
       const r = e.currentTarget.getBoundingClientRect();
@@ -1333,7 +1363,7 @@ function folderRow(a, n, depth) {
     + (kids
       ? `<button type="button" class="tree-chev" aria-expanded="${open}" aria-label="${escAttr(I18n.t(open ? 'Collapse' : 'Expand'))}">${iconHtml(open ? 'chevron-down' : 'chevron-right')}</button>`
       : '<span class="tree-chev" aria-hidden="true"></span>')
-    + `<button type="button" class="tree-main" title="${escAttr(f.path)}" data-no-i18n>${iconHtml(folderIcon(f, a), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
+    + `<button type="button" class="tree-main" title="${escAttr(name === f.path ? name : `${name} (${f.path})`)}" data-no-i18n>${iconHtml(folderIcon(f, a), 'f-icon')}<span class="tree-name">${esc(name)}</span></button>`
     + `<button type="button" class="icon-btn row-more" aria-label="${escAttr(I18n.t('Folder menu'))}" title="${escAttr(I18n.t('Folder menu'))}">${iconHtml('more')}</button>`;
   if (kids) {
     $('.tree-chev', li).addEventListener('click', () => {
@@ -1429,6 +1459,14 @@ function paintSidebarActive() {
   }
   for (const li of $$('#account-list li.tree-row')) {
     mark(li, !saved && li.dataset.acct === cur && li.dataset.path === folder);
+  }
+  // Whose folder it is; the head itself is lit while its tree is folded away.
+  for (const head of $$('#account-list .acct-head')) {
+    const on = !saved && head.dataset.acct === cur && !singleAccount();
+    head.classList.toggle('current', on);
+    head.classList.toggle('active', on && head.closest('.acct-stack').classList.contains('shut'));
+    const b = $('.acct-toggle', head);
+    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
   }
   for (const li of $$('#saved-list > li')) mark(li, saved && li.dataset.path === savedSearchPath(saved));
   paintRail();
@@ -2686,7 +2724,8 @@ async function askArchiveBefore(path, accountId = state.currentAccount) {
     `<label class="dialog-label">${esc(I18n.t('Move messages that arrived before this date'))}</label>
      <input class="dialog-input" type="date" id="arch-date" value="${escAttr(iso(suggested))}">
      <div class="set-hint">${esc(I18n.t('They move to this account\'s Archive folder. Mail that arrived ON the date you pick stays.'))}</div>`,
-    { okLabel: I18n.t('Continue'), getValue: (r) => r.querySelector('#arch-date').value },
+    { okLabel: I18n.t('Continue'), getValue: (r) => r.querySelector('#arch-date').value,
+      validate: (r) => (r.querySelector('#arch-date').value ? '' : I18n.t('Enter a complete date.')) },
   );
   if (!before) return;
 
@@ -2816,7 +2855,7 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       icon: 'trash',
       label: 'Empty folder', danger: true,
       onClick: async () => {
-        if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
+        if (!await FolderDialogs.confirmEmpty({ accountId, path, name: f ? folderLabel(f) : path })) return;
         try {
           // A background task (js/tasks.js). The list answers as if it were
           // done already, so an open one empties right here.
@@ -2831,15 +2870,20 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       icon: 'close',
       label: 'Delete folder', danger: true,
       onClick: async () => {
-        if (!await Dialog.confirm(
-          I18n.t('Delete the folder “{name}” and every message in it?').replace('{name}', () => path),
-          { title: I18n.t('Delete folder'), okLabel: I18n.t('Delete'), danger: true })) return;
+        const delimiter = folderDelimiter(accountId);
+        const folders = foldersOf(accountId);
+        const answer = await FolderDialogs.confirmDelete({ account, path, folders, delimiter, isProtected: (p) => isProtectedFolder(p, accountId) });
+        if (!answer) return;
+        const gone = [path, ...(answer.subfolders ? FolderDialogs.below(folders, path, delimiter).map((x) => x.path) : [])];
         try {
-          Object.assign(account, (await API.deleteFolder(path, accountId))?.account);
+          Object.assign(account, (await API.deleteFolder(path, accountId, answer))?.account);
           toast(I18n.t('Folder deleted'));
           await reloadFoldersOf(accountId);
-          if (viewingFolder(accountId, path)) openFolder('INBOX');
-        } catch (e) { toast(I18n.t('Could not delete the folder') + ': ' + e.message, 6000); }
+          if (gone.some((p) => viewingFolder(accountId, p))) openFolder('INBOX');
+        } catch (e) {
+          toast(I18n.t('Could not delete the folder') + ': ' + I18n.t(e.message), 6000);
+          if (answer.subfolders) reloadFoldersOf(accountId); // some of them may be gone already
+        }
       },
     });
   }
@@ -3086,16 +3130,15 @@ function offerUndoDelete(m, folder, accountId, res, uids = [m.uid]) {
     ? uids.map((u) => res.uidMap?.[u]).filter((u) => u !== undefined) : [];
   // Whether to put the unread mark back (markReadOnDelete may have taken it
   // off on the way out; an undo that silently eats an unread message is not an
-  // undo). For a conversation this is all-or-nothing: the list row knows HOW
-  // MANY of its messages were unread, not which — so only a wholly-unread
-  // conversation comes back unread, and anything mixed keeps what the server
-  // has. The reconcile that follows shows the truth either way.
-  const restoreUnread = m.threadUids ? m.threadUnseen === m.threadCount : !m.seen;
+  // undo). The server names them (`unread`): the list row knows only HOW MANY
+  // messages of a conversation were unread, not which.
+  const wholly = m.threadUids ? m.threadUnseen === m.threadCount : !m.seen;
+  const wasUnread = (u) => wholly || !!res?.unread?.some((x) => String(x) === String(u));
   const restore = trashUids.length
     ? async () => {
-      const back = await trackMutation(API.move(res.destination, trashUids, folder, accountId));
-      const restoredUids = trashUids.map((u) => back?.uidMap?.[u]).filter((u) => u !== undefined);
-      if (restoreUnread && restoredUids.length) await API.flags(folder, restoredUids, [], ['\\Seen'], accountId);
+      const back = await trackMutation(API.move(res.destination, trashUids, folder, accountId, res.validity));
+      const again = uids.filter((u) => wasUnread(u)).map((u) => back?.uidMap?.[res.uidMap[u]]).filter((u) => u !== undefined);
+      if (again.length) await API.flags(folder, again, [], ['\\Seen'], accountId, back.validity);
     }
     : res?.action === 'flagged'
       ? () => trackMutation(API.flags(folder, uids, [], ['\\Deleted'], accountId))
@@ -3235,7 +3278,7 @@ function offerUndoRefile(r, res) {
     try {
       for (const mv of moves) {
         const landed = mv.uids.map((u) => mv.uidMap[u]).filter((u) => u !== undefined);
-        if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId));
+        if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
       }
       scheduleReconcile();
       refreshOtherTree(r.accountId);
@@ -5194,7 +5237,7 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0]
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, sortKey()]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
@@ -5204,7 +5247,8 @@ let lastMessageViewKey = null;
  *  its own — the server already answers it, in the cache and live. Kept out
  *  of state.query so the search box keeps showing only what was typed. */
 function listQuery() {
-  return [state.query, state.attachOnly ? 'has:attachment' : ''].filter(Boolean).join(' ');
+  // In front: behind a quote still open in what was typed, it would be part of the phrase.
+  return [state.attachOnly ? 'has:attachment' : '', state.query].filter(Boolean).join(' ');
 }
 
 /**
@@ -5323,9 +5367,9 @@ async function loadMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam() });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam(), sort: listSort() });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort() });
     }
   } catch (e) {
     // api.js has already tried the offline cache for this exact request; an
@@ -5337,7 +5381,7 @@ async function loadMessages() {
     if (e?.offline) {
       const local = await Offline.buildList({
         scopes: offlineScopes(), page: state.page, pageSize: state.settings.messagesPerPage || 50,
-        q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly,
+        q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort(), outgoing: listIsOutgoing(),
       });
       if (local && seq === loadMessagesSeq) { clearTimeout(loadingTimer); data = local; }
     }
@@ -5358,6 +5402,7 @@ async function loadMessages() {
   state.pageSize = data.pageSize || 0;
   state.listLocal = !!data._local;
   state.searchScopeUsed = data.scope || null;
+  state.covered = data.covered || null;
   // What the search could not cover — see searchGaps and searchFolders in
   // server/index.js. Empty on every ordinary search.
   state.searchGaps = {
@@ -5532,16 +5577,16 @@ async function reconcileMessages() {
   // this call deliberately omits searchScopeParam(), so re-running it would answer
   // the NARROW question and quietly patch the whole-account results back down to
   // the cached folder ones — under a footer still saying the account was searched.
-  if (queryIsLiveSweep(state.query) || state.searchScope === 'account') return;
+  if (queryIsLiveSweep(state.query) || state.searchScope !== 'folder') return;
   const seq = ++reconcileMessagesSeq;
   const load = loadMessagesSeq; // a full (re)load owns the view outright; never paint over one
   let data;
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, sort: listSort() });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort() });
     }
   } catch {
     return; // offline / logged out — next poll retries
@@ -5552,6 +5597,8 @@ async function reconcileMessages() {
   data.messages = keepOpenRow(data.messages, listView()); // the message being read must not vanish — see keepOpenRow
   const wasPending = state.listPending;
   state.listPending = data.pending || 0;
+  state.covered = data.covered || null;
+  paintCoverageNote();
   if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return renderPager(data); }
   if (data.total === state.total && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
   state.messages = data.messages;
@@ -6427,6 +6474,17 @@ function keyMailbox(key) {
   return { account: parts[0] || null, folder: parts[1] || '' };
 }
 
+/** The mail server has renumbered a folder (api.js#_uidv): whatever is ticked or
+ *  open from it is named by a uid that belongs to some other message now. */
+window.onFolderRenumbered = (accountId, folder) => {
+  const mine = (key) => { const box = keyMailbox(key); return box.account === accountId && box.folder === folder; };
+  for (const key of [...state.selected]) if (mine(key)) state.selected.delete(key);
+  if (state.selectMode) updateSelectToolbar();
+  if (state.openKey && mine(state.openKey)) closeMessage();
+  Offline.forgetFolder(accountId, folder);
+  scheduleReconcile();
+};
+
 /** The rows currently in state.messages, by key. Rebuilt per call rather than
  *  cached: state.messages is replaced wholesale by every load and reconcile,
  *  and a stale index here would resolve an action onto a row that is gone. */
@@ -6480,7 +6538,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly, state.attachOnly].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, sortKey()].join('\u0000');
 }
 
 /**
@@ -6511,23 +6569,30 @@ function inUnreadGroup(m) {
   return UnreadFirst.inUnreadHalf(m, unreadFirstCtx());
 }
 
+/**
+ * The order the list is asked for and shown in: {by, dir}, see listSort.js.
+ *
+ * Only the Table layout has column headings, so only there does a chosen column
+ * apply. In any other layout nothing would show that the list is sorted, and with
+ * whole folders being sorted the newest mail could be missing from the first page.
+ */
+function listSort() {
+  return $('#msg-list-pane').dataset.layout === 'table'
+    ? ListSort.parse(state.settings?.sortBy, state.settings?.sortDir) : ListSort.DEFAULT;
+}
+function sortKey() { const { by, dir } = listSort(); return `${by} ${dir}`; }
+
+/** A list of mail you wrote: its rows name the recipients. */
+function listIsOutgoing() {
+  const a = acct();
+  return state.currentFolder === '__SENT__' || !!(a && [a.sentFolder, a.draftsFolder].includes(state.currentFolder));
+}
+
+/** The rows of the page in the order they are shown. The server has sorted them
+ *  already, over the whole folder; the same comparison here only finds the place
+ *  of the one row that is held against it (keepOpenRow). */
 function sortMessages(list) {
-  const by = state.settings.sortBy || 'date';
-  const dir = state.settings.sortDir || 'desc';
-  const val = (m) => {
-    if (by === 'sender') return (m.from?.name || m.from?.address || '').toLowerCase();
-    if (by === 'subject') return (m.subject || '').toLowerCase();
-    return new Date(m.date || 0).getTime();
-  };
-  const sorted = [...list].sort((a, b) => {
-    const va = val(a); const vb = val(b);
-    // By the alphabet, not by character code: "Özer" belongs next to "Otto".
-    if (by !== 'date') return va.localeCompare(vb, I18n.lang());
-    if (va < vb) return -1;
-    if (va > vb) return 1;
-    return 0;
-  });
-  if (dir === 'desc') sorted.reverse();
+  const sorted = [...list].sort(ListSort.comparator(listSort(), { outgoing: listIsOutgoing() }));
   if (!unreadFirstActive()) return sorted;
   // Stable split: each half keeps the order chosen above.
   return UnreadFirst.split(sorted, unreadFirstCtx());
@@ -6572,7 +6637,7 @@ function updateSelectToolbar() {
  *  on purpose — the list-wide selection spans every page. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
-    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted]);
+    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted, sortKey()]);
 }
 
 /** Is there more of this list than the page on screen? */
@@ -6628,7 +6693,7 @@ function showSelectMenu(btn) {
  *  to another folder. */
 function listRequest() {
   const account = state.currentAccount, folder = state.currentFolder;
-  const opts = { pageSize: 200, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam() };
+  const opts = { pageSize: 200, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort() };
   const hideMuted = !state.showMuted;
   return (page) => (account === 'all'
     ? API.unified(folder === '__SENT__' ? 'sent' : 'inbox', { ...opts, page, hideMuted })
@@ -6778,7 +6843,7 @@ function isPreviewLayout() {
  *  settings.listGroupByDay (default on) is the switch for the View menu. */
 function dayGroupsActive() {
   return isPreviewLayout() && state.settings?.listGroupByDay !== false &&
-    (state.settings?.sortBy || 'date') === 'date' && !unreadFirstActive();
+    listSort().by === 'date' && !unreadFirstActive();
 }
 
 /** Midnight at the start of the current week, honouring Settings › Week starts on. */
@@ -6872,9 +6937,7 @@ function buildRow(m) {
   const li = document.createElement('li');
   li.className = rowClassName(m);
   li.dataset.key = rowKey(m);
-  const a = acct();
-  const isOutgoing = state.currentFolder === '__SENT__' ||
-    (a && (state.currentFolder === a.sentFolder || state.currentFolder === a.draftsFolder));
+  const isOutgoing = listIsOutgoing();
   const toNames = toPeople(m.to).map((t) => t.name || t.address).filter(Boolean);
   const fromLabel = isOutgoing
     ? I18n.t('To:') + ' ' + (recipientsShort(toNames) || '—')
@@ -7200,10 +7263,59 @@ function listedFolderFor(m) {
 }
 
 /** The `scope` an /api/messages or /api/unified call should carry, or undefined
- *  for the ordinary cached read. Only ever 'account' while a search is active —
- *  a scoped sweep of nothing is just a slow way to list a folder. */
+ *  for the ordinary cached read. Only ever set while a search is active — a
+ *  scoped sweep of nothing is just a slow way to list a folder. */
 function searchScopeParam() {
-  return state.query && state.searchScope === 'account' ? 'account' : undefined;
+  return state.query && state.searchScope !== 'folder' ? state.searchScope : undefined;
+}
+
+/** Runs the search on screen again, further: 'folder-live' is this folder as the
+ *  mail server has it, 'account' every folder. */
+function widenSearch(scope) {
+  state.searchScope = scope;
+  state.page = 1;
+  // The sweep is a live SEARCH per folder and can genuinely take seconds, so
+  // say so where the results are rather than leaving the old ones sitting
+  // there looking current.
+  $('#msg-list').innerHTML = listLoadingHtml('Searching the server…');
+  loadMessages();
+}
+
+/**
+ * The line above a list that covers only part of its folder (state.covered, from
+ * the server): a search, or an order other than "newest first", reaches as far as
+ * the messages kept here, and page one of either looks the same as if it had seen
+ * them all. With a way to the rest: for a search the mail server is asked, for a
+ * sorted list it is the setting that says how much is kept.
+ */
+function coverageNote() {
+  const c = state.covered;
+  if (!c || state.listLocal || !state.messages.length) return null;
+  const fill = (text) => esc(I18n.t(text).replace('{held}', c.held.toLocaleString(I18n.lang())).replace('{total}', c.total.toLocaleString(I18n.lang())));
+  const cached = ['cache', 'index'].includes(state.searchScopeUsed);
+  const searched = !!state.query && cached;
+  const li = document.createElement('li');
+  li.className = 'msg-list-note list-coverage';
+  const [label, act] = searched
+    ? (state.currentAccount === 'all' ? ['Search everywhere', () => widenSearch('account')] : ['Search the whole folder', () => widenSearch('folder-live')])
+    : (cached && Number(state.settings.syncBackfillLimit) < 5000 ? ['Keep more messages', openKeptSetting] : []);
+  li.innerHTML = `<span>${fill(searched ? 'Only the newest {held} of {total} messages were searched.' : 'Only the newest {held} of {total} messages are sorted here.')}</span>
+    ${label ? `<button type="button" class="link-btn">${esc(I18n.t(label))}</button>` : ''}`;
+  if (label) $('.link-btn', li).addEventListener('click', act);
+  return li;
+}
+/** Settings, at the field that says how many messages of a folder are kept here. */
+async function openKeptSetting() {
+  await Settings.open('general');
+  const field = $('#s-backfill');
+  field?.scrollIntoView({ block: 'center' });
+  field?.focus({ preventScroll: true });
+}
+function paintCoverageNote() {
+  const ul = $('#msg-list');
+  $('.list-coverage', ul)?.remove();
+  const note = coverageNote();
+  if (note) ul.prepend(note);
 }
 
 /**
@@ -7272,15 +7384,7 @@ function searchScopeRow() {
     <button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>
     <button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
   $('#search-save', li).addEventListener('click', saveCurrentSearch);
-  $('#search-everywhere', li).addEventListener('click', () => {
-    state.searchScope = 'account';
-    state.page = 1;
-    // The sweep is a live SEARCH per folder and can genuinely take seconds, so
-    // say so where the results are rather than leaving the old ones sitting
-    // there looking current.
-    $('#msg-list').innerHTML = listLoadingHtml('Searching the server…');
-    loadMessages();
-  });
+  $('#search-everywhere', li).addEventListener('click', () => widenSearch('account'));
   return li;
 }
 
@@ -7329,6 +7433,7 @@ function renderList() {
     updateSelectToolbar();
     return;
   }
+  paintCoverageNote();
   let group = null;
   const byDay = dayGroupsActive();
   for (const m of sortMessages(state.messages)) {
@@ -7398,6 +7503,9 @@ function applyListLayout() {
   // listed), which would paint an empty "All done" ahead of the real list.
   const family = (l) => String(l || '').startsWith('preview');
   if (before && listPainted && family(before) !== family(effective)) renderList();
+  // To or from the Table layout with a column chosen: another order, other rows.
+  if (before && listPainted && before !== effective && [before, effective].includes('table')
+    && !ListSort.isDefault(ListSort.parse(state.settings.sortBy, state.settings.sortDir))) { state.page = 1; loadMessages(); }
 }
 /** Set once a list has been drawn at all — see applyListLayout. */
 let listPainted = false;
@@ -7475,7 +7583,7 @@ function patchList() {
     if (want !== li) ul.insertBefore(li, want);
     prev = li;
   };
-  // The offline note leads the list, whatever is reordered under it.
+  // The note about what the list covers leads it, whatever is reordered under it.
   const note = $('.msg-list-note', ul);
   if (note) place(note);
   for (const m of sorted) {
@@ -8618,11 +8726,12 @@ function invitationHtml(msg) {
     rows.push([`${I18n.t('Attendees')} (${inv.attendees.length})`, `<span class="mv-inv-people">${list}</span>`]);
   }
   const cancelled = inv.method === 'CANCEL' || inv.status === 'CANCELLED';
-  const actionable = inv.method === 'REQUEST' && !cancelled;
+  const actionable = inv.method === 'REQUEST' && !cancelled && inv.calendar?.state !== 'cancelled';
   return `<div class="mv-invite${cancelled ? ' mv-invite-cancelled' : ''}">
     <div class="mv-inv-kind">${iconHtml('calendar')} ${esc(inviteKind(inv))}${inv.summary && inv.summary !== msg.subject ? ' — ' + esc(inv.summary) : ''}</div>
     <dl class="mv-inv-grid">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
     ${actionable && inv.answered ? `<p class="mv-inv-answered">${esc(I18n.t(INVITE_VERB[inv.answered.action]?.done || 'Accepted'))} — ${esc(fmtDate(inv.answered.at, { long: true }))}</p>` : ''}
+    ${InviteStatus.html(inv)}
     ${actionable ? `<div class="mv-inv-actions">
       <button class="btn-sm mv-inv-btn" data-action="accept">${esc(I18n.t('Accept'))}</button>
       <button class="btn-sm mv-inv-btn" data-action="tentative">${esc(I18n.t('Maybe'))}</button>
@@ -8656,9 +8765,30 @@ const INVITE_VERB = {
  * first two and quietly mailed the organizer every time, which is exactly the
  * choice somebody may not want to make.
  */
-function bindInvitation(card, listEntry) {
+function bindInvitation(card, listEntry, msg) {
   const box = $('.mv-invite', card);
   if (!box) return;
+
+  // Drawn again with what the server says now, buttons and all: a mind can
+  // still be changed.
+  const redraw = (invitation) => {
+    msg.invitation = invitation;
+    box.outerHTML = invitationHtml(msg);
+    bindInvitation(card, listEntry, msg);
+  };
+  InviteStatus.bind(box, msg.invitation, {
+    apply: async () => {
+      try {
+        const r = await trackMutation(withMsgCtx(listEntry, (folder, acct) => API.applyInvitation(folder, listEntry.uid, acct)));
+        toast(InviteStatus.outcome(r.filed) || I18n.t('Nothing to change'));
+        redraw(r.invitation);
+      } catch (e) {
+        const btn = $('.mv-inv-apply', box);
+        if (btn) btn.disabled = false;
+        toast(e.message, 6000);
+      }
+    },
+  });
 
   const answer = async (action, { comment = '', sendResponse = true }) => {
     const verb = INVITE_VERB[action];
@@ -8667,7 +8797,8 @@ function bindInvitation(card, listEntry) {
       const r = await trackMutation(withMsgCtx(listEntry, (folder, acct) =>
         API.respondToInvitation(folder, listEntry.uid, action, comment, sendResponse, acct)));
       const said = `${I18n.t(verb.done)} — ${I18n.t(r.sent === false ? 'no response sent' : 'the organizer has been told')}`;
-      toast(said);
+      const filed = InviteStatus.outcome(r.filed);
+      toast(filed ? `${said}. ${filed}` : said, ['nowhere', 'failed', 'conflict'].includes(r.filed?.did) ? 8000 : undefined);
       if (r.consumed) {
         // Exchange and Graph file a handled invitation away by default, so the
         // message this card is showing no longer exists. Taking the row out
@@ -8676,8 +8807,7 @@ function bindInvitation(card, listEntry) {
         dropMessageRow(listEntry);
       } else {
         // Still in the mailbox (the "keep answered requests" mailbox setting).
-        // Replaced rather than left alone: the buttons would now be a lie.
-        box.innerHTML = `<div class="mv-inv-kind">${iconHtml('calendar')} ${esc(said)}</div>`;
+        redraw(r.invitation);
       }
       scheduleReconcile();
       loadFolders();
@@ -8870,18 +9000,13 @@ window.__hmeljSetWritableCalendars = (n) => { writableCalendarCount = n; };
  *
  * The subject becomes the title and the body becomes the notes, both trimmed —
  * a whole newsletter pasted into an event's description is not what anybody
- * meant by "add this to my calendar". Everyone the message was addressed to is
- * offered as an attendee, since a meeting proposed by mail usually involves
- * exactly those people; they are only prefilled, and are removable before Save.
+ * meant by "add this to my calendar". Nobody is entered as an attendee: whoever
+ * is listed gets an invitation on Save, and noting down a date is not inviting.
  */
 function eventFromMessage(msg) {
   const text = String(msg.text || '').replace(/\r/g, '').trim();
-  // `from` is a list on a fetched message (mailparser's shape); wrapping it in
-  // another array used to drop the sender from the attendees every time.
+  // `from` is a list on a fetched message (mailparser's shape).
   const fromList = Array.isArray(msg.from) ? msg.from : (msg.from ? [msg.from] : []);
-  const people = [...fromList, ...(msg.to || [])]
-    .map((p) => ({ name: p.name || '', address: p.address || '' }))
-    .filter((p) => p.address && !isOwnAddress(p.address));
   // Where it came from, as the last line of the notes — the message is how
   // anyone looking at the event later finds out what it was about.
   const sender = fromList[0] ? (fromList[0].name || fromList[0].address) : '';
@@ -8893,7 +9018,6 @@ function eventFromMessage(msg) {
   Calendar.createFrom({
     summary: msg.subject || '',
     description: `${body}${body ? '\n\n' : ''}${origin}`,
-    attendees: people,
     // The day (and time) the message talks about, when it names one — see
     // public/js/eventTime.js. Otherwise the editor's own default.
     ...(window.EventTime?.find(msg) || {}),
@@ -8922,8 +9046,19 @@ function showAddressMenu(el, x, y) {
     { icon: 'compose', label: 'New message', onClick: () => Compose.open({ to: name ? `${name} <${address}>` : address }) },
     { divider: true },
     addToContactsItem(address, name),
+    ...filterSenderItem(el, address, name),
     ...trustSenderItem(address),
   ], x, y, { title: name || address, subtitle: name ? address : '' });
+}
+
+/** "Filter messages like this…" on the sender of a message. Not on its recipients —
+ *  a filter catches by who wrote — and not on your own address. Straight to the
+ *  editor: whoever started from the address means this sender, not this subject. */
+function filterSenderItem(el, address, name) {
+  const entry = el.closest('.mv-card')?.__listEntry;
+  if (!entry || String(entry.from?.address || '').toLowerCase() !== address.toLowerCase() || isOwnAddress(address)) return [];
+  const accountId = entry.account?.id || (state.currentAccount !== 'all' ? state.currentAccount : null);
+  return filterLikeThisItems(entry, entry.from).map((it) => ({ ...it, onClick: () => Settings.newFilterFrom({ accountId, from: address, name: name || address }) }));
 }
 
 /** Offered only where it would change something: on an address that IS being
@@ -9274,7 +9409,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   $('.mv-body-slot', card).appendChild(MessageFrame.create({ ...card.__frameOpts, ...themeColorsForFrame() }));
 
   bindAddressMenu(card);
-  bindInvitation(card, listEntry);
+  bindInvitation(card, listEntry, msg);
 
   // :not(.attach-chip-all) — the bundle chip is a plain download and must keep
   // its default action. Without this it is swallowed like every other chip and
@@ -10183,9 +10318,12 @@ async function moveFolderTo(path, newParent, d, leaf, accountId = state.currentA
 }
 
 /* ---------- view headers dialog ---------- */
+let headersDialogFocus = null;
 function closeHeadersDialog() {
   $('#headers-dialog-backdrop')?.remove();
   document.removeEventListener('keydown', headersDialogEscHandler);
+  headersDialogFocus?.();
+  headersDialogFocus = null;
 }
 function headersDialogEscHandler(e) { if (e.key === 'Escape') closeHeadersDialog(); }
 
@@ -10199,6 +10337,7 @@ async function showHeadersDialog(msg) {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop dialog-backdrop';
   backdrop.id = 'headers-dialog-backdrop';
+  headersDialogFocus = Dialog.keepFocus();
   backdrop.innerHTML = `
     <div class="modal dialog" role="dialog" aria-modal="true">
       <div class="dialog-title">${I18n.t('Message headers')}</div>
@@ -10239,7 +10378,7 @@ async function showHeadersDialog(msg) {
     a.remove();
   });
   backdrop.querySelector('.dialog-cancel').addEventListener('click', closeHeadersDialog);
-  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeHeadersDialog(); });
+  Dialog.onOutsideClick(backdrop, closeHeadersDialog);
   document.addEventListener('keydown', headersDialogEscHandler);
 }
 
@@ -10480,7 +10619,8 @@ async function startSelectionTasks(keys, { op, target, add, remove }) {
     boxes.get(folder).push(keyUid(key));
   }
   for (const [account, boxes] of byAccount) {
-    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target).map(([folder, uids]) => ({ folder, uids }));
+    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target)
+      .map(([folder, uids]) => ({ folder, uids, uidv: API.uidvOf(folder, account) }));
     if (groups.length) Tasks.add(await API.startJob(account, { op, groups, target, add, remove }));
   }
 }
@@ -10523,7 +10663,8 @@ async function actNow(keys, { op, target, box, add, remove }, effect) {
  * Trash, a server without UIDPLUS, a write queued offline) cannot be put back,
  * and if no group can, there is no Undo button at all rather than one that
  * might not work. `unread` holds the row keys that were unread before (see
- * unreadKeys): a delete may have marked them read on the way out.
+ * unreadKeys), next to what the server itself names (`res.unread`): a delete may
+ * have marked them read on the way out.
  */
 function offerUndoSelection(results, doneText, unread = new Set()) {
   const groups = (results || []).filter((g) => g.res?.destination && g.res?.uidMap)
@@ -10534,11 +10675,11 @@ function offerUndoSelection(results, doneText, unread = new Set()) {
     let failed = 0, back = 0, lastError = '';
     for (const g of groups) {
       try {
-        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account));
+        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account, g.res.validity));
         back += g.landed.length;
-        const again = g.uids.filter((u) => unread.has(makeRowKey(g.account, g.folder, u)))
+        const again = g.uids.filter((u) => unread.has(makeRowKey(g.account, g.folder, u)) || g.res.unread?.some((x) => String(x) === String(u)))
           .map((u) => res?.uidMap?.[g.res.uidMap[u]]).filter((u) => u !== undefined);
-        if (again.length) await trackMutation(API.flags(g.folder, again, [], ['\\Seen'], g.account));
+        if (again.length) await trackMutation(API.flags(g.folder, again, [], ['\\Seen'], g.account, res.validity));
       } catch (e) { failed++; lastError = e.message; }
     }
     loadMessages(); loadFolders(); scheduleReconcile(2);
@@ -10746,20 +10887,7 @@ function bindToolbar() {
   $('#btn-theme').addEventListener('click', showThemePicker);
   $('#btn-tasks').addEventListener('click', () => Tasks.open());
   $('#btn-analytics').addEventListener('click', () => { if (requireAccount()) Analytics.open(); });
-  $('#btn-run-filters').addEventListener('click', async () => {
-    if (!requireAccount()) return;
-    let matched = 0;
-    if (state.currentAccount === 'all') {
-      // run everyone's inbox through the filters
-      for (const a of state.accounts) {
-        try { matched += (await API.runFilters('INBOX', a.id)).matched; } catch { /* skip unreachable */ }
-      }
-    } else {
-      try { matched = (await API.runFilters(state.currentFolder)).matched; } catch (e) { return toast(e.message); }
-    }
-    toast(`Filters matched ${matched} message(s)`);
-    loadMessages(); loadFolders();
-  });
+  $('#btn-run-filters').addEventListener('click', () => { if (requireAccount()) RunFilters.open(); });
   $('#btn-compose').addEventListener('click', () => { if (requireAccount()) Compose.open(); });
   // Folds the whole sidebar open or shut in one go (see toggleWholeTree).
   $('#btn-tree-toggle')?.addEventListener('click', () => toggleWholeTree());
@@ -11280,7 +11408,10 @@ function initListHeader() {
         ? (state.settings.sortDir === 'asc' ? 'desc' : 'asc')
         : (field === 'date' ? 'desc' : 'asc');
       state.settings = await saveServerSettings({ sortBy: field, sortDir: dir });
-      renderList();
+      // Another order of the whole folder, not of the rows on screen.
+      updateSortHeader();
+      state.page = 1;
+      loadMessages();
     });
   }
 }

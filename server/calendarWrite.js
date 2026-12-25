@@ -45,7 +45,7 @@ import {
   dateLine, icalUtc, icalDate, instantToWall, wallToInstant, ianaZone,
 } from './icalendar.js';
 import { escapeText, foldLine } from './contentLine.js';
-import { parseRRule, expand, untilInstant } from './rrule.js';
+import { parseRRule, expand, untilInstant, sameRule } from './rrule.js';
 import { log } from './log.js';
 
 const clog = log.scope('calendar-write');
@@ -168,7 +168,7 @@ export function normalizeEventColor(value) {
 
 /** The property lines an edit replaces. Everything not listed here is left
  *  exactly as the other client wrote it — see icalendar.js#patchEvent. */
-function patchFor(ev, { organizer = null } = {}) {
+function patchFor(ev, { organizer = null, foreign = false } = {}) {
   const zone = ev.allDay ? null : ev.zone;
   const patch = {
     ...(ev.start === undefined ? {} : {
@@ -180,7 +180,9 @@ function patchFor(ev, { organizer = null } = {}) {
       DURATION: null,
     }),
     'LAST-MODIFIED': `LAST-MODIFIED:${icalUtc(Date.now())}`,
-    DTSTAMP: `DTSTAMP:${icalUtc(Date.now())}`,
+    // In somebody else's meeting this is their version, not ours: the next
+    // update from them is compared with it (server/invitations.js).
+    ...(foreign ? {} : { DTSTAMP: `DTSTAMP:${icalUtc(Date.now())}` }),
   };
   // Only what the caller actually mentioned — see normalizeInput. A property
   // left out of the patch keeps whatever the other client wrote; one set to
@@ -245,17 +247,6 @@ const ruleWithout = (rrule, names) => String(rrule).split(';').filter((p) => !na
  *  UTC instant for a timed one. */
 const untilText = (ms, allDay) => `UNTIL=${allDay ? icalDate(ms, 'UTC') : icalUtc(ms)}`;
 
-/** Two rules that mean the same, however they were spelled. The form rebuilds
- *  its rule from the controls, so an untouched one need not come back verbatim. */
-function sameRule(a, b) {
-  const norm = (r) => {
-    const p = parseRRule(r);
-    return p ? JSON.stringify(Object.entries({ ...p, byday: p.byday?.map((d) => `${d.n}${d.day}`).sort() })
-      .filter(([, v]) => v !== undefined).sort(([x], [y]) => x.localeCompare(y))) : '';
-  };
-  return norm(a) === norm(b);
-}
-
 /** What the edit actually changed, with everything it merely repeated left out.
  *  The form sends every field back, and "all events" opened from ONE edited
  *  occurrence must not write that occurrence's own title over the series. */
@@ -282,12 +273,12 @@ function changedOnly(next, shown, moved) {
  * occurrence's time (EXDATE, RECURRENCE-ID, UNTIL). Writing them as DTSTART, as
  * this once did, cut off everything before the occurrence that was open.
  */
-function editWhole(ical, { occurrenceStart, next, shown, organizer }) {
+function editWhole(ical, { occurrenceStart, next, shown, organizer, foreign = false }) {
   const master = parseCalendar(ical).events.find((e) => !e.recurrenceId);
   const moved = next.start !== shown.start || next.end !== shown.end || next.allDay !== !!shown.allDay;
   const change = changedOnly(next, shown, moved);
   const zone = seriesZone(master, next.clock || next.zone);
-  const patch = (ev, extra) => ({ ...patchFor({ ...change, zone, ...ev }, { organizer }), ...extra });
+  const patch = (ev, extra) => ({ ...patchFor({ ...change, zone, ...ev }, { organizer, foreign }), ...extra });
   const at = (d) => refInstant(d, zone);
 
   const dropsRule = !!master.rrule && next.rrule === null;
@@ -405,19 +396,25 @@ function readMaster(original) {
  * it had been moved before. `shown` is what the edit form was opened with, which
  * is what tells a changed field from one that was merely sent back.
  */
-export function planEdit({ scope, original, occurrenceStart, next, organizer, shown = null }) {
+export function planEdit({ scope, original, occurrenceStart, next, organizer, shown = null, foreign = false }) {
+  // Only the organizer numbers versions (RFC 5546 §2.1.4). A copy that ran
+  // ahead of them would take their next update for an old one.
+  const bump = foreign ? (text) => text : bumpSequence;
   const master = readMaster(original);
   const uid = master.uid;
   const zone = seriesZone(master, next.clock || next.zone);
   const masterStart = refInstant(master.start, zone);
   if (!SCOPES.includes(scope)) throw Object.assign(new Error(`Unknown edit scope: ${scope}`), { status: 400 });
+  // Invited to single dates of a series and never to the series: there is no
+  // master to change, each date stands alone.
+  if (master.recurrenceId) scope = 'one';
 
   // Nothing to choose between in a one-off event; and "this and following" from
   // the first occurrence on IS the whole series.
-  if (!master.rrule || scope === 'all' || (scope === 'future' && occurrenceStart <= masterStart)) {
+  if (!master.recurrenceId && (!master.rrule || scope === 'all' || (scope === 'future' && occurrenceStart <= masterStart))) {
     const at = master.rrule ? occurrenceStart : masterStart;
     const open = shown || { start: at, end: at + durationOf(master), allDay: master.allDay };
-    const ical = withTimezones(bumpSequence(editWhole(original, { occurrenceStart: at, next, shown: open, organizer })));
+    const ical = withTimezones(bump(editWhole(original, { occurrenceStart: at, next, shown: open, organizer, foreign })));
     return { documents: [{ uid, ical, replaces: uid }], itip: [{ method: 'REQUEST', ical }] };
   }
 
@@ -431,7 +428,7 @@ export function planEdit({ scope, original, occurrenceStart, next, organizer, sh
     const isIt = (e) => !!e.recurrenceId && refInstant(e.recurrenceId, zone) === occurrenceStart;
     let ical;
     if (parseCalendar(original).events.some(isIt)) {
-      ical = patchEvent(original, patchFor({ ...next, zone, rrule: undefined }, { organizer }), { match: isIt });
+      ical = patchEvent(original, patchFor({ ...next, zone, rrule: undefined }, { organizer, foreign }), { match: isIt });
     } else {
       const exception = serializeEvent({
         ...next,
@@ -439,7 +436,7 @@ export function planEdit({ scope, original, occurrenceStart, next, organizer, sh
         zone,
         recurrenceId: occurrenceStart,
         recurrenceAllDay: master.allDay,
-        sequence: (master.sequence || 0) + 1,
+        sequence: (master.sequence || 0) + (foreign ? 0 : 1),
         organizer: organizer || master.organizer,
         url: master.url,
         status: master.status,
@@ -449,6 +446,7 @@ export function planEdit({ scope, original, occurrenceStart, next, organizer, sh
         exdates: [],
         rdates: [],
       });
+      if (foreign && master.dtstamp) exception.splice(exception.findIndex((l) => l.startsWith('DTSTAMP:')), 1, `DTSTAMP:${master.dtstamp}`);
       // Appended before END:VCALENDAR so the master and its exceptions stay in one
       // resource, which is what CalDAV requires of components sharing a UID.
       ical = original.replace(/END:VCALENDAR\s*$/i, () => `${exception.map(foldLine).join('\r\n')}\r\nEND:VCALENDAR\r\n`);
@@ -460,13 +458,13 @@ export function planEdit({ scope, original, occurrenceStart, next, organizer, sh
   // The split. The original series is ended just before this occurrence, and
   // a NEW series with a NEW uid carries the change onward — see this file's
   // header for why the uid has to be new.
-  const head = bumpSequence(headOf(original, master, occurrenceStart, zone));
+  const head = bump(headOf(original, master, occurrenceStart, zone));
   const tailUid = crypto.randomUUID();
   // Compared with the rule the form was opened with; the tail's own has a
   // shorter COUNT by now and would read as a change.
   const untouched = next.rrule != null && sameRule(next.rrule, master.rrule);
   const tail = withTimezones(editWhole(tailOf(original, master, occurrenceStart, zone, tailUid),
-    { occurrenceStart, next: untouched ? { ...next, rrule: undefined } : next, shown: open, organizer }));
+    { occurrenceStart, next: untouched ? { ...next, rrule: undefined } : next, shown: open, organizer, foreign }));
   return {
     documents: [
       { uid, ical: head, replaces: uid },
@@ -483,10 +481,17 @@ export function planEdit({ scope, original, occurrenceStart, next, organizer, sh
  * Returns `{ documents, deleteUid, itip }`: either a rewritten document to
  * store, or a uid whose whole resource goes.
  */
-export function planDelete({ scope, original, occurrenceStart, timezone = null }) {
+export function planDelete({ scope, original, occurrenceStart, timezone = null, foreign = false }) {
+  const bump = foreign ? (text) => text : bumpSequence;
   const master = readMaster(original);
   const zone = seriesZone(master, timezone);
   if (!SCOPES.includes(scope)) throw Object.assign(new Error(`Unknown delete scope: ${scope}`), { status: 400 });
+
+  // Single dates without a master (see planEdit): the other dates stay.
+  if (master.recurrenceId && parseCalendar(original).events.length > 1) {
+    const ical = patchEvent(original, (e) => (refInstant(e.recurrenceId, zone) === occurrenceStart ? null : {}));
+    return { documents: [{ uid: master.uid, ical, replaces: master.uid }], deleteUid: null, itip: [] };
+  }
 
   if (!master.rrule || scope === 'all' || (scope === 'future' && occurrenceStart <= refInstant(master.start, zone))) {
     return { documents: [], deleteUid: master.uid, itip: [{ method: 'CANCEL', ical: bumpSequence(patchEvent(original, { STATUS: 'STATUS:CANCELLED' })) }] };
@@ -500,7 +505,7 @@ export function planDelete({ scope, original, occurrenceStart, timezone = null }
     // goes with it, or the "deleted" event would still be drawn from there.
     const line = (ms) => dateLine('EXDATE', ms, { allDay: master.allDay, zone });
     const exdates = [...new Set([...(master.exdates || []).map((d) => line(refInstant(d, zone))), line(occurrenceStart)])];
-    const ical = bumpSequence(patchEvent(original, (e) => {
+    const ical = bump(patchEvent(original, (e) => {
       if (!e.recurrenceId) return { EXDATE: exdates };
       return refInstant(e.recurrenceId, zone) === occurrenceStart ? null : {};
     }));
@@ -516,7 +521,7 @@ export function planDelete({ scope, original, occurrenceStart, timezone = null }
 
   // Everything from here on: end the series just before this occurrence. For the
   // attendees that is an update — the earlier meetings still stand.
-  const ical = bumpSequence(headOf(original, master, occurrenceStart, zone));
+  const ical = bump(headOf(original, master, occurrenceStart, zone));
   return { documents: [{ uid: master.uid, ical, replaces: master.uid }], deleteUid: null, itip: [{ method: 'REQUEST', ical }] };
 }
 
@@ -525,7 +530,7 @@ export function planDelete({ scope, original, occurrenceStart, timezone = null }
 /** Reads the stored document for an event, preferring the server's copy over
  *  the cached one: an edit is conditional on an ETag, and patching a stale
  *  document would send back an event missing whatever changed in between. */
-async function currentDocument(ctx, backend, calendar, row) {
+export async function currentDocument(ctx, backend, calendar, row) {
   try {
     const live = await backend.readEvent(ctx, calendar, { url: row.href?.startsWith('local:') ? undefined : row.url || row.href, uid: row.uid });
     if (live) return live;
@@ -535,10 +540,28 @@ async function currentDocument(ctx, backend, calendar, row) {
   return row.ical;
 }
 
+/** The row an edit starts from: the event itself, or for somebody invited to
+ *  single dates of a series only, one of those. */
+const rowOf = (uKey, calendarId, uid) => cache.calendarEvent(uKey, calendarId, uid, '') || cache.calendarExceptions(uKey, calendarId, uid)[0] || null;
+
 /** Whether this is somebody else's meeting. Then Hmelj may keep a private copy
  *  up to date, but it is not the one who invites, updates or cancels: doing so
  *  would call off a stranger's meeting for everybody in it. */
 const isForeign = (organizer, own) => !!organizer?.address && !(own || []).includes(organizer.address.toLowerCase());
+
+/**
+ * What the people taken off the list are told: that it is off, for them.
+ *
+ * About as much of it as the edit was about — the series, the one date, or from
+ * a date on, where the old series simply ends (that is `itip[0]`, an update).
+ */
+export function cancelFor(plan, { scope, removed }) {
+  if (!removed.length || !plan.itip.length) return null;
+  if (plan.documents.length > 1) return plan.itip[0];
+  const lines = removed.map((a) => `ATTENDEE${a.name ? `;CN=${a.name.replace(/[";:]/g, ' ')}` : ''}:mailto:${a.address}`);
+  return { method: 'CANCEL', ical: patchEvent(plan.itip[0].ical, (e) => (scope !== 'one' && e.recurrenceId && plan.itip[0].ical.includes('RRULE:') ? null
+    : { STATUS: 'STATUS:CANCELLED', ATTENDEE: lines })) };
+}
 
 /** The mails an edit or a delete needs, each about its own document. */
 async function tell(plan, { attendees, ...ctx }) {
@@ -553,7 +576,7 @@ async function tell(plan, { attendees, ...ctx }) {
  * Built from the form alone, a moved SERIES would start at whichever occurrence
  * happened to be open and forget every exception and deleted date it had.
  */
-async function copiedDocument(uKey, copyOf, { uid, next, organizer, timezone, backendFor, withSource }) {
+async function copiedDocument(uKey, copyOf, { next, organizer, own, timezone, backendFor, withSource }) {
   if (!copyOf) return null;
   const found = store.resolveCalendarFor(uKey, store.assertId(copyOf.calendarId));
   const row = found && cache.calendarEvent(uKey, found.calendar.id, String(copyOf.uid), '');
@@ -562,11 +585,14 @@ async function copiedDocument(uKey, copyOf, { uid, next, organizer, timezone, ba
   const occurrenceStart = Number(copyOf.occurrenceStart);
   const original = await withSource(uKey, source, (ctx) => currentDocument({ ...ctx, uKey }, backendFor(source.kind), calendar, row));
   const shown = calendarEvents.eventDetail(uKey, calendar.id, row.uid, { occurrenceStart, timezone });
-  const plan = planEdit({
+  const foreign = isForeign(shown.organizer, own);
+  const { ical } = planEdit({
     scope: 'all', original, occurrenceStart, next: normalizeInput(next, { existing: shown }), shown,
-    organizer: shown.organizer?.address ? null : organizer,
-  });
-  return patchEvent(plan.documents[0].ical, { UID: `UID:${uid}`, SEQUENCE: 'SEQUENCE:0' });
+    organizer: shown.organizer?.address ? null : organizer, foreign,
+  }).documents[0];
+  // A meeting somebody invited to stays theirs in another calendar too: only
+  // under its own uid do their updates still find it.
+  return { foreign, uid: row.uid, ical, as: (id) => patchEvent(ical, { UID: `UID:${id}`, ...(foreign ? {} : { SEQUENCE: 'SEQUENCE:0' }) }) };
 }
 
 export async function createEventFor(uKey, calendarId, input, { backendFor, withSource, organizer, own, timezone }) {
@@ -586,15 +612,20 @@ export async function createEventFor(uKey, calendarId, input, { backendFor, with
     return res;
   }
 
-  const uid = `${crypto.randomUUID()}@hmelj`;
-  const copied = await copiedDocument(uKey, input.copyOf, { uid, next: input, organizer, timezone, backendFor, withSource });
-  const ical = copied || serializeCalendar({ ...next, uid, sequence: 0, organizer });
+  let uid = `${crypto.randomUUID()}@hmelj`;
+  const copied = await copiedDocument(uKey, input.copyOf, { next: input, organizer, own, timezone, backendFor, withSource });
+  const ical = copied ? copied.as(uid) : serializeCalendar({ ...next, uid, sequence: 0, organizer });
 
-  const res = await withSource(uKey, source, (ctx) =>
-    backend.createEvent({ ...ctx, uKey }, calendar, { uid, ical }));
+  const write = (id, text) => withSource(uKey, source, (ctx) => backend.createEvent({ ...ctx, uKey }, calendar, { uid: id, ical: text }));
+  let res = null;
+  if (copied?.foreign) {
+    // Some servers want a uid once per account. Then the copy gets its own.
+    try { res = await write(copied.uid, copied.ical); uid = copied.uid; } catch (e) { clog.debug(`Could not keep the uid of a moved meeting: ${e.message}`); }
+  }
+  res ||= await write(uid, ical);
 
   // Filing somebody else's meeting in another calendar invites nobody to it.
-  if (!copied || !isForeign(parseCalendar(copied).events[0]?.organizer, own)) {
+  if (!copied?.foreign) {
     await itip.maybeInvite({
       uKey, backend, method: 'REQUEST', organizer,
       attendees: next.attendees, ical, summary: next.summary,
@@ -605,7 +636,7 @@ export async function createEventFor(uKey, calendarId, input, { backendFor, with
 
 export async function updateEventFor(uKey, calendarId, uid, input, { scope = 'all', occurrenceStart = null, backendFor, withSource, organizer, own, timezone }) {
   const { source, calendar, backend } = resolveWritable(uKey, calendarId, backendFor);
-  const row = cache.calendarEvent(uKey, calendar.id, uid, '');
+  const row = rowOf(uKey, calendar.id, uid);
   if (!row) throw Object.assign(new Error('No such event'), { status: 404 });
 
   const ctxRun = (fn) => withSource(uKey, source, (ctx) => fn({ ...ctx, uKey }));
@@ -613,7 +644,16 @@ export async function updateEventFor(uKey, calendarId, uid, input, { scope = 'al
   if (backend.nativeWrite) {
     const detail = calendarEvents.eventDetail(uKey, calendar.id, uid, { occurrenceStart });
     if (!detail) throw Object.assign(new Error('No such event'), { status: 404 });
-    const next = normalizeInput(input, { existing: detail });
+    // What is filled in below for a field the edit did not mention. The notes
+    // stored here are a preview at best, and an occurrence does not know its
+    // rule: writing either back would be a loss. The new series a split makes
+    // is written whole, so for that the rest is fetched.
+    const existing = { ...detail, rrule: detail.recurring ? undefined : detail.rrule };
+    if (detail.partialDescription) {
+      existing.description = undefined;
+      if (scope === 'future') Object.assign(existing, await ctxRun((ctx) => backend.fetchDetail?.(ctx, detail)));
+    }
+    const next = normalizeInput(input, { existing });
     return {
       uid, scope,
       ...await ctxRun((ctx) => backend.updateEventNative(ctx, calendar, { detail, scope }, next)),
@@ -634,6 +674,7 @@ export async function updateEventFor(uKey, calendarId, uid, input, { scope = 'al
     scope, original, occurrenceStart: Number(occurrenceStart) || existing?.start, next, shown: existing,
     // An event keeps the organizer it has. Replacing it re-addresses every answer.
     organizer: existing?.organizer?.address ? null : organizer,
+    foreign,
   });
 
   for (const doc of plan.documents) {
@@ -645,7 +686,12 @@ export async function updateEventFor(uKey, calendarId, uid, input, { scope = 'al
   }
 
   if (!foreign) {
-    await tell(plan, { uKey, backend, organizer: existing?.organizer || organizer, attendees: next.attendees, summary: next.summary });
+    const mail = { uKey, backend, organizer: existing?.organizer || organizer, summary: next.summary };
+    await tell(plan, { ...mail, attendees: next.attendees });
+    const stay = new Set((next.attendees || []).map((a) => a.address.toLowerCase()));
+    const removed = next.attendees ? (existing?.attendees || []).filter((a) => !stay.has(a.address.toLowerCase()) && !(own || []).includes(a.address.toLowerCase())) : [];
+    const bye = cancelFor(plan, { scope, removed });
+    if (bye) await itip.maybeInvite({ ...mail, summary: existing?.summary || next.summary, attendees: removed, ...bye });
   }
   // The uid the edit ended up under — after a split that is the new series, and
   // it is what the route files the event's colour under.
@@ -654,7 +700,7 @@ export async function updateEventFor(uKey, calendarId, uid, input, { scope = 'al
 
 export async function deleteEventFor(uKey, calendarId, uid, { scope = 'all', occurrenceStart = null, backendFor, withSource, organizer, own, timezone }) {
   const { source, calendar, backend } = resolveWritable(uKey, calendarId, backendFor);
-  const row = cache.calendarEvent(uKey, calendar.id, uid, '');
+  const row = rowOf(uKey, calendar.id, uid);
   if (!row) throw Object.assign(new Error('No such event'), { status: 404 });
 
   const ctxRun = (fn) => withSource(uKey, source, (ctx) => fn({ ...ctx, uKey }));
@@ -674,7 +720,7 @@ export async function deleteEventFor(uKey, calendarId, uid, { scope = 'all', occ
   if (!original) throw Object.assign(new Error('That event could not be read back'), { status: 409 });
 
   const detail = calendarEvents.eventDetail(uKey, calendar.id, uid, { occurrenceStart, timezone });
-  const plan = planDelete({ scope, original, occurrenceStart: Number(occurrenceStart) || detail?.start, timezone });
+  const plan = planDelete({ scope, original, occurrenceStart: Number(occurrenceStart) || detail?.start, timezone, foreign: isForeign(detail?.organizer, own) });
 
   if (plan.deleteUid) {
     await ctxRun((ctx) => backend.deleteEvent(ctx, calendar, { url: row.url || row.href, uid: plan.deleteUid, etag: row.etag }));
