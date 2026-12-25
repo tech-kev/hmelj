@@ -119,6 +119,7 @@ const API = {
     // is back, which is what ends an outage without waiting for the next probe.
     if (!background) window.Connection?.noteSuccess();
     if (res.status === 401 && !location.pathname.startsWith('/login')) {
+      if (typeof ViewUrl !== 'undefined') ViewUrl.keep(); // message.html has none
       location.replace('/login.html');
       throw new Error('Not authenticated');
     }
@@ -712,6 +713,7 @@ const API = {
     fd.append('font', file);
     const res = await fetch('/api/admin/fonts', { method: 'POST', body: fd });
     if (res.status === 401 && !location.pathname.startsWith('/login')) {
+      if (typeof ViewUrl !== 'undefined') ViewUrl.keep(); // message.html has none
       location.replace('/login.html');
       throw new Error('Not authenticated');
     }

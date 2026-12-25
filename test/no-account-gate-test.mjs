@@ -85,7 +85,7 @@ console.log('leaving the calendar');
 // changed first.
 {
   const fn = app.slice(app.indexOf('async function openFolder('), app.indexOf('async function openFolder(') + 2000);
-  ok(/if \(path === CALENDAR_FOLDER\) \{ Calendar\.open\(\); return; \}/.test(fn),
+  ok(/if \(path === CALENDAR_FOLDER\) \{ Calendar\.open\(calendar\); return; \}/.test(fn),
     'openFolder opens the calendar when that is the destination');
   ok(/Calendar\.close\(\);/.test(fn) && !/leavingCalendar/.test(app),
     'and closes it for ANY other destination, unconditionally — never by inferring the transition from state');

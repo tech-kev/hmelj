@@ -21,6 +21,7 @@ const SinglePane = (() => {
   let viewKey = null;    // which list the open message was opened from
   let pushed = false;    // our history entry is on top of the stack
   let ownBacks = 0;      // history.back() calls of ours whose popstate is still to come
+  let inherited = false; // the entry on top is ours from before a reload
   let lastRow = null;    // what Forward would open again
 
   /** One column? 'window' counts: a message there opens in a window of its
@@ -43,7 +44,9 @@ const SinglePane = (() => {
     listScroll = $('#msg-list').scrollTop;
     $('#content').classList.add(CLASS);
     if (!shouldTrapBackNav()) {
-      history.pushState({ hmeljMsg: true }, '', location.href);
+      // Opened again after a reload: its entry is still there.
+      if (!inherited) history.pushState({ hmeljMsg: true }, '', location.href);
+      inherited = false;
       pushed = true;
     }
     // So that Space, Page Down and the arrow keys scroll the message without a
@@ -125,11 +128,16 @@ const SinglePane = (() => {
     openMessage(row);
   }
 
-  /** After a reload the entry on top may be ours from before it, with nothing
-   *  open any more. */
+  /** After a reload the entry on top may be ours from before it: a message that
+   *  is opened again (viewUrl.js) takes it over instead of adding another. */
+  function adoptEntry() { inherited = !pushed && !!history.state?.hmeljMsg; }
+  /** ...and with nothing opened again it stands for nothing any more. */
   function forgetStaleEntry() {
-    if (history.state?.hmeljMsg) history.replaceState(null, '', location.href);
+    inherited = false;
+    if (history.state?.hmeljMsg && !pushed) history.replaceState(null, '', location.href);
   }
+  /** Between a history.back() of ours and its arrival. */
+  const returning = () => ownBacks > 0;
 
   const resetScroll = () => { listScroll = 0; };
   /** Stepping onto another page of the same list is not leaving it. */
@@ -155,5 +163,5 @@ const SinglePane = (() => {
     return null;
   }
 
-  return { active, showing, enter, leave, restoreList, sync, leaveIfListChanged, onPopState, forgetStaleEntry, resetScroll, followList, position, stepTarget };
+  return { active, showing, enter, leave, restoreList, sync, leaveIfListChanged, onPopState, adoptEntry, forgetStaleEntry, returning, resetScroll, followList, position, stepTarget };
 })();

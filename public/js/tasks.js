@@ -418,6 +418,7 @@ const Tasks = (() => {
   /** Show the list; `id` opens that task's details with it. */
   function open(id = null) {
     panelOpen = true;
+    ViewUrl.sync();
     const job = id && jobs.get(id);
     if (job && (job.type === 'unsubscribe' || job.errors?.length)) { expanded.add(id); if (job.type === 'unsubscribe') loadDetails(id); }
     panel.hidden = false;
@@ -428,6 +429,7 @@ const Tasks = (() => {
   function closePanel() {
     if (!panelOpen) return;
     panelOpen = false;
+    ViewUrl.sync();
     panel.hidden = true;
     pill.setAttribute('aria-expanded', 'false');
     paint();
