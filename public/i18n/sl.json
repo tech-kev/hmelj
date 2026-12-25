@@ -2309,7 +2309,20 @@
     "{n} messages": "{n} sporočil",
     "A folder name cannot contain * or %": "Ime mape ne sme vsebovati znakov * ali %",
     "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Poštni strežnik je to mapo na novo oštevilčil, zato ni bilo nič spremenjeno. Mapa se znova bere. Poskusi znova čez trenutek.",
-    "The folder is read again. The mailbox analysis has to scan it once more.": "Mapa se znova bere. Analiza nabiralnika jo mora še enkrat pregledati."
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Mapa se znova bere. Analiza nabiralnika jo mora še enkrat pregledati.",
+    "Back from snooze": "Spet tukaj",
+    "stays here until you tick it off": "ostane tukaj, dokler ga ne odkljukaš",
+    "since {when}": "od {when}",
+    "Snoozed, back {since}": "Odloženo, spet tukaj {since}",
+    "Tick off": "Odkljukaj",
+    "Tick off and sort in by date": "Odkljukaj in razvrsti po datumu",
+    "Ticked off": "Odkljukano",
+    "Tick off a message back from snooze": "Odkljukaj vrnjeno sporočilo",
+    "Nothing to tick off here": "Tukaj ni ničesar za odkljukati",
+    "Read: {subject}": "Prebrano: {subject}",
+    "Your message was displayed on {date}.": "Vaše sporočilo je bilo prikazano {date}.",
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "To potrdilo pove le, da je bilo sporočilo odprto, ne pa tudi, da je bilo prebrano, razumljeno ali obravnavano.",
+    "Collapse this message": "Strni to sporočilo"
   },
   "prefixes": [
     [

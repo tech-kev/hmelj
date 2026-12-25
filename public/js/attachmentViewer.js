@@ -402,6 +402,14 @@ const AttachmentViewer = (() => {
       embed.type = 'application/pdf';
       embed.className = 'attach-viewer-pdf';
       body.appendChild(embed);
+      // The browser's PDF display is a page of its own: after a click into it,
+      // Escape is never heard here. The focus comes back as soon as the pointer
+      // leaves it. Not earlier: copying marked text and typing a page number
+      // need it there, and it cannot be lent back for a single key.
+      overlay.tabIndex = -1;
+      overlay.addEventListener('pointermove', (e) => {
+        if (e.target !== embed && document.activeElement === embed) overlay.focus({ preventScroll: true });
+      });
     } else if (kind === 'docx' || kind === 'sheet' || kind === 'text') {
       renderOffice(body, entry.blob, kind, filename, url, contentType);
     } else {

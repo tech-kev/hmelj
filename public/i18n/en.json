@@ -2309,7 +2309,20 @@
     "{n} messages": "{n} messages",
     "A folder name cannot contain * or %": "A folder name cannot contain * or %",
     "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.",
-    "The folder is read again. The mailbox analysis has to scan it once more.": "The folder is read again. The mailbox analysis has to scan it once more."
+    "The folder is read again. The mailbox analysis has to scan it once more.": "The folder is read again. The mailbox analysis has to scan it once more.",
+    "Back from snooze": "Back from snooze",
+    "stays here until you tick it off": "stays here until you tick it off",
+    "since {when}": "since {when}",
+    "Snoozed, back {since}": "Snoozed, back {since}",
+    "Tick off": "Tick off",
+    "Tick off and sort in by date": "Tick off and sort in by date",
+    "Ticked off": "Ticked off",
+    "Tick off a message back from snooze": "Tick off a message back from snooze",
+    "Nothing to tick off here": "Nothing to tick off here",
+    "Read: {subject}": "Read: {subject}",
+    "Your message was displayed on {date}.": "Your message was displayed on {date}.",
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "This receipt says only that the message was opened — not that it was read, understood, or acted on.",
+    "Collapse this message": "Collapse this message"
   },
   "prefixes": [
     [

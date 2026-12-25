@@ -76,6 +76,17 @@ ok(/^Subject: =\?UTF-8\?B\?/m.test(raw), "the subject carries the original's, en
 ok(!/Disposition-Notification-To/i.test(raw), 'a receipt never asks for a receipt of its own — that is how mail loops start');
 ok(/^Auto-Submitted: auto-replied$/m.test(raw), 'marked auto-submitted, so it never triggers vacation autoresponders');
 
+console.log("in the reader's language");
+{
+  const pushI18n = await import('../server/pushI18n.js');
+  const de = buildMdn({ to: 'x@y.example', from: 'ich@hier.example', originalSubject: 'Angebot $& Preise', messageId: '<m@h>',
+    originalDate: '2026-08-26T08:00:00Z', date: new Date(Date.UTC(2026, 7, 26, 10)), lang: 'de', t: (k) => pushI18n.t('de', k) });
+  ok(/^Subject: Gelesen: Angebot \$& Preise$/m.test(de), 'the subject says "Gelesen:"', de.match(/^Subject:.*/m)?.[0]);
+  const text = Buffer.from(de.split('base64\r\n\r\n')[1].split('\r\n\r\n')[0], 'base64').toString('utf8');
+  ok(/^Die Nachricht wurde am 26\. August 2026/.test(text) && /^Betreff: Angebot/m.test(text) && !/receipt|Subject/.test(text), 'and so does the text', text);
+  ok(/^Disposition: manual-action/m.test(de), 'the machine-readable part stays as the RFC wants it');
+}
+
 console.log('injection');
 const evil = buildMdn({
   to: 'x@y.si\r\nBcc: victim@elsewhere.si',

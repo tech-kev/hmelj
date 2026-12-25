@@ -2309,7 +2309,20 @@
     "{n} messages": "{n} messages",
     "A folder name cannot contain * or %": "Un nom de dossier ne peut pas contenir * ni %",
     "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Le serveur de messagerie a renuméroté ce dossier, rien n’a donc été modifié. Il est en cours de relecture. Réessayez dans un instant.",
-    "The folder is read again. The mailbox analysis has to scan it once more.": "Le dossier est relu. L’analyse de la boîte doit le parcourir encore une fois."
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Le dossier est relu. L’analyse de la boîte doit le parcourir encore une fois.",
+    "Back from snooze": "De retour",
+    "stays here until you tick it off": "reste ici jusqu’à ce que vous le cochiez",
+    "since {when}": "depuis {when}",
+    "Snoozed, back {since}": "Mis en veille, de retour {since}",
+    "Tick off": "Cocher",
+    "Tick off and sort in by date": "Cocher et classer par date",
+    "Ticked off": "Coché",
+    "Tick off a message back from snooze": "Cocher un message de retour",
+    "Nothing to tick off here": "Rien à cocher ici",
+    "Read: {subject}": "Lu : {subject}",
+    "Your message was displayed on {date}.": "Votre message a été affiché le {date}.",
+    "This receipt says only that the message was opened — not that it was read, understood, or acted on.": "Cet accusé indique seulement que le message a été ouvert, pas qu’il a été lu, compris ou traité.",
+    "Collapse this message": "Replier ce message"
   },
   "prefixes": [
     [

@@ -76,6 +76,7 @@ const SHELL = [
   '/js/singlePane.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
+  '/js/returned.js',
   '/js/folderDialogs.js',
   '/js/advancedSearch.js',
   '/js/notifications.js',

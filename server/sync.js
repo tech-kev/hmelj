@@ -27,6 +27,7 @@ import * as pushJournal from './pushJournal.js';
 import * as notifyPending from './notifyPending.js';
 import * as contentCache from './contentCache.js';
 import * as filterState from './filterState.js';
+import * as returned from './returned.js';
 import * as uidValidity from './uidValidity.js';
 import * as events from './events.js';
 import { isSyncScope } from './scope.js';
@@ -523,7 +524,12 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // there just means a message deleted server-side during that narrower
   // window waits for the next full-depth scan to be cleaned up — never
   // wrongly evicts something that's still real.
-  if (doFullScan && effectiveLimit >= configuredLimit) cache.pruneMissing(uKey, account.id, path, messages.map((m) => m.uid));
+  if (doFullScan && effectiveLimit >= configuredLimit) {
+    // Together with old mail held at the top after a snooze, which no scan by
+    // date reports (server/returned.js).
+    const listed = messages.map((m) => m.uid);
+    cache.pruneMissing(uKey, account.id, path, [...listed, ...returned.keepUids(account.id, path, listed)]);
+  }
   cache.setSyncState(uKey, account.id, path, { lastError: null });
   slog.debug(`${account.label}/${path}: ${doFullScan ? 'full' : 'incremental'} — ${messages.length} fetched, ${newUids.length} new (${Date.now() - t0}ms)`);
 
@@ -569,6 +575,7 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
       const flagRows = await imap.refreshFlags(path, cachedUids);
       // Not one of them came back: emptied on another device, or a bad answer.
       const left = flagRows.length ? null : (await imap.folderStatus(path))?.total;
+      if (flagRows.length || left === 0) returned.noteAsked(account.id, path, cachedUids, flagRows.filter((r) => !r.gone).map((r) => r.uid));
       // Stale by the time it arrived — we changed this folder ourselves after
       // the fetch started, and these rows predate that. Writing them would
       // silently revert it (see the localWrites comment above). Dropped whole

@@ -74,13 +74,14 @@
 <script src="/js/messageZoom.js"></script>
 <script src="/js/messageFind.js"></script>
 <script src="/js/attachmentViewer.js"></script>
+<script src="/js/dialog.js"></script>
 <script>
 (async () => {
   Connection.start();
   // Only auto-retry a load that never succeeded. Reloading a message the user is
   // already reading, just because the network blinked, would be worse than the
   // banner quietly disappearing on its own.
-  let loaded = false;
+  let loaded = false, markRead = 0;
   Connection.onChange((up) => { if (up && !loaded) location.reload(); });
   const offlineView = () => {
     document.title = 'Hmelj';
@@ -126,6 +127,7 @@
 
   const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
   const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
+  window.esc = esc; // js/dialog.js takes it from app.js elsewhere
   // hash: <folder>/<uid>/<accountId> (parts individually URI-encoded — uid is an
   // opaque per-account-type message identifier, not necessarily numeric, e.g. an
   // Exchange account's uid is a base64-ish ItemId, not an IMAP integer UID)
@@ -162,7 +164,11 @@
     // Pictures drawn inside the text are not attachments too (app.js does the same).
     const files = msg.attachments.filter((a) => !a.inlineUsed);
     const cc = (msg.cc || []).map((t) => t.address).join(', ');
+    const act = (id, n, label) => `<button type="button" class="btn-sm" data-act="${id}">${icon(n)} ${esc(I18n.t(label))}</button>`;
     view.innerHTML = `
+      <div class="mv-popout-acts" role="toolbar" aria-label="${escAttr(I18n.t('Message actions'))}">
+        ${act('reply', 'reply', 'Reply')}${act('all', 'reply-all', 'Reply all')}${act('forward', 'forward', 'Forward')}
+        <span class="mv-tb-gap"></span>${act('delete', 'trash', 'Delete')}</div>
       <h1 class="mv-title" data-no-i18n>${esc(msg.subject)}</h1>
       <article class="mv-card">
         <div class="mv-header-card">
@@ -210,6 +216,28 @@
       expandQuote: true,
     }));
     showBody();
+    view.querySelector('.mv-popout-acts').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      // The composer lives in the mail program itself, which opens here in
+      // place of the message (app.js#answerDeepLink).
+      if (b.dataset.act !== 'delete') {
+        location.href = '/?' + new URLSearchParams({ compose: b.dataset.act, msgAccount: API.account || '', msgFolder: folder, msgUid: uid });
+        return;
+      }
+      if (!await Dialog.confirm(I18n.t('Delete this message?'), { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
+      b.disabled = true;
+      try {
+        await API.deleteMsgs(folder, [uid]);
+        clearTimeout(markRead);
+        document.title = 'Hmelj';
+        view.innerHTML = `<p class="mv-popout-gone">${esc(I18n.t('Message deleted'))}</p>`;
+        setTimeout(() => window.close(), 700); // a tab the person opened by hand stays, and says why it is empty
+      } catch (err) {
+        b.disabled = false;
+        Dialog.alert(I18n.t('Delete failed: ') + err.message);
+      }
+    });
     document.getElementById('btn-show-images')?.addEventListener('click', async (e) => {
       e.target.disabled = true;
       try {
@@ -235,7 +263,7 @@
     }));
     if (settings.autoMarkRead !== 'never' && settings.autoMarkRead !== 'manual') {
       const delay = settings.autoMarkRead === 'immediate' ? 0 : settings.autoMarkReadDelay * 1000;
-      setTimeout(() => API.flags(folder, [uid], ['\\Seen'], []).catch(() => {}), delay);
+      markRead = setTimeout(() => API.flags(folder, [uid], ['\\Seen'], []).catch(() => {}), delay);
     }
   } catch (e) {
     if (e.offline) { offlineView(); return; }

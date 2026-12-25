@@ -181,6 +181,7 @@ const Shortcuts = (() => {
     { keys: ['!'], help: 'Mark as spam', run: () => actOnCursor((m) => refileIfPossible(m, 'junk')) },
     { keys: ['s'], help: 'Star', run: () => actOnCursor((m) => toggleStar(m), { advance: false }) },
     { keys: ['z'], help: 'Snooze', run: () => actOnCursor((m) => snoozeAtCursor(m), { advance: false }) },
+    { keys: ['d'], help: 'Tick off a message back from snooze', run: () => actOnCursor((m) => (m.returned ? Returned.tickOff(m) : toast(I18n.t('Nothing to tick off here')))) },
 
     { keys: ['r'], help: 'Reply', run: () => replyFromCursor(false) },
     { keys: ['a'], help: 'Reply to all', run: () => replyFromCursor(true) },
