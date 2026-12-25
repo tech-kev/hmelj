@@ -1558,7 +1558,6 @@
     "Open unsubscribe page": "Open unsubscribe page",
     "Create a filter that moves this sender's mail to the Archive": "Create a filter that moves this sender's mail to the Archive",
     "No newsletters in the last scan of this account.": "No newsletters in the last scan of this account.",
-    "Everyone who mails you in bulk. The figures cover all mail from a sender in every scanned folder, Trash included, not only the newsletters — exactly what \"Delete all their mail\" removes. \"Per month\" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.": "Everyone who mails you in bulk. The figures cover all mail from a sender in every scanned folder, Trash included, not only the newsletters — exactly what \"Delete all their mail\" removes. \"Per month\" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.",
     "of them with an unsubscribe link": "of them with an unsubscribe link",
     "Newsletters are recognised by their List-Unsubscribe header, which an Exchange or Microsoft 365 scan cannot read without opening every message one by one. Subscriptions are found on IMAP accounts — Gmail, and any other.": "Newsletters are recognised by their List-Unsubscribe header, which an Exchange or Microsoft 365 scan cannot read without opening every message one by one. Subscriptions are found on IMAP accounts — Gmail, and any other.",
     "Storage": "Storage",
@@ -2340,7 +2339,14 @@
     "For the senders listed here that warning is off. To add one, press \"This sender is fine\" in the warning on the mail, or right-click the address there (on a phone, press and hold it). If a mail fails the check for forged senders (SPF, DKIM, DMARC), you are still warned.": "For the senders listed here that warning is off. To add one, press \"This sender is fine\" in the warning on the mail, or right-click the address there (on a phone, press and hold it). If a mail fails the check for forged senders (SPF, DKIM, DMARC), you are still warned.",
     "None yet, there is nothing you need to do here.": "None yet, there is nothing you need to do here.",
     "Drag the ⠿ handle to change the order.": "Drag the ⠿ handle to change the order.",
-    "Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately.": "Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately."
+    "Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately.": "Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately.",
+    "Newsletters and other bulk mail.": "Newsletters and other bulk mail.",
+    "Senders whose mail is all in the Archive, Trash or Spam count as done and are hidden.": "Senders whose mail is all in the Archive, Trash or Spam count as done and are hidden.",
+    "Senders whose mail is all in Trash or Spam count as done and are hidden.": "Senders whose mail is all in Trash or Spam count as done and are hidden.",
+    "\"Messages\" counts all mail, Archive and Trash included, and \"Delete all their mail\" removes all of it. \"Per month\" covers the last 90 days. As of the last scan.": "\"Messages\" counts all mail, Archive and Trash included, and \"Delete all their mail\" removes all of it. \"Per month\" covers the last 90 days. As of the last scan.",
+    "Show done ({n})": "Show done ({n})",
+    "{n} of them archived": "{n} of them archived",
+    "Archiving the mail…": "Archiving the mail…"
   },
   "prefixes": [
     [

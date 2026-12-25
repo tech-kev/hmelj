@@ -42,6 +42,9 @@ const Analytics = (() => {
   // through the filter path (fromAny), so the server re-resolves every message
   // of those senders at delete time and the confirmation shows its own count.
   const subsPicked = new Set();
+  // Whether the Subscriptions tab also lists senders with no mail left outside
+  // Archive, Trash and Spam. Until the page is reloaded.
+  let showDone = false;
   // Which way a column should sort the FIRST time it's clicked: biggest/newest
   // first for quantities, A-Z for names. Clicking the active column flips it.
   const ASC_FIRST = new Set(['sender', 'subject', 'folder', 'name']);
@@ -364,6 +367,23 @@ const Analytics = (() => {
   const stillSending = (r) => (r.lastBulkDate || 0) > (r.unsubscribedAt || 0) + GRACE_MS;
   const pendingOf = (r) => subsData.pending?.[r.address] || null;
 
+  const isDone = (r) => r.open === 0;
+  /** The senders on screen. Everything that says "all" means these. */
+  const shownSubs = () => subsData.rows.filter((r) => showDone || !isDone(r));
+  const doneText = () => ` ${tr('Show done ({n})', { n: fmtNum(subsData.rows.filter(isDone).length) })}`;
+  function doneToggleHtml() {
+    return `<label class="mini-toggle an-sub-done"${subsData.rows.some(isDone) ? '' : ' hidden'} title="${escAttr(doneHint())}">
+        <input type="checkbox" ${showDone ? 'checked' : ''}>${esc(doneText())}</label>`;
+  }
+  const doneHint = () => I18n.t(subsData.archiveKnown
+    ? 'Senders whose mail is all in the Archive, Trash or Spam count as done and are hidden.'
+    : 'Senders whose mail is all in Trash or Spam count as done and are hidden.');
+  /** Only what is on screen and not being worked on can be ticked. */
+  function prunePicked() {
+    const free = new Set(shownSubs().filter((r) => !pendingOf(r)).map((r) => r.address));
+    for (const a of [...subsPicked]) if (!free.has(a)) subsPicked.delete(a);
+  }
+
   /** Selection and actions for the Subscriptions list. One bar that stays in
    *  view while the list scrolls (app.css), since several hundred senders lie
    *  between its top and its bottom. */
@@ -383,7 +403,7 @@ const Analytics = (() => {
 
   function updateSubsSel() {
     const n = subsPicked.size;
-    const total = subsData?.rows.filter((r) => !pendingOf(r)).length || 0;
+    const total = shownSubs().filter((r) => !pendingOf(r)).length;
     body().querySelectorAll('.an-sub-sel-text').forEach((t) => {
       t.textContent = n ? `${fmtNum(n)} ${I18n.t('senders selected')}` : I18n.t('Nothing selected');
     });
@@ -395,10 +415,11 @@ const Analytics = (() => {
     });
   }
 
+  const BUSY_TEXT = { delete: 'Deleting the mail…', archive: 'Archiving the mail…', unsubscribe: 'Unsubscribing…' };
   /** Where a sender stands: being worked on, left, or how it can be left. */
   function subStateHtml(r) {
     const busy = pendingOf(r);
-    if (busy) return `<span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t(busy === 'delete' ? 'Deleting the mail…' : 'Unsubscribing…'))}</span>`;
+    if (busy) return `<span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t(BUSY_TEXT[busy]))}</span>`;
     const out = [];
     if (r.unsubscribedAt) {
       const opened = r.unsubscribedBy === 'open';
@@ -423,7 +444,7 @@ const Analytics = (() => {
           <span class="an-sub-name">${esc(r.name || r.address)}</span>${r.name ? `<span class="an-sub-addr">${esc(r.address)}</span>` : ''}
         </label>
         <div class="an-sub-meta">
-          <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b></span>
+          <span title="${escAttr(`${fmtNum(r.bulkMessages || 0)} ${I18n.t('of them with an unsubscribe link')}`)}">${esc(I18n.t('Messages'))} <b>${fmtNum(r.messages)}</b>${r.archived ? ` (${esc(tr('{n} of them archived', { n: fmtNum(r.archived) }))})` : ''}</span>
           <span>${esc(I18n.t('Per month'))} <b>${r.perMonth ? r.perMonth.toLocaleString(I18n.lang()) : '0'}</b></span>
           <span>${esc(I18n.t('Read'))} <b>${r.readShare}%</b></span>
           <span>${esc(I18n.t('Latest'))} <b>${fmtWhen(r.lastDate)}</b></span>
@@ -463,18 +484,35 @@ const Analytics = (() => {
     }
     const st = sorts.subs;
     const sortKey = SUB_SORTS[st.key] || SUB_SORTS.messages;
-    const rows = subsData.rows.slice().sort((a, b) => {
+    const rows = shownSubs().sort((a, b) => {
       const x = sortKey(a), y = sortKey(b);
       return (x < y ? -1 : x > y ? 1 : 0) * (st.dir === 'asc' ? 1 : -1);
     });
 
+    prunePicked();
+
+    const wireDone = () => body().querySelector('.an-sub-done input').addEventListener('change', (e) => {
+      showDone = e.target.checked;
+      renderSubscriptions();
+      body().querySelector('.an-sub-done input')?.focus();
+    });
+    if (!rows.length) {
+      body().innerHTML = `
+        <div class="an-sub-top">${doneToggleHtml()}</div>
+        <div class="an-empty an-sub-alldone"><p><strong>${esc(I18n.t('All done'))}</strong></p><p>${esc(doneHint())}</p></div>`;
+      wireDone();
+      return;
+    }
+
     body().innerHTML = `
-      <p class="set-hint">${esc(I18n.t('Everyone who mails you in bulk. The figures cover all mail from a sender in every scanned folder, Trash included, not only the newsletters — exactly what "Delete all their mail" removes. "Per month" is the last 90 days, so a sender who has gone quiet shows 0 — and counts are only as fresh as the last scan.'))}</p>
-      ${sortBar('subs', [['messages', I18n.t('Messages')], ['perMonth', I18n.t('Per month')], ['read', I18n.t('Read')], ['latest', I18n.t('Latest')], ['sender', I18n.t('Sender')]]).replace('an-sortbar', 'an-sortbar an-sortbar-always')}
+      <p class="set-hint">${esc([I18n.t('Newsletters and other bulk mail.'), doneHint(),
+    I18n.t('"Messages" counts all mail, Archive and Trash included, and "Delete all their mail" removes all of it. "Per month" covers the last 90 days. As of the last scan.')].join(' '))}</p>
+      <div class="an-sub-top">${sortBar('subs', [['messages', I18n.t('Messages')], ['perMonth', I18n.t('Per month')], ['read', I18n.t('Read')], ['latest', I18n.t('Latest')], ['sender', I18n.t('Sender')]]).replace('an-sortbar', 'an-sortbar an-sortbar-always')}${doneToggleHtml()}</div>
       ${subsBarHtml(rows.length)}
       <div class="an-sub-list">${rows.map((r) => subRowHtml(r)).join('')}</div>`;
 
     wireSort(renderSubscriptions);
+    wireDone();
     const list = body().querySelector('.an-sub-list');
     [...list.children].forEach((el, i) => { el._bare = subRowHtml(rows[i], true); });
 
@@ -497,9 +535,9 @@ const Analytics = (() => {
     });
     body().querySelector('.an-sub-all').addEventListener('change', (e) => {
       subsPicked.clear();
-      // Every sender there is, not the ones scrolled into view — except those
+      // Every sender listed, not the ones scrolled into view — except those
       // a task is already busy with.
-      if (e.target.checked) for (const r of subsData.rows) if (!pendingOf(r)) subsPicked.add(r.address);
+      if (e.target.checked) for (const r of shownSubs()) if (!pendingOf(r)) subsPicked.add(r.address);
       list.querySelectorAll('.an-sub-check').forEach((c) => {
         c.checked = subsPicked.has(subRowOf(c).address);
         c.closest('.an-sub-row').classList.toggle('picked', c.checked);
@@ -527,9 +565,13 @@ const Analytics = (() => {
    *  moves, no tick is lost, the scroll position stays. */
   function patchSubs() {
     const list = tab === 'subs' ? body().querySelector('.an-sub-list') : null;
-    if (!list) return;
-    const byAddress = new Map(subsData.rows.map((r) => [r.address, r]));
-    for (const a of [...subsPicked]) if (!byAddress.has(a) || pendingOf(byAddress.get(a))) subsPicked.delete(a);
+    if (!list) {
+      if (tab === 'subs' && body().querySelector('.an-sub-alldone')) renderSubscriptions();
+      return;
+    }
+    const shown = shownSubs();
+    const byAddress = new Map(shown.map((r) => [r.address, r]));
+    prunePicked();
     for (const el of [...list.children]) {
       const r = byAddress.get(el.dataset.address);
       byAddress.delete(el.dataset.address);
@@ -545,7 +587,10 @@ const Analytics = (() => {
     // Somebody new, or nobody left: that is a different list.
     if (byAddress.size || !list.children.length) return renderSubscriptions();
     const all = body().querySelector('.an-sub-all');
-    if (all) all.nextSibling.textContent = ` ${I18n.t('Select all')} (${fmtNum(subsData.rows.length)})`;
+    if (all) all.nextSibling.textContent = ` ${I18n.t('Select all')} (${fmtNum(shown.length)})`;
+    const done = body().querySelector('.an-sub-done');
+    done.hidden = !subsData.rows.some(isDone);
+    done.lastChild.textContent = doneText();
     updateSubsSel();
   }
 
@@ -734,8 +779,7 @@ const Analytics = (() => {
       { title: I18n.t('Archive all their mail'), okLabel: I18n.t('Move') })) return;
     try {
       Tasks.add(await API.anArchive(forAccount, req));
-      subsPicked.clear();
-      patchSubs();
+      if (accountId === forAccount) { subsPicked.clear(); markPending(addresses, 'archive'); }
       loadMessages();
     } catch (e) { toast(I18n.t('Archiving failed') + ': ' + I18n.t(e.message), 6000); }
   }
