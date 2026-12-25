@@ -461,7 +461,7 @@ Stalwart — and then Hmelj can read it.
 <li><strong>Android app push</strong> via Firebase, with Mark as read / Delete right on the notification</li>
 <li><strong>Per-device</strong> — see and remove every registered device</li>
 <li><strong>Quiet hours</strong>, per-account and per-folder, with weekday selection</li>
-<li><strong>Holidays</strong> — skip notifications on public holidays (Slovenian calendar)</li>
+<li><strong>Holidays</strong> — skip notifications on public holidays (Germany nationwide or by state, Slovenia, or your own)</li>
 <li><strong>Mute a folder</strong> for an hour, until tomorrow, or until a time you pick</li>
 <li><strong>Launcher badge</strong> with the unread count in the Android app</li>
 </ul>
@@ -749,7 +749,7 @@ docker compose up -d</pre></div>
         ├── accountOverrides.json    per-viewer tweaks to a shared account
         ├── refile-origins.json  where spam/archived mail came from, for the trip back
         ├── unsubscribed.json    newsletters already unsubscribed from
-        ├── holiday-overrides.json / custom-holidays.json  scheduler calendar edits
+        ├── holiday-region.json / holiday-overrides.json / custom-holidays.json  whose holidays, and edits to them
         └── scheduled/           one file per queued scheduled send</pre></div>
 
 <div class="callout warning">
@@ -2797,7 +2797,7 @@ matches</strong>, or <strong>All messages</strong> (no conditions at all).</p>
 <ul>
 <li><strong>Automatically</strong>, as the background sync finds new mail. This is the main path.</li>
 <li><strong>On Inbox open</strong>, if <em>Run filters when opening Inbox</em> is on (Settings → General).</li>
-<li><strong>On demand</strong> — <em>Run filters</em> in the user menu.</li>
+<li><strong>On demand</strong> — <em>Run filters</em> in the user menu: choose the folder and which of the filters to run. It checks the newest 200 messages there and says how many were affected.</li>
 </ul>
 <p>
   A filter that fails — an unreachable server, a folder that no longer exists — is recorded
@@ -3570,7 +3570,7 @@ fetched from the server with the next notification that does arrive.
 <li><strong>Always</strong> — notify whenever mail arrives</li>
 <li><strong>Never</strong> — mail still syncs, you are simply not told</li>
 <li><strong>Scheduled</strong> — a time window and the weekdays it applies to</li>
-<li><strong>Skip public holidays</strong> — see below</li>
+<li><strong>Stay quiet on public holidays</strong> — see below</li>
 </ul>
 <p>
   Per-folder rows show whether they <em>Inherit</em> the account setting or carry their own,
@@ -3578,12 +3578,13 @@ fetched from the server with the next notification that does arrive.
 </p>
 
 <div class="callout">
-<strong>The holiday calendar is Slovenian.</strong> It is computed rather than listed
-(Easter included), and covers both work-free days and non-work-free state observances.
-Only work-free days are skipped by default, but any individual holiday's work-free flag can
-be flipped — and you can add your own dates. If you are not in Slovenia, the time-window
-and weekday parts of the scheduler still work exactly as described; only the built-in
-holiday list will not be yours.
+<strong>Choose whose holidays they are:</strong> Germany (nationwide only, or with those of one of
+the sixteen states), Slovenia, or none. Until you choose, the app's language decides: German gives
+Germany nationwide, Slovenian gives Slovenia, any other language none. The dates are computed rather
+than listed (Easter included). Only work-free days are skipped, and any holiday's work-free flag can
+be flipped — which is also how the few that apply only in some places (Assumption Day in Bavaria,
+Augsburg's Peace Festival, Corpus Christi in Saxony and Thuringia) are switched on or off. In any
+other country, or on top, add your own dates: each comes back every year.
 </div>
 
 <h2 id="notif-mute">Muting a folder</h2>

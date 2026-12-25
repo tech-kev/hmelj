@@ -51,6 +51,28 @@ export function movedFilters(filters, accountId, move, { onlyAccount = false } =
   return changed ? next : null;
 }
 
+/**
+ * What deleting a folder means on this account: `requests`, the folders to ask the
+ * mail server to delete, in that order, and `gone`, every folder that is then gone.
+ *
+ * IMAP deletes one folder at a time and leaves the ones below it alone, JMAP refuses
+ * while there are any: both need them deleted first, the deepest ones first of all.
+ * Exchange and Microsoft take the whole branch along with the one request.
+ */
+export function planFolderDelete(account, folders, path, { subfolders = false } = {}) {
+  const type = account?.type || 'imap';
+  const d = (folders || []).find((f) => f.delimiter)?.delimiter || '/';
+  const below = (folders || []).map((f) => f.path).filter((p) => p.startsWith(path + d))
+    .sort((a, b) => b.split(d).length - a.split(d).length);
+  const wholeBranch = type === 'ews' || type === 'graph';
+  if (!below.length || (!subfolders && !wholeBranch)) return { requests: [path], gone: [path] };
+  const special = FOLDER_FIELDS.map((k) => account?.[k]).filter(Boolean);
+  if (below.some((p) => special.includes(p))) {
+    throw Object.assign(new Error('A special folder of this account is inside that folder'), { status: 409 });
+  }
+  return { requests: wholeBranch ? [path] : [...below, path], gone: [...below, path] };
+}
+
 /** A deleted folder takes its mute, its schedule and its place among the hidden
  *  ones with it: they would mark the account as partly silenced with no folder
  *  left to lift that on. Returns the changed account fields, as below. */

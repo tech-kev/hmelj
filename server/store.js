@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { currentUser } from './session.js';
 import { normalizeContactGroups } from './contactGroups.js';
 import { normalizeDomain } from './catchAll.js';
+import { normalizeRegion, defaultRegion } from './holidays.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
@@ -691,11 +692,31 @@ export const store = {
   getHolidayOverrides() { return this.getHolidayOverridesFor(currentUser().viewerKey); },
   saveHolidayOverrides(map) { return this.saveHolidayOverridesFor(currentUser().viewerKey, map); },
 
-  // A user's own holidays, on top of (not instead of) server/holidays.js's hardcoded
-  // Slovenian calendar — see holidays.js#resolveHolidaysForYear. [{id, month, day, name,
+  // Whose public holidays: {country, state}, see holidays.js#normalizeRegion. Until
+  // somebody chooses, the language decides — except for a login that ticked "Skip
+  // Slovenian national holidays" or changed one of them back when there was no other
+  // calendar. pinHolidayRegion() keeps those two apart: it runs before anything new
+  // is saved that builds on the calendar, so the traces of the old days are only ever
+  // found where the choice was really made then.
+  // Explicit-userKey pair for the same reason as getHolidayOverridesFor above.
+  getHolidayRegionFor(uKey) {
+    const chosen = normalizeRegion(loadFor(uKey, 'holiday-region', null));
+    if (chosen) return chosen;
+    const skips = (s) => !!s?.skipHolidays;
+    const accounts = loadFor(uKey, 'accounts', []);
+    const slovenianInUse = Object.keys(this.getHolidayOverridesFor(uKey)).length > 0
+      || (Array.isArray(accounts) && accounts.some((a) => skips(a?.notificationSchedule) || Object.values(a?.folderNotificationSchedules || {}).some(skips)));
+    return defaultRegion(this.getSettingsFor(uKey).language, slovenianInUse);
+  },
+  getHolidayRegion() { return this.getHolidayRegionFor(currentUser().viewerKey); },
+  saveHolidayRegion(region) { save('holiday-region', region); return region; },
+  pinHolidayRegion() { return this.saveHolidayRegion(this.getHolidayRegion()); },
+
+  // A user's own holidays, on top of (not instead of) server/holidays.js's
+  // built-in calendars — see holidays.js#resolveHolidaysForYear. [{id, month, day, name,
   // workFree}], no year: recurs every year automatically, same as the built-in entries.
-  // Lets a non-Slovenian user — this project being open-source and self-hosted —
-  // build their own country's holiday list without editing any code.
+  // Lets a user from a country without a calendar there build their own holiday
+  // list without editing any code.
   // Explicit-userKey pair for the same reason as getHolidayOverridesFor above.
   getCustomHolidaysFor: (uKey) => loadFor(uKey, 'custom-holidays', []),
   saveCustomHolidaysFor(uKey, list) { saveFor(uKey, 'custom-holidays', list); return list; },

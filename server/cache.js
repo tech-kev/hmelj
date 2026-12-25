@@ -15,6 +15,7 @@ import path from 'path';
 import { config } from './config.js';
 import { parseSearchQuery, queryNeedsBodySearch, parseSize, dateWindow, fold } from './searchQuery.js';
 import { log } from './log.js';
+import '../public/js/listSort.js';
 
 const clog = log.scope('cache');
 
@@ -284,6 +285,13 @@ addColumn('messages', 'attachment_names', 'TEXT');
 // List preview snippet — see the column's comment in the schema. No index: the
 // backfill walks message_content (the small table) and probes this one by key.
 addColumn('messages', 'preview', 'TEXT');
+// What the Table layout's columns sort by (public/js/listSort.js): sender, recipients
+// and subject with accents, case and "Re:/AW:" folded away, worked out when a row is
+// written so that sorting a whole folder is a comparison of plain text in SQL. Rows
+// from before these columns get theirs in fillSortKeys() below.
+addColumn('messages', 'sort_sender', 'TEXT');
+addColumn('messages', 'sort_to', 'TEXT');
+addColumn('messages', 'sort_subject', 'TEXT');
 // When this row's body was written into message_fts — NULL means "not indexed
 // yet", which is both the initial state and what saveMessageContent() resets it
 // to whenever the content changes. That makes "what still needs indexing?" a
@@ -349,14 +357,15 @@ export function uidOut(u) {
 const KEEP_PREVIEW = "COALESCE(NULLIF(excluded.preview, ''), messages.preview)";
 
 const upsertStmt = db.prepare(`
-  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names, preview)
-  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames, @preview)
+  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names, preview, sort_sender, sort_to, sort_subject)
+  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames, @preview, @sortSender, @sortTo, @sortSubject)
   ON CONFLICT (user_key, account_id, folder, uid) DO UPDATE SET
     subject=excluded.subject, from_name=excluded.from_name, from_addr=excluded.from_addr, to_json=excluded.to_json,
     date=excluded.date, size=excluded.size, seen=excluded.seen, flagged=excluded.flagged, answered=excluded.answered, forwarded=excluded.forwarded,
     deleted=excluded.deleted, draft=excluded.draft, has_attachment=excluded.has_attachment, special_use=excluded.special_use,
     message_id=excluded.message_id, thread_id=excluded.thread_id, attachment_names=excluded.attachment_names,
-    preview=${KEEP_PREVIEW}
+    preview=${KEEP_PREVIEW},
+    sort_sender=excluded.sort_sender, sort_to=excluded.sort_to, sort_subject=excluded.sort_subject
 `);
 
 /**
@@ -372,14 +381,34 @@ const upsertStmt = db.prepare(`
  * See sync.js#pollFolder's `preserveFlags`.
  */
 const upsertKeepFlagsStmt = db.prepare(`
-  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names, preview)
-  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames, @preview)
+  INSERT INTO messages (user_key, account_id, folder, uid, subject, from_name, from_addr, to_json, date, size, seen, flagged, answered, forwarded, deleted, draft, has_attachment, special_use, message_id, thread_id, attachment_names, preview, sort_sender, sort_to, sort_subject)
+  VALUES (@userKey, @accountId, @folder, @uid, @subject, @fromName, @fromAddr, @toJson, @date, @size, @seen, @flagged, @answered, @forwarded, @deleted, @draft, @hasAttachment, @specialUse, @messageId, @threadId, @attachmentNames, @preview, @sortSender, @sortTo, @sortSubject)
   ON CONFLICT (user_key, account_id, folder, uid) DO UPDATE SET
     subject=excluded.subject, from_name=excluded.from_name, from_addr=excluded.from_addr, to_json=excluded.to_json,
     date=excluded.date, size=excluded.size, has_attachment=excluded.has_attachment, special_use=excluded.special_use,
     message_id=excluded.message_id, thread_id=excluded.thread_id, attachment_names=excluded.attachment_names,
-    preview=${KEEP_PREVIEW}
+    preview=${KEEP_PREVIEW},
+    sort_sender=excluded.sort_sender, sort_to=excluded.sort_to, sort_subject=excluded.sort_subject
 `);
+
+/** Sort keys for rows cached before the columns existed (or written since by an older
+ *  version, after a downgrade). Local text only, about a second per 100 000 messages. */
+export function fillSortKeys() {
+  const missing = db.prepare('SELECT rowid AS id, subject, from_name, from_addr, to_json FROM messages WHERE sort_subject IS NULL AND rowid > ? ORDER BY rowid LIMIT 5000');
+  const write = db.prepare('UPDATE messages SET sort_sender=?, sort_to=?, sort_subject=? WHERE rowid=?');
+  const run = db.transaction((rows) => {
+    for (const r of rows) {
+      let to = [];
+      try { to = JSON.parse(r.to_json || '[]'); } catch { /* sorted as if it named nobody */ }
+      write.run(ListSort.senderKey({ name: r.from_name, address: r.from_addr }), ListSort.recipientKey(to), ListSort.subjectKey(r.subject), r.id);
+    }
+  });
+  let filled = 0;
+  for (let rows = missing.all(-1); rows.length; rows = missing.all(rows[rows.length - 1].id)) { run(rows); filled += rows.length; }
+  if (filled) clog.info(`Sort keys worked out for ${filled} cached message(s)`);
+  return filled;
+}
+fillSortKeys();
 
 // ---------- search-box word index (see suggestWord() below) ----------
 
@@ -486,6 +515,7 @@ export function upsertMessages(userKey, accountId, folder, specialUse, messages,
         // A client that doesn't supply them — or a message with no usable ids —
         // stores NULL, which every read below treats as a conversation of one.
         messageId: m.messageId || null, threadId: m.threadKey || null,
+        sortSender: ListSort.senderKey(m.from), sortTo: ListSort.recipientKey(m.to), sortSubject: ListSort.subjectKey(m.subject),
         // '' from a backend that supplies names and found none; null from one
         // that cannot supply them at all. The difference is what lets a search
         // say which accounts it could not cover.
@@ -2364,11 +2394,65 @@ function countMessages({ where, params }) {
   return db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`).get(...params).n;
 }
 
-function pageMessages({ where, params, page, pageSize, unreadFirst = false }) {
+// A viewer's subject rules (Settings > Subject) change what a row SHOWS, and a list
+// sorted by something else than what it shows looks unsorted. The rules belong to the
+// viewer, not to the cached row, so with rules in force the key is worked out while
+// sorting. Every query here is synchronous: the function is only set for its duration.
+let shownSubject = null;
+db.function('shown_subject_key', (accountId, subject) => ListSort.subjectKey(shownSubject ? shownSubject(subject, accountId) : subject));
+function withShownSubject(subjectOf, query) {
+  shownSubject = subjectOf || null;
+  try { return query(); } finally { shownSubject = null; }
+}
+
+/**
+ * The ORDER BY of a listing, for `sort` = {by, dir} (public/js/listSort.js).
+ *
+ * Always ends in something unique per row: messages with the same sender, or the same
+ * second, would otherwise be free to change places between two pages, and one of them
+ * would be shown twice and the other never. `unread` and `tie` differ for conversations.
+ */
+function orderBy(sort, { unreadFirst = false, outgoing = false, subjectOf = null,
+  unread = 'COALESCE(seen, 0) ASC', date = 'date', tie = 'account_id, folder, CAST(uid AS INTEGER) DESC, uid' } = {}) {
+  const { by, dir } = sort || ListSort.DEFAULT;
+  const way = dir === 'asc' ? 'ASC' : 'DESC';
+  const key = by === 'subject' ? (subjectOf ? 'shown_subject_key(account_id, subject)' : 'sort_subject')
+    : (outgoing ? 'sort_to' : 'sort_sender');
+  return [
+    ...(unreadFirst ? [unread] : []),
+    ...(by === 'date' ? [`${date} ${way}`] : [`${key} ${way}`, `${date} DESC`]),
+    tie,
+  ].join(', ');
+}
+
+/**
+ * How much of the listed folders the cache holds, as {held, total} — or null when that
+ * is all of it. The cache keeps each folder's newest syncBackfillLimit messages, so a
+ * whole-folder sort or a search in it covers only those, and the list has to say so.
+ * `total` is the mail server's own count (the folders table). A folder with next to
+ * nothing cached is one that has just started syncing, not one that is cut off.
+ */
+const CUT_OFF_FROM = 50;
+function coverage(userKey, folders) {
+  let held = 0;
+  let missing = 0;
+  const total = db.prepare('SELECT total FROM folders WHERE user_key=? AND account_id=? AND path=?');
+  for (const { account_id: accountId, folder } of folders) {
+    const here = countRows(userKey, accountId, folder);
+    held += here;
+    if (here >= CUT_OFF_FROM) missing += Math.max(0, (total.get(userKey, accountId, folder)?.total || 0) - here);
+  }
+  return missing ? { held, total: held + missing } : null;
+}
+
+function pageMessages({ where, params, page, pageSize, unreadFirst = false, sort = null, outgoing = false, subjectOf = null }) {
   const total = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`).get(...params).n;
-  const order = unreadFirst ? 'COALESCE(seen, 0) ASC, date DESC' : 'date DESC';
-  const rows = db.prepare(`SELECT * FROM messages WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
-    .all(...params, pageSize, (page - 1) * pageSize);
+  // The page is picked by rowid first: sorting twenty thousand whole rows to show
+  // fifty of them is most of the cost of a long folder.
+  const order = orderBy(sort, { unreadFirst, outgoing, subjectOf });
+  const rows = withShownSubject(subjectOf, () => db.prepare(
+    `SELECT * FROM messages WHERE rowid IN (SELECT rowid FROM messages WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?) ORDER BY ${order}`
+  ).all(...params, pageSize, (page - 1) * pageSize));
   return { total, rows };
 }
 
@@ -2390,7 +2474,7 @@ function pageMessages({ where, params, page, pageSize, unreadFirst = false }) {
  * `homeParams`, then LIMIT/OFFSET.
  */
 function pageThreads({ where, params, page, pageSize, tidExpr = TID_EXPR, homeSql = null, homeParams = [],
-  convoWhere = null, convoParams = [], unreadFirst = false }) {
+  convoWhere = null, convoParams = [], unreadFirst = false, sort = null, outgoing = false, subjectOf = null }) {
   const scoped = `WITH scoped AS (SELECT *, ${tidExpr} AS tid FROM messages WHERE ${where})`;
   const homeCount = homeSql ? `SUM(CASE WHEN ${homeSql} THEN 1 ELSE 0 END)` : 'COUNT(*)';
   const having = homeSql ? `HAVING ${homeCount} > 0` : '';
@@ -2399,10 +2483,16 @@ function pageThreads({ where, params, page, pageSize, tidExpr = TID_EXPR, homeSq
     `${scoped} SELECT COUNT(*) AS n FROM (SELECT tid FROM scoped GROUP BY tid ${having})`
   ).get(...params, ...homeParams).n;
 
-  const heads = db.prepare(
+  // Sorted by sender or subject, a conversation stands where its newest message
+  // belongs: that is the one the row shows. SQLite takes the bare columns of a group
+  // from the row its MAX() came from, but only while that is the ONE min/max in the
+  // statement — hence the SUM for the unread half.
+  const order = orderBy(sort, { unreadFirst, outgoing, subjectOf, unread: 's DESC', date: 'd', tie: 'tid' });
+  const heads = withShownSubject(subjectOf, () => db.prepare(
     // Unread first: a conversation counts as unread while any message in it is.
-    `${scoped} SELECT tid, MAX(date) AS d, MIN(COALESCE(seen, 0)) AS s FROM scoped GROUP BY tid ${having} ORDER BY ${unreadFirst ? 's ASC, ' : ''}d DESC, tid LIMIT ? OFFSET ?`
-  ).all(...params, ...homeParams, pageSize, (page - 1) * pageSize);
+    `${scoped} SELECT tid, MAX(date) AS d, SUM(CASE WHEN COALESCE(seen, 0) = 0 THEN 1 ELSE 0 END) > 0 AS s, account_id, subject, sort_sender, sort_to, sort_subject
+     FROM scoped GROUP BY tid ${having} ORDER BY ${order} LIMIT ? OFFSET ?`
+  ).all(...params, ...homeParams, pageSize, (page - 1) * pageSize));
   if (!heads.length) return { total, rows: [] };
 
   const holes = heads.map(() => '?').join(',');
@@ -2486,7 +2576,7 @@ const EXCLUDED_INBOX_USE = ['\\Trash', '\\Junk', '\\Drafts', '\\Sent'];
  * `accounts` is [{id, label, color, sentFolder}] for the requesting user's
  * mail accounts (cache.js has no notion of accounts on its own).
  */
-export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false, pins = null, pinsOnly = false }) {
+export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false, sort = null, subjectOf = null, pins = null, pinsOnly = false }) {
   if (!accounts.length) return { total: 0, messages: [] };
   const ids = accounts.map((a) => a.id);
   const placeholders = ids.map(() => '?').join(',');
@@ -2550,9 +2640,16 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     where += ' AND special_use IS NOT ?';
     params.push('\\Archive');
     const archiveClauses = accounts.filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX')
-      .map((a) => { params.push(a.id, a.archiveFolder); return '(account_id=? AND folder=?)'; });
+      .map((a) => {
+        // With what is filed below it, Archive/2026 (scope.js#isInArchive says the
+        // same for the badges).
+        const below = db.prepare('SELECT delimiter FROM folders WHERE user_key=? AND account_id=? AND delimiter IS NOT NULL LIMIT 1').get(userKey, a.id)?.delimiter || '/';
+        params.push(a.id, a.archiveFolder, likeEscape(a.archiveFolder + below) + '%');
+        return "(account_id=? AND (folder=? OR folder LIKE ? ESCAPE '\\'))";
+      });
     if (archiveClauses.length) where += ` AND NOT (${archiveClauses.join(' OR ')})`;
   }
+  const inFolders = [where, [...params]];
   if (unreadOnly) where += ' AND seen=0';
   // "Starred only" (the toolbar's ★ — see public/js/app.js's #btn-starred-only).
   // Nothing else narrows the folder set: in the unified view starred means every
@@ -2598,8 +2695,10 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     ? { convoWhere: `user_key=? AND deleted=0 AND (${convoClauses.join(' OR ')})`, convoParams }
     : {};
   const { total, rows } = threaded
-    ? pageThreads({ where, params, page, pageSize, tidExpr: `account_id || char(0) || ${TID_EXPR}`, ...convo, unreadFirst })
-    : pageMessages({ where, params, page, pageSize, unreadFirst });
+    ? pageThreads({ where, params, page, pageSize, tidExpr: `account_id || char(0) || ${TID_EXPR}`, ...convo, unreadFirst, sort, outgoing: box === 'sent', subjectOf })
+    : pageMessages({ where, params, page, pageSize, unreadFirst, sort, outgoing: box === 'sent', subjectOf });
+  const covered = q || !ListSort.isDefault(sort)
+    ? coverage(userKey, db.prepare(`SELECT DISTINCT account_id, folder FROM messages WHERE ${inFolders[0]}`).all(...inFolders[1])) : null;
 
   const byId = Object.fromEntries(accounts.map((a) => [a.id, a]));
   const messages = rows.map((r) => {
@@ -2616,7 +2715,7 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     m.account = byId[r.account_id] ? { id: r.account_id, label: byId[r.account_id].label, color: byId[r.account_id].color } : { id: r.account_id };
     return m;
   });
-  return { total, messages };
+  return { total, messages, ...(covered ? { covered } : {}) };
 }
 
 /**
@@ -2628,7 +2727,7 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
  * every open — the poller already pays that cost once in the background,
  * on its own schedule, instead of blocking whoever's waiting on a click.
  */
-export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, pins = null, pinsOnly = false } = {}) {
+export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false } = {}) {
   // `subtreeDelimiter` widens the read to this folder AND everything nested under
   // it — what the starred view (flaggedOnly, from /api/messages/:folder's
   // `flagged=1`) means by "starred in Work": the whole Work tree, not just its top
@@ -2682,8 +2781,8 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
     }
     : {};
   const { total, rows } = threaded
-    ? pageThreads({ where, params, page, pageSize, homeSql: 'folder=?', homeParams: [folder], ...convo, unreadFirst })
-    : pageMessages({ where, params, page, pageSize, unreadFirst });
+    ? pageThreads({ where, params, page, pageSize, homeSql: 'folder=?', homeParams: [folder], ...convo, unreadFirst, sort, outgoing, subjectOf })
+    : pageMessages({ where, params, page, pageSize, unreadFirst, sort, outgoing, subjectOf });
   const messages = threaded ? rows.map((r) => threadRowToMessage(r, homeFolders)) : rows.map(rowToMessage);
   // `total` above is how many rows are actually cached and pageable — for a
   // folder bigger than BACKFILL_LIMIT that's NOT the same as the real
@@ -2701,7 +2800,8 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
     // Without the ones pinned to the top, which `total` does not count either.
     if (row && row.total != null) realTotal = row.total - (pins?.length || 0);
   }
-  return { total, realTotal, page, pageSize, messages };
+  const covered = !subtreeDelimiter && (q || !ListSort.isDefault(sort)) ? coverage(userKey, [{ account_id: accountId, folder }]) : null;
+  return { total, realTotal, page, pageSize, messages, ...(covered ? { covered } : {}) };
 }
 
 /**

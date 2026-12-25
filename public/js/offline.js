@@ -700,7 +700,7 @@ const Offline = (() => {
    * current view covers, because only it knows what "all inboxes" means for
    * this user's accounts.
    */
-  async function buildList({ scopes, page = 1, pageSize = 50, q = '', unread = false, flagged = false }) {
+  async function buildList({ scopes, page = 1, pageSize = 50, q = '', unread = false, flagged = false, sort = null, outgoing = false }) {
     if (!await usable()) return null;
     const all = await envelopes();
     if (!all.length) return null;
@@ -719,6 +719,10 @@ const Offline = (() => {
     const notSearched = unanswered(inScope, terms, ['filename', 'filetype'], (m) => m.hasAttachment && m.attachmentNames == null, accounts);
     const notSearchedSize = unanswered(inScope, terms, ['larger', 'smaller'], (m) => !(m.size > 0), accounts);
     hits.sort((a, b) => (b.date || 0) - (a.date || 0));
+    if (!ListSort.isDefault(sort)) {
+      const cmp = ListSort.comparator(sort, { outgoing });
+      hits.sort((a, b) => cmp(a.msg, b.msg));
+    }
     // The queue is applied HERE rather than to the finished list, because only
     // the envelope knows which account its row belongs to — a locally-built
     // listing has neither a row-level account (that only exists in the unified

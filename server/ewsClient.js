@@ -1706,8 +1706,11 @@ export async function refreshFlags(path, uids) {
   const messages = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
   const rows = [];
   messages.forEach((m, i) => {
-    if (m.ResponseCode !== 'NoError') return; // e.g. ErrorItemNotFound — gone server-side; a full listMessages pass prunes that, not this
     const uid = uids[i];
+    // Exchange says of each item what is the matter with it: "not found" is a
+    // deleted or moved message, any other error only one that could not be read.
+    if (m.ResponseCode === 'ErrorItemNotFound') { rows.push({ uid, gone: true }); return; }
+    if (m.ResponseCode !== 'NoError') return;
     const item = itemsOf(m.Items)[0];
     if (item?.ItemId?.['@_ChangeKey']) rememberChangeKey(acc, path, uid, item.ItemId['@_ChangeKey']);
     // verbState(), not a hardcoded false — this row is written straight over the

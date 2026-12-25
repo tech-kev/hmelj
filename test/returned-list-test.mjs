@@ -18,6 +18,7 @@ const ctx = vm.createContext({
   API: { returnedDone: async (ids) => { calls.push(['done', ...ids]); if (reject) throw new Error('no'); }, returnedRestore: async (ids) => { calls.push(['restore', ...ids]); } },
   toast: (...a) => { toastArgs = a; },
   trackMutation: (p) => p, scheduleReconcile: () => calls.push(['reconcile']), renderList: () => {}, syncReadingChrome: () => {},
+  ListSort: { isDefault: (s) => s === 'default' }, listSort: () => ctx.sort, sort: 'default',
   esc: (s) => s, escAttr: (s) => s, iconHtml: () => '', UNDO_MS: 1,
   dayGroupOf: (d) => (d.getTime() > 1000 ? 'today' : 'older'), clockOf: () => '08:00', readerDate: () => 'Yesterday, 08:00', fmtListTime: () => '21.12.',
 });
@@ -56,6 +57,11 @@ ok(names() === 'mid,x,y', 'older than everything on a page with more behind it: 
 load(50);
 await R.tickOff(ctx.state.messages[1]);
 ok(names() === 'old,mid,x,y', 'between two rows of the page: it stays');
+
+load(50); ctx.sort = 'subject';
+await R.tickOff(ctx.state.messages[0]);
+ok(names() === 'old,mid,x,y', 'sorted by a column, its date says nothing about the page');
+ctx.sort = 'default';
 
 load(50);
 const stale = { ...ctx.state.messages[1] };

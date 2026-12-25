@@ -11,7 +11,7 @@
 // heading, the mark, the tick, the note in the open message, and — in the
 // table layout — the column headings below the section, because sorting by
 // them does not touch it.
-/* global $, state, I18n, API, toast, esc, escAttr, iconHtml, dayGroupOf, readerDate, clockOf, fmtListTime,
+/* global $, state, I18n, API, ListSort, listSort, toast, esc, escAttr, iconHtml, dayGroupOf, readerDate, clockOf, fmtListTime,
    UNDO_MS, trackMutation, scheduleReconcile, renderList, syncReadingChrome, openRow */
 
 const Returned = (() => {
@@ -71,7 +71,8 @@ const Returned = (() => {
     if (!was?.top) return;
     state.returnedTotal = Math.max(0, (state.returnedTotal || 0) - 1);
     const others = rest(state.messages).filter((x) => x !== m);
-    const more = Number(state.total) > others.length;
+    // Sorted by a column, the server says where it goes.
+    const more = Number(state.total) > others.length && ListSort.isDefault(listSort());
     const at = (x) => new Date(x.date || 0).getTime();
     if (more && !others.some((x) => at(x) < at(m))) state.messages = state.messages.filter((x) => x !== m);
     state.total = (Number(state.total) || 0) + 1;
