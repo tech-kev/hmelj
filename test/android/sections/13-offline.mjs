@@ -24,7 +24,10 @@ export default {
     await t.step('… danach wieder deutsch', german);
     await t.step('Mobilfunk ruht, WLAN bleibt: kein Balken', async () => {
       const nets = () => [...D.shq('dumpsys connectivity').matchAll(/NetworkAgentInfo\{network\{(\d+)\}[^\n]*?(CELLULAR|WIFI)/g)].map((m) => m[2]);
-      await t.until('beide Netze da', async () => nets().includes('CELLULAR') && nets().includes('WIFI'), { timeout: 30000 });
+      // Erst wenn das WLAN die aktive Verbindung ist: Vorher wäre das Kappen ein echter Ausfall.
+      const wifiActive = () => { const d = D.shq('dumpsys connectivity'); const id = /Active default network: (\d+)/.exec(d)?.[1]; return !!id && new RegExp(`NetworkAgentInfo\\{network\\{${id}\\}[^\\n]*?WIFI`).test(d); };
+      await t.until('WLAN aktiv, Mobilfunk daneben', async () => nets().includes('CELLULAR') && wifiActive(), { timeout: 40000 });
+      await t.sleep(3000); await web.waitHidden(WEB.offlineBanner, { timeout: 30000 });
       await web.eval(() => { const b = document.querySelector('#offline-banner'); window.__seen = !b.hidden; new MutationObserver(() => { if (!b.hidden) window.__seen = true; }).observe(b, { attributes: true }); });
       try {
         D.shq('svc data disable');
