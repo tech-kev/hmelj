@@ -120,14 +120,14 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Scheduled sending** — queued on the server, retried with backoff, reschedulable
 - **Undo send** — a window you choose (10 seconds by default). The wait is on the server, so closing the tab right after Send still honours it
 - **Templates** — reusable snippets, inserted at the caret, above your signature, written with the composer's own formatting toolbar
-- **Before it goes out** — three checks, each switchable: "you said it was attached, and nothing is", "you replied to one of nine", and "this one has no subject". The first reads English and Slovenian, including forms typed without šumniki, and reads only your own text — never the quoted original
+- **Before it goes out** — three checks, each switchable: "you said it was attached, and nothing is", "you replied to one of nine", and "this one has no subject". The first reads English, German and Slovenian, including forms typed without šumniki, and reads only your own text — never the quoted original
 - **Attachments** by button, by drag-and-drop, or by pasting — a screenshot pasted into the body goes inline, sent as a real embedded part rather than a `data:` URL that most webmail would strip
 - **Draft autosave**, Cc/Bcc, read-receipt request, and a **priority** button whose arrow and colour say which of the three is set. The composer also remembers whether you keep it enlarged, and fills the screen on a phone
 - **Out of office** — per account, with dates. Exchange and JMAP accounts use the server's own automatic replies (they keep going out while Hmelj is down); Gmail, IMAP and Microsoft 365 accounts are answered by Hmelj, once per sender, never to mailing lists or other robots
 - **Follow-up reminders** — choose ⏰ when sending, and if nobody has answered in 1–7 days the message turns up under *Follow up* with a notification. Reminders still waiting are listed there too, and can be moved or cancelled. A reply clears it on its own; nothing is written into your mailbox
 - **A reply you started is marked in the list** — the ✎ against a message you began answering and left, with *Continue* or *Discard* on its menu, so an unfinished reply is not something you have to remember on your own
 - **Attachments stay in view** — the files on a message sit just above Send rather than under the quoted thread, so attaching one to a long reply is something you can see happened
-- **Spell checking** as you type — Slovenian and English, detected automatically
+- **Spell checking** as you type — English, German and Slovenian, detected automatically
 - **Contact autocomplete**, learned from the mail you actually send
 
 ### Organising
