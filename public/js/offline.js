@@ -66,7 +66,10 @@ const Offline = (() => {
   let user = null;
   let ready = null;           // Promise<boolean> — the bindUser handshake
   let lastHits = null;        // the last list built here: its pages are cut from it
-  const envelopesChanged = () => { lastHits = null; };
+  let held = new Map();       // "user\0account\0folder\0" -> its saved rows (heldRows)
+  let heldTimer = null;
+  const HELD_MS = 3 * 60000;
+  const envelopesChanged = () => { lastHits = null; held = new Map(); };
 
   /* ---------- small helpers ---------- */
 
@@ -856,6 +859,41 @@ const Offline = (() => {
     return { total: live.length, rows: live.slice(start, start + pageSize), ...gaps };
   }
 
+  /** The saved rows of a folder. Held in memory for as long as somebody is looking
+   *  through them, because reading twenty thousand takes seconds on a phone. */
+  async function heldRows(account, folder) {
+    clearTimeout(heldTimer);
+    heldTimer = setTimeout(envelopesChanged, HELD_MS);
+    const key = OfflineDb.k(currentUser(), account, folder, '');
+    if (held.has(key)) return held.get(key);
+    const from = held;
+    const rows = [];
+    await OfflineDb.scan('envelopes', key, (slice) => { rows.push(...slice); }, 1000);
+    from.set(key, rows); // `held` is another map by now if anything has changed
+    return rows;
+  }
+
+  /** `fn(row, text)` for each row, with the saved text of its body. */
+  async function withTexts(rows, fn) {
+    const TEXTS = 300;
+    const byKey = new Map();
+    for (const e of rows) { const key = e.midKey || e.key; if (byKey.has(key)) byKey.get(key).push(e); else byKey.set(key, [e]); }
+    const keys = [...byKey.keys()].sort((a, b) => (a < b ? -1 : 1));
+    // Neighbours are read as one range, which is many times faster than one by
+    // one, unless most of what lies between them belongs to other folders.
+    const ranges = keys.length * 4 > await OfflineDb.count('texts', OfflineDb.k(currentUser(), ''));
+    let at = 0;
+    const reader = async () => {
+      while (at < keys.length) {
+        const part = keys.slice(at, at += TEXTS);
+        const got = await (ranges ? OfflineDb.getAll('texts', IDBKeyRange.bound(part[0], part[part.length - 1])) : OfflineDb.getMany('texts', part));
+        const texts = new Map(got.filter(Boolean).map((r) => [r.key, r.text]));
+        for (const key of part) for (const e of byKey.get(key)) fn(e, texts.get(key) || '');
+      }
+    };
+    await Promise.all([reader(), reader(), reader()]);
+  }
+
   async function findRows({ scopes, rest, unread, flagged, sort, outgoing }) {
     const terms = SearchSyntax.parse(SearchSyntax.resolveDates(rest));
     const all = [...terms.required, ...terms.excluded];
@@ -868,19 +906,18 @@ const Offline = (() => {
     const noNames = new Set();
     const noSize = new Set();
     const hits = new Map();
+    const rows = [];
     for (const { account, folder } of scopes) {
-      await OfflineDb.scan('envelopes', OfflineDb.k(currentUser(), account, folder, ''), async (slice) => {
-        const rows = slice.filter((e) => !(unread && e.msg.seen) && !(flagged && !e.msg.flagged));
-        const texts = inText && rows.length ? await OfflineDb.getMany('texts', rows.map((e) => e.midKey || e.key)) : [];
-        rows.forEach((e, i) => {
-          if (byName && e.msg.hasAttachment && e.msg.attachmentNames == null) noNames.add(e.account);
-          if (bySize && !(e.msg.size > 0)) noSize.add(e.account);
-          const text = texts[i] ? `${e.search} ${texts[i].text}` : e.search;
-          // Once, also where the folders searched show it twice.
-          if (SearchSyntax.matches(e.msg, terms, { text }) && !hits.has(e.midKey || e.key)) hits.set(e.midKey || e.key, e);
-        });
-      });
+      for (const e of await heldRows(account, folder)) if (!(unread && e.msg.seen) && !(flagged && !e.msg.flagged)) rows.push(e);
     }
+    const look = (e, text) => {
+      if (byName && e.msg.hasAttachment && e.msg.attachmentNames == null) noNames.add(e.account);
+      if (bySize && !(e.msg.size > 0)) noSize.add(e.account);
+      // Once, also where the folders searched show it twice.
+      if (SearchSyntax.matches(e.msg, terms, { text: text ? `${e.search} ${text}` : e.search }) && !hits.has(e.midKey || e.key)) hits.set(e.midKey || e.key, e);
+    };
+    if (inText) await withTexts(rows, look);
+    else for (let i = 0; i < rows.length; i++) { look(rows[i], ''); if (i % 2000 === 1999) await sleep(0); }
     const found = [...hits.values()].sort((a, b) => (b.date || 0) - (a.date || 0));
     if (!ListSort.isDefault(sort)) {
       const cmp = ListSort.comparator(sort, { outgoing });

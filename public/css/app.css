@@ -427,7 +427,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
 .offline-acct-bar { height: 6px; border-radius: 3px; margin: 8px 0 4px; background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
 .offline-acct-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s; }
 .offline-acct-bar[hidden], .offline-acct-note:empty { display: none; }
-.offline-acct-note.warn, .offline-ask .warn { color: var(--danger); }
+.offline-acct .offline-acct-note.warn, .offline-ask .warn { color: var(--danger); }
 .offline-acct-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (pointer: coarse) { .offline-acct-buttons .btn-sm { min-height: 40px; padding: 0 16px; } }
 .offline-ask p { margin: 0 0 10px; }

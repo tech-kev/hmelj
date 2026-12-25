@@ -126,6 +126,12 @@ const OfflineAll = (() => {
     return list.length ? list.filter((f) => f.deviceCopy === 'own').reduce((n, f) => n + (f.total || 0), 0) : null;
   }
 
+  /** What is saved of one account: { bodies, bytes }. */
+  async function savedOf(account) {
+    const rows = await OfflineDb.getAllByPrefix('bodyIndex', OfflineDb.k(Offline.currentUser(), account, ''));
+    return { bodies: rows.length, bytes: rows.reduce((n, r) => n + (r.bytes || 0), 0) };
+  }
+
   /** What saving all of it will roughly take: as much per message as the ones
    *  saved so far, the account's own if there are enough of them. */
   async function estimate(account) {
@@ -250,10 +256,13 @@ const OfflineAll = (() => {
   async function pass(state) {
     const account = state.account;
     try {
-      await list(account);
-      const failed = await bodies(account);
+      const files = !!Offline.deviceSettings().offlineAttachments;
+      const changed = await list(account);
+      // Nothing moved since the last pass got to its end: that is the usual answer,
+      // and it must not cost a look at every message each time.
+      const failed = changed || state.open || state.failed || state.files !== files ? await bodies(account) : 0;
       attempts.delete(account);
-      const was = await patch(account, { open: false, phase: null, wait: null, failed, checkAt: Date.now() + CHECK_EVERY_MS, retryAt: 0 });
+      const was = await patch(account, { open: false, phase: null, wait: null, failed, files, checkAt: Date.now() + CHECK_EVERY_MS, retryAt: 0 });
       if (was?.wanted) { await patch(account, { wanted: false }); if (!failed && !was.lost) tell(account, 'done'); }
       return true;
     } catch (e) {
@@ -270,7 +279,8 @@ const OfflineAll = (() => {
   }
 
   /** The first half. A folder whose figures have not moved is left alone, except
-   *  that each is compared once a day: one message in and one out looks the same. */
+   *  that each is compared once a day: one message in and one out looks the same.
+   *  Answers whether anything was compared. */
   async function list(account) {
     const state = await goOn(account);
     if (state.open && metered() && !state.metered) throw trouble('wifi');
@@ -281,20 +291,24 @@ const OfflineAll = (() => {
     const kept = copied(got);
     if (!kept.some((f) => f.path === 'INBOX')) throw trouble('server'); // not a folder list to draw conclusions from
     const seen = { ...state.folders };
+    let gone = false;
     for (const path of Object.keys(seen)) {
       if (kept.some((f) => f.path === path)) continue;
       await Offline.forgetFolder(account, path);
       delete seen[path];
+      gone = true;
     }
     const labels = kept.some((f) => f.deviceCopy === 'label');
     const expected = kept.reduce((n, f) => n + (f.total || 0), 0);
     let through = 0;
     let lost = 0;
+    let changed = gone || !state.listed;
     for (const f of kept) {
       const was = seen[f.path];
       const every = f.path === 'INBOX' ? INBOX_EVERY_MS : FOLDER_EVERY_MS;
       const same = was && was.total === f.total && was.unseen === f.unseen && Date.now() - was.at < every;
       if (!same) {
+        changed = true;
         try {
           const uidv = await listFolder(account, f, was, labels, (n) => (state.listed ? null : patch(account, { phase: 'list', wait: null, done: through + n, total: Math.max(expected, through + n) })));
           seen[f.path] = { total: f.total, unseen: f.unseen, uidv, at: Date.now() };
@@ -312,6 +326,7 @@ const OfflineAll = (() => {
     if (lost === kept.length) throw trouble('server');
     // From here on the figures are about bodies, not about list rows.
     await patch(account, { listed: true, lost, ...(state.listed ? {} : { phase: 'bodies', done: 0, total: through }) });
+    return changed;
   }
 
   async function listFolder(account, folder, was, labels, progress) {
@@ -503,6 +518,6 @@ const OfflineAll = (() => {
     });
   }
 
-  return { init, start, pause, resume, stop, states, estimate, countOf, check, schedule, onChange, isRunning: () => running };
+  return { init, start, pause, resume, stop, states, estimate, countOf, savedOf, check, schedule, onChange, isRunning: () => running };
 })();
 if (typeof window !== 'undefined') window.OfflineAll = OfflineAll;

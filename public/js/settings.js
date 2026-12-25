@@ -613,7 +613,7 @@ const Settings = (() => {
   const roomText = (n) => (n >= 1024 ** 3 ? `${I18n.num(n / 1024 ** 3, 1)} GB` : `${I18n.num(n && Math.max(0.1, n / 1024 ** 2), n && n < 10 * 1024 ** 2 ? 1 : 0)} MB`);
   const fill = (text, values) => I18n.t(text).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
 
-  /** What one account's row says and offers. `usage` and `count` are only needed
+  /** What one account's row says and offers. `own` and `count` are only needed
    *  for an account that is not kept whole. */
   function offlineAccountView(s, own, count) {
     if (!s) {
@@ -655,7 +655,11 @@ const Settings = (() => {
     const host = document.getElementById('offline-accounts');
     if (!host) return;
     const accounts = allAccounts().filter((a) => !a.disabled);
-    const [states, usage] = [await OfflineAll.states(), await Offline.usage()];
+    const states = await OfflineAll.states();
+    // An account kept whole has its figures in its state; only the others, a few
+    // hundred messages each, are counted.
+    const saved = new Map();
+    for (const a of accounts) if (!states.has(a.id)) saved.set(a.id, await OfflineAll.savedOf(a.id));
     if (!host.isConnected) return;
     host.hidden = !accounts.length;
     for (const a of accounts) {
@@ -671,7 +675,7 @@ const Settings = (() => {
         host.append(row);
         OfflineAll.countOf(a.id).then((n) => { offlineCounts.set(a.id, n); paintOfflineAccounts(); }).catch(() => {});
       }
-      const view = offlineAccountView(states.get(a.id), usage.accounts[a.id] || { bodies: 0, bytes: 0 }, offlineCounts.get(a.id));
+      const view = offlineAccountView(states.get(a.id), saved.get(a.id), offlineCounts.get(a.id));
       const put = (sel, text) => { const el = row.querySelector(sel); if (el.textContent !== text) el.textContent = text; };
       put('.offline-acct-state', view.text);
       put('.offline-acct-note', view.note || '');
