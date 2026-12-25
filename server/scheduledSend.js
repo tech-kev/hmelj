@@ -28,9 +28,10 @@ import crypto from 'crypto';
 import { config } from './config.js';
 import { log } from './log.js';
 import { listUsers, runAsUser, userKey } from './session.js';
-import { sendMail } from './smtpClient.js';
+import { sendMail, allRecipients } from './smtpClient.js';
 import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
+import * as draftFates from './draftFates.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
 import * as events from './events.js';
@@ -146,6 +147,7 @@ function summarize(rec) {
     subject: p.subject || '',
     to: p.to || '',
     cc: p.cc || '',
+    bcc: p.bcc || '',
     identityId: p.identityId || null,
     // A catch-all identity's own choice for this message (server/catchAll.js).
     fromAddress: p.fromAddress || '',
@@ -191,12 +193,12 @@ export function schedule(uKey, payload, sendAt) {
 /**
  * The Scheduled view's list. Undo-send holds are left out by default: they are
  * the same kind of record, but a row that exists for ten seconds after every
- * send would make the queue unreadable. `includeUndo` is for anything that
- * genuinely needs the whole queue.
+ * send would make the queue unreadable — unless it is stuck there and needs a
+ * decision. `includeUndo` is for anything that genuinely needs the whole queue.
  */
 export function list(uKey, { includeUndo = false } = {}) {
   const all = allRecords(uKey).map(summarize);
-  return includeUndo ? all : all.filter((r) => !r.undo);
+  return includeUndo ? all : all.filter((r) => !r.undo || r.state === 'failed' || r.state === 'unresolved');
 }
 
 /**
@@ -215,7 +217,6 @@ export function preview(uKey, id) {
   const p = rec.payload || {};
   return {
     ...summarize(rec),
-    bcc: p.bcc || '',
     priority: p.priority || 'normal',
     html: p.html || null,
     text: p.text || '',
@@ -269,6 +270,14 @@ export function reschedule(uKey, id, sendAt) {
   if (rec.state === 'sending' && !rec.unresolved) {
     throw Object.assign(new Error('That message is being sent right now'), { status: 409 });
   }
+  // Its draft was given free when it failed; it may have gone out from another
+  // window since (server/draftFates.js).
+  const c = rec.payload?.draftClaim;
+  if (c && !c.token) {
+    const got = draftFates.claim(c.ownerKey, c.draftId, { state: 'scheduled', at: when, to: allRecipients(rec.payload) });
+    if (got.fate) throw Object.assign(new Error(draftFates.reason(got.fate)), { status: 409 });
+    c.token = got.claim.token;
+  }
   rec.sendAt = Math.max(when, Date.now());
   // A new time is a fresh start: keeping the attempt count would let a message
   // that had already failed twice give up two tries early, and the old error
@@ -278,6 +287,7 @@ export function reschedule(uKey, id, sendAt) {
   rec.state = 'pending';
   rec.unresolved = false;
   writeRecord(uKey, rec);
+  draftFates.settle(rec.payload?.draftClaim, 'scheduled', rec.sendAt);
   wake();
   return summarize(rec);
 }
@@ -287,7 +297,7 @@ export function reschedule(uKey, id, sendAt) {
  * would be a cycle. Injected instead, the same way sync.js hands idle.js its
  * activity callback. Both are best-effort: a failure in either must not turn a
  * sent message into a retry. */
-let hooks = { saveFailedDraft: null, markOriginal: null };
+let hooks = { saveFailedDraft: null, markOriginal: null, releaseDraft: null };
 export function setHooks(h) { hooks = { ...hooks, ...h }; }
 
 /* ---------- the runner ---------- */
@@ -354,6 +364,8 @@ async function attemptSend(uKey, user, rec) {
     return void onFailure(uKey, user, rec, e);
   }
 
+  draftFates.settle(rec.payload.draftClaim, 'sent');
+
   // A follow-up starts from the moment the message really went out — for a
   // scheduled one that is now, not when Send was pressed hours ago, and for an
   // undo-send that was recalled, never. uKey is the queue owner, i.e. the
@@ -414,38 +426,56 @@ function onFailure(uKey, user, rec, e) {
   }
 
   sslog.warn(`Giving up on scheduled message ${rec.id} after ${rec.attempts} attempt(s):`, e.message);
-  removeRecord(uKey, rec.id);
-  giveUp(uKey, user, rec, e, permanent);
+  giveUp(uKey, user, rec, e, permanent).catch((e2) => sslog.error('Could not report the failed message:', e2.message));
 }
 
 /**
- * Out of retries. The message must not evaporate — it goes back to Drafts, the
- * same place an immediate send failure already puts it, and the user is told in
- * both places they might be looking (the Log, and a push notification for when
- * no tab is open at all, which for a scheduled send is the likely case).
+ * Out of retries. The message must not evaporate: it stays in this queue as
+ * 'failed', which nothing here ever picks up again, and the Scheduled view shows
+ * it with the reason, to be edited, tried again or deleted. That needs no
+ * mailbox — the account it was to go out through may be the thing that is gone.
+ *
+ * An undo-send hold was never "scheduled" to the person who pressed Send; it
+ * goes back to Drafts like any immediate send that failed, and stays here only
+ * when that cannot be done either.
+ *
+ * The user is told everywhere they might be looking: the open app, the Log, and
+ * a push notification for when no tab is open at all, which for a scheduled
+ * send is the likely case.
  */
 async function giveUp(uKey, user, rec, e, permanent) {
   const subject = rec.payload.subject || '(no subject)';
-  try {
-    if (hooks.saveFailedDraft) await runAsUser(user, () => hooks.saveFailedDraft(rec.payload));
-  } catch (e2) {
-    sslog.error('Also failed to save the abandoned scheduled message as a draft:', e2.message);
+  const claim = rec.payload.draftClaim;
+  // Marked first: whatever happens below, the message is still on disk.
+  rec.state = 'failed';
+  if (claim) rec.payload.draftClaim = { ...claim, token: null };
+  writeRecord(uKey, rec);
+  hooks.releaseDraft?.(claim);
+  let inDrafts = false;
+  if (rec.payload.undo && hooks.saveFailedDraft) {
+    try {
+      await runAsUser(user, () => hooks.saveFailedDraft(rec.payload));
+      inDrafts = true;
+      removeRecord(uKey, rec.id);
+    } catch (e2) {
+      sslog.error('Also failed to save the abandoned message as a draft:', e2.message);
+    }
   }
   userLog.record(uKey, {
     level: 'error',
     category: 'send',
     message: `Scheduled message "${subject}" could not be sent`,
     detail: `${e.permanent ? '' : permanent ? 'Rejected by the mail server: ' : `Gave up after ${rec.attempts} attempts: `}${e.message}\n`
-      + `To: ${rec.payload.to}\nWas due ${new Date(rec.createdAt).toLocaleString()}. Saved back to Drafts.`,
+      + `To: ${allRecipients(rec.payload)}\n${inDrafts ? 'Saved back to Drafts.' : 'It is kept in Scheduled mail.'}`,
   });
-  events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message });
+  events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message, scheduled: !inDrafts });
   const lang = store.getSettingsFor(uKey).language || 'en';
   await push.sendPushToUser(uKey, {
     title: pushI18n.t(lang, 'Scheduled message failed'),
     body: `${rec.payload.subject || pushI18n.t(lang, '(no subject)')} — ${e.message}`,
     icon: '/icons/icon-192.png',
     tag: `hmelj-sched-fail-${rec.id}`,
-    data: {},
+    data: inDrafts ? {} : { kind: 'scheduled' },
   }).catch(() => {});
 }
 
@@ -460,6 +490,7 @@ function resolveInterrupted() {
       if (rec.state !== 'sending' || rec.unresolved) continue;
       rec.unresolved = true;
       writeRecord(uKey, rec);
+      draftFates.settle(rec.payload?.draftClaim, 'unsure', rec.lastAttemptAt);
       sslog.warn(`Scheduled message ${rec.id} was interrupted mid-send — needs a decision`);
       userLog.record(uKey, {
         level: 'warn',
@@ -472,6 +503,10 @@ function resolveInterrupted() {
   }
 }
 
+/** Only these are the runner's: a failed or interrupted one waits for a person,
+ *  one being sent is already in hand. */
+function isWaiting(rec) { return !rec.unresolved && rec.state === 'pending'; }
+
 async function tick() {
   if (busy) return;
   busy = true;
@@ -479,11 +514,11 @@ async function tick() {
     const now = Date.now();
     for (const { user, uKey } of queues()) {
       for (const rec of allRecords(uKey)) {
-        if (rec.unresolved || rec.state === 'sending') continue;
+        if (!isWaiting(rec)) continue;
         if (rec.sendAt > now) break; // sorted by sendAt — nothing later in this queue is due either
         // Re-read: this loop awaits, and a cancel may have landed in between.
         const fresh = readRecord(uKey, rec.id);
-        if (!fresh || fresh.unresolved || fresh.state === 'sending' || fresh.sendAt > Date.now()) continue;
+        if (!fresh || !isWaiting(fresh) || fresh.sendAt > Date.now()) continue;
         await attemptSend(uKey, user, fresh);
       }
     }
@@ -500,7 +535,7 @@ function nextDelay() {
   try {
     for (const { uKey } of queues()) {
       for (const rec of allRecords(uKey)) {
-        if (rec.unresolved || rec.state === 'sending') continue;
+        if (!isWaiting(rec)) continue;
         soonest = Math.min(soonest, rec.sendAt);
         break; // sorted
       }

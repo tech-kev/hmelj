@@ -630,10 +630,42 @@ export function resolveAccountForSending(accountId) {
     return { acc: getAccount(accountId), ownerUser: { id: userId, username } };
   }
   const ownerKey = resolveSharedOwnerKey(accountId, userId);
-  if (!ownerKey) throw new Error('Mail account not found');
+  if (!ownerKey) throw Object.assign(new Error('Mail account not found'), { permanent: true });
   const owner = listUsers().find((u) => userKey(u.username) === ownerKey);
-  if (!owner) throw new Error('Mail account not found');
+  if (!owner) throw Object.assign(new Error('Mail account not found'), { permanent: true });
   return { acc: getAccountFrom(loadRawFor(ownerKey), accountId), ownerUser: { id: owner.id, username: owner.username } };
+}
+
+/** The server a mailbox lives on, however it is reached: "imap.x.com" for IMAP,
+ *  the host of the URL for JMAP and Exchange. Google's two names are one server,
+ *  and Exchange Online is the one Microsoft Graph talks to. */
+function mailboxHost(a) {
+  if (a.type === 'graph') return 'graph';
+  const provider = a.type === 'jmap' || a.type === 'ews' ? '' : a.oauth?.provider;
+  const raw = String((a.type === 'jmap' ? a.jmap?.url : a.type === 'ews' ? a.ews?.url
+    : a.imap?.host || (provider && oauth.imapDefaultsFor(provider)?.host)) || '').trim().toLowerCase();
+  const host = raw.replace(/^[a-z]+:\/\//, '').replace(/[/:?].*$/, '').replace(/\.$/, '');
+  if (/(^|\.)office365\.com$/.test(host)) return 'graph';
+  return host.replace(/googlemail\.com$/, 'gmail.com');
+}
+
+/**
+ * The account of this user that already is the mailbox `input` describes, or
+ * null. Same server and the same login or the same address: the login can be
+ * written two ways ("alex", "alex@x.com", "DOMAIN\alex"). Connected twice, every
+ * message is in the unified list twice and is announced and filtered twice.
+ */
+export function mailboxTwin(input) {
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const loginOf = (a) => norm((a.type === 'jmap' ? a.jmap : a.type === 'ews' ? a.ews : a.imap)?.user).replace(/^.*\\/, '') || norm(a.email);
+  const host = mailboxHost(input);
+  if (!host) return null;
+  // 143 and 993 are two doors to one server; two ports of somebody's own choice
+  // on one machine are two servers (bridges, containers).
+  const port = (a) => (a.imap?.port && ![143, 993].includes(Number(a.imap.port)) ? Number(a.imap.port) : 0);
+  const sameServer = (a) => mailboxHost(a) === host && (!port(a) || !port(input) || port(a) === port(input));
+  return loadOwn().find((a) => sameServer(a)
+    && (loginOf(a) === loginOf(input) || (norm(input.email) && norm(a.email) === norm(input.email)))) || null;
 }
 
 /**
@@ -1302,6 +1334,7 @@ export async function testConnection(input) {
       sameSmtp ? sameSmtp.host : (smtpIn.host || imapIn.host),
       sameSmtp ? sameSmtp.port : portOr(smtpIn.port, 465),
       sameSmtp ? sameSmtp.secure : (smtpIn.secure !== false),
+      input.email,
     ),
     auth: accessToken
       // nodemailer needs type:'OAuth2' spelled out (unlike imapflow, which

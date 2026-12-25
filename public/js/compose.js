@@ -218,9 +218,12 @@ const Compose = (() => {
   // checks itself against: a save or an attachment that comes back after the
   // window has moved on must not end up in the next message. `key` names the
   // message on this device's offline queue (outbox.js), where it has no uid.
-  let draft = { uid: null, accountId: null, key: '' }; // nothing open yet
-  // `uidv`: the numbering its uid is from (api.js#_uidv).
-  function newDraft(savedUid = null, accountId = null, uidv) { return { uid: savedUid, accountId, uidv, key: uid() }; }
+  // `uidv`: the numbering its uid is from (api.js#_uidv). `id` names the draft
+  // itself, in every window and on every device it is open in, through all its
+  // copies: by it the server knows that it has been sent already
+  // (server/draftFates.js).
+  let draft = { uid: null, accountId: null, key: '', id: '' }; // nothing open yet
+  function newDraft(savedUid = null, accountId = null, { uidv, id = '' } = {}) { return { uid: savedUid, accountId, uidv, key: uid(), id: id || uid() }; }
   // Attachments still on their way in (a forward's, a reopened draft's), as one
   // promise, or null. Sending or saving waits for it: without that, a forward
   // sent quickly went out without its files, and said nothing.
@@ -305,6 +308,11 @@ const Compose = (() => {
   /** Called at boot and after Settings saves — possibly with a message open, so
    *  its sender is kept as long as it still exists. */
   function setIdentities(list) {
+    // One whose account was removed keeps its signatures (Settings › Identities)
+    // but has nothing to send through. As the default it made every new message
+    // one that could not be sent.
+    const usable = list.filter((i) => !i.accountId || state.accounts.some((a) => a.id === i.accountId));
+    if (usable.length) list = usable;
     identities = list;
     if (!identities.some((i) => i.id === sender.identityId)) {
       sender = { identityId: (list.find((i) => i.default) || list[0])?.id ?? null, fromAddress: '', fromName: '' };
@@ -325,10 +333,11 @@ const Compose = (() => {
   }
 
   /** Compose's default From: the current account's identity if a specific
-   * account is open, else the last specific account visited (relevant when
-   * composing from "All inboxes"), else the global default identity. */
+   * account is open, else the global default identity. In "All inboxes" no
+   * account is meant, and the one that happened to be open last says nothing
+   * about who the next message is from. */
   function defaultIdentityId() {
-    const acctId = state.currentAccount && state.currentAccount !== 'all' ? state.currentAccount : state.lastAccount;
+    const acctId = state.currentAccount && state.currentAccount !== 'all' ? state.currentAccount : null;
     const forAcct = acctId && identityForAccount(acctId);
     return (forAcct || identities.find((i) => i.default) || identities[0])?.id;
   }
@@ -405,7 +414,7 @@ const Compose = (() => {
     // itself always changes the payload (a different signature), which
     // would otherwise make this look like "real content was just added"
     // even when literally nothing but the From identity was touched.
-    const wasPristine = JSON.stringify(payload()) === pristinePayload;
+    const wasPristine = BigBody.fingerprint(payload()) === pristinePayload;
     const before = currentIdentity().id;
     putSender(next);
     // Swaps the signature for the newly-selected identity — see
@@ -422,7 +431,7 @@ const Compose = (() => {
     // silently creating a signature-only draft). If real content already
     // existed before this switch, leave the baseline alone — that's a
     // genuine, unrelated edit that still needs to be tracked as dirty.
-    if (wasPristine) pristinePayload = JSON.stringify(payload());
+    if (wasPristine) pristinePayload = BigBody.fingerprint(payload());
   }
 
   /** Sending adds new recipients to the address book ON THE SERVER, once the
@@ -543,7 +552,7 @@ const Compose = (() => {
     // does it that way. target="_blank" is dropped — it means nothing in mail.
     // Nothing to link (the usual case, since URLs in the signature and the
     // quoted block are already anchors) returns the same string untouched.
-    return { html: MessageFrame.linkifyBareUrlsInHtml(out.innerHTML, { target: false }), text: ed.innerText };
+    return { html: MessageFrame.linkifyBareUrlsInHtml(out.innerHTML, { target: false }), text: PlainText.of(ed) };
   }
 
   /** The default font for new mail (Settings > Compose > Default font), as a CSS
@@ -920,6 +929,7 @@ const Compose = (() => {
     refreshContacts();
     attachments = [];
     draft = newDraft();
+    DraftFate.note(null);
     partsLoading = null;
     replyMeta = null;
     prefilledRecipients = [];
@@ -1012,7 +1022,7 @@ const Compose = (() => {
     // inside open() itself would miss those fields and make an untouched
     // reply/forward always look "changed" relative to its own baseline.
     const mine = draft;
-    setTimeout(() => { if (draft === mine) pristinePayload = JSON.stringify(payload()); }, 0);
+    setTimeout(() => { if (draft === mine) pristinePayload = BigBody.fingerprint(payload()); }, 0);
     // After the body is populated, so the first check sees the real text — and
     // late enough that the signature is already in place to be skipped.
     Proofread.open({ plain });
@@ -1084,11 +1094,16 @@ const Compose = (() => {
   }
 
   function htmlToText(html) {
-    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&')
-      .replace(/<\/t[dh]>(?=\s*<t[dh]\b)/gi, ' $&'));
+    const box = MailHtml.inert((html || '').replace(/<br\s*\/?>(?!$)/gi, '\n').replace(/<\/(div|p|blockquote|li|h[1-6]|pre|tr)>/gi, '\n$&'));
     // Quoted text says so in plain text the way it always has: "> ". Innermost
     // first, so an older reply inside a reply ends up as ">> ".
-    for (const q of [...box.querySelectorAll('blockquote')].reverse()) {
+    // A table row likewise, its cells kept apart (plainText.js).
+    for (const q of [...box.querySelectorAll('blockquote, tr')].reverse()) {
+      if (q.tagName === 'TR') {
+        const cells = [...q.children].filter((c) => /^T[DH]$/.test(c.tagName));
+        if (cells.length > 1) q.textContent = PlainText.rowLine(cells.map((c) => c.textContent)) + '\n';
+        continue;
+      }
       q.textContent = q.textContent.replace(/\n+$/, '').split('\n').map((l) => (l.startsWith('>') ? '>' : '> ') + l).join('\n') + '\n';
     }
     return box.textContent;
@@ -1248,10 +1263,10 @@ const Compose = (() => {
       if (draft !== mine) return;
       // The files belong to what is being forwarded: an untouched forward stays
       // untouched when they arrive, and closes without a question.
-      const untouched = JSON.stringify(payload()) === pristinePayload;
+      const untouched = BigBody.fingerprint(payload()) === pristinePayload;
       attachments.push(...got.filter(Boolean));
       renderAttachments();
-      if (untouched) pristinePayload = JSON.stringify(payload());
+      if (untouched) pristinePayload = BigBody.fingerprint(payload());
     }));
   }
 
@@ -1272,15 +1287,18 @@ const Compose = (() => {
    * rather than as a lossy approximation of it.
    */
   function reopen(p) {
+    // Its sender may have gone with the account while it was waiting: then the
+    // default one, like any new message.
+    const known = identities.some((i) => i.id === p.identityId);
     open({
       to: p.to || '',
       cc: p.cc || '',
       subject: p.subject || '',
       bodyHtml: p.html || (p.text ? `<div>${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''),
       context: 'new',
-      identityId: p.identityId || null,
-      fromAddress: p.fromAddress || '',
-      fromName: p.fromName || '',
+      identityId: known ? p.identityId : null,
+      fromAddress: (known && p.fromAddress) || '',
+      fromName: (known && p.fromName) || '',
       plain: !p.html && !!p.text,
     });
     // Everything open() doesn't take as an argument, and the two fields it
@@ -1302,6 +1320,7 @@ const Compose = (() => {
       ? { inReplyTo: p.inReplyTo, references: p.references, original: p.original }
       : null;
     prefilledRecipients = p.prefilledRecipients || [];
+    if (p.draftId) draft.id = p.draftId; // still the same draft, wherever else it is open
     dirty = true;
     // open() takes its pristine snapshot one tick from now; this has to land
     // AFTER that. The message has already been removed from the queue, so a
@@ -1339,7 +1358,7 @@ const Compose = (() => {
       // matches neither opens under the usual identity, as it always did.
       ...draftSender(msg),
     });
-    draft = newDraft(msg.uid, accountOf(msg), API.uidvOf(state.accounts.find((a) => a.id === accountOf(msg))?.draftsFolder, accountOf(msg)));
+    draft = newDraft(msg.uid, accountOf(msg), { id: msg.draftId, uidv: API.uidvOf(state.accounts.find((a) => a.id === accountOf(msg))?.draftsFolder, accountOf(msg)) });
     // After open(), which clears it — same ordering, and the same reason, as
     // reply() and forward() above.
     const inReplyTo = link?.inReplyTo || msg.inReplyTo || undefined;
@@ -1351,7 +1370,7 @@ const Compose = (() => {
     setPriority(msg.priority || 'normal');
     document.getElementById('c-receipt').checked = !!msg.headers?.dispositionNotificationTo;
     const mine = draft;
-    setTimeout(() => { if (draft === mine) pristinePayload = JSON.stringify(payload()); }, 0);
+    setTimeout(() => { if (draft === mine) pristinePayload = BigBody.fingerprint(payload()); }, 0);
     restoreDraftParts(msg);
   }
 
@@ -1386,7 +1405,7 @@ const Compose = (() => {
   function blobToBase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onload = () => { const url = String(reader.result); resolve(url.includes(',') ? url.slice(url.indexOf(',') + 1) : ''); };
       reader.onerror = () => reject(reader.error || new Error('Could not read that file'));
       reader.readAsDataURL(blob);
     });
@@ -1468,14 +1487,14 @@ const Compose = (() => {
     // Restoring is not editing. Without this the freshly opened draft counts as
     // changed and the next autosave writes a second copy of it. Something typed
     // while the files were still loading is an edit, though.
-    const untouched = JSON.stringify(payload()) === pristinePayload;
+    const untouched = BigBody.fingerprint(payload()) === pristinePayload;
     // In the order they had, whichever arrived first.
     attachments.push(...loaded.sort((a, b) => a.index - b.index).map(({ index, ...a }) => a));
     restoreInlineImages();
     renderAttachments();
     if (!untouched) return;
     dirty = false;
-    pristinePayload = JSON.stringify(payload());
+    pristinePayload = BigBody.fingerprint(payload());
   }
 
   /**
@@ -2808,6 +2827,10 @@ const Compose = (() => {
     };
   }
 
+  /** Somebody to send to, in any of the three fields: blind copies alone are a
+   *  message too (a round to people who must not see each other's address). */
+  const hasRecipient = (p) => !!(p.to || p.cc || p.bcc);
+
   /** Returns whether the draft ended up saved (true also for "nothing to
    * save" — both count as "safe to close without losing anything" for
    * requestClose below). */
@@ -2823,7 +2846,7 @@ const Compose = (() => {
     // reply, or forward never gets silently saved as a draft — only an
     // explicit "Save draft" click (silent=false) always saves regardless.
     const p = payload();
-    const snapshot = JSON.stringify(p);
+    const snapshot = BigBody.fingerprint(p);
     if (silent && snapshot === pristinePayload) return true;
     // Tracked so requestClose()/discardDraft() can wait for an already-in-
     // flight autosave to actually land before deciding what "close" means —
@@ -2881,7 +2904,14 @@ const Compose = (() => {
   /** What every save and send says about the copy it replaces — with the
    *  account it is in, since another sender may have been picked meanwhile. */
   function previousCopy(d) {
-    return { draftKey: d.key, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined, previousUidv: d.uid ? d.uidv || undefined : undefined };
+    return { draftKey: d.key, draftId: d.id, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined, previousUidv: d.uid ? d.uidv || undefined : undefined };
+  }
+
+  /** Something happened to a draft in another window (app.js, `draft-fate`). Not
+   *  for this window's own send or discard: that is about to close it. */
+  function draftFate(fate) {
+    if (el().hidden || sending || draft.leaving || !fate?.draftId || fate.draftId !== draft.id) return;
+    DraftFate.note(fate);
   }
 
   /** A draft queued offline has reached the server (outbox.js#replay). */
@@ -2905,7 +2935,7 @@ const Compose = (() => {
     Promise.resolve(inFlightSave)
       .then(() => API.saveDraft({ ...p, ...(partial ? { draftKey: mine.key } : previousCopy(mine)) }, acctId))
       .then(() => { toast(I18n.t('The message you were writing is in Drafts'), 5000); loadFolders(); })
-      .catch((e) => toast(`${I18n.t('Draft save failed: ')}${e.message}`, 60000, () => reopen(p), I18n.t('Open')));
+      .catch((e) => toast(`${I18n.t('Draft save failed: ')}${e.message}`, 60000, () => reopen({ ...p, draftId: mine.id }), I18n.t('Open')));
   }
 
   function clearEditors() {
@@ -2930,6 +2960,7 @@ const Compose = (() => {
     FromPicker.close();
     el().hidden = true;
     draft = newDraft(); // whatever is still under way for this message comes too late
+    DraftFate.note(null);
     partsLoading = null;
     // Nothing of a finished message stays behind in a hidden window — not its
     // quote, whose images would go on loading, and not its attachments.
@@ -2952,7 +2983,7 @@ const Compose = (() => {
   /** Is there text in here that exists nowhere else yet — a minimized window
    *  counts, the draft in it is just as unsaved. Asked before logging out. */
   function hasUnsavedText() {
-    return !el().hidden && dirty && JSON.stringify(payload()) !== pristinePayload;
+    return !el().hidden && dirty && BigBody.fingerprint(payload()) !== pristinePayload;
   }
   /** Saves it to Drafts now. False when that did not reach the server: a draft
    *  only queued on this device would go with the rest of the offline store. */
@@ -2979,6 +3010,7 @@ const Compose = (() => {
     // decides (wrongly) that there's nothing to delete.
     if (inFlightSave) await inFlightSave;
     window.Outbox?.dropDraft?.(draft.key);
+    draft.leaving = true;
     if (draft.uid) {
       const draftUid = draft.uid;
       const { uidv } = draft;
@@ -3031,7 +3063,7 @@ const Compose = (() => {
       // deciding which wording below even applies, or which branch below can
       // react to a stale, about-to-change draft.uid.
       if (inFlightSave) await inFlightSave;
-      const unsaved = JSON.stringify(payload()) !== pristinePayload;
+      const unsaved = BigBody.fingerprint(payload()) !== pristinePayload;
       if (!unsaved) { close(); return; }
       const choice = await Dialog.choose(
         draft.uid
@@ -3383,14 +3415,15 @@ const Compose = (() => {
   async function sendAt(at) {
     if (partsLoading) await partsLoading;
     const p = payload();
-    if (!p.to) return toast('Add at least one recipient');
+    if (!hasRecipient(p)) return toast('Add at least one recipient');
     const btn = document.getElementById('btn-send-later');
     btn.disabled = true;
     sending = true;
     try {
       if (inFlightSave) await inFlightSave;
-      await API.send({ ...p, ...previousCopy(draft), sendAt: at },
+      const r = await DraftFate.send({ ...p, ...previousCopy(draft), sendAt: at },
         currentIdentity().accountId || state.accounts[0]?.id);
+      if (!r) return; // sent elsewhere already, and once is enough: everything stays as it is
       dirty = false;
       noteFollowUpArmed(p);
       noteSenderUsed(p);
@@ -3478,7 +3511,7 @@ const Compose = (() => {
         if (draft !== mine || sending) return;
       }
       const p = payload();
-      if (!p.to) return toast('Add at least one recipient');
+      if (!hasRecipient(p)) return toast('Add at least one recipient');
       if (!await attachmentCheck(p)) return;
       if (!await subjectCheck(p)) return;
       const btn = document.getElementById('btn-send');
@@ -3497,7 +3530,8 @@ const Compose = (() => {
         // itself, so it's recoverable exactly like a normal autosave would
         // be. Either way, no separate client-side draft cleanup needed
         // anymore — dropped the old post-send deleteMsgs call here.
-        const r = await API.send({ ...p, ...previousCopy(draft) }, currentIdentity().accountId || state.accounts[0]?.id);
+        const r = await DraftFate.send({ ...p, ...previousCopy(draft) }, currentIdentity().accountId || state.accounts[0]?.id);
+        if (!r) return; // sent elsewhere already, and once is enough: everything stays as it is
         dirty = false;
         noteFollowUpArmed(p);
         noteSenderUsed(p);
@@ -3617,7 +3651,7 @@ const Compose = (() => {
       const r = e.currentTarget.getBoundingClientRect();
       if (partsLoading) await partsLoading;
       const p = payload();
-      if (!p.to) return toast('Add at least one recipient');
+      if (!hasRecipient(p)) return toast('Add at least one recipient');
       // The same two questions Send asks: later is still sent.
       if (!await attachmentCheck(p)) return;
       if (!await subjectCheck(p)) return;
@@ -3657,7 +3691,7 @@ const Compose = (() => {
       if (inFlightSave) await inFlightSave;
       if (partsLoading) await partsLoading;
       const p = payload();
-      const lost = draft.uid || JSON.stringify(p) !== pristinePayload;
+      const lost = draft.uid || BigBody.fingerprint(p) !== pristinePayload;
       await discardDraft();
       // One tap next to nothing else that asks: it can be taken back.
       toast(I18n.t('Draft discarded'), 8000, lost ? () => reopen(p) : null, lost ? I18n.t('Undo') : '');
@@ -3688,7 +3722,7 @@ const Compose = (() => {
     });
   }
 
-  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, setIdentities, setTemplates, requestClose, closePicker, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
+  return { init, open, openMailto, reopen, reply, forward, editDraft, draftStored, draftFate, setIdentities, setTemplates, requestClose, closePicker, isOpen, hasUnsavedText, saveOpenDraft, pickSendTime, sendTimePage,
     attachRecipients,
     fonts: () => [...FONTS],
     // Settings' signature and template editors run on the same engine — see

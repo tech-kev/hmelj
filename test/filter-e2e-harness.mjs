@@ -74,12 +74,14 @@ export async function startSmtp() {
     disabledCommands: ['STARTTLS'],
     // Hmelj always authenticates; accept anything.
     onAuth(auth, session, cb) { cb(null, { user: auth.username }); },
+    // refused@… is how a test gets a send that fails for good.
+    onRcptTo(addr, session, cb) { cb(/^refused@/i.test(addr.address) ? Object.assign(new Error('Mailbox unavailable'), { responseCode: 550 }) : null); },
     onData(stream, session, cb) {
       let raw = '';
       stream.on('data', (d) => { raw += d; });
       stream.on('end', () => {
         const m = /^Subject:\s*(.*)$/im.exec(raw.split(/\r?\n\r?\n/)[0] || '');
-        sent.push({ to: session.envelope.rcptTo.map((r) => r.address), subject: m ? m[1].trim() : '', raw });
+        sent.push({ to: session.envelope.rcptTo.map((r) => r.address), subject: m ? m[1].trim() : '', raw, helo: session.hostNameAppearsAs });
         cb();
       });
     },

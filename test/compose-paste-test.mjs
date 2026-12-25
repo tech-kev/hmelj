@@ -207,7 +207,7 @@ console.log('\nediting a draft gets its files back');
     "the ORIGINAL Content-ID is kept — the body's existing references have to keep resolving");
   ok(src.includes('if (draft !== mine) return;'),
     'a slow fetch that lands after the composer moved on does not push files into whatever is being written now');
-  ok(src.includes('dirty = false;') && src.includes('pristinePayload = JSON.stringify(payload());'),
+  ok(src.includes('dirty = false;') && src.includes('pristinePayload = BigBody.fingerprint(payload());'),
     'restoring is not editing — without this the freshly opened draft counts as changed and autosave writes a second copy');
   ok(src.includes("toast(I18n.t('Could not load this draft\\'s attachments')"),
     'a part that cannot be fetched is reported, not swallowed — better a warning than a message quietly '

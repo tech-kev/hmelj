@@ -86,12 +86,14 @@ const API = {
     // actually waiting for.
     const ctl = timeoutMs ? new AbortController() : null;
     const bail = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+    // A large attachment in slices, so that the page goes on reacting (bigBody.js).
+    const json = !body ? undefined : typeof BigBody !== 'undefined' && !keepalive && BigBody.needs(body) ? await BigBody.build(body) : JSON.stringify(body);
     let res;
     try {
       res = await fetch(url, {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
-        body: body ? JSON.stringify(body) : undefined,
+        body: json,
         signal: ctl?.signal,
         keepalive, // outlives the page: the last write as it is being left
       });
@@ -122,13 +124,16 @@ const API = {
     }
     if (!res.ok) {
       let msg = res.status === 413 ? 'Too large for the server' : res.statusText;
-      try { msg = (await res.json()).error || msg; } catch {}
+      let body = null;
+      try { body = await res.json(); msg = body.error || msg; } catch {}
       // Carry the HTTP status on the Error. Callers that only read .message are
       // unaffected; the ones that need to tell "the server cannot do this at
       // all" from "not right now" have no other way to know — proofread.js
       // treats a 503 as permanent (stand down, hand the composer back to the
       // browser's spellchecker) and a 429 as transient (try again next check).
-      throw Object.assign(new Error(API._say(msg)), { status: res.status });
+      // `draftFate`: this draft was sent elsewhere already (draftFate.js);
+      // `duplicate`: this mailbox is connected already (settings.js).
+      throw Object.assign(new Error(API._say(msg)), { status: res.status, draftFate: body?.draftFate, duplicate: body?.duplicate });
     }
     const data = await res.json();
     // Remember it, so the same question can be answered with no server. Not

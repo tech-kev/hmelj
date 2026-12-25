@@ -3,6 +3,8 @@ import { listMessages, getMessage, getAttachment, moveMessages, copyMessages, se
 import { sendMail } from './smtpClient.js';
 import { mayAnswer, isRobotAddress } from './outOfOffice.js';
 import { myAddressesFor } from './contacts.js';
+import * as redirectLoop from './redirectLoop.js';
+import { currentAccount } from './accounts.js';
 import { currentUser } from './session.js';
 // cache.js is safe to import here; sync.js is not (it imports this module), which
 // is why folder-cache reconciliation is reported back to the caller instead.
@@ -181,6 +183,12 @@ function identityIdForCurrentAccount() {
   return own?.id;
 }
 
+/** Every address of the mailbox the filters are running on. */
+function ownAddresses() {
+  const { accountId } = currentUser();
+  return [currentAccount()?.email, ...store.getIdentities().filter((i) => i.accountId === accountId).map((i) => i.email)];
+}
+
 // Forwarding pulls each attachment's bytes down separately (getAttachment is
 // per-index, and is the only shape every protocol client offers), so this is
 // bounded on both axes — a filter quietly re-uploading a 40MB deck to someone
@@ -350,6 +358,9 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
       // the mailbox in a state this rule did not intend, letting the next rule
       // act on the same message compounds the guess.
       let actionFailed = false;
+      // A redirect of this filter had nowhere left to go (server/redirectLoop.js):
+      // then "redirect and delete" must not leave the message nowhere at all.
+      let notForwarded = false;
       for (const action of orderedActions(filter.actions)) {
         try {
           switch (action.type) {
@@ -395,6 +406,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
             case 'markUnread': await setFlags(folder, [msg.uid], { remove: ['\\Seen'] }); break;
             case 'star': await setFlags(folder, [msg.uid], { add: ['\\Flagged'] }); break;
             case 'delete': {
+              if (notForwarded) break;
               const res = await deleteMessages(folder, [msg.uid]);
               wentTo.set(msg.uid, '');
               moved = true;
@@ -410,6 +422,12 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
             }
             case 'redirect': {
               const full = await getMessage(folder, msg.uid);
+              const { to, trail } = redirectLoop.plan(action.value, ownAddresses(), full.headers?.redirected);
+              if (!to.length) {
+                flog.debug(`${filter.name}: message ${msg.uid} has been through the address it would go to — not sending it round`);
+                notForwarded = true;
+                break;
+              }
               if (!claimSend(full, folder, msg.uid, filter)) {
                 flog.debug(`${filter.name}: already forwarded message ${msg.uid} once — not sending again`);
                 break;
@@ -417,7 +435,8 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
               try {
                 await sendMail({
                   identityId: identityIdForCurrentAccount(),
-                  to: action.value,
+                  to: to.join(', '),
+                  redirectTrail: trail,
                   subject: 'Fwd: ' + full.subject,
                   html: full.html || undefined,
                   text: full.text || undefined,

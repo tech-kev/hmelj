@@ -242,9 +242,10 @@ const Outbox = (() => {
 
   /** Take a failed op off "failed" so the next pass tries it again — the Retry
    *  button in the Outbox view. */
-  async function retry(id) {
+  async function retry(id, { resend = null } = {}) {
     const op = ops.find((o) => o.id === id);
     if (!op) return;
+    if (resend) op.payload.payload.resend = resend;
     op.state = 'pending';
     op.tries = 0;
     op.lastError = '';
@@ -334,6 +335,10 @@ const Outbox = (() => {
           }
           op.tries = (op.tries || 0) + 1;
           op.lastError = e?.message || 'failed';
+          // Sent on another device meanwhile. Nobody is asked here — this may
+          // run with no window in sight — so it stays, with the reason, until
+          // somebody says (app.js, "Try again now").
+          op.draftFate = e?.draftFate || undefined;
           // "This will never do" (no recipient, not your account) is final at
           // once; "not right now" gets its tries.
           const final = e?.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;

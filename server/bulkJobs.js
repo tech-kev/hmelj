@@ -23,6 +23,7 @@ import * as accounts from './accounts.js';
 import * as jobs from './jobs.js';
 import * as userLog from './userLog.js';
 import * as draftLinks from './draftLinks.js';
+import * as draftFates from './draftFates.js';
 import * as uidValidity from './uidValidity.js';
 import { anchorsIn } from './quoteCollapse.js';
 import { store } from './store.js';
@@ -185,6 +186,10 @@ async function unreadAgain(target, unread, uidMap) {
 function mirrorChunk({ op, folder, uids, target, add = [], remove = [], index = [] }, result) {
   const { userKey: uKey, accountId: acctId } = currentUser();
   if (op === 'delete' || op === 'expunge') forgetDrafts(acctId, uids);
+  const acc = accounts.getAccount(acctId);
+  if (folder === acc?.draftsFolder && (op === 'delete' || op === 'expunge' || (op === 'move' && target === acc.trashFolder))) {
+    for (const draftId of draftFates.noteDiscarded(uKey, acctId, uids)) events.draftFate(uKey, acctId, { draftId, state: 'discarded', at: Date.now() });
+  }
   const stays = op === 'flags' || result?.action === 'flagged';
   if (config.cacheEnabled) {
     sync.noteLocalWrite(uKey, acctId, folder);

@@ -5787,3 +5787,33 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; user-selec
 .dialog .ce-ends input[type="number"] { width: 5.5em; flex: 0 0 auto; }
 #ce-count-row { display: inline-flex; align-items: center; gap: 8px; }
 .ce-ends [hidden], #ce-end-row[hidden] { display: none !important; }
+
+/* ===== Senden (SOF-214) =====
+   The line in the composer that says the draft went out in another window
+   (js/draftFate.js). In the flow, never over what is being written. */
+.compose-note {
+  display: flex; align-items: flex-start; gap: 10px; flex: 0 0 auto; margin: 8px 12px 0; padding: 9px 12px;
+  border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--text);
+  font-size: calc(13px * var(--ui-scale)); line-height: 1.4;
+}
+.compose-note[hidden], .compose-window.minimized .compose-note { display: none; }
+.compose-note .app-icon { flex: none; margin-top: 2px; color: var(--danger); }
+/* A toast says something in passing: it must not lie on Send or on the reply
+   field while it does. Over both it stands just above their bar, wherever that
+   is, and the tasks pill does the same on a wide window (on a phone it is not
+   there over a message or the composer). */
+body { --reply-bar: calc(76px + 14px * var(--ui-scale)); --send-bar: calc(48px + 16px * var(--ui-scale)); }
+body:has(#content #message-view:not([hidden]) > .mv-replybar:not([hidden])) .toast { bottom: calc(var(--reply-bar) + 12px + var(--sab)); }
+body:has(#compose-window:not([hidden]):not(.minimized)) .toast { bottom: calc(var(--send-bar) + 12px + var(--sab)); }
+@media (min-width: 901px) {
+  body:has(#compose-window.max:not([hidden]):not(.minimized)) .toast { bottom: calc(var(--send-bar) + 32px + var(--sab)); }
+  /* The toast is above the pill's own place then: the pill can stay in it. */
+  body.toast-up:has(#content.pane-right #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill,
+  body.toast-up:has(#compose-window:not([hidden]):not(.minimized)) .tasks-pill { bottom: calc(16px + var(--sab)); }
+  body:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 12px + var(--sab)); }
+  body.toast-up:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 76px + var(--sab)); }
+}
+/* A scheduled message that failed: its row says why, and the count in the
+   sidebar stays red until somebody has dealt with it. */
+.sched-error, .no-account-state .no-account-kept { color: var(--danger); }
+.sidebar .tree-row.has-failed .f-count { background: var(--danger); color: var(--on-danger); }
