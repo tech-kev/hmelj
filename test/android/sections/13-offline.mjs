@@ -22,6 +22,18 @@ export default {
     await t.step('… und bleibt dabei deutsch', german);
     await t.step('Netz zurück: App ist wieder verbunden', async () => { await D.network(true); await web.waitVisible(WEB.row, null, { timeout: 30000 }); await web.waitHidden(WEB.offlineBanner, { timeout: 60000 }); });
     await t.step('… danach wieder deutsch', german);
+    await t.step('Mobilfunk ruht, WLAN bleibt: kein Balken', async () => {
+      const nets = () => [...D.shq('dumpsys connectivity').matchAll(/NetworkAgentInfo\{network\{(\d+)\}[^\n]*?(CELLULAR|WIFI)/g)].map((m) => m[2]);
+      await t.until('beide Netze da', async () => nets().includes('CELLULAR') && nets().includes('WIFI'), { timeout: 30000 });
+      await web.eval(() => { const b = document.querySelector('#offline-banner'); window.__seen = !b.hidden; new MutationObserver(() => { if (!b.hidden) window.__seen = true; }).observe(b, { attributes: true }); });
+      try {
+        D.shq('svc data disable');
+        await t.until('Mobilfunk weg', async () => !nets().includes('CELLULAR'), { timeout: 20000 });
+        await t.sleep(3000);
+        t.assert(!await web.eval(() => window.__seen), 'Balken erschien, obwohl das WLAN da ist');
+      } finally { D.shq('svc data enable'); }
+      return nets().join(', ');
+    });
     // Ohne Cache: frische Installation, Server schon eingetragen.
     await t.must('Erster Start ohne Netz: Offline-Seite', async () => { await D.network(false); app.reset(); app.presetServer(); app.start(); await web.waitVisible(WEB.offlineRetry, null, { timeout: 30000 }); return web.text(WEB.offlineTitle); });
     await t.step('Netz zurück: lädt von selbst', async () => { await D.network(true); const t0 = Date.now(); await web.waitVisible(WEB.loginUser, null, { timeout: 40000 }); return `nach ${Math.round((Date.now() - t0) / 1000)} s`; });
