@@ -804,8 +804,12 @@ class MainActivity : AppCompatActivity() {
 
             override fun onLost(network: Network) {
                 known.remove(network)
-                hasNetwork = connectivityManager?.activeNetwork != null
-                notifyNetworkLost()
+                // One network going away is not the end of the connection: mobile data is
+                // put to rest shortly after the phone has joined a Wi-Fi, and that is
+                // reported here as well. Only without any other network is the page offline.
+                val active = connectivityManager?.activeNetwork
+                hasNetwork = active != null && active != network
+                if (!hasNetwork) notifyNetworkLost()
             }
         }
         connectivityManager?.registerNetworkCallback(request, networkCallback!!)
