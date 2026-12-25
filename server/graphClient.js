@@ -422,9 +422,9 @@ export async function renameFolder(path, newPath) {
 /** Every message id in a folder, up to `cap`. Ids only — deliberately not
  *  routed through listMessages(), which would pull full envelopes for every
  *  message just to read the ids back off them. */
-async function idsIn(folderId, { filter = '', cap = 5000 } = {}) {
-  const q = `/me/mailFolders/${eid(folderId)}/messages?$top=100&$select=id${filter ? `&$filter=${encodeURIComponent(filter)}` : ''}`;
-  const items = await gpage(q, { maxPages: Math.ceil(cap / 100) });
+async function idsIn(folderId, { filter = '', cap = 5000, top = 100 } = {}) {
+  const q = `/me/mailFolders/${eid(folderId)}/messages?$top=${top}&$select=id${filter ? `&$filter=${encodeURIComponent(filter)}` : ''}`;
+  const items = await gpage(q, { maxPages: Math.ceil(cap / top) });
   return items.map((m) => m.id).filter(Boolean).slice(0, cap);
 }
 
@@ -659,6 +659,12 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   return { total, page, pageSize, messages, ...(more ? { more } : {}) };
 }
 
+/** imapClient.js#listAllIds' contract. */
+export async function listAllIds(path) {
+  // 1000 is the most Graph hands out at once.
+  return idsIn(await resolveFolderId(path), { cap: Infinity, top: 1000 });
+}
+
 // How many of the newest messages listNewMessages re-reads. Same size and same
 // reasoning as ewsClient.js's RECENT_WINDOW_SIZE.
 const RECENT_WINDOW_SIZE = 50;
@@ -747,7 +753,8 @@ export async function refreshFlags(path, uids) {
 /** imapClient.js#getEnvelopes' contract. */
 export async function getEnvelopes(path, uids) {
   const rows = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
-  return rows.filter(Boolean).map(toGraphEnvelope);
+  const draft = path === currentAccount().draftsFolder;
+  return rows.filter(Boolean).map((m) => ({ ...toGraphEnvelope(m), ...(draft ? { draft } : {}) }));
 }
 
 // ---------- single message ----------

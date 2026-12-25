@@ -974,6 +974,17 @@ export async function listNewMessages(path, sinceUid) {
   }, true, GIVEN);
 }
 
+/** All uids of a folder, newest first. One SEARCH. */
+export async function listAllIds(path) {
+  const { showDeleted } = store.getSettings();
+  return withMailbox(path, async (c) => {
+    const found = await c.search(showDeleted ? { all: true } : { deleted: false }, { uid: true });
+    // imapflow answers false when the server refused. That is not an empty folder.
+    if (!found) throw new Error('The mail server did not list this folder');
+    return found.sort((a, b) => b - a);
+  }, true);
+}
+
 // How many messages one analytics-scan FETCH covers. Big enough that a 100k
 // folder isn't 1000 round trips, small enough that each batch commits to
 // SQLite (and reports progress) promptly and nothing buffers a whole mailbox
@@ -1363,15 +1374,18 @@ async function describe(c, uids) {
 
 /** The list fields of the given messages, whatever the cache holds of them. For
  *  archiveRules.js and bulkJobs.js; every backend has one. One that has left the
- *  folder is simply missing. Without the body structure, so
- *  `hasAttachment` says nothing here. */
-export async function getEnvelopes(path, uids) {
+ *  folder is simply missing. Without the body structure, so `hasAttachment`
+ *  says nothing here, unless the rows are for a list (`whole`, offlineAll.js).
+ *  `mid` is the id a message keeps in every folder, where the server has one;
+ *  `idsOnly` asks for nothing but that. */
+export async function getEnvelopes(path, uids, { whole = false, idsOnly = false } = {}) {
   if (!uids.length) return [];
   return withMailbox(path, async (c) => {
     const out = [];
+    const query = idsOnly ? { uid: true } : { uid: true, envelope: true, flags: true, size: true, bodyStructure: whole, internalDate: true, headers: ['from', 'to', 'subject', 'date', ...(whole ? ['references'] : [])] };
     await changing(c, async () => {
-      for await (const msg of c.fetch(uids, { uid: true, envelope: true, flags: true, size: true, internalDate: true, headers: ['from', 'to', 'subject', 'date'] }, { uid: true })) {
-        out.push(await toEnvelope(msg));
+      for await (const msg of c.fetch(uids, query, { uid: true })) {
+        out.push({ ...(idsOnly ? { uid: msg.uid } : await toEnvelope(msg)), ...(msg.emailId ? { mid: msg.emailId } : {}) });
       }
     });
     return out;

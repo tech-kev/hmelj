@@ -3313,7 +3313,7 @@ app.get('/api/folders', wrap(async (req, res) => {
   // in the account, and a folder they never chose to hide should not start
   // appearing in their hidden list. This is a property of what the folder IS.
   const systemFolders = new Set([acc.snoozeFolder].filter(Boolean));
-  const decorate = (list) => list.map((f) => {
+  const decorate = (list, copied = scope.deviceCopyScope(list, acc)) => list.map((f) => {
     const hidden = f.hidden || myHiddenSet.has(f.path);
     const system = systemFolders.has(f.path);
     return {
@@ -3322,6 +3322,9 @@ app.get('/api/folders', wrap(async (req, res) => {
       hiddenByMe: myHiddenSet.has(f.path),
       hidden,
       system,
+      // Whether a device that keeps the whole account keeps this folder, and as
+      // what (server/scope.js#deviceCopyScope).
+      deviceCopy: copied.get(f.path) || null,
       // Does this folder's unread feed the account/All-inboxes badge? Decided
       // here, by the same predicate GET /api/unread sums over, so the client
       // can do optimistic ±1 badge math without keeping its own copy of the
@@ -4528,11 +4531,11 @@ function invitationView(msg) {
  * ordinary outcome here (moved, deleted, or an invitation consumed by answering
  * it), not an exceptional one.
  */
-async function readMessage(folder, uid, { allowImages = false } = {}) {
+async function readMessage(folder, uid, { allowImages = false, keep = true } = {}) {
   const settings = store.getSettings();
   let msg;
   try {
-    msg = await contentCache.getMessage(currentUser().userKey, currentUserAccountId(), folder, uid);
+    msg = await contentCache.getMessage(currentUser().userKey, currentUserAccountId(), folder, uid, { keep });
   } catch (e) {
     // The message is not there any more: moved, deleted, or consumed by
     // answering it (a meeting invitation). Ordinary, not exceptional — the
@@ -4671,7 +4674,15 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
   const uids = Array.isArray(req.body?.uids) ? req.body.uids.slice(0, BODIES_MAX) : [];
   const deadline = Date.now() + BODIES_BUDGET_MS;
+  // A device copying a whole account (public/js/offlineAll.js): the mail server is
+  // asked behind whoever is waiting at a screen, and nothing of it is cached here.
+  const whole = req.body?.whole === true;
+  const read = (uid) => (whole
+    ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false }), { purpose: 'sync' })
+    : readMessage(folder, uid));
   const messages = [];
+  // Tried and not readable, unlike a uid the deadline cut off.
+  const failed = [];
   // Uids this server is SURE are gone, told apart from the ones it simply did
   // not get to (the deadline below, or a transient read error). The client
   // drops those from its own message list rather than asking for them again on
@@ -4686,17 +4697,44 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
     // containing it down, forever, since the prefetcher kept asking for the
     // same window.
     try {
-      const r = await readMessage(folder, String(uid));
+      const r = await read(String(uid));
       if (r.gone) gone.push(uid);
       else messages.push(r.payload);
     } catch (e) {
       reqLog.debug(`bodies ${folder}/${uid}: skipped — ${e?.message || e}`);
+      if (e?.renumbered) throw e;
+      failed.push(uid);
     }
     // Checked after the first one, never before: a request that answers with
     // nothing at all teaches the client nothing and it would simply ask again.
     if (Date.now() > deadline) break;
   }
-  res.json({ messages, gone });
+  res.json({ messages, gone, failed });
+}));
+
+/**
+ * What a folder holds, for a device that keeps a whole account
+ * (public/js/offlineAll.js): every id of it, and the list rows of those the
+ * device does not have yet. The list route cannot answer that. It knows the
+ * newest syncBackfillLimit messages, and further back it sorts the folder anew
+ * for each page.
+ */
+app.get('/api/messages/:folder/ids', wrap(async (req, res) => {
+  const folder = decodeURIComponent(req.params.folder);
+  const accountId = currentUserAccountId();
+  const uids = await runWithAccount(accountId, () => imap.listAllIds(folder), { purpose: 'sync' });
+  res.json({ uids, uidv: uidValidity.current(currentUser().userKey, accountId, folder) });
+}));
+
+const ROWS_MAX = 200;
+const ROW_IDS_MAX = 1000;
+app.post('/api/messages/:folder/rows', wrap(async (req, res) => {
+  const folder = decodeURIComponent(req.params.folder);
+  const accountId = currentUserAccountId();
+  const idsOnly = req.body?.idsOnly === true;
+  const uids = Array.isArray(req.body?.uids) ? req.body.uids.slice(0, idsOnly ? ROW_IDS_MAX : ROWS_MAX) : [];
+  const messages = await runWithAccount(accountId, () => imap.getEnvelopes(folder, uids, { whole: true, idsOnly }), { purpose: 'sync' });
+  res.json({ messages: idsOnly ? messages : shortenSubjects(messages, accountId) });
 }));
 
 /** The address that identifies "this newsletter" — see store.getUnsubscribes. */

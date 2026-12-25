@@ -23,6 +23,13 @@ try {
   await fetch((await fetch(flow.authUrl, { redirect: 'manual' })).headers.get('location'));
   const acc = await call('POST', '/api/accounts', { type: 'graph', label: 'Outlook', email: 'me@outlook.example', senderName: 'Ich', graph: { state: flow.state } });
 
+  // What a device that keeps the whole account asks for (offlineAll.js).
+  const { uids } = await call('GET', `/api/messages/INBOX/ids?account=${acc.id}`);
+  const page = await call('GET', `/api/messages/INBOX?account=${acc.id}`);
+  const given = await call('POST', `/api/messages/INBOX/rows?account=${acc.id}`, { uids: [...uids, 'not-there'] });
+  assert.ok(uids.length > 0 && uids.length === page.total, 'every id of a folder');
+  assert.deepEqual(given.messages.map((m) => [m.uid, m.subject]), uids.map((uid) => [uid, page.messages.find((m) => m.uid === uid).subject]), 'and the rows of given ids');
+
   // A Monday, 8:00 UTC, five weeks back: the series is well under way.
   const DAY = 86400000, WEEK = 7 * DAY, HOUR = 3600000;
   const today = new Date(); today.setUTCHours(8, 0, 0, 0);

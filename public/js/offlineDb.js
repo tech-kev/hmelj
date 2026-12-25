@@ -22,18 +22,20 @@ const OfflineDb = (() => {
   const DB_NAME = 'hmelj-offline';
   // Bump only for a real schema change — onupgradeneeded creates what is
   // missing, so adding a store is a version bump and nothing else.
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
 
   // kv        — whole small JSON responses, keyed by request URL
   // lists     — /api/messages and /api/unified responses, keyed by request URL
   // envelopes — one row per message ever seen in a list; powers offline search
   //             and the local list builder
+  // texts     — the searchable start of each saved body, under the body's key
   // bodies    — the /api/message payload, cid: images already inlined
   // bodyIndex — {date, bytes} for each body, so eviction and the storage figure
   //             never have to deserialize the bodies themselves
   // outbox    — queued writes (see outbox.js)
-  // meta      — bookkeeping: which user this database belongs to, prefetch state
-  const STORES = ['kv', 'lists', 'envelopes', 'bodies', 'bodyIndex', 'outbox', 'meta'];
+  // meta      — bookkeeping: which user this database belongs to, prefetch state,
+  //             which accounts are kept whole (see offlineAll.js)
+  const STORES = ['kv', 'lists', 'envelopes', 'texts', 'bodies', 'bodyIndex', 'outbox', 'meta'];
 
   let dbPromise = null;
   let unavailable = false; // one failed open is enough; stop trying every call
@@ -62,10 +64,30 @@ const OfflineDb = (() => {
             // The one index worth its write cost: eviction asks bodyIndex for
             // "the oldest message" and nothing else. Envelopes are sliced by
             // key prefix instead (the key IS user\0account\0folder\0uid, so a
-            // folder or an account is a plain key range) and sorted in memory
-            // — a mailbox's worth of envelopes is a few thousand short records.
+            // folder or an account is a plain key range); their own two
+            // indexes are made below, for databases old and new alike.
             if (name === 'bodyIndex') s.createIndex('date', 'date');
           }
+        }
+        const env = req.transaction.objectStore('envelopes');
+        if (!env.indexNames.contains('byDate')) {
+          // A folder's newest page without reading the folder.
+          env.createIndex('byDate', ['user', 'account', 'folder', 'date']);
+          // The rows that are one and the same message (Gmail's labels).
+          env.createIndex('midKey', 'midKey');
+          // Version 1 kept the text in the row, twice, and every list read it.
+          const texts = req.transaction.objectStore('texts');
+          env.openCursor().onsuccess = (e) => {
+            const c = e.target.result;
+            if (!c) return;
+            const { text, ...row } = c.value;
+            if (text) {
+              texts.put({ key: row.key, text });
+              if (row.search?.endsWith(` ${text}`)) row.search = row.search.slice(0, -text.length - 1);
+              c.update(row);
+            }
+            c.continue();
+          };
         }
       };
       req.onsuccess = () => {
@@ -137,6 +159,40 @@ const OfflineDb = (() => {
     });
   }
 
+  /**
+   * Several writes as one transaction, with an answer that says why it did not
+   * happen: 'ok', 'full' (no room left on the device), 'gone' or 'failed'.
+   *
+   * `guard` is the key of a `meta` record that has to exist. It is read in the
+   * same transaction, so once that record is deleted (logging out, or the account
+   * is no longer kept whole) nothing already on its way is written any more.
+   */
+  function commit(names, guard, fn) {
+    return open().then((db) => new Promise((resolve) => {
+      if (!db) return resolve('failed');
+      let out = 'failed';
+      const t = db.transaction([...new Set([...names, 'meta'])], 'readwrite');
+      t.oncomplete = () => resolve('ok');
+      t.onabort = () => resolve(t.error?.name === 'QuotaExceededError' ? 'full' : out);
+      const go = () => { try { fn(t); } catch (e) { if (e?.name === 'QuotaExceededError') out = 'full'; t.abort(); } };
+      if (!guard) { go(); return; }
+      t.objectStore('meta').get(guard).onsuccess = (e) => {
+        if (e.target.result) go(); else { out = 'gone'; t.abort(); }
+      };
+    })).catch((e) => (e?.name === 'QuotaExceededError' ? 'full' : 'failed'));
+  }
+
+  /** Change a record that is there: read and written in one transaction, so two
+   *  tabs changing different fields of it do not undo each other. Resolves to the
+   *  new record, or null when there is none. */
+  function update(store, key, change) {
+    let out = null;
+    return tx([store], 'readwrite', (t) => {
+      const s = t.objectStore(store);
+      s.get(key).onsuccess = (e) => { if (e.target.result) { out = { ...e.target.result, ...change }; s.put(out); } };
+    }).then(() => out);
+  }
+
   /** Take a record for `by`, in one transaction, so that two tabs can never both
    *  have it: the record when it is ours now, null when it is no longer there,
    *  false when another tab took it less than `ms` ago. */
@@ -167,17 +223,64 @@ const OfflineDb = (() => {
     return tx([store], 'readwrite', (t) => t.objectStore(store).clear());
   }
 
+  const under = (prefix) => IDBKeyRange.bound(prefix, prefix + '\uffff', false, false);
+
+  function count(store, prefix = null, index = null) {
+    return tx([store], 'readonly', (t) => {
+      const s = t.objectStore(store);
+      return (index ? s.index(index) : s).count(prefix === null ? undefined : index ? IDBKeyRange.only(prefix) : under(prefix));
+    }).then((n) => n || 0);
+  }
+
+  function keysByPrefix(store, prefix) {
+    return tx([store], 'readonly', (t) => t.objectStore(store).getAllKeys(under(prefix))).then((r) => r || []);
+  }
+
+  /** The records of several keys, in their order; undefined where there is none. */
+  function getMany(store, keys, index = null) {
+    const out = [];
+    return tx([store], 'readonly', (t) => {
+      const from = index ? t.objectStore(store).index(index) : t.objectStore(store);
+      keys.forEach((key, i) => { from.get(key).onsuccess = (e) => { out[i] = e.target.result; }; });
+    }).then(() => out);
+  }
+
+  /** Everything under a prefix, a slice at a time: a whole mailbox handed over in
+   *  one piece is a page that stands still meanwhile. `fn` gets each slice. */
+  async function scan(store, prefix, fn, size = 500) {
+    for (let from = prefix, open = false; ; open = true) {
+      const rows = await getAll(store, IDBKeyRange.bound(from, prefix + '\uffff', open, false), size);
+      if (rows.length) await fn(rows);
+      if (rows.length < size) return;
+      from = rows[rows.length - 1].key;
+    }
+  }
+
+  /** `limit` rows of one folder, newest first, after skipping `offset`. */
+  function newest(user, account, folder, offset, limit) {
+    const rows = [];
+    return tx(['envelopes'], 'readonly', (t) => {
+      const range = IDBKeyRange.bound([user, account, folder], [user, account, folder, []]);
+      let skip = offset;
+      t.objectStore('envelopes').index('byDate').openCursor(range, 'prev').onsuccess = (e) => {
+        const c = e.target.result;
+        if (!c) return;
+        if (skip) { const n = skip; skip = 0; c.advance(n); return; }
+        rows.push(c.value);
+        if (rows.length < limit) c.continue();
+      };
+    }).then(() => rows);
+  }
+
   /** Everything in one store whose key starts with `prefix` — how a per-user or
    * per-folder slice is read, since every key here is a NUL-joined path and
    * IDBKeyRange.bound over "prefix" .. "prefix￿" is exactly that slice. */
   function getAllByPrefix(store, prefix, count = undefined) {
-    const range = IDBKeyRange.bound(prefix, prefix + '\uffff', false, false);
-    return getAll(store, range, count);
+    return getAll(store, under(prefix), count);
   }
 
   function deleteByPrefix(store, prefix) {
-    const range = IDBKeyRange.bound(prefix, prefix + '\uffff', false, false);
-    return tx([store], 'readwrite', (t) => t.objectStore(store).delete(range));
+    return tx([store], 'readwrite', (t) => t.objectStore(store).delete(under(prefix)));
   }
 
   /* ---------- bodies: written and evicted as a pair ---------- */
@@ -186,11 +289,16 @@ const OfflineDb = (() => {
    * eviction and the storage figure read, and a body without one would be
    * invisible to both (leaked space that nothing ever reclaims). */
   function putBody(record) {
-    const { key, user, account, folder, uid, date, bytes } = record;
-    return tx(['bodies', 'bodyIndex'], 'readwrite', (t) => {
-      t.objectStore('bodies').put(record);
-      return t.objectStore('bodyIndex').put({ key, user, account, folder, uid, date: date || 0, bytes: bytes || 0, at: Date.now() });
-    });
+    return tx(['bodies', 'bodyIndex'], 'readwrite', (t) => writeBody(t, record));
+  }
+
+  /** The same inside a transaction the caller has open. `files`: it has
+   *  attachments that are not saved (offlineAll.js looks for those). */
+  function writeBody(t, record) {
+    const { key, user, account, folder, uid, date, bytes, msg } = record;
+    const files = !msg?.__attachmentsDone && (msg?.attachments || []).some((a) => !a.inlineUsed);
+    t.objectStore('bodies').put(record);
+    return t.objectStore('bodyIndex').put({ key, user, account, folder, uid, date: date || 0, bytes: bytes || 0, at: Date.now(), files });
   }
 
   function deleteBody(key) {
@@ -198,13 +306,6 @@ const OfflineDb = (() => {
       t.objectStore('bodies').delete(key);
       return t.objectStore('bodyIndex').delete(key);
     });
-  }
-
-  /** How much the cached bodies weigh, from the index alone — the bodies
-   * themselves are never deserialized to answer this. */
-  async function bodyBytes() {
-    const rows = await getAll('bodyIndex');
-    return rows.reduce((n, r) => n + (r.bytes || 0), 0);
   }
 
   /**
@@ -220,13 +321,15 @@ const OfflineDb = (() => {
    * Envelopes are never evicted here: they are a few hundred bytes each, they
    * are what offline search reads, and a list row whose body is gone still
    * opens to an honest "not saved for offline reading" card.
+   *
+   * `whole`: the accounts kept whole. They are neither counted nor touched.
    */
-  async function evictTo(capBytes) {
+  async function evictTo(capBytes, whole = new Set()) {
     // One read of the index, not two: this runs against every cached body, and
     // asking for the same rows twice (once to total them, once to sort them)
     // doubled the cost of the one operation that already has to touch
     // everything.
-    const rows = await getAll('bodyIndex');
+    const rows = (await getAll('bodyIndex')).filter((r) => !whole.has(r.account));
     let total = rows.reduce((n, r) => n + (r.bytes || 0), 0);
     if (total <= capBytes) return { evicted: 0, bytes: total };
     rows.sort((a, b) => (a.date || 0) - (b.date || 0)); // oldest message first
@@ -266,6 +369,9 @@ const OfflineDb = (() => {
    * `meta` goes too — including the user binding, so the next bindUser() starts
    * from a clean slate rather than believing a wipe already happened. */
   async function wipe() {
+    // In one piece: store by store, a message on its way was still written after
+    // `bodies` had been emptied, its guard in `meta` being the last to go.
+    if (await tx(STORES, 'readwrite', (t) => { for (const s of STORES) t.objectStore(s).clear(); return true; })) return true;
     for (const s of STORES) await clear(s);
     return true;
   }
@@ -274,18 +380,25 @@ const OfflineDb = (() => {
    * cover EVERYTHING this origin stores (the shell cache included), so the
    * panel shows our own figure next to it rather than instead of it. */
   async function usage() {
-    const bodies = await bodyBytes();
-    const counts = {
-      bodies: (await getAll('bodyIndex')).length,
-      envelopes: (await getAll('envelopes')).length,
-      outbox: (await getAll('outbox')).length,
-    };
-    let quota = null, used = null;
+    const rows = await getAll('bodyIndex');
+    const accounts = {};
+    for (const r of rows) {
+      const a = (accounts[r.account] ||= { bodies: 0, bytes: 0 });
+      a.bodies++;
+      a.bytes += r.bytes || 0;
+    }
+    const counts = { bodies: rows.length, envelopes: await count('envelopes'), outbox: await count('outbox') };
+    return { bytes: rows.reduce((n, r) => n + (r.bytes || 0), 0), accounts, counts, ...await room() };
+  }
+
+  /** The browser's figures, null where it does not say: they need a secure
+   *  context, which a plain-http address in the home network is not. */
+  async function room() {
     try {
       const est = await navigator.storage?.estimate?.();
-      if (est) { quota = est.quota ?? null; used = est.usage ?? null; }
+      if (est) return { quota: est.quota ?? null, used: est.usage ?? null };
     } catch { /* not supported — the figures are optional */ }
-    return { bytes: bodies, counts, quota, used };
+    return { quota: null, used: null };
   }
 
   /**
@@ -313,8 +426,9 @@ const OfflineDb = (() => {
 
   return {
     k, open, get, put, putMany, del, claim, getAll, getAllByPrefix, deleteByPrefix, clear,
-    putBody, deleteBody, bodyBytes, evictTo,
-    bindUser, wipe, usage, requestPersistence, sizeOf,
+    commit, update, count, keysByPrefix, getMany, scan, newest,
+    putBody, writeBody, deleteBody, evictTo,
+    bindUser, wipe, usage, room, requestPersistence, sizeOf,
     isUnavailable: () => unavailable,
   };
 })();

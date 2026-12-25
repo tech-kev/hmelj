@@ -531,6 +531,9 @@ const Settings = (() => {
     'Off by default, and the images inside a message are saved either way — this is about the files attached to it, which are usually the largest thing in a mailbox by a wide margin.')}
       ${field('Storage limit (MB)', num('s-offline-max', 'offlineMaxMb'),
     'The ceiling for saved mail on this device. When it is reached the oldest messages are dropped first, so what stays is always the newest — their list entries remain either way.')}
+      <div class="set-section">Save all mail of an account</div>
+      <p class="offline-note">${esc(I18n.t('The whole mailbox can then be read without a connection, old mail included. Trash and Spam are left out. The number and the storage limit above do not apply to it.'))}</p>
+      <div class="offline-accounts" id="offline-accounts"></div>
       <div class="set-section">On this device</div>
       <div class="offline-usage" id="offline-usage">${esc(I18n.t('Reading…'))}</div>
       <div class="offline-actions">
@@ -544,6 +547,7 @@ const Settings = (() => {
   function renderOffline() {
     body().innerHTML = offlineHtml();
     refreshOfflineUsage();
+    watchOfflineAccounts();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
       if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
@@ -561,12 +565,15 @@ const Settings = (() => {
       refreshOfflineUsage();
     });
     document.getElementById('btn-offline-clear').addEventListener('click', async () => {
+      const whole = (await OfflineAll.states()).size;
       if (!await Dialog.confirm(
-        I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.'),
+        I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.')
+          + (whole ? ` ${I18n.t('Accounts that are saved completely will then keep only their newest messages again.')}` : ''),
         { title: I18n.t('Delete saved mail'), okLabel: I18n.t('Delete'), danger: true })) return;
       await Offline.clearMail();
       toast(I18n.t('Saved mail deleted'));
       refreshOfflineUsage();
+      paintOfflineAccounts();
     });
   }
 
@@ -599,6 +606,144 @@ const Settings = (() => {
     if (u.quota) lines.push(`${I18n.t('Space this browser allows')}: ${mb(u.used || 0)} / ${mb(u.quota)}`);
     if (u.counts.outbox) lines.push(`${I18n.t('Waiting in the Outbox')}: ${u.counts.outbox}`);
     el.innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+  }
+
+  /* ---------- whole accounts (offlineAll.js) ---------- */
+
+  const roomText = (n) => (n >= 1024 ** 3 ? `${I18n.num(n / 1024 ** 3, 1)} GB` : `${I18n.num(n && Math.max(0.1, n / 1024 ** 2), n && n < 10 * 1024 ** 2 ? 1 : 0)} MB`);
+  const fill = (text, values) => I18n.t(text).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+
+  /** What one account's row says and offers. `own` and `count` are only needed
+   *  for an account that is not kept whole. */
+  function offlineAccountView(s, own, count) {
+    if (!s) {
+      const v = { done: I18n.num(own.bodies), total: I18n.num(count || 0), size: roomText(own.bytes) };
+      return { text: count ? fill('{done} of {total} messages saved, {size}', { ...v, done: I18n.num(Math.min(own.bodies, count)) }) : fill('{done} messages saved, {size}', v), buttons: ['start'] };
+    }
+    const v = { done: I18n.num(s.done), total: I18n.num(s.total), size: roomText(s.bytes || 0) };
+    const listing = s.phase === 'list' && !s.listed;
+    const text = listing ? (s.total ? fill('Reading the folders: {done} of {total}', v) : I18n.t('Reading the folders…')) : fill('{done} of {total} messages saved, {size}', v);
+    const bar = s.total ? s.done / s.total : 0;
+    if (s.paused === 'space') return { text, bar, note: I18n.t('No more room on this device. Free some space and press Continue, or keep only the newest messages.'), warn: true, buttons: ['resume', 'stop'] };
+    if (s.paused) return { text, bar, note: I18n.t('Paused'), buttons: ['resume', 'stop'] };
+    if (!s.open) {
+      const missing = [
+        s.failed ? fill('{n} messages could not be read. Hmelj tries again later.', { n: I18n.num(s.failed) }) : '',
+        s.lost ? fill('{n} folders could not be read. Hmelj tries again later.', { n: I18n.num(s.lost) }) : '',
+      ].filter(Boolean).join(' ');
+      return { text: s.done >= s.total ? fill('All {total} messages saved, {size}', v) : text, note: missing || I18n.t('New messages are added by themselves.'), buttons: ['stop'] };
+    }
+    if (!Connection.isOnline() || s.wait === 'offline') return { text, bar, note: I18n.t('No connection. It continues by itself as soon as the connection is back.'), buttons: ['pause'] };
+    if (s.wait === 'wifi') return { text, bar, note: I18n.t('Waiting for wifi, because this is a lot of data.'), buttons: ['now', 'stop'] };
+    if (s.wait) return { text, bar, note: I18n.t('The server is not answering right now. It continues by itself.'), buttons: ['pause'] };
+    return { text, bar, note: I18n.t('Keep Hmelj open until this is done. If you close it, it continues the next time.'), buttons: ['pause'] };
+  }
+
+  const OFFLINE_BUTTONS = {
+    start: ['Save all mail', (a) => offlineStart(a)],
+    pause: ['Pause', (a) => OfflineAll.pause(a.id)],
+    resume: ['Continue', (a) => OfflineAll.resume(a.id)],
+    now: ['Continue anyway', (a) => OfflineAll.resume(a.id)],
+    stop: ['Keep only the newest', (a) => offlineStop(a)],
+  };
+  const offlineCounts = new Map(); // account -> how many messages it has
+
+  /** The accounts and how far each is. Drawn once and then changed in place: with
+   *  the figures moving twice a second, a button redrawn between press and release
+   *  would never be pressed. */
+  async function paintOfflineAccounts() {
+    const host = document.getElementById('offline-accounts');
+    if (!host) return;
+    const accounts = allAccounts().filter((a) => !a.disabled);
+    const states = await OfflineAll.states();
+    // An account kept whole has its figures in its state; only the others, a few
+    // hundred messages each, are counted.
+    const saved = new Map();
+    for (const a of accounts) if (!states.has(a.id)) saved.set(a.id, await OfflineAll.savedOf(a.id));
+    if (!host.isConnected) return;
+    host.hidden = !accounts.length;
+    for (const a of accounts) {
+      let row = [...host.children].find((el) => el.dataset.id === a.id);
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'offline-acct';
+        row.dataset.id = a.id;
+        row.innerHTML = `<div class="offline-acct-text"><div class="offline-acct-name" data-no-i18n>${esc(a.label || a.email)}</div>
+          <div class="offline-acct-state" data-no-i18n></div>
+          <div class="offline-acct-bar" role="progressbar" aria-label="${escAttr(a.label || a.email)}" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+          <div class="set-sub offline-acct-note" data-no-i18n></div></div><div class="offline-acct-buttons"></div>`;
+        host.append(row);
+        OfflineAll.countOf(a.id).then((n) => { offlineCounts.set(a.id, n); paintOfflineAccounts(); }).catch(() => {});
+      }
+      const view = offlineAccountView(states.get(a.id), saved.get(a.id), offlineCounts.get(a.id));
+      const put = (sel, text) => { const el = row.querySelector(sel); if (el.textContent !== text) el.textContent = text; };
+      put('.offline-acct-state', view.text);
+      put('.offline-acct-note', view.note || '');
+      row.querySelector('.offline-acct-note').classList.toggle('warn', !!view.warn);
+      const bar = row.querySelector('.offline-acct-bar');
+      bar.hidden = view.bar === undefined;
+      bar.firstElementChild.style.width = `${Math.min(100, (view.bar || 0) * 100)}%`;
+      bar.setAttribute('aria-valuenow', Math.round((view.bar || 0) * 100));
+      const shape = view.buttons.join();
+      if (row.dataset.shape === shape) continue;
+      row.dataset.shape = shape;
+      row.querySelector('.offline-acct-buttons').replaceChildren(...view.buttons.map((b) => {
+        const el = document.createElement('button');
+        el.className = 'btn-sm';
+        el.textContent = I18n.t(OFFLINE_BUTTONS[b][0]);
+        el.addEventListener('click', async () => {
+          el.disabled = true;
+          try { await OFFLINE_BUTTONS[b][1](a); } finally { el.disabled = false; }
+        });
+        return el;
+      }));
+    }
+  }
+  let offlinePaint = null;
+  let offlineStale = false; // changed again while it was being drawn
+  const offlinePaintSoon = () => {
+    if (!document.getElementById('offline-accounts')) return;
+    if (offlinePaint) { offlineStale = true; return; }
+    offlinePaint = setTimeout(async () => {
+      offlineStale = false;
+      await paintOfflineAccounts();
+      offlinePaint = null;
+      if (offlineStale) offlinePaintSoon();
+    }, 400);
+  };
+  /** While it runs here, and now and then for a run in another tab. */
+  let offlineWatched = false;
+  function watchOfflineAccounts() {
+    if (!offlineWatched) { offlineWatched = true; OfflineAll.onChange(offlinePaintSoon); setInterval(offlinePaintSoon, 3000); }
+    paintOfflineAccounts();
+  }
+
+  async function offlineStart(a) {
+    if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
+    if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
+    commitFields();
+    const e = await OfflineAll.estimate(a.id);
+    const tight = e.free !== null && e.bytes > e.free * 0.9;
+    const say = (text, values = {}) => `<p>${esc(fill(text, values))}</p>`;
+    const ok = await Dialog.form(I18n.t('Save all mail'), `<div class="dialog-message offline-ask">${[
+      say(e.total ? 'All {n} messages of “{name}” are saved on this device.' : 'All messages of “{name}” are saved on this device.', { n: I18n.num(e.total || 0), name: a.label || a.email }),
+      e.total ? say('That takes roughly {size}.', { size: roomText(e.bytes) }) : '',
+      e.free === null ? say('How much room is free cannot be told here. If it runs out, Hmelj stops and says so.')
+        : tight ? `<p class="warn">${esc(fill('Only {free} are free on this device. That will probably not be enough.', { free: roomText(e.free) }))}</p>` : say('{free} are free on this device.', { free: roomText(e.free) }),
+      say(document.getElementById('s-offline-att').checked ? 'Pictures in the messages are saved as well, and attachments up to 1 MB each.' : 'Pictures in the messages are saved as well, attachments are not. You can change that above with “Include attachments”.'),
+      e.metered ? `<p class="warn">${esc(I18n.t('You are on mobile data right now. This can use up a lot of it.'))}</p>` : '',
+      say('Hmelj has to stay open meanwhile. If it is closed, it continues the next time. On a phone it helps to leave “Keep the screen on” switched on (Settings › General).'),
+    ].join('')}</div>`, { okLabel: I18n.t(tight ? 'Start anyway' : 'Start'), danger: tight, getValue: () => true });
+    if (ok) await OfflineAll.start(a.id);
+  }
+
+  async function offlineStop(a) {
+    const n = Offline.deviceSettings().offlineMessages;
+    if (!await Dialog.confirm(
+      fill('Of “{name}” only the newest {n} messages stay on this device, and the storage limit applies again. Older ones are deleted here. Nothing is removed from the server.', { name: a.label || a.email, n: I18n.num(n) }),
+      { title: I18n.t('Keep only the newest'), okLabel: I18n.t('Delete older ones'), danger: true })) return;
+    await OfflineAll.stop(a.id);
+    refreshOfflineUsage();
   }
 
   /** A plain anchor navigation, never a Blob: an export can be gigabytes, and

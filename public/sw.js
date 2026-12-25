@@ -27,6 +27,7 @@ const SHELL = [
   '/js/settingLimits.js',
   '/js/offlineDb.js',
   '/js/offline.js',
+  '/js/offlineAll.js',
   '/js/outbox.js',
   '/i18n/en.json',
   '/i18n/de.json',

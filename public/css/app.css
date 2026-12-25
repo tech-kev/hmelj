@@ -418,6 +418,20 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   grid-column: 1 / -1; display: grid; gap: 2px;
   font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim);
 }
+.set-grid .offline-accounts { grid-column: 1 / -1; display: grid; }
+.offline-acct { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--border); }
+.offline-acct:first-child { border-top: 0; }
+.offline-acct-text { flex: 1 1 260px; min-width: 0; }
+.offline-acct-name { font-weight: 600; overflow-wrap: anywhere; }
+.offline-acct-state { font-variant-numeric: tabular-nums; margin-top: 2px; }
+.offline-acct-bar { height: 6px; border-radius: 3px; margin: 8px 0 4px; background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
+.offline-acct-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s; }
+.offline-acct-bar[hidden], .offline-acct-note:empty { display: none; }
+.offline-acct .offline-acct-note.warn, .offline-ask .warn { color: var(--danger); }
+.offline-acct-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (pointer: coarse) { .offline-acct-buttons .btn-sm { min-height: 40px; padding: 0 16px; } }
+.offline-ask p { margin: 0 0 10px; }
+.offline-ask p:last-child { margin-bottom: 0; }
 .set-grid .offline-actions { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .set-grid .offline-note {
   grid-column: 1 / -1; margin: 6px 0 0; max-width: 60ch;
