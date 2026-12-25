@@ -302,7 +302,8 @@ can use Firebase Cloud Messaging instead. It also adds notification action butto
 unread badge, OAuth and single sign-on in a real browser tab, and attachment hand-off to other
 apps.
 
-Download the APK from [Releases](https://github.com/tech-kev/hmelj/releases). It is signed with this
+Download the APK from the newest of the [Releases](https://github.com/tech-kev/hmelj/releases) that has
+one; releases that do not change the app come without. It is signed with this
 fork's own key, so it does not install over the APK of
 [thehijacker/hmelj](https://github.com/thehijacker/hmelj/releases): uninstall that one first.
 Google Play distribution is planned but not live yet.

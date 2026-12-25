@@ -4257,9 +4257,10 @@ over plain HTTP on a LAN address will not offer to install.
   normal sideloading prompt, not a warning about the app.
 </p>
 <p>
-  Each release carries a <strong>release</strong> APK (what you want) and a
-  <strong>debug</strong> APK (larger, unoptimised, for diagnosing a problem). Both are
-  signed, so an update installs over the previous version.
+  The app shows what your server delivers, so not every release changes it: take the APK of
+  the newest release that has one. It carries the version of that release, which lets an
+  updater such as Obtainium tell whether there is something new. All are signed with the
+  same key, so an update installs over the previous version.
 </p>
 <div class="callout warning">
 An APK you build yourself is signed with <em>your</em> key, and Android refuses to install
@@ -4535,10 +4536,8 @@ would produce an APK that installs once and can never be updated.
 
 <h2 id="build-release">Cutting a release</h2>
 <div class="steps">
-<p><strong>1.</strong> Bump the version in <code>package.json</code>, and
-<code>versionCode</code> / <code>versionName</code> in
-<code>Android/app/build.gradle</code>. Play refuses an upload whose
-<code>versionCode</code> is not higher than the last one.</p>
+<p><strong>1.</strong> Bump the version in <code>package.json</code>. The Android app takes
+its version from there too, and the tag has to be the same number.</p>
 <p><strong>2.</strong> Update <code>CHANGELOG.md</code>, commit, and push.</p>
 <p><strong>3.</strong> Tag and push the tag:</p>
 </div>
@@ -4549,7 +4548,7 @@ git push origin v1.0.0</pre></div>
 <p>That one push starts both release workflows:</p>
 <ul>
 <li><strong>Docker</strong> — pushes <code>:latest</code>, <code>:1.0.0</code> and <code>:1.0</code>.</li>
-<li><strong>Android</strong> — builds the debug and release APKs and attaches them to the GitHub Release, and builds the AAB as a run <span id="dyn-ci-label">GitHub Actions artifact</span>. The AAB is deliberately <em>not</em> attached to the public Release: download it from the run and upload it to Play Console yourself, to the Internal testing track first.</li>
+<li><strong>Android</strong> — when <code>Android/</code> changed since the previous version tag, builds the APK and attaches it to the GitHub Release, and builds the AAB as a run <span id="dyn-ci-label">GitHub Actions artifact</span>. The AAB is deliberately <em>not</em> attached to the public Release: download it from the run and upload it to Play Console yourself, to the Internal testing track first.</li>
 </ul>
 
 <h2 id="build-pages">Publishing these docs</h2>

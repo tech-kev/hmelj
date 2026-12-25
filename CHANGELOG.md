@@ -29,6 +29,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Fixed: archived mail showed up again in the mailbox analysis, and archiving there was announced as deleting
 
+### Android app: it now has the version number of the release, so updaters such as Obtainium stop offering an update that is already installed. Releases that do not change the app come without an APK
+
 ### The test notification says what to check on the device when it was delivered but not shown
 
 ## 1.6.0 — 2026-12-25
