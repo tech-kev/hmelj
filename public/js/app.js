@@ -832,14 +832,15 @@ async function moveAccount(id, delta) {
 
 /** The two reorder entries for an account's menu, in the shared menu format
  *  (see openCtxMenu). Disabled at the ends rather than left out, so the menu
- *  keeps its shape and says why nothing moves. */
-function accountOrderMenuItems(accountId) {
+ *  keeps its shape and says why nothing moves. `across`: the accounts stand
+ *  side by side there (accountSwitcher.js), not one below the other. */
+function accountOrderMenuItems(accountId, { across = false } = {}) {
   const ids = activeAccounts().map((a) => a.id);
   const i = ids.indexOf(accountId);
   if (i < 0 || ids.length < 2) return [];
   return [
-    { label: 'Move up', icon: 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
-    { label: 'Move down', icon: 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
+    { label: across ? 'Move left' : 'Move up', icon: across ? 'chevron-left' : 'chevron-up', disabled: i === 0, onClick: () => moveAccount(accountId, -1) },
+    { label: across ? 'Move right' : 'Move down', icon: across ? 'chevron-right' : 'chevron-down', disabled: i === ids.length - 1, onClick: () => moveAccount(accountId, 1) },
   ];
 }
 

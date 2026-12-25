@@ -123,6 +123,16 @@ const Settings = (() => {
       </div>`).join('');
   }
 
+  /* Where a page's settings count. Everything is stored with the login, except
+   * DEVICE_SETTINGS_KEYS (app.js); a page that has both marks those rows
+   * (`device` in field()). */
+  const SCOPE_ALL = 'Applies on all your devices, in the app and in the browser.';
+  const SCOPE_MIXED = 'Applies on all your devices, except what is marked “This device only”.';
+  const SCOPE = {
+    appearance: SCOPE_MIXED, general: SCOPE_MIXED, notifications: 'On or off is set on each device separately.',
+    offline: 'Applies on this device only.', admin: 'Applies to everyone on this server.', log: '',
+  };
+
   /** Marks the open page in the navigation and writes its heading. */
   function paintActiveTab() {
     let activeBtn;
@@ -134,6 +144,7 @@ const Settings = (() => {
     const meta = tabMeta(tab);
     document.getElementById('settings-page-title').textContent = I18n.t(meta.label);
     document.getElementById('settings-page-sub').textContent = I18n.t(meta.sub);
+    document.getElementById('settings-page-scope').textContent = I18n.t(SCOPE[tab] ?? SCOPE_ALL);
     paintStatus();
     return activeBtn;
   }
@@ -209,13 +220,13 @@ const Settings = (() => {
    * stacks label over control, as it always has (see `.dialog .set-row`).
    */
   function field(label, inputHtml, hint = '', opts = {}) {
-    const { sub = '', wide = false } = opts;
+    const { sub = '', wide = false, device = false } = opts;
     const name = String(label || '').replace(/<[^>]*>/g, '').trim();
     // The visible name sits in the other column, so a screen reader needs it on
     // the control itself. A control inside its own <label> has one already.
     if (!inputHtml.includes('<label')) inputHtml = inputHtml.replace(/<(input|select|textarea)\b(?![^>]*aria-label)/, (m) => `${m} aria-label="${escAttr(I18n.t(name))}"`);
     return `<div class="set-row${wide ? ' set-row-wide' : ''}" data-set-label="${escAttr(name)}">`
-      + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>`
+      + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>${device ? ` <span class="nt-mine set-device">${esc(I18n.t('This device only'))}</span>` : ''}`
       + `${sub ? `<div class="set-sub">${esc(I18n.t(sub))}</div>` : ''}</div>`
       + `<div class="set-row-ctl">${inputHtml}</div></div>`;
   }
@@ -345,11 +356,11 @@ const Settings = (() => {
         <label>${esc(I18n.t('Background'))} <input type="color" id="theme-custom-bg" value="${escAttr(customBg)}"></label>
         <label>${esc(I18n.t('Foreground'))} <input type="color" id="theme-custom-fg" value="${escAttr(customFg)}"></label>
       </div>
-      <p class="set-theme-note">${esc(I18n.t('Theme and fonts are kept on this device only.'))}</p>
+      <p class="set-theme-note"><span class="nt-mine set-device">${esc(I18n.t('This device only'))}</span> ${esc(I18n.t('Your other devices keep their own theme.'))}</p>
       <div class="set-grid">
-      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface' })}
-      ${field('App font size', num('s-uifontsize', 'uiFontSize'), '', { sub: 'Scales everything' })}
-      ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
+      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface', device: true })}
+      ${field('App font size', num('s-uifontsize', 'uiFontSize'), '', { sub: 'Scales everything', device: true })}
+      ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)), '', { device: true })}
       ${field('List density', sel('s-listlayout', LIST_LAYOUTS, draft.listLayout || 'table'), '', { sub: 'Height of a row in the message list' })}
       ${field('Account colour in the list', sel('s-acctstyle', [['chip', 'Badge only'], ['bar', 'Thick side bar'], ['tint', 'Whole row tinted'], ['bartint', 'Side bar and light tint'], ['label', 'Account name as a tag']], draft.accountColorStyle || 'chip'), 'How clearly each row shows which mail account it belongs to, in the account\'s own colour (Settings › Mail accounts). With a side bar, unread mail is shown by bold text alone.')}
     </div>`;
@@ -398,7 +409,7 @@ const Settings = (() => {
     // together with the font fields that used to follow it here.
     return `<div class="set-grid">
       ${field('Language', sel('s-lang', I18n.languages, draft.language || 'en'))}
-      ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the theme and fonts — and only on a phone or tablet, where it means something.', { sub: 'While Hmelj is open, on this device' })}
+      ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. Only does something on a phone or tablet.', { sub: 'While Hmelj is open', device: true })}
       ${field('Week starts on', sel('s-weekstart', [['monday', 'Monday'], ['sunday', 'Sunday']], draft.weekStart || 'monday'))}
       ${field('Time format', sel('s-time', [['24', '24-hour (14:30)'], ['12', '12-hour (2:30 PM)']], draft.timeFormat))}
       ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', `31 ${I18n.months()[11]} 2026`]], draft.dateFormat))}

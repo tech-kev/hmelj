@@ -20,7 +20,7 @@
 // and needs no switcher. With a single account there is nothing to switch, and
 // nothing is shown.
 /* global $, state, esc, escAttr, iconHtml, activeAccounts, unreadTotal,
-   isMobileViewport, switchAccount, openCtxMenu, syncFilterButtons, inCalendar,
+   isMobileViewport, switchAccount, openCtxMenu, accountOrderMenuItems, bindLongPress, syncFilterButtons, inCalendar,
    Settings, I18n */
 const AccountSwitcher = (() => {
   const KEY = 'hmelj-start-account';
@@ -140,6 +140,25 @@ const AccountSwitcher = (() => {
     openCtxMenu(items, 0, 0, { title: 'Switch account', anchor: $('#btn-acct-switch') });
   }
 
+  /** Held down, an account's button offers to change its place in the row. */
+  function openPlaceMenu(b, x, y) {
+    const a = activeAccounts().find((v) => v.id === b?.dataset.acct);
+    if (!a) return;
+    openCtxMenu([...accountOrderMenuItems(a.id, { across: true }), { divider: true },
+      { label: 'Manage accounts', icon: 'settings', onClick: () => Settings.open('accounts') }], x, y, { title: a.label, subtitle: a.email, anchor: b });
+  }
+  function bindHold(host) {
+    let held = null;
+    host.addEventListener('touchstart', (e) => { held = e.target.closest('.as-other'); }, { passive: true });
+    bindLongPress(host, (x, y) => openPlaceMenu(held, x, y));
+    host.addEventListener('contextmenu', (e) => {
+      const b = e.target.closest('.as-other');
+      if (!b) return;
+      e.preventDefault();
+      openPlaceMenu(b, e.clientX, e.clientY);
+    });
+  }
+
   /* ---------- the swipe ---------- */
 
   function bindSwipe(host) {
@@ -195,6 +214,7 @@ const AccountSwitcher = (() => {
     const host = $('#acct-switch');
     if (!host) return;
     bindSwipe(host);
+    bindHold(host);
     matchMedia('(max-width: 900px)').addEventListener('change', render);
     render();
   }

@@ -50,7 +50,7 @@ function make(accounts, { stored = null, mobile = true, storageThrows = false } 
     esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), escAttr: (s) => String(s).replace(/</g, '&lt;').replace(/"/g, '&quot;'),
     iconHtml: (n) => `<i ${n}></i>`, activeAccounts: () => accounts, unreadTotal: () => 4, isMobileViewport: () => mobile,
     switchAccount: async (id, f) => { calls.push([id, f]); state.currentAccount = id; state.currentFolder = f; },
-    openCtxMenu: (items, x, y, o) => { sheet = { items, o }; }, syncFilterButtons: () => calls.push('filter'),
+    openCtxMenu: (items, x, y, o) => { sheet = { items, o }; }, bindLongPress: (el, fn) => { nodes.hold = fn; }, accountOrderMenuItems: (id, o) => [{ label: `${o.across ? 'across' : 'down'}:${id}` }], syncFilterButtons: () => calls.push('filter'),
     Settings: { open: (t) => calls.push('settings:' + t) }, I18n: { t: (s) => s, lang: () => 'en' }, matchMedia: () => ({ addEventListener() {} }),
   });
   vm.runInContext(src + '\nthis.S = AccountSwitcher;', ctx);
