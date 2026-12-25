@@ -2209,7 +2209,12 @@
     "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.": "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.",
     "It is kept in Scheduled mail.": "It is kept in Scheduled mail.",
     "This filter would redirect to the same mailbox it watches. Choose another address.": "This filter would redirect to the same mailbox it watches. Choose another address.",
-    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back."
+    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.",
+    "This mailbox is already connected": "This mailbox is already connected",
+    "Mailbox already connected": "Mailbox already connected",
+    "This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.": "This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.",
+    "That account is switched off: you can switch it on again in the list of accounts.": "That account is switched off: you can switch it on again in the list of accounts.",
+    "Add anyway": "Add anyway"
   },
   "prefixes": [
     [

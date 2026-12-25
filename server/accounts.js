@@ -636,6 +636,34 @@ export function resolveAccountForSending(accountId) {
   return { acc: getAccountFrom(loadRawFor(ownerKey), accountId), ownerUser: { id: owner.id, username: owner.username } };
 }
 
+/** The server a mailbox lives on, however it is reached: "imap.x.com" for IMAP,
+ *  the host of the URL for JMAP and Exchange. Google's two names are one server,
+ *  and Exchange Online is the one Microsoft Graph talks to. */
+function mailboxHost(a) {
+  if (a.type === 'graph') return 'graph';
+  const provider = a.type === 'jmap' || a.type === 'ews' ? '' : a.oauth?.provider;
+  const raw = String((a.type === 'jmap' ? a.jmap?.url : a.type === 'ews' ? a.ews?.url
+    : a.imap?.host || (provider && oauth.imapDefaultsFor(provider)?.host)) || '').trim().toLowerCase();
+  const host = raw.replace(/^[a-z]+:\/\//, '').replace(/[/:?].*$/, '').replace(/\.$/, '');
+  if (/(^|\.)office365\.com$/.test(host)) return 'graph';
+  return host.replace(/googlemail\.com$/, 'gmail.com');
+}
+
+/**
+ * The account of this user that already is the mailbox `input` describes, or
+ * null. Same server and the same login or the same address: the login can be
+ * written two ways ("alex", "alex@x.com", "DOMAIN\alex"). Connected twice, every
+ * message is in the unified list twice and is announced and filtered twice.
+ */
+export function mailboxTwin(input) {
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const loginOf = (a) => norm((a.type === 'jmap' ? a.jmap : a.type === 'ews' ? a.ews : a.imap)?.user).replace(/^.*\\/, '') || norm(a.email);
+  const host = mailboxHost(input);
+  if (!host) return null;
+  return loadOwn().find((a) => mailboxHost(a) === host
+    && (loginOf(a) === loginOf(input) || (norm(input.email) && norm(a.email) === norm(input.email)))) || null;
+}
+
 /**
  * The stored sign-in block — the entire credential for an account that has no
  * password: `graph` for a Microsoft account, `oauth` for one that spends the

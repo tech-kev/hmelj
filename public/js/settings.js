@@ -1788,7 +1788,15 @@ const Settings = (() => {
       const hostOf = (a) => a?.imap?.host || a?.ews?.url || a?.jmap?.url || '';
       if (existingAcc && !wizardSwitch && (signsIn || hostOf(input) === hostOf(existingAcc))) detected = {};
       if (!submit.isConnected) return; // cancelled while the test was running
-      await API.saveAccount({ ...input, ...detected }, existingAcc?.id);
+      try { await API.saveAccount({ ...input, ...detected }, existingAcc?.id); } catch (err) {
+        if (!err.duplicate) throw err;
+        if (!await addMailboxTwice(err.duplicate)) {
+          status.textContent = '';
+          submit.disabled = false;
+          return;
+        }
+        await API.saveAccount({ ...input, ...detected, allowDuplicate: true });
+      }
       toast(I18n.t('Mail account saved') + ' ✓');
       accountsView = 'list';
       await reloadAccounts();
@@ -1800,6 +1808,17 @@ const Settings = (() => {
       status.textContent = I18n.t('Connection test failed: ') + err.message;
       submit.disabled = false;
     }
+  }
+
+  /** This mailbox is an account already (server/accounts.js#mailboxTwin). No
+   *  primary button, so Cancel is what Enter means. */
+  async function addMailboxTwice({ label, email, disabled }) {
+    const name = label && label !== email ? `${label} (${email})` : email;
+    return await Dialog.choose(
+      [I18n.t('This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.').replace('{name}', () => name),
+        disabled ? I18n.t('That account is switched off: you can switch it on again in the list of accounts.') : ''].filter(Boolean).join('\n'),
+      { title: I18n.t('Mailbox already connected'), buttons: [{ label: I18n.t('Add anyway'), value: 'add' }] },
+    ) === 'add';
   }
 
   /** Public entry point (see the returned object below) — used by app.js for

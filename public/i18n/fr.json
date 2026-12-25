@@ -2209,7 +2209,12 @@
     "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.": "Messages non envoyés conservés : {n}. Vous les trouverez dans « Programmés » dès qu'un compte sera de nouveau configuré.",
     "It is kept in Scheduled mail.": "Il est conservé dans « Programmés ».",
     "This filter would redirect to the same mailbox it watches. Choose another address.": "Ce filtre redirigerait vers la boîte qu'il surveille. Choisissez une autre adresse.",
-    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Enregistré. « {name} » redirige vers cette boîte : chaque message n'y va qu'une fois, sans retour."
+    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Enregistré. « {name} » redirige vers cette boîte : chaque message n'y va qu'une fois, sans retour.",
+    "This mailbox is already connected": "Cette boîte aux lettres est déjà connectée",
+    "Mailbox already connected": "Boîte déjà connectée",
+    "This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.": "Cette boîte est déjà connectée en tant que {name}. Ajoutée deux fois, chaque message apparaît et est notifié en double.",
+    "That account is switched off: you can switch it on again in the list of accounts.": "Ce compte est désactivé : vous pouvez le réactiver dans la liste des comptes.",
+    "Add anyway": "Ajouter quand même"
   },
   "prefixes": [
     [

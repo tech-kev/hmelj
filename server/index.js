@@ -1189,7 +1189,18 @@ app.get('/api/accounts/allowed-hosts', (req, res) => res.json({ hosts: allowedMa
 // to start watching, changed monitoring settings, or one that's gone — so the
 // timer/IDLE-watcher set is re-planned right away instead of waiting for the
 // supervisor's next pass (see sync.js#reschedule).
-app.post('/api/accounts', wrap(async (req, res) => { const a = accounts.saveAccount(req.body); sync.reschedule(); res.json(a); }));
+app.post('/api/accounts', wrap(async (req, res) => {
+  // Not refused outright: two logins that only look alike do exist, so the
+  // wizard asks and sends `allowDuplicate` when the answer was yes.
+  const { allowDuplicate, ...input } = req.body || {};
+  const twin = allowDuplicate ? null : accounts.mailboxTwin(input);
+  if (twin) {
+    return res.status(409).json({ error: 'This mailbox is already connected', duplicate: { id: twin.id, label: twin.label, email: twin.email, disabled: !!twin.disabled } });
+  }
+  const a = accounts.saveAccount(input);
+  sync.reschedule();
+  res.json(a);
+}));
 app.put('/api/accounts/:id', requireOwnAccount, wrap(async (req, res) => {
   const id = req.params.id;
   const uKey = currentUser().userKey;

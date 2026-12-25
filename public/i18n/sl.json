@@ -2209,7 +2209,12 @@
     "Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.": "Neposlana sporočila so shranjena: {n}. Našli jih boste pod »Načrtovano«, ko bo račun spet na voljo.",
     "It is kept in Scheduled mail.": "Shranjeno je pod »Načrtovano«.",
     "This filter would redirect to the same mailbox it watches. Choose another address.": "Ta filter bi preusmerjal v isti nabiralnik, ki ga nadzira. Izberite drug naslov.",
-    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Shranjeno. »{name}« preusmerja nazaj v ta nabiralnik: vsako sporočilo gre tja enkrat, nikoli nazaj."
+    "Saved. “{name}” redirects back to this mailbox: each message goes there once, never back.": "Shranjeno. »{name}« preusmerja nazaj v ta nabiralnik: vsako sporočilo gre tja enkrat, nikoli nazaj.",
+    "This mailbox is already connected": "Ta nabiralnik je že povezan",
+    "Mailbox already connected": "Nabiralnik je že povezan",
+    "This mailbox is already connected as {name}. Added twice, every message shows up and is announced twice.": "Ta nabiralnik je že povezan kot {name}. Če ga dodate dvakrat, se vsako sporočilo prikaže in javi dvakrat.",
+    "That account is switched off: you can switch it on again in the list of accounts.": "Ta račun je izklopljen: znova ga lahko vklopite na seznamu računov.",
+    "Add anyway": "Vseeno dodaj"
   },
   "prefixes": [
     [
