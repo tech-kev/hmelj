@@ -56,9 +56,9 @@ function foldersToSweep(uKey, account, target) {
   if (!config.cacheEnabled) return ['INBOX'];
   const hidden = new Set(account.hiddenFolders || []);
   return cache.getFolders(uKey, account.id)
-    .map((f) => f.path)
-    .filter((p) => p === 'INBOX' || /^INBOX[./]/i.test(p))
-    .filter((p) => !hidden.has(p) && archive.isArchivableFolder(account, p, target));
+    .filter(({ path: p }) => p === 'INBOX' || /^INBOX[./]/i.test(p))
+    .filter(({ path: p, delimiter }) => !hidden.has(p) && archive.isArchivableFolder(account, p, target, delimiter))
+    .map((f) => f.path);
 }
 
 /** One account, if it is due. Returns how many messages moved. */
@@ -84,20 +84,22 @@ async function sweepAccount(user, uKey, account) {
 
   const before = archive.cutoffForDays(days);
   let moved = 0;
+  const targets = new Set();
   await runAsAccount(user, account.id, async () => {
     for (const folder of foldersToSweep(uKey, account, target)) {
       try {
         const r = await archive.sweepFolder({ uKey, acctId: account.id, folder, target, before });
         moved += r.moved;
+        for (const t of r.targets) targets.add(t);
       } catch (e) {
         // One unreadable folder must not lose the rest of the account — the
         // same per-folder tolerance sync.js applies.
         alog.warn(`${account.label}/${folder}: auto-archive failed:`, e.message);
       }
     }
-    if (moved && config.cacheEnabled) {
-      try { await sync.syncFolderNow(uKey, account, target); }
-      catch (e) { alog.debug(`${account.label}: could not re-sync ${target}:`, e.message); }
+    for (const path of config.cacheEnabled ? targets : []) {
+      try { await sync.syncFolderNow(uKey, account, path); }
+      catch (e) { alog.debug(`${account.label}: could not re-sync ${path}:`, e.message); }
     }
   }, { purpose: 'sync' });
 
@@ -108,7 +110,7 @@ async function sweepAccount(user, uKey, account) {
       level: 'info',
       category: 'archive',
       message: `Archived ${moved} message(s) older than ${days} days`,
-      detail: `Moved to "${target}" in ${account.label}.`,
+      detail: `Moved to ${[...targets].map((t) => `"${t}"`).join(', ')} in ${account.label}.`,
       accountId: account.id,
       accountLabel: account.label,
     });

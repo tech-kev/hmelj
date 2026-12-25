@@ -85,7 +85,7 @@ console.log('leaving the calendar');
 // changed first.
 {
   const fn = app.slice(app.indexOf('async function openFolder('), app.indexOf('async function openFolder(') + 2000);
-  ok(/if \(path === CALENDAR_FOLDER\) \{ Calendar\.open\(\); return; \}/.test(fn),
+  ok(/if \(path === CALENDAR_FOLDER\) \{ Calendar\.open\(calendar\); return; \}/.test(fn),
     'openFolder opens the calendar when that is the destination');
   ok(/Calendar\.close\(\);/.test(fn) && !/leavingCalendar/.test(app),
     'and closes it for ANY other destination, unconditionally — never by inferring the transition from state');
@@ -94,7 +94,7 @@ console.log('leaving the calendar');
   // The destination is an argument now (the sidebar opens folders of other
   // accounts' trees directly), defaulting to the Inbox.
   const sw = app.slice(app.indexOf('async function switchAccount('), app.indexOf('async function switchAccount(') + 1400);
-  ok(/switchAccount\(id, target = 'INBOX'\)/.test(sw) && /state\.currentFolder = target/.test(sw) && /openFolder\(target\)/.test(sw),
+  ok(/switchAccount\(id, target = 'INBOX'[,)]/.test(sw) && /state\.currentFolder = target/.test(sw) && /openFolder\(target[,)]/.test(sw),
     'switchAccount still sets the folder before navigating, which is exactly why the check cannot read it');
 }
 ok(/if \(Calendar\.isOpen\(\)\) Calendar\.close\(\);/.test(app),

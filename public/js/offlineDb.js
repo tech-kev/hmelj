@@ -369,6 +369,9 @@ const OfflineDb = (() => {
    * `meta` goes too — including the user binding, so the next bindUser() starts
    * from a clean slate rather than believing a wipe already happened. */
   async function wipe() {
+    // In one piece: store by store, a message on its way was still written after
+    // `bodies` had been emptied, its guard in `meta` being the last to go.
+    if (await tx(STORES, 'readwrite', (t) => { for (const s of STORES) t.objectStore(s).clear(); return true; })) return true;
     for (const s of STORES) await clear(s);
     return true;
   }

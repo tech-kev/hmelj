@@ -105,6 +105,27 @@ console.log('\nopening and coming back');
   ok(!SP.showing(), 'another list closes it');
 }
 {
+  // A reload with a message open: its entry outlives the page (viewUrl.js).
+  const { ctx, SP, go, depth } = makeCtx();
+  ctx.history.pushState({ hmeljMsg: true });
+  SP.adoptEntry();
+  ctx.openMessage({ key: 'a' });
+  eq(depth(), 1, 'opened again after a reload, it takes over the entry that is there');
+  SP.forgetStaleEntry();
+  ok(ctx.history.state?.hmeljMsg, 'which then is not stale');
+  go(-1);
+  ok(!SP.showing() && depth() === 0, 'Back returns to the list at once');
+}
+{
+  const { ctx, SP, depth } = makeCtx();
+  ctx.history.pushState({ hmeljMsg: true });
+  SP.adoptEntry();
+  SP.forgetStaleEntry();
+  ok(!ctx.history.state, 'nothing opened again: the old entry stands for nothing');
+  ctx.openMessage({ key: 'a' });
+  eq(depth(), 2, 'and the next message gets its own');
+}
+{
   const { ctx, SP } = makeCtx({ pane: 'right' });
   ctx.openMessage({ key: 'a' });
   ok(!SP.showing(), 'beside the list nothing is covered');

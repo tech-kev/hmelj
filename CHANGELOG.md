@@ -7,6 +7,30 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.7.0 — 2026-12-25
+
+### The open view is part of the address: account, folder, page, search, message, calendar day or settings page come back after a reload, and can be bookmarked
+
+### Hmelj always opens with the first mail account. "All inboxes" can be switched off in Settings › Mail accounts
+
+### Filters can wait until you archive a message and then file it straight into the right folder inside the Archive
+
+### Run filters can go through all messages of a folder, not only the newest 200, as a background task that can be stopped, continued and undone
+
+### Spell checking and the missing-attachment warning understand German
+
+### Mail accounts can be put in order by dragging them in Settings, or by holding an account's icon on a phone
+
+### Every settings page says whether it applies on all devices or only on this one
+
+### Settings explain in plain words what disabling an account does, what searching the text of mails means, and what the sender-name warning is about
+
+### Fixed: "Select all" in a single account's folder selected the messages without showing their ticks
+
+### Fixed: archived mail showed up again in the mailbox analysis, and archiving there was announced as deleting
+
+### The test notification says what to check on the device when it was delivered but not shown
+
 ## 1.6.0 — 2026-12-25
 
 ### Snoozed mail that comes back stays on top in a coloured section, "Back from snooze", until you tick it off, star it, move it or delete it; reading alone does not file it. Works in every list layout, with an Undo and the `d` key

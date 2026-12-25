@@ -18,6 +18,7 @@ const flog = log.scope('filters');
 /**
  * Filter shape:
  * { id, name, enabled, match: 'all' | 'any' | 'always', accountId: string | null,
+ *   when: 'arrival' (or missing) | 'archive' — the latter belong to archiveRules.js,
  *   rules: [{ field: subject|from|to|content|size|date, op: contains|notContains|is|greater|less, value }],
  *   actions: [{ type: move|copy|redirect|reply|delete|markRead|markUnread|star, value }] }
  *
@@ -70,7 +71,7 @@ const filed = new Map();
 
 const filedKey = (userKey, accountId, folder, uid) => JSON.stringify([userKey, accountId, folder, String(uid)]);
 
-function noteFiled(destination, uidMap) {
+export function noteFiled(destination, uidMap) {
   if (!uidMap) return;
   const u = currentUser();
   const now = Date.now();
@@ -102,7 +103,7 @@ export function claimFiled(userKey, accountId, folder, uid) {
  * IMAP mailbox names are case-sensitive with one exception: INBOX, which is
  * case-insensitive by RFC 3501. Trailing separators are noise either way.
  */
-function samePath(a, b) {
+export function samePath(a, b) {
   const norm = (p) => String(p || '').trim().replace(/[/.]+$/, '');
   const x = norm(a);
   const y = norm(b);
@@ -267,8 +268,60 @@ function orderedActions(actions) {
   return [...(actions || [])].sort((a, b) => (TERMINAL_ACTIONS.has(a.type) ? 1 : 0) - (TERMINAL_ACTIONS.has(b.type) ? 1 : 0));
 }
 
-/** How many messages of a folder a run by hand looks at, newest first. The
- *  dialog names it (public/js/runFilters.js). */
+/** The filters that run on the current account, `only` some of them if given;
+ *  those for archiving (archiveRules.js) only when they are named there.
+ *  "All accounts" before the account's own, as Settings lists them and says:
+ *  the stored order is the one they were created in. */
+export function activeFilters(only = null) {
+  const accountId = currentUser().accountId || null;
+  return store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === accountId) && (only ? only.includes(f.id) : f.when !== 'archive'))
+    .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
+}
+
+/* ---------- over a whole folder (server/bulkJobs.js) ----------
+ * There a filter is not carried out message by message: what is to happen to
+ * each is worked out first, and messages with the same steps go together. The
+ * decisions are the ones runFilters() below takes, and have to stay so. */
+
+/** Forwarding or answering years of old mail is a mass mailing: a filter that
+ *  does either does not run over a whole folder at all. */
+export const sendsMail = (filter) => (filter.actions || []).some((a) => a.type === 'redirect' || a.type === 'reply');
+
+export const readsText = (filter) => filter.match !== 'always' && (filter.rules || []).some((r) => r.field === 'content' && !isBlank(r));
+
+/** matches(), reading the text only when the other rules leave it open: that is
+ *  a download per message. */
+export async function wants(msg, filter, readText) {
+  if (!readsText(filter)) return matches(msg, filter);
+  const any = filter.match === 'any';
+  const others = filter.rules.filter((r) => r.field !== 'content' && !isBlank(r));
+  if (any ? others.some((r) => testRule(msg, r)) : !others.every((r) => testRule(msg, r))) return any;
+  return matches(msg, filter, await readText());
+}
+
+const PLANNED = new Set(['move', 'copy', 'delete', 'markRead', 'markUnread', 'star']);
+
+/** What `filters` do to this message, in order: [{ filter, type, value }]. A
+ *  move or delete is always the last step. `readText` answers with the
+ *  message's text, or null when it cannot be read. */
+export async function planMessage(folder, msg, filters, readText) {
+  const steps = [];
+  let text;
+  const once = async () => (text === undefined ? (text = await readText()) : text);
+  for (const filter of filters) {
+    if (sendsMail(filter) || !await wants(msg, filter, once)) continue;
+    for (const { type, value } of orderedActions(filter.actions)) {
+      if (!PLANNED.has(type)) continue;
+      if ((type === 'move' || type === 'copy') && samePath(folder, value)) continue;
+      steps.push({ filter: filter.name, type, value });
+      if (TERMINAL_ACTIONS.has(type)) return steps;
+    }
+  }
+  return steps;
+}
+
+/** How many messages of a folder a run by hand looks at, newest first, unless it
+ *  is told to take all of them. The dialog names it (public/js/runFilters.js). */
 const RUN_LIMIT = 200;
 
 /**
@@ -279,7 +332,8 @@ const RUN_LIMIT = 200;
  *
  * `only`: a list of filter ids, for "Run filters" with some of them unticked.
  * It narrows down what would run anyway — a filter that is switched off, or
- * belongs to another account, does not run for being named here.
+ * belongs to another account, does not run for being named here. The filters for
+ * archiving (archiveRules.js) run here only when they are named.
  */
 export async function runFilters(folder, { onlyUnseen = false, messages: providedMessages = null, once = false, only = null } = {}) {
   // Always called inside an account's ALS context (sync.js's pollFolder, or
@@ -287,10 +341,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   // undefined in practice, but treat a missing accountId as "matches
   // nothing account-specific" rather than throwing.
   const activeAccountId = currentUser().accountId || null;
-  // "All accounts" before the account's own, as Settings lists them and says:
-  // the stored order is the one they were created in.
-  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId) && (!only || only.includes(f.id)))
-    .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
+  const filters = activeFilters(only);
   if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [], wentTo: new Map() };
 
   if (!providedMessages) {

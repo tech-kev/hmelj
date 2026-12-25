@@ -1654,22 +1654,8 @@ async function pageIds(path, restriction = '') {
   return out;
 }
 
-/** imapClient.js#listAllIds and #listByIds. */
+/** imapClient.js#listAllIds' contract. */
 export const listAllIds = (path) => pageIds(path);
-
-export async function listByIds(path, uids) {
-  if (!uids.length) return [];
-  const acc = currentAccount();
-  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
-    <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties>
-        ${LIST_FIELDS}
-      </t:AdditionalProperties></m:ItemShape>
-    <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
-  </m:GetItem>`);
-  const parsed = xmlParser.parse(xml);
-  const got = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
-  return got.filter((m) => m.ResponseCode === 'NoError').flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
-}
 
 /** Cheap flags-only refresh for the background poller's reconciliation pass
  * (see sync.js#pollFolder) — same shape as imapClient.js's own refreshFlags:
@@ -1745,6 +1731,24 @@ export async function refreshFlags(path, uids) {
     rows.push({ uid, seen: boolOf(item?.IsRead), flagged: (item?.Flag?.FlagStatus || '') === 'Flagged', ...verbState(item), deleted: false });
   });
   return rows;
+}
+
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  if (!uids.length) return [];
+  const acc = currentAccount();
+  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
+    <m:ItemShape>
+      <t:BaseShape>IdOnly</t:BaseShape>
+      <t:AdditionalProperties>
+        ${LIST_FIELDS}
+      </t:AdditionalProperties>
+    </m:ItemShape>
+    <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
+  </m:GetItem>`);
+  const answers = asArray(xmlParser.parse(xml)?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
+  checkResponseCodesAllowingGone(answers, 'GetItem', uids);
+  return answers.flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
 }
 
 /** Neither Move nor Copy nor Delete need a ChangeKey — that's only for

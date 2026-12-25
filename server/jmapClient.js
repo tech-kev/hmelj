@@ -541,9 +541,9 @@ async function idsWhere(filter, { cap = 5000 } = {}) {
   return ids.slice(0, cap);
 }
 
-export async function findOlderThan(path, before) {
+export async function findOlderThan(path, before, { cap } = {}) {
   const inMailbox = await resolveFolderId(path);
-  return idsWhere({ inMailbox, before: new Date(before).toISOString() });
+  return idsWhere({ inMailbox, before: new Date(before).toISOString() }, { cap });
 }
 
 export async function emptyFolder(path) {
@@ -703,13 +703,15 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   return { total, page, pageSize, messages };
 }
 
-/** imapClient.js#listAllIds and #listByIds. An email is one object however many
- *  mailboxes it is in, so its id is also its `mid`. */
+/** imapClient.js#listAllIds' contract. */
 export async function listAllIds(path) {
   return idsWhere({ inMailbox: await resolveFolderId(path) }, { cap: Infinity });
 }
 
-export async function listByIds(path, uids, { idsOnly = false } = {}) {
+/** imapClient.js#getEnvelopes' contract. An id survives a move here, so one that
+ *  now lies in another folder is left out by its mailboxes. An email is one object
+ *  however many mailboxes it is in, which makes its id its `mid` as well. */
+export async function getEnvelopes(path, uids, { idsOnly = false } = {}) {
   const here = await resolveFolderId(path);
   const list = await emailGet(uids, idsOnly ? ['id', 'mailboxIds'] : EMAIL_PROPS, idsOnly ? {} : { bodyProperties: ['name'] });
   const draft = path === currentAccount().draftsFolder;

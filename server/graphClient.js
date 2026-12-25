@@ -437,9 +437,9 @@ async function idsIn(folderId, { filter = '', cap = 5000, top = 100 } = {}) {
  * midnight of the chosen day, which makes the two agree: everything delivered
  * before that day starts.
  */
-export async function findOlderThan(path, before) {
+export async function findOlderThan(path, before, { cap } = {}) {
   const id = await resolveFolderId(path);
-  return idsIn(id, { filter: `receivedDateTime lt ${new Date(before).toISOString()}` });
+  return idsIn(id, { filter: `receivedDateTime lt ${new Date(before).toISOString()}`, cap });
 }
 
 export async function emptyFolder(path) {
@@ -659,16 +659,10 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   return { total, page, pageSize, messages, ...(more ? { more } : {}) };
 }
 
-/** imapClient.js#listAllIds and #listByIds. */
+/** imapClient.js#listAllIds' contract. */
 export async function listAllIds(path) {
   // 1000 is the most Graph hands out at once.
   return idsIn(await resolveFolderId(path), { cap: Infinity, top: 1000 });
-}
-
-export async function listByIds(path, uids) {
-  const got = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
-  const draft = path === currentAccount().draftsFolder;
-  return got.filter(Boolean).map((m) => ({ ...toGraphEnvelope(m), ...(draft ? { draft } : {}) }));
 }
 
 // How many of the newest messages listNewMessages re-reads. Same size and same
@@ -754,6 +748,13 @@ export async function refreshFlags(path, uids) {
     });
   });
   return out;
+}
+
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  const rows = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
+  const draft = path === currentAccount().draftsFolder;
+  return rows.filter(Boolean).map((m) => ({ ...toGraphEnvelope(m), ...(draft ? { draft } : {}) }));
 }
 
 // ---------- single message ----------

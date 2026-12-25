@@ -985,19 +985,6 @@ export async function listAllIds(path) {
   }, true);
 }
 
-/** The list rows of the given uids; one that has left the folder is missing. */
-export async function listByIds(path, uids, { idsOnly = false } = {}) {
-  if (!uids.length) return [];
-  return withMailbox(path, async (c) => {
-    const out = [];
-    const query = idsOnly ? { uid: true } : { uid: true, envelope: true, flags: true, size: true, bodyStructure: true, internalDate: true, headers: ['from', 'to', 'subject', 'date', 'references'] };
-    for await (const msg of c.fetch(uids, query, { uid: true })) {
-      out.push({ ...(idsOnly ? { uid: msg.uid } : await toEnvelope(msg)), ...(msg.emailId ? { mid: msg.emailId } : {}) });
-    }
-    return out;
-  }, true, GIVEN);
-}
-
 // How many messages one analytics-scan FETCH covers. Big enough that a 100k
 // folder isn't 1000 round trips, small enough that each batch commits to
 // SQLite (and reports progress) promptly and nothing buffers a whole mailbox
@@ -1383,6 +1370,26 @@ async function describe(c, uids) {
     }
   });
   return out;
+}
+
+/** The list fields of the given messages, whatever the cache holds of them. For
+ *  archiveRules.js and bulkJobs.js; every backend has one. One that has left the
+ *  folder is simply missing. Without the body structure, so `hasAttachment`
+ *  says nothing here, unless the rows are for a list (`whole`, offlineAll.js).
+ *  `mid` is the id a message keeps in every folder, where the server has one;
+ *  `idsOnly` asks for nothing but that. */
+export async function getEnvelopes(path, uids, { whole = false, idsOnly = false } = {}) {
+  if (!uids.length) return [];
+  return withMailbox(path, async (c) => {
+    const out = [];
+    const query = idsOnly ? { uid: true } : { uid: true, envelope: true, flags: true, size: true, bodyStructure: whole, internalDate: true, headers: ['from', 'to', 'subject', 'date', ...(whole ? ['references'] : [])] };
+    await changing(c, async () => {
+      for await (const msg of c.fetch(uids, query, { uid: true })) {
+        out.push({ ...(idsOnly ? { uid: msg.uid } : await toEnvelope(msg)), ...(msg.emailId ? { mid: msg.emailId } : {}) });
+      }
+    });
+    return out;
+  }, true, GIVEN);
 }
 
 /** The uid the next message to arrive in this folder will get at least. */
