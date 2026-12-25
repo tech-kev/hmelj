@@ -3790,9 +3790,11 @@ app.post('/api/analytics/archive', wrap(async (req, res) => {
   const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
   const target = refileFolderFor(acc, 'archive', uKey);
   if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
-  const specials = cache.getFolders(uKey, acc.id)
+  const folders = cache.getFolders(uKey, acc.id);
+  const specials = folders
     .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse)).map((f) => f.path);
-  const skipFolders = [...new Set([target, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  // The Archive's subfolders too: what has been sorted there stays sorted.
+  const skipFolders = [...new Set([target, ...scope.doneFolders(folders, acc, target).archive, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
   if (dryRun) {
     const { groups, ...plan } = analytics.planDelete(uKey, acc.id, { filter, selection, skipFolders });
     return res.json({ dryRun: true, target, ...plan });
@@ -5284,6 +5286,7 @@ async function moveAndMirror(folder, uids, target) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
     sync.noteLocalWrite(uKey, acctId, target);
+    analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);
     await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids));
     // The destination doesn't self-heal until the next background sync tick
     // otherwise — a moved message gets a new UID there, which the poller's
