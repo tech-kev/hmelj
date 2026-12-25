@@ -27,6 +27,7 @@ const Outbox = (() => {
 
   let ops = [];               // pending + failed, in id order
   let overlay = new Map();    // "account\0folder\0uid" -> {add:Set, remove:Set, removed:bool}
+  let tickedOff = new Set();  // ids of returned messages ticked off in the queue (js/returned.js)
   let ready = false;
   let replaying = false;
   const listeners = [];
@@ -68,6 +69,7 @@ const Outbox = (() => {
    * drift apart after a reload. */
   function rebuildOverlay() {
     overlay = new Map();
+    tickedOff = new Set();
     for (const op of ops) applyToOverlay(op);
   }
 
@@ -96,6 +98,9 @@ const Outbox = (() => {
         // because the destination folder's own cached listing is refreshed from
         // the server the moment the connection is back.
         for (const uid of p.uids || []) entry(keyOf(op.account, p.folder, uid)).removed = true;
+        break;
+      case 'returned':
+        for (const id of p.ids || []) { if (p.done) tickedOff.add(id); else tickedOff.delete(id); }
         break;
       default: // send, draft — nothing in the mailbox changes until they replay
         break;
@@ -237,9 +242,10 @@ const Outbox = (() => {
 
   /** Take a failed op off "failed" so the next pass tries it again — the Retry
    *  button in the Outbox view. */
-  async function retry(id) {
+  async function retry(id, { resend = null } = {}) {
     const op = ops.find((o) => o.id === id);
     if (!op) return;
+    if (resend) op.payload.payload.resend = resend;
     op.state = 'pending';
     op.tries = 0;
     op.lastError = '';
@@ -270,6 +276,7 @@ const Outbox = (() => {
       case 'move': return API.move(p.folder, p.uids, p.target, acct, v);
       case 'copy': return API.copy(p.folder, p.uids, p.target, acct, v);
       case 'refile': return API.refile(p.folder, p.uids, p.box, p.revert, acct, v);
+      case 'returned': return p.done ? API.returnedDone(p.ids) : API.returnedRestore(p.ids);
       case 'send': return API.send(op.sendKey ? { ...p.payload, sendKey: op.sendKey } : p.payload, acct);
       case 'draft': return API.saveDraft(p.payload, acct);
       default: return Promise.reject(new Error('unknown queued action: ' + op.type));
@@ -328,6 +335,10 @@ const Outbox = (() => {
           }
           op.tries = (op.tries || 0) + 1;
           op.lastError = e?.message || 'failed';
+          // Sent on another device meanwhile. Nobody is asked here — this may
+          // run with no window in sight — so it stays, with the reason, until
+          // somebody says (app.js, "Try again now").
+          op.draftFate = e?.draftFate || undefined;
           // "This will never do" (no recipient, not your account) is final at
           // once; "not right now" gets its tries.
           const final = e?.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
@@ -375,7 +386,11 @@ const Outbox = (() => {
    * for a unified or locally-built list, whose rows always name their own.
    */
   function decorateList(data, ctx) {
-    if (!overlay.size || !data?.messages) return data;
+    if (!data?.messages) return data;
+    if (tickedOff.size) {
+      data = { ...data, messages: data.messages.map((m) => (m.returned?.ids.every((id) => tickedOff.has(id)) ? { ...m, returned: undefined } : m)) };
+    }
+    if (!overlay.size) return data;
     let removed = 0;
     const messages = [];
     for (const m of data.messages) {

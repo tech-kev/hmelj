@@ -6,7 +6,6 @@ const state = {
   settings: null,
   accounts: [],
   currentAccount: null, // account id, or 'all' for the unified view
-  lastAccount: null, // last specific (non-'all') account visited — Compose's default context
   identities: [],
   contacts: [],
   // Named sets of addresses (server/contactGroups.js). Read by compose's
@@ -927,6 +926,14 @@ function renderNoAccountState() {
     <p class="no-account-hint">${esc(I18n.t('Someone can also share one of their accounts with you — it shows up here on its own once they do.'))}</p>
   </li>`;
   $('#empty-add-account', ul)?.addEventListener('click', () => addFirstAccount());
+  // The account may be gone while a scheduled message was still waiting for it.
+  API.scheduled().then((list) => {
+    if (!list.length || !hasNoAccounts()) return;
+    const p = document.createElement('p');
+    p.className = 'no-account-kept';
+    p.textContent = I18n.t('Messages that were not sent are kept: {n}. You find them under Scheduled mail once there is an account again.').replace('{n}', list.length);
+    $('.no-account-state h2', ul)?.after(p);
+  }).catch(() => { /* offline: nothing to add */ });
 }
 
 /* ---------- sidebar: fixed views, account stacks, folder tree ----------
@@ -1968,10 +1975,6 @@ async function switchAccount(id, target = 'INBOX') {
   if (state.currentAccount === 'all' && id !== 'all') navPush();
   state.currentAccount = id;
   API.account = id === 'all' ? null : id;
-  if (id !== 'all') {
-    state.lastAccount = id;
-    localStorage.setItem('hmelj-last-account', id);
-  }
   // The folder list of the account being entered, straight from the sidebar's
   // cache when it has one, so nothing that reads state.folders between here
   // and the fetch below sees the previous account's tree.
@@ -3444,6 +3447,7 @@ function showMessageMenu(m, x, y) {
     ...(forwardIsTile ? [] : [{ icon: 'forward', label: 'Forward', onClick: () => replyFromRow(m, 'forward') }]),
     ...draftMenuItems(m),
     { divider: true },
+    ...Returned.menuItems(m),
     ...snoozeMenuItems(m, x, y),
     ...(pseudo ? [] : [{ icon: 'move', label: 'Move', submenu: () => moveMenuPage(m) }]),
     { icon: 'star', label: rowStarred(m) ? 'Remove star' : 'Star', onClick: () => quickToggleStar(m) },
@@ -3497,6 +3501,7 @@ async function quickToggleStar(m) {
   if (m.threadUids) m.threadFlagged = on;
   renderList();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
+  if (on && m.returned) Returned.tickOff(m); // starred is dealt with: to its place in the list
 }
 
 /** Add to calendar from a list row: the row has no body, so fetch it first. */
@@ -4076,7 +4081,7 @@ function offerUndoSnooze(records, text) {
   if (!ids.length) { toast(text); return; }
   toast(text, UNDO_MS, async () => {
     try {
-      for (const id of ids) await API.wakeSnoozed(id);
+      for (const id of ids) await API.wakeSnoozed(id, { undo: true });
       toast(I18n.t('Back in your inbox'));
     } catch (e) {
       toast(I18n.t('Could not bring that back') + ': ' + e.message, 6000);
@@ -4675,8 +4680,19 @@ async function saveCurrentSearch() {
 }
 
 function appendScheduledRow(ul) {
-  placeSmartRow(ul, smartRow('scheduled', 'send', 'Scheduled mail', () => openFolder(SCHEDULED_FOLDER),
-    { path: SCHEDULED_FOLDER, count: state.scheduledCount || 0 }));
+  const li = smartRow('scheduled', 'send', 'Scheduled mail', () => openFolder(SCHEDULED_FOLDER),
+    { path: SCHEDULED_FOLDER, count: state.scheduledCount || 0 });
+  markScheduledFailed(li);
+  placeSmartRow(ul, li);
+}
+
+/** Something in the queue was not sent and never will be on its own: the count
+ *  says so until somebody has dealt with it, long after the toast has gone. */
+function markScheduledFailed(li) {
+  const failed = (state.scheduled || []).some((r) => r.state === 'failed');
+  li.classList.toggle('has-failed', failed);
+  const count = li.querySelector('.f-count');
+  if (count) count.title = failed ? I18n.t('Not sent') : '';
 }
 
 /* ---------- the Outbox ----------
@@ -4749,6 +4765,7 @@ function describeOutboxOp(op) {
       if (has(p.remove, '\\flagged')) return { icon: 'star', title: many('Unstar', 'Unstar'), detail: box(p.folder) };
       return { icon: 'filter', title: I18n.t('Change flags'), detail: box(p.folder) };
     }
+    case 'returned': return { icon: 'snooze', title: I18n.t(p.done ? 'Tick off a message back from snooze' : 'Undo'), detail: '' };
     default: return { icon: 'more', title: op.type, detail: p.folder || '' };
   }
 }
@@ -4828,7 +4845,10 @@ function renderOutbox() {
 function outboxMenuItems(op) {
   const items = [];
   if (Connection.isOnline()) {
-    items.push({ icon: 'send', label: I18n.t('Try again now'), onClick: () => Outbox.retry(op.id) });
+    items.push({ icon: 'send', label: I18n.t('Try again now'), onClick: async () => {
+      if (op.draftFate && !await DraftFate.ask(op.draftFate)) return;
+      Outbox.retry(op.id, { resend: op.draftFate?.token });
+    } });
   }
   if (op.type === 'send' || op.type === 'draft') {
     // Back into the composer with everything it was written with — the same
@@ -4860,7 +4880,9 @@ function outboxMenuItems(op) {
  *  sidebar from state. */
 function paintScheduledBadge() {
   const li = $(`#folder-list li[data-path="${SCHEDULED_FOLDER}"]`);
-  if (li) setCount(li, state.scheduledCount || 0); // not built yet: appendScheduledRow paints it from state
+  if (!li) return; // not built yet: appendScheduledRow paints it from state
+  setCount(li, state.scheduledCount || 0);
+  markScheduledFailed(li);
 }
 
 let scheduledDueTimer = null;
@@ -4881,8 +4903,9 @@ function armScheduledDueTimer() {
   clearTimeout(scheduledDueTimer);
   scheduledDueTimer = null;
   const list = state.scheduled;
-  if (!list?.length) return;
-  const soonest = Math.min(...list.map((r) => r.sendAt));
+  const waiting = (list || []).filter((r) => r.state !== 'failed');
+  if (!waiting.length) return;
+  const soonest = Math.min(...waiting.map((r) => r.sendAt));
   const due = soonest - Date.now();
   const delay = Math.min(due > 5000 ? due + 5000 : 20e3, 6 * 3600e3);
   scheduledDueTimer = setTimeout(() => { if (Connection.isOnline()) refreshScheduled(); }, delay);
@@ -4925,6 +4948,7 @@ function applyScheduledChrome(on) {
   // The filter chips go with them, and the View menu leaves out what does
   // not apply (see showViewMenu, which reads listChromeOff).
   state.listChromeOff = on;
+  Returned.columnsHome();
   for (const id of ['list-chips', 'msg-list-header']) {
     const el = $('#' + id);
     if (el) el.hidden = on;
@@ -4972,10 +4996,9 @@ function paintScheduled() {
  *  one cheap JSON array it has always been. */
 function scheduledAccount(item) {
   const ident = (state.identities || []).find((i) => i.id === item.identityId);
-  if (ident?.accountId) {
-    const a = state.accounts.find((x) => x.id === ident.accountId);
-    if (a) return a;
-  }
+  // None when the account is gone: the server will not swap the sender.
+  if (ident?.accountId) return state.accounts.find((x) => x.id === ident.accountId) || null;
+  if (item.identityId && !ident) return null;
   return state.accounts.find((a) => !a.disabled) || null;
 }
 
@@ -4988,21 +5011,23 @@ function scheduledRow(item) {
   // that anything is wrong, unless it has been failing, which lastError shows.
   const late = item.sendAt < Date.now() - 60e3;
   const unresolved = item.state === 'unresolved';
-  const when = unresolved ? I18n.t('May have been sent')
+  const failed = item.state === 'failed';
+  const when = failed ? I18n.t('Not sent') : unresolved ? I18n.t('May have been sent')
     : late ? I18n.t('Sending…')
     : fmtDate(item.sendAt, { long: true });
   const a = scheduledAccount(item);
   // The account dot says which account the message will go out through — it
   // is not a read/unread toggle (an unsent message has no read state).
   li.innerHTML = specialRowHtml({
-    lead: avatarLead(item.to || '', item.to || ''),
-    title: esc(I18n.t('To') + ': ' + (item.to || '—')),
-    time: esc(when), timeTitle: when, timeClass: 'm-when' + (late || unresolved ? ' late' : ''),
+    lead: avatarLead(item.to || item.cc || item.bcc || '', item.to || item.cc || item.bcc || ''),
+    title: esc(item.to || !(item.cc || item.bcc) ? I18n.t('To') + ': ' + (item.to || '—') : (item.cc ? 'Cc: ' + item.cc : 'Bcc: ' + item.bcc)),
+    time: esc(when), timeTitle: when, timeClass: 'm-when' + (failed || late || unresolved ? ' late' : ''),
     sub: esc(shownSubject(item.subject)),
     marks: item.attachmentCount ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : '',
+    snip: failed ? `<span class="sched-error">${esc(I18n.t(item.lastError || ''))}</span>` : '',
     tag: a ? acctTagHtml(a).replace('title="', `title="${escAttr(I18n.t('Sends from'))}: `) : '',
   });
-  if (item.lastError) li.title = `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`;
+  if (item.lastError && !failed) li.title = `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`;
   // Same gesture split as a real message row (buildRow): open it on a plain
   // click, actions on right-click / long-press.
   li.addEventListener('click', () => openScheduledPreview(item));
@@ -5063,6 +5088,7 @@ function renderScheduledPreview(view, data, item) {
     ? { ...own, name: data.fromName || own.name, email: data.fromAddress || own.email } : own;
   const late = data.sendAt < Date.now() - 60e3;
   const unresolved = data.state === 'unresolved';
+  const failed = data.state === 'failed';
   const prio = data.priority && data.priority !== 'normal'
     ? `<span class="mv-prio${data.priority === 'high' ? ' mv-priority-high' : ''}" title="${escAttr(I18n.t('Priority'))}">${iconHtml(data.priority === 'high' ? 'alert' : 'chevron-down')}${esc(I18n.t(data.priority === 'high' ? 'High priority' : 'Low priority'))}</span>` : '';
   const fromLine = ident?.name && ident?.email
@@ -5077,7 +5103,10 @@ function renderScheduledPreview(view, data, item) {
     : late ? I18n.t('Sending…')
     : `${I18n.t('Will send')} ${fmtDate(data.sendAt, { long: true })}`;
   let banner = `<div class="mv-banner">${iconHtml('send', 'mv-banner-icon')}<span>${esc(due)}${a ? ' — ' + esc(a.label) : ''}</span></div>`;
-  if (data.lastError) {
+  if (failed) {
+    banner = `<div class="mv-banner mv-banner-danger sched-failed">${iconHtml('alert', 'mv-banner-icon')}<span><b>${esc(I18n.t('Not sent'))}</b> ${esc(I18n.t(data.lastError || ''))}</span>
+      <span class="mv-banner-acts"><button type="button" class="btn-sm" id="sched-edit">${esc(I18n.t('Edit and send'))}</button></span></div>`;
+  } else if (data.lastError) {
     banner += `<div class="mv-banner mv-banner-danger">${iconHtml('alert', 'mv-banner-icon')}<span>${esc(`${I18n.t('attempt')} ${data.attempts}: ${data.lastError}`)}</span></div>`;
   }
 
@@ -5119,6 +5148,7 @@ function renderScheduledPreview(view, data, item) {
     if (b) readingAct(b.dataset.act, b);
   });
   syncReadingNav();
+  $('#sched-edit', view)?.addEventListener('click', () => cancelScheduled(item, false));
   $('#mv-more', view).addEventListener('click', (e) => {
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
@@ -5133,28 +5163,42 @@ function renderScheduledPreview(view, data, item) {
  */
 async function openScheduled(item, x, y) {
   const unresolved = item.state === 'unresolved';
+  const failed = item.state === 'failed';
   const items = [];
   items.push({ icon: 'eye', label: 'Open', onClick: () => openScheduledPreview(item) });
   // Moving the time never reopens the composer: re-sending a body through it to
   // change one timestamp risks the message coming back subtly different from
   // the one that was approved. A page of this menu, headed by the time it is
   // set for — the same presets and date dialog Compose.pickSendTime offers.
+  if (failed) items.push({ icon: 'send', label: 'Try again now', onClick: () => rescheduleScheduledTo(item, Date.now()) });
   if (!unresolved) {
-    items.push({ icon: 'snooze', label: 'Reschedule…', submenu: () => Compose.sendTimePage({ current: item.sendAt }, (at) => { if (at) rescheduleScheduledTo(item, at); }) });
+    items.push({ icon: 'snooze', label: 'Reschedule…', submenu: () => Compose.sendTimePage(failed ? {} : { current: item.sendAt }, (at) => { if (at) rescheduleScheduledTo(item, at); }) });
   }
-  items.push({ icon: 'compose', label: 'Cancel and edit', onClick: () => cancelScheduled(item, unresolved) });
+  items.push({ icon: 'compose', label: failed ? 'Edit and send' : 'Cancel and edit', onClick: () => cancelScheduled(item, unresolved) });
+  if (failed || unresolved) items.push({ icon: 'trash', label: 'Delete', danger: true, onClick: () => deleteScheduled(item) });
   if (item.lastError || unresolved) items.push({ divider: true });
   if (item.lastError) {
     // The server's own error text, not ours: escaped, never looked up.
-    items.push({ icon: 'warning', label: `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`, plain: true, disabled: true });
+    items.push({ icon: 'warning', label: failed ? I18n.t(item.lastError) : `${I18n.t('attempt')} ${item.attempts}: ${item.lastError}`, plain: true, disabled: true });
   }
   if (unresolved) {
     items.push({ icon: 'warning', label: 'May have been sent', disabled: true });
   }
   openCtxMenu(items, x, y, {
     title: shownSubject(item.subject),
-    subtitle: `${I18n.t('Will send')} ${fmtDate(item.sendAt, { long: true })}`,
+    subtitle: failed ? I18n.t('Not sent') : `${I18n.t('Will send')} ${fmtDate(item.sendAt, { long: true })}`,
   });
+}
+
+/** Only for one that is not going to be sent on its own any more; a waiting one
+ *  is taken back into the composer, where discarding it is a second step. */
+async function deleteScheduled(item) {
+  if (!await Dialog.confirm(I18n.t('This message was not sent. Deleting it cannot be undone.'),
+    { title: shownSubject(item.subject), okLabel: I18n.t('Delete'), danger: true })) return;
+  try { await API.cancelScheduled(item.id); }
+  catch (e) { return toast('Could not delete: ' + e.message, 5000); }
+  if (state.openKey === item.id) closeMessage();
+  refreshScheduled();
 }
 
 /** The new time, picked on the Reschedule page of openScheduled's menu. That
@@ -5358,6 +5402,7 @@ async function loadMessages() {
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   state.total = data.total;
+  state.returnedTotal = data.returnedTotal || 0;
   state.listPending = data.pending || 0;
   state.pageSize = data.pageSize || 0;
   state.listLocal = !!data._local;
@@ -5560,7 +5605,8 @@ async function reconcileMessages() {
   state.covered = data.covered || null;
   paintCoverageNote();
   if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return renderPager(data); }
-  if (data.total === state.total && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
+  if (data.total === state.total && (data.returnedTotal || 0) === (state.returnedTotal || 0) && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
+  state.returnedTotal = data.returnedTotal || 0;
   state.messages = data.messages;
   state.total = data.total;
   followOpenThread();
@@ -6131,11 +6177,21 @@ function connectEvents() {
   eventSource.addEventListener('job', (e) => {
     try { Tasks.onEvent(JSON.parse(e.data)); } catch { /* the poll in tasks.js catches up */ }
   });
+  // The draft that is open here was sent or discarded in another window.
+  eventSource.addEventListener('draft-fate', (e) => {
+    try { Compose.draftFate(JSON.parse(e.data)); } catch { /* the server still asks on Send */ }
+  });
   // A message sent from here was refused after the composer had closed.
   eventSource.addEventListener('send-failed', (e) => {
     let d = {};
     try { d = JSON.parse(e.data || '{}'); } catch { /* the sentence works without the details */ }
     const subject = d.subject || I18n.t('(no subject)');
+    if (d.scheduled) {
+      refreshScheduled();
+      toast(I18n.t('Not sent: {subject}. The message is in Scheduled mail.').replace('{subject}', () => subject), 12000,
+        ...(state.currentFolder === SCHEDULED_FOLDER ? [] : [() => openFolder(SCHEDULED_FOLDER), I18n.t('Show')]));
+      return;
+    }
     toast(d.rejected?.length
       ? I18n.t('{subject} did not reach {addresses}').replace('{subject}', () => subject).replace('{addresses}', () => d.rejected.join(', '))
       : I18n.t('Not sent: {subject}. The message is in Drafts.').replace('{subject}', () => subject) + (d.error ? ` (${d.error})` : ''), 12000);
@@ -6277,6 +6333,9 @@ if ('serviceWorker' in navigator) {
     } else if (e.data?.type === 'hmelj-open-followup') {
       // A tapped "No reply yet" (server/followUps.js) — straight to the list.
       booted.then(() => openFolder(FOLLOWUP_FOLDER));
+    } else if (e.data?.type === 'hmelj-open-scheduled') {
+      // A scheduled message that could not be sent (server/scheduledSend.js).
+      booted.then(() => openFolder(SCHEDULED_FOLDER));
     }
   });
 }
@@ -6292,6 +6351,18 @@ async function openMessageDeepLink(accountId, folder, uid) {
   if (state.currentAccount !== accountId) await switchAccount(accountId);
   window.focus();
   openMessage({ uid, folder, account: { id: accountId }, seen: false });
+}
+
+/** Reply to or forward a message shown in a window of its own (message.html,
+ *  which has no composer): /?compose=reply|all|forward&msgAccount=&msgFolder=&msgUid= */
+async function answerDeepLink(mode, accountId, folder, uid) {
+  try {
+    const msg = await API.message(folder, uid, false, accountId || undefined);
+    msg.__folder = folder;
+    msg.__account = accountId || null;
+    if (mode === 'forward') Compose.forward(msg, folder);
+    else Compose.reply(msg, mode === 'all');
+  } catch (e) { toast('Could not open message: ' + e.message, 6000); }
 }
 
 /** Resolve a message's own folder + account (unified view) and hand both to fn explicitly
@@ -6539,6 +6610,8 @@ function listIsOutgoing() {
  *  already, over the whole folder; the same comparison here only finds the place
  *  of the one row that is held against it (keepOpenRow). */
 function sortMessages(list) {
+  const top = Returned.pinned(list);
+  if (top.length) return [...top, ...sortMessages(Returned.rest(list))];
   const sorted = [...list].sort(ListSort.comparator(listSort(), { outgoing: listIsOutgoing() }));
   if (!unreadFirstActive()) return sorted;
   // Stable split: each half keeps the order chosen above.
@@ -6576,7 +6649,7 @@ function updateSelectToolbar() {
   // Unticking a single row means it is no longer "everything in the list".
   if (state.selectAllList && (!pageAll || state.selectAllList !== listSignature())) state.selectAllList = null;
   const all = !!state.selectAllList;
-  $('#select-count').textContent = `${all ? state.total : state.selected.size} selected`;
+  $('#select-count').textContent = `${all ? listTotal() : state.selected.size} selected`;
   paintSelectAllBanner(pageAll, all);
 }
 
@@ -6589,7 +6662,13 @@ function listSignature() {
 
 /** Is there more of this list than the page on screen? */
 function listHasMorePages() {
-  return state.selectMode && Number(state.total) > state.messages.length;
+  return state.selectMode && listTotal() > state.messages.length;
+}
+
+/** Every row of the list: `total` counts the pages, and what stands above the
+ *  first one (js/returned.js) comes on top. */
+function listTotal() {
+  return (Number(state.total) || 0) + (state.returnedTotal || 0);
 }
 
 /**
@@ -6601,7 +6680,7 @@ function paintSelectAllBanner(pageAll, all) {
   const el = $('#select-all-banner');
   if (!el) return;
   if (!state.selectMode || !pageAll || !listHasMorePages()) { el.hidden = true; el.innerHTML = ''; return; }
-  const total = Number(state.total).toLocaleString(I18n.lang());
+  const total = listTotal().toLocaleString(I18n.lang());
   el.innerHTML = all
     ? `<span>${esc(I18n.t('All {n} in this list are selected.').replace('{n}', total))}</span>
        <button class="link-btn" data-act="page">${esc(I18n.t('Select only this page'))}</button>`
@@ -6772,7 +6851,7 @@ function avatarInitials(name, address) {
 /** The person a row is "about": the sender, or on an outgoing list the first
  *  recipient — the avatar should show who the mail went to, not yourself. */
 function rowPerson(m, outgoing) {
-  const p = outgoing ? (m.to || [])[0] : m.from;
+  const p = outgoing ? toPeople(m.to)[0] : m.from;
   return { name: p?.name || '', address: p?.address || '' };
 }
 
@@ -6872,7 +6951,7 @@ function dayHeadRow(group) {
 function rowSig(m) {
   return [m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
     m.threadCount || 1, m.threadUnseen || 0, m.threadFlagged ? 1 : 0, m.subject || '', m.preview || '',
-    draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : ''].join('|');
+    draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : '', Returned.sig(m)].join('|');
 }
 
 /** One icon button on a row's hover strip. */
@@ -6885,7 +6964,7 @@ function buildRow(m) {
   li.className = rowClassName(m);
   li.dataset.key = rowKey(m);
   const isOutgoing = listIsOutgoing();
-  const toNames = (m.to || []).map((t) => t.name || t.address).filter(Boolean);
+  const toNames = toPeople(m.to).map((t) => t.name || t.address).filter(Boolean);
   const fromLabel = isOutgoing
     ? I18n.t('To:') + ' ' + (recipientsShort(toNames) || '—')
     : (m.from?.name || m.from?.address || I18n.t('(unknown)'));
@@ -6927,7 +7006,7 @@ function buildRow(m) {
          subject was rewritten by a Settings > Subject rule
          (server/subjectRules.js), so hovering a shortened row still shows what
          the sender actually wrote. -->
-    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
+    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
     ${m.hasAttachment ? `<span class="m-attach" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
     <span class="m-date" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtDate(m.date))}</span>`;
   // One tap on the account badge toggles read/unread — the fastest way to do
@@ -6966,6 +7045,7 @@ async function toggleRowStar(m) {
   if (m.threadUids) m.threadFlagged = on;
   renderList();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
+  if (on && m.returned) Returned.tickOff(m); // starred is dealt with: to its place in the list
 }
 
 /** Tick or untick one row (all of its conversation), entering select mode
@@ -7031,7 +7111,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
         <span class="mr-acts">${acts}</span>
       </div>
       <div class="mr-l2">
-        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
+        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
         ${isThreadRow(m) ? `<span class="m-thread mr-stack" title="${escAttr(I18n.t('Messages in this conversation'))}">${m.threadCount}</span>` : ''}
         ${m.hasAttachment ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
         ${starBtnHtml(m)}
@@ -7062,6 +7142,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
 /** What every message row does, whichever layout drew it: open on click,
  *  Shift/Ctrl selection, the star, the context menu, long press and swipe. */
 function bindRowCommon(li, m) {
+  Returned.bindRow(li, m);
   li.querySelector('.m-star')?.addEventListener('click', (e) => { e.stopPropagation(); toggleRowStar(m); });
   // The checkbox is only ever visible (see CSS) while state.selectMode is
   // on, so a click on it always means "toggle this row's selection" — no
@@ -7185,7 +7266,7 @@ function rowClassName(m) {
   // also selected or open.
   const key = rowKey(m);
   const cursor = state.cursorKey != null && state.cursorKey === key ? ' cursor' : '';
-  return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') +
+  return 'msg-row' + (isPreviewLayout() ? ' mr' : '') + (rowUnread(m) ? ' unread' : '') + (key === state.openKey ? ' selected' : '') + (m.deleted ? ' deleted' : '') + (Returned.isPinned(m) ? ' returned' : '') +
     (state.selectMode && rowPicked(m) ? ' picked' : '') + cursor;
 }
 
@@ -7350,6 +7431,7 @@ function renderList() {
   // The calendar draws itself into its own pane; renderList has nothing to do.
   if (inCalendar()) return;
   const ul = $('#msg-list');
+  Returned.columnsHome();
   ul.innerHTML = '';
   applyAccountColorStyle();
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
@@ -7384,7 +7466,8 @@ function renderList() {
   let group = null;
   const byDay = dayGroupsActive();
   for (const m of sortMessages(state.messages)) {
-    if (unreadFirstActive()) {
+    if (Returned.isPinned(m)) { /* above every group, see Returned.frame */ }
+    else if (unreadFirstActive()) {
       const g = inUnreadGroup(m) ? 'unread' : 'read';
       if (g !== group) { ul.appendChild(groupHeadRow(g)); group = g; }
     } else if (byDay) {
@@ -7393,6 +7476,7 @@ function renderList() {
     }
     ul.appendChild(buildRow(m));
   }
+  Returned.frame(ul);
   const scopeRow = searchScopeRow();
   if (scopeRow) ul.appendChild(scopeRow);
   placePagerRow();
@@ -7449,7 +7533,7 @@ function applyListLayout() {
   // repaint what is on screen. Not on the very first call (before anything was
   // listed), which would paint an empty "All done" ahead of the real list.
   const family = (l) => String(l || '').startsWith('preview');
-  if (before && listPainted && family(before) !== family(effective)) renderList();
+  if (before && listPainted && (family(before) !== family(effective) || (before !== effective && state.returnedTotal))) renderList();
   // To or from the Table layout with a column chosen: another order, other rows.
   if (before && listPainted && before !== effective && [before, effective].includes('table')
     && !ListSort.isDefault(ListSort.parse(state.settings.sortBy, state.settings.sortDir))) { state.page = 1; loadMessages(); }
@@ -7468,7 +7552,7 @@ function applyAccountColorStyle() {
 function groupHeadRow(group) {
   const li = document.createElement('li');
   li.className = 'msg-group-head';
-  const n = group === 'unread' ? state.messages.filter(rowUnread).length : 0;
+  const n = group === 'unread' ? Returned.rest(state.messages).filter(rowUnread).length : 0;
   li.textContent = group === 'unread' ? `${I18n.t('Unread messages')} · ${n}` : I18n.t('Read messages');
   return li;
 }
@@ -7497,7 +7581,7 @@ function messagesSignature(list) {
   // returns early when this is unchanged, so a state the signature omits stays
   // invisible until something forces a full reload — which is exactly what
   // happened to the reply/forward marker before answered/forwarded were added.
-  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}`).join(',');
+  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${Returned.sig(m)}`).join(',');
 }
 
 /** In-place keyed diff against the currently-rendered list — used only for
@@ -7514,6 +7598,7 @@ function patchList() {
   const ul = $('#msg-list');
   $('#lh-chip').hidden = !state.messages.some((m) => rowAccount(m));
   updateSortHeader();
+  Returned.unframe(ul);
   const sorted = sortMessages(state.messages);
   if (!sorted.length || !listPainted) { renderList(); return; }
   const existing = new Map($$('#msg-list > li[data-key]').map((li) => [li.dataset.key, li]));
@@ -7534,7 +7619,7 @@ function patchList() {
   const note = $('.msg-list-note', ul);
   if (note) place(note);
   for (const m of sorted) {
-    if (byDay) {
+    if (byDay && !Returned.isPinned(m)) {
       const g = dayGroupOf(m.date);
       if (g !== group) {
         group = g;
@@ -7561,6 +7646,7 @@ function patchList() {
   }
   for (const [key, li] of existing) if (!kept.has(key)) li.remove();
   for (const [g, li] of heads) if (!keptHeads.has(g)) li.remove();
+  Returned.frame(ul);
   // The search footer and the pager aren't keyed rows, so the diff above
   // leaves them alone — but they have to stay LAST once rows have moved.
   const scopeRow = $('.search-scope-row', ul);
@@ -8183,7 +8269,7 @@ function stepRows() {
 }
 const listPaging = (count) => {
   const paged = !$('#msg-list .msg-row[data-open-key]');
-  return { count, page: paged ? state.page : 1, pageSize: paged ? state.pageSize || 0 : 0, total: paged ? state.total : count };
+  return { count, page: paged ? state.page : 1, pageSize: paged ? state.pageSize || 0 : 0, total: paged ? state.total : count, above: paged ? state.returnedTotal || 0 : 0 };
 };
 
 /** Open the row `delta` places from the one being read (+1 below, -1 above),
@@ -8802,6 +8888,12 @@ function bindInvitation(card, listEntry, msg) {
 /** `show`: 'both' (name <address>), 'name' (the name, or the address when
  *  there is none) or 'address'. Whatever is shown, the chip carries both, so
  *  its menu (Copy address, New message) works the same on all three. */
+/** Who a message went to, for showing. Sent to blind copies only, its To says
+ *  "undisclosed-recipients:;" — an empty group, which IMAP reports as an address
+ *  "undisclosed-recipients@": that is said in words. */
+const toPeople = (list) => (list || []).map((p) => (/^"?undisclosed[- ]recipients?"?@?$/i.test(p?.address || p?.name || '')
+  ? { name: I18n.t('Undisclosed recipients'), address: '' } : p));
+
 function addrChip(p, { show = 'both' } = {}) {
   const address = p?.address || '';
   const name = p?.name || '';
@@ -9287,7 +9379,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
   // "lena@berger.example to max@berger.example" (prototype): the sender's
   // address, then who it went to — names where there are any, the address on
   // hover and in each chip's menu.
-  const recipients = (msg.to || []).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
+  const recipients = toPeople(msg.to).map((p) => addrChip(p, { show: 'name' })).filter(Boolean).join(', ') || esc(I18n.t('me'));
   const toLine = esc(I18n.t('{from} to {to}'))
     // In one pass, through a function: a name may contain "$&" or "{to}".
     .replace(/\{(from|to)\}/g, (_, k) => (k === 'to' ? recipients : from.address ? addrChip(from, { show: 'address' }) : ''))
@@ -9319,6 +9411,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
         <div class="mv-sender-side">
           <span class="mv-date" title="${escAttr(fmtDate(msg.date, { long: true }))}">${esc(readerDate(msg.date))}</span>
           <div class="mv-header-icons">
+            ${inThread ? `<button type="button" class="icon-btn mv-fold" title="${escAttr(I18n.t('Collapse this message'))}" aria-label="${escAttr(I18n.t('Collapse this message'))}">${iconHtml('collapse-all')}</button>` : ''}
             <button type="button" class="icon-btn mv-head-toggle" aria-expanded="${startCollapsed ? 'false' : 'true'}" title="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}" aria-label="${escAttr(I18n.t(startCollapsed ? 'Show details' : 'Hide details'))}">${iconHtml(startCollapsed ? 'chevron-down' : 'chevron-up')}</button>
             <button type="button" class="icon-btn mv-more" title="${escAttr(I18n.t('More actions'))}" aria-label="${escAttr(I18n.t('More actions'))}" aria-haspopup="menu">${iconHtml('more')}</button>
           </div>
@@ -9452,6 +9545,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
       saveServerSettings({ messageHeaderCollapsed: on }).catch(() => {});
     }
   }
+  $('.mv-fold', card)?.addEventListener('click', (e) => { e.stopPropagation(); foldCard(card); });
   $('.mv-head-toggle', card).addEventListener('click', (e) => {
     e.stopPropagation();
     setHeadCollapsed(!$('.mv-header-card', card).classList.contains('mv-head-collapsed'));
@@ -9486,6 +9580,9 @@ async function cardToggleStar(card) {
   const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
   if (row && on) row.threadFlagged = true;
   renderList();
+  // Starred is dealt with: it goes to its place in the list (js/returned.js).
+  const back = listEntry.returned ? listEntry : row;
+  if (on && back?.returned) Returned.tickOff(back);
 }
 
 async function cardToggleRead(card) {
@@ -9519,7 +9616,7 @@ function openCardMenu(card, x, y, { everything = false } = {}) {
   if (everything) {
     items.push({ label: 'Forward', icon: 'forward', onClick: () => Compose.forward(msg, msg.__folder) });
     items.push({ label: listEntry?.seen ? 'Mark as unread' : 'Mark as read', icon: listEntry?.seen ? 'mail' : 'mail-open', onClick: () => cardToggleRead(card) });
-    items.push(...snoozeMenuItems(listEntry, x, y).map((it) => ({ ...it, icon: 'snooze' })));
+    items.push(...Returned.menuItems(openRow()), ...snoozeMenuItems(listEntry, x, y).map((it) => ({ ...it, icon: 'snooze' })));
     items.push({ label: 'Move', icon: 'move', onClick: () => showMoveDialog(msg, listEntry) });
     items.push({ label: listEntry?.flagged ? 'Unstar' : 'Star', icon: 'star', onClick: () => cardToggleStar(card) });
   }
@@ -9670,6 +9767,7 @@ function syncReadingChrome() {
     b.innerHTML = iconHtml(starred ? 'star-filled' : 'star'); b.title = l; b.setAttribute('aria-label', l);
     b.setAttribute('aria-pressed', String(starred)); b.classList.toggle('on', starred);
   });
+  Returned.paintNote(view);
   const reply = $('#message-view > .mv-replybar');
   if (reply) {
     reply.hidden = !card;
@@ -9971,6 +10069,18 @@ async function expandThreadStub(stub, entry, { collapsed = true } = {}) {
   stub.replaceWith(card);
   scheduleMarkRead(entry);
   return card;
+}
+
+/** Back to the one line it was before it was opened. Offered on every message
+ *  of a conversation but the newest (app.css): that one is what the pane, the
+ *  reply bar and the toolbar are about. */
+function foldCard(card) {
+  const stub = buildThreadStub(card.__listEntry);
+  card.replaceWith(stub);
+  // Folded from further down a long message, its line is above the screen now.
+  const pane = stub.closest('.reading-pane');
+  if (pane && stub.getBoundingClientRect().top < pane.getBoundingClientRect().top + 60) scrollCardToTop(stub);
+  $('.mv-stub-btn', stub).focus({ preventScroll: true });
 }
 
 /** Scrolls the reading pane so this card's header sits at the top of it. */
@@ -10335,7 +10445,7 @@ function openMessageInNewView(msg) {
 /* ---------- print ---------- */
 function printMessage(msg) {
   const from = msg.from?.[0] || {};
-  const toLine = (msg.to || []).map((t) => t.name || t.address).join(', ') || I18n.t('me');
+  const toLine = toPeople(msg.to).map((t) => t.name || t.address).join(', ') || I18n.t('me');
   const ccLine = (msg.cc || []).length ? msg.cc.map((t) => t.name || t.address).join(', ') : '';
   // Linkified like the reading pane (MessageFrame.linkifyText) — a plain-text
   // mail printed to PDF keeps working links instead of flat text.
@@ -10490,7 +10600,9 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
   if (gone) {
     const out = new Set(hit);
     state.messages = state.messages.filter((m) => !out.has(m));
-    state.total = all ? 0 : Math.max(0, (Number(state.total) || 0) - out.size);
+    const pins = Returned.pinned(hit).length;
+    state.total = all ? 0 : Math.max(0, (Number(state.total) || 0) - (out.size - pins));
+    state.returnedTotal = all ? 0 : Math.max(0, (state.returnedTotal || 0) - pins);
     // An emptied page says that work goes on, not "All done", until the next
     // answer from the server says which of the two it is.
     state.listPending = out.size;
@@ -10513,7 +10625,7 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
 async function actOnSelection({ op, target = null, box = null, add = [], remove = [], confirm = true, only = null }) {
   const whole = !!state.selectAllList && state.selectAllList === listSignature();
   const keys = [...state.selected].filter((k) => !only || only(k));
-  const total = whole ? Number(state.total) || 0 : keys.length;
+  const total = whole ? listTotal() : keys.length;
   if (!total) return toast('Nothing selected');
   if (op === 'delete' && confirm) {
     // The whole list is counted in rows, and a row can be a conversation.
@@ -11188,9 +11300,6 @@ async function startMail() {
   // inboxes when that was the choice, or nothing was ever chosen.
   state.currentAccount = AccountSwitcher.home();
   API.account = state.currentAccount === 'all' ? null : state.currentAccount;
-  const savedLast = localStorage.getItem('hmelj-last-account');
-  state.lastAccount = state.currentAccount !== 'all' ? state.currentAccount
-    : (active.some((a) => a.id === savedLast) ? savedLast : active[0]?.id);
   renderAccounts();
 
   const conn = $('#conn-status');
@@ -11278,6 +11387,7 @@ window.onCodexaPushTapped = async (data) => {
   // silently swallow it — the tap would do nothing and nothing would say why.
   if (d.kind === 'calendar') { openFolder(CALENDAR_FOLDER); return; }
   if (d.kind === 'followup') { openFolder(FOLLOWUP_FOLDER); return; }
+  if (d.kind === 'scheduled') { openFolder(SCHEDULED_FOLDER); return; }
   if (!d.folder || d.uid === undefined) return;
   openMessageDeepLink(d.accountId, d.folder, d.uid);
 };
@@ -11362,15 +11472,19 @@ function initListHeader() {
 // Where this start leads, once boot is through (see `booted`): a home screen
 // shortcut (/?compose=1), or a notification that sw.js opened a window for
 // because there was none to hand it to — /?msgAccount=&msgFolder=&msgUid= for a
-// message, /?view=calendar and /?view=followup for the two kinds of reminder.
+// message, /?view=calendar and /?view=followup for the two kinds of reminder,
+// /?view=scheduled for a scheduled message that failed.
 {
   const qs = new URLSearchParams(startQuery);
   const go = (fn) => booted.then(() => { try { sessionStorage.removeItem(START_QUERY_KEY); } catch { /* none kept */ } return fn(); });
   const msgAccount = qs.get('msgAccount'), msgFolder = qs.get('msgFolder'), msgUid = qs.get('msgUid');
-  if (qs.get('compose')) go(() => Compose.open());
+  const answer = { reply: 'reply', all: 'all', forward: 'forward' }[qs.get('compose')];
+  if (answer && msgFolder && msgUid) go(() => answerDeepLink(answer, msgAccount, msgFolder, msgUid));
+  else if (qs.get('compose')) go(() => Compose.open());
   else if (msgAccount && msgFolder && msgUid !== null) go(() => openMessageDeepLink(msgAccount, msgFolder, msgUid));
   else if (qs.get('view') === 'calendar') go(() => openFolder(CALENDAR_FOLDER));
   else if (qs.get('view') === 'followup') go(() => openFolder(FOLLOWUP_FOLDER));
+  else if (qs.get('view') === 'scheduled') go(() => openFolder(SCHEDULED_FOLDER));
   // Back from Settings › Login's "Link with SSO" (server/oidc.js): the server
   // sends a code, never text, so only these sentences can appear.
   const linkResult = qs.get('oidc_link');

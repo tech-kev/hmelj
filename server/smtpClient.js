@@ -14,6 +14,7 @@ import * as sync from './sync.js';
 import * as cache from './cache.js';
 import * as events from './events.js';
 import { effectiveFrom, effectiveName } from './catchAll.js';
+import * as redirectLoop from './redirectLoop.js';
 // Only for an account that signs in instead of storing a password (Gmail).
 import * as oauth from './oauth.js';
 
@@ -108,7 +109,7 @@ async function refreshSentFolder(ownerUser, acc) {
  * `oauth` block authenticates with a bearer token instead of a password (Gmail),
  * and unlike a password that token has to be minted/refreshed per send.
  */
-async function transporter(acc, ownerUser) {
+async function transporter(acc, ownerUser, from = acc.email) {
   const auth = acc.oauth
     ? {
       // nodemailer needs type:'OAuth2' spelled out; handed an accessToken it
@@ -120,7 +121,7 @@ async function transporter(acc, ownerUser) {
     }
     : { user: acc.smtp.user, pass: acc.smtp.pass };
   return nodemailer.createTransport({
-    ...smtpConnection(acc.smtp.host, acc.smtp.port, acc.smtp.secure),
+    ...smtpConnection(acc.smtp.host, acc.smtp.port, acc.smtp.secure, from),
     auth,
     tls: { rejectUnauthorized: acc.imap.tlsRejectUnauthorized },
   });
@@ -135,9 +136,12 @@ async function transporter(acc, ownerUser) {
 function accountForIdentity(identity) {
   if (identity?.accountId) return resolveAccountForSending(identity.accountId);
   const first = listAccounts().find((a) => !a.disabled);
-  if (!first) throw new Error('No mail account configured');
+  if (!first) throw Object.assign(new Error('No mail account configured'), { permanent: true });
   return resolveAccountForSending(first.id);
 }
+
+/** Everybody a payload goes to, as one line; '' when that is nobody. */
+export const allRecipients = (payload) => [payload?.to, payload?.cc, payload?.bcc].map((f) => String(f || '').trim()).filter(Boolean).join(', ');
 
 /** No I/O beyond decrypting an already-loaded local record — cheap enough to
  * run synchronously in a request handler before deciding to respond. Split
@@ -184,7 +188,10 @@ export async function sendMail(payload) {
 
   const mail = {
     from: from.name ? { name: from.name, address: from.email } : from.email,
-    to: payload.to,
+    // Only blind recipients: the header says so, as RFC 5322 has it, instead of
+    // being missing (which spam filters count against a message). An empty group
+    // is no address, so nothing is delivered to it.
+    to: payload.to || (payload.cc ? undefined : 'undisclosed-recipients:;'),
     cc: payload.cc || undefined,
     bcc: payload.bcc || undefined,
     subject: payload.subject || '',
@@ -230,6 +237,9 @@ export async function sendMail(payload) {
     mail.headers['X-Auto-Response-Suppress'] = 'All';
   }
 
+  // A filter's redirect (server/redirectLoop.js).
+  if (/^[0-9a-f ]+$/.test(payload.redirectTrail || '')) mail.headers[redirectLoop.HEADER] = payload.redirectTrail;
+
   const prio = payload.priority || 'normal';
   if (prio !== 'normal') {
     mail.priority = prio; // nodemailer sets X-Priority / Importance
@@ -248,7 +258,7 @@ export async function sendMail(payload) {
   if (acc.type === 'graph') return tag(await sendMailGraph(acc, mail, payload, ownerUser));
   if (acc.type === 'jmap') return tag(await sendMailJmap(acc, mail, payload, ownerUser));
 
-  const t = await transporter(acc, ownerUser);
+  const t = await transporter(acc, ownerUser, from.email);
   const info = await t.sendMail(lockDown(mail));
 
   // Save a copy to the sending account's Sent folder via IMAP APPEND — but

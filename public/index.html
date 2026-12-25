@@ -413,6 +413,8 @@
       <button class="icon-btn small" id="btn-compose-enlarge" title="Enlarge" aria-label="Enlarge"><span class="app-icon" style="--icon:url(/images/enlarge.svg)" aria-hidden="true"></span></button>
       <button class="icon-btn small" id="btn-compose-close" title="Close" aria-label="Close"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
     </div>
+    <!-- Sent or discarded in another window meanwhile (js/draftFate.js). -->
+    <div class="compose-note" id="compose-note" role="status" hidden><span class="app-icon" style="--icon:url(/images/alert.svg)" aria-hidden="true"></span><span></span></div>
     <div class="compose-body" id="compose-body">
       <div class="compose-row c-from-row">
         <label for="c-from">From</label>
@@ -669,6 +671,7 @@
 <script src="/js/offlineDb.js"></script>
 <script src="/js/offline.js"></script>
 <script src="/js/outbox.js"></script>
+<script src="/js/bigBody.js"></script>
 <script src="/js/api.js"></script>
 <script src="/js/dialog.js"></script>
 <script src="/js/tasks.js"></script>
@@ -687,6 +690,9 @@
 <script src="/js/proofread.js"></script>
 <script src="/js/composeGuards.js"></script>
 <script src="/js/unreadFirst.js"></script>
+<script src="/js/plainText.js"></script>
+<script src="/js/draftFate.js"></script>
+<script src="/js/returned.js"></script>
 <script src="/js/folderDialogs.js"></script>
 <script src="/js/compose.js"></script>
 <script src="/js/eventTime.js"></script>

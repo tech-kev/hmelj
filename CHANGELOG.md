@@ -7,6 +7,52 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.6.0 — 2026-12-25
+
+### Snoozed mail that comes back stays on top in a coloured section, "Back from snooze", until you tick it off, star it, move it or delete it; reading alone does not file it. Works in every list layout, with an Undo and the `d` key
+
+### Invitations, changes, cancellations and replies that arrive by mail are applied to the calendar; the card in the message says what happened. Mail that fails sender checks is only offered, never applied by itself
+
+### Calendar: click an empty time to create an event, drag events to another time or day, end a repeat after a date or a count. Nobody is invited or told without being asked first
+
+### Column headers in the table layout sort the whole folder instead of the visible page, and a note says when only part of a folder is held locally
+
+### The same draft open in two windows or browsers is sent once; the second one asks
+
+### Scheduled mail that could not be sent stays under Scheduled with the reason
+
+### Click beside a dialog to close it. With text typed into it, it asks first; windows that show a code once stay open
+
+### Click an account's address in the sidebar to load its inbox
+
+### Phone and app: the account icons at the top right keep their place, the current one has a ring
+
+### Quiet hours: public holidays for Germany by state, for Slovenia, or none. Slovenian holidays that were switched on stay as they are
+
+### Run filters: a dialog explains what it does and lets you choose the folder and the filters; new mail is still filtered by itself
+
+### Android app 1.3.0: the status bar with clock and battery stays visible
+
+### Settings › Notifications says that removing a device from the list does not sign it out
+
+### Read receipts are written in the language of the interface
+
+### Messages in a window of their own can be answered, forwarded and deleted there
+
+### Sending with Bcc only, tables that stay readable in the plain text part, large attachments that no longer freeze the page
+
+### Adding a mailbox that is already there asks first
+
+### Fixed: a mail server that renumbers a folder could make an action reach the wrong message
+
+### Fixed: undo still works after the server was restarted in the middle of a large job
+
+### Fixed: buttons in a notification find a message that has been moved since
+
+### Fixed: forwarding filters between one's own addresses no longer loop
+
+### Fixed: snoozed mail in a shared account never came back
+
 ## 1.5.0 — 2026-12-24
 
 ### Messages open in the same window: the list uses the full width, a click opens the message in its place, and Back returns to where the list was. Existing users are switched once; right, below and a window of its own stay in Settings › Reading

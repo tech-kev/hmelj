@@ -84,6 +84,8 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
     replyTo: parsed.replyTo?.value || [],
     date: parsed.date || null,
     messageId: parsed.messageId || null,
+    // Only on a draft Hmelj wrote (server/draftFates.js).
+    draftId: rawHeaderValue(parsed.headerLines, 'x-hmelj-draft') || undefined,
     inReplyTo: parsed.inReplyTo || null,
     references: parsed.references || null,
     // Only in the header map: simpleParser has no `priority` of its own.
@@ -115,6 +117,7 @@ export async function parseMessage(source, flags, { authservId = '' } = {}) {
       auth: readAuthResults(parsed.headerLines, { authservId }),
       // What an auto-responder must check before answering (RFC 3834) — read
       // by server/outOfOffice.js#mayAnswer, never shown.
+      redirected: rawHeaderValue(parsed.headerLines, 'x-hmelj-redirected') || null, // server/redirectLoop.js
       autoSubmitted: rawHeaderValue(parsed.headerLines, 'auto-submitted') || null,
       precedence: rawHeaderValue(parsed.headerLines, 'precedence') || null,
       listId: rawHeaderValue(parsed.headerLines, 'list-id') || null,

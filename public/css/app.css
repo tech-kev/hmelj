@@ -2386,7 +2386,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 /* ---------- attachment viewer ---------- */
 .attach-viewer-backdrop {
   position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 300;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; outline: none;
 }
 .attach-viewer-bar {
   flex: 0 0 auto; display: flex; align-items: center; gap: 4px;
@@ -5593,6 +5593,97 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .f-row .row > b.grow { flex: 1 1 60%; }
 }
 
+/* ---------- messages back from a snooze (js/returned.js) ----------
+   A section of its own above the list: heading, tinted rows with a bar at the
+   left edge, a tick at the right that is always there, and a line that closes
+   it. The colour is --back, everywhere the message shows up. */
+:root { --back: var(--star); --back-ink: color-mix(in srgb, var(--back) 62%, var(--text)); }
+#msg-list .msg-returned-head {
+  list-style: none; display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 12px 14px 8px; color: var(--back-ink); font-size: calc(13px * var(--ui-scale));
+}
+#msg-list .msg-returned-head h2 { margin: 0; font-size: inherit; font-weight: 700; white-space: nowrap; }
+.msg-returned-head .app-icon { flex: 0 0 auto; font-size: calc(16px * var(--ui-scale)); }
+.msg-returned-n {
+  flex: 0 0 auto; min-width: 18px; padding: 0 6px; border-radius: 9px; text-align: center; font-weight: 600; line-height: 1.5;
+  background: color-mix(in srgb, var(--back) 20%, var(--surface));
+}
+.msg-returned-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+
+.m-returned {
+  display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; padding: 0 7px; border-radius: 9px; vertical-align: bottom;
+  background: color-mix(in srgb, var(--back) 20%, var(--surface)); color: var(--back-ink);
+  font-size: calc(12px * var(--ui-scale)); font-weight: 600; line-height: 1.55; text-decoration: none;
+}
+
+#msg-list-pane[data-layout] #msg-list .msg-row.returned { padding-right: 54px; }
+#msg-list-pane #msg-list .msg-row.returned {
+  position: relative;
+  background-color: color-mix(in srgb, var(--back) 9%, var(--surface)); border-left-color: var(--back);
+}
+#msg-list-pane #msg-list .msg-row.returned:is(.selected, .picked) { background-color: var(--accent-soft); }
+#msg-list-pane #msg-list .msg-row.mr.returned {
+  margin-bottom: 3px;
+  background-image: linear-gradient(var(--back), var(--back)); background-size: 4px 100%; background-repeat: no-repeat;
+}
+#msg-list-pane #msg-list .msg-row.mr.returned:hover {
+  background-image: linear-gradient(var(--back), var(--back)), linear-gradient(var(--hover), var(--hover)); background-size: 4px 100%, 100% 100%;
+}
+#msg-list .msg-row.mr.returned::before { content: none; }
+/* The hover strip keeps clear of the tick. */
+#msg-list .msg-row.mr.returned .mr-acts { right: 50px; background-color: transparent; background-image: none; }
+@container msglist (min-width: 680px) {
+  #msg-list .msg-row.mr.returned .mr-acts {
+    background: linear-gradient(var(--hover), var(--hover)), linear-gradient(color-mix(in srgb, var(--back) 9%, var(--surface)), color-mix(in srgb, var(--back) 9%, var(--surface)));
+  }
+  #msg-list .msg-row.mr.returned:is(.picked, .selected) .mr-acts { background: linear-gradient(var(--hover), var(--hover)) var(--accent-soft); }
+}
+.m-tick {
+  position: absolute; right: 9px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; padding: 0;
+  display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+  border: 1.5px solid var(--back); background: var(--surface); color: var(--back-ink); font-size: calc(18px * var(--ui-scale));
+}
+.m-tick::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
+.m-tick:hover { background: var(--back); color: var(--surface); }
+/* Rows that are one line high. */
+#msg-list-pane[data-layout="table"] .m-tick, #msg-list-pane[data-layout="small"] .m-tick { width: 28px; height: 28px; font-size: calc(15px * var(--ui-scale)); }
+@container msglist (min-width: 680px) { .msg-row.mr .m-tick { width: 30px; height: 30px; font-size: calc(16px * var(--ui-scale)); right: 12px; } }
+
+#msg-list .msg-returned-end { list-style: none; height: 0; margin: 10px 14px 8px; border-top: 2px solid var(--border); }
+#msg-list .msg-returned-end:has(+ .msg-day-head) { margin-bottom: 0; }
+#msg-list .msg-cols { list-style: none; position: sticky; top: 0; z-index: 2; margin-top: 10px; border-top: 1px solid var(--border); }
+
+#message-view > .mv-returned {
+  display: flex; align-items: center; gap: 10px; width: min(720px, calc(100% - 72px)); margin: -6px auto 16px; box-sizing: border-box;
+  padding: 8px 8px 8px 14px; border-radius: 12px; border-left: 4px solid var(--back);
+  background: color-mix(in srgb, var(--back) 12%, var(--surface)); color: var(--back-ink); font-size: calc(14px * var(--ui-scale));
+}
+.mv-returned > span { flex: 1; min-width: 0; }
+.mv-returned .app-icon { flex: 0 0 auto; }
+.mv-returned .btn-sm { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; background: var(--surface); color: var(--text); }
+.mv-returned .btn-sm:hover { background: var(--surface) linear-gradient(var(--hover), var(--hover)); }
+@media (min-width: 901px) {
+  .content:is(.pane-off, .pane-window) #message-view:not(.message-popout) > .mv-returned { width: min(880px, calc(100% - 96px)); }
+}
+@media (max-width: 900px) {
+  #msg-list-pane[data-layout] #msg-list .msg-row.returned { padding-right: 62px; }
+  .msg-row.returned .m-returned .app-icon { display: none; } /* the room is the subject's */
+  .m-tick, #msg-list-pane[data-layout="small"] .m-tick { width: 40px; height: 40px; right: 11px; font-size: calc(20px * var(--ui-scale)); }
+  #message-view > .mv-returned { width: calc(100% - 32px); }
+  .mv-returned .btn-sm { min-height: 44px; }
+}
+
+/* ---------- the message in its own window (message.html): what to do with it ---------- */
+.mv-popout-acts {
+  position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.mv-popout-acts .btn-sm { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; }
+.mv-popout-gone { padding: 48px 20px; text-align: center; color: var(--text-dim); }
+
+/* The newest message of a conversation does not fold: nothing follows it. */
+.mv-card:not(:has(~ .mv-card)) .mv-fold { display: none; }
+
 /* ===== Operation: dialogs, accounts, holidays, filters (SOF-215) ===== */
 /* The account whose folders are on screen: ringed avatar. Its whole head is
    lit instead while its tree is folded away (.active above). */
@@ -5696,3 +5787,33 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; user-selec
 .dialog .ce-ends input[type="number"] { width: 5.5em; flex: 0 0 auto; }
 #ce-count-row { display: inline-flex; align-items: center; gap: 8px; }
 .ce-ends [hidden], #ce-end-row[hidden] { display: none !important; }
+
+/* ===== Senden (SOF-214) =====
+   The line in the composer that says the draft went out in another window
+   (js/draftFate.js). In the flow, never over what is being written. */
+.compose-note {
+  display: flex; align-items: flex-start; gap: 10px; flex: 0 0 auto; margin: 8px 12px 0; padding: 9px 12px;
+  border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--text);
+  font-size: calc(13px * var(--ui-scale)); line-height: 1.4;
+}
+.compose-note[hidden], .compose-window.minimized .compose-note { display: none; }
+.compose-note .app-icon { flex: none; margin-top: 2px; color: var(--danger); }
+/* A toast says something in passing: it must not lie on Send or on the reply
+   field while it does. Over both it stands just above their bar, wherever that
+   is, and the tasks pill does the same on a wide window (on a phone it is not
+   there over a message or the composer). */
+body { --reply-bar: calc(76px + 14px * var(--ui-scale)); --send-bar: calc(48px + 16px * var(--ui-scale)); }
+body:has(#content #message-view:not([hidden]) > .mv-replybar:not([hidden])) .toast { bottom: calc(var(--reply-bar) + 12px + var(--sab)); }
+body:has(#compose-window:not([hidden]):not(.minimized)) .toast { bottom: calc(var(--send-bar) + 12px + var(--sab)); }
+@media (min-width: 901px) {
+  body:has(#compose-window.max:not([hidden]):not(.minimized)) .toast { bottom: calc(var(--send-bar) + 32px + var(--sab)); }
+  /* The toast is above the pill's own place then: the pill can stay in it. */
+  body.toast-up:has(#content.pane-right #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill,
+  body.toast-up:has(#compose-window:not([hidden]):not(.minimized)) .tasks-pill { bottom: calc(16px + var(--sab)); }
+  body:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 12px + var(--sab)); }
+  body.toast-up:has(#content:not(.pane-right) #message-view:not([hidden]) > .mv-replybar:not([hidden])) .tasks-pill { bottom: calc(var(--reply-bar) + 76px + var(--sab)); }
+}
+/* A scheduled message that failed: its row says why, and the count in the
+   sidebar stays red until somebody has dealt with it. */
+.sched-error, .no-account-state .no-account-kept { color: var(--danger); }
+.sidebar .tree-row.has-failed .f-count { background: var(--danger); color: var(--on-danger); }

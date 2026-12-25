@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-20261224101';
+const VERSION = 'hmelj-20261225101';
 const SHELL = [
   '/',
   '/index.html',
@@ -32,6 +32,7 @@ const SHELL = [
   '/i18n/de.json',
   '/i18n/fr.json',
   '/i18n/sl.json',
+  '/js/bigBody.js',
   '/js/api.js',
   '/js/dialog.js',
   '/js/timeField.js',
@@ -55,6 +56,8 @@ const SHELL = [
   '/js/analytics.js',
   '/js/tasks.js',
   '/js/proofread.js',
+  '/js/plainText.js',
+  '/js/draftFate.js',
   '/js/compose.js',
   // Before app.js, which calls Calendar.init() at boot: a missing precache
   // entry means the global is undefined offline and the whole app dies on that
@@ -73,6 +76,7 @@ const SHELL = [
   '/js/singlePane.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
+  '/js/returned.js',
   '/js/folderDialogs.js',
   '/js/advancedSearch.js',
   '/js/notifications.js',
@@ -537,16 +541,17 @@ async function handleCalendarClick(action, data) {
   return self.clients.openWindow('/?view=calendar');
 }
 
-/** A follow-up reminder (server/followUps.js): bring the app up on its Follow
- *  up list. An open window is told rather than replaced, the same way the
- *  calendar reminder above does it, so whatever the user was doing survives. */
-async function handleFollowUpClick() {
+/** A follow-up reminder (server/followUps.js) or a scheduled message that failed
+ *  (server/scheduledSend.js): bring the app up on that list. An open window is
+ *  told rather than replaced, the same way the calendar reminder above does it,
+ *  so whatever the user was doing survives. `view`: 'followup' | 'scheduled'. */
+async function openView(view) {
   const target = await appWindow();
   if (target) {
-    target.postMessage({ type: 'hmelj-open-followup' });
+    target.postMessage({ type: `hmelj-open-${view}` });
     return target.focus();
   }
-  return self.clients.openWindow('/?view=followup');
+  return self.clients.openWindow(`/?view=${view}`);
 }
 
 self.addEventListener('notificationclick', (e) => {
@@ -556,7 +561,8 @@ self.addEventListener('notificationclick', (e) => {
   const action = e.action; // '' for a plain tap; 'read'/'delete'/'snooze' for the action buttons above
   e.waitUntil((async () => {
     if (data.kind === 'calendar') return handleCalendarClick(action, data);
-    if (data.kind === 'followup') return handleFollowUpClick();
+    if (data.kind === 'followup') return openView('followup');
+    if (data.kind === 'scheduled') return openView('scheduled');
     if ((action === 'read' || action === 'delete') && folder && uid !== undefined) {
       try {
         // Only when we actually have one: '?account=undefined' is not the same

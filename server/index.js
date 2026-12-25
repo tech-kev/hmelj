@@ -12,7 +12,7 @@ import multer from 'multer';
 import { config } from './config.js';
 import { store, reconcileIdentities } from './store.js';
 import * as imap from './mailClient.js';
-import { sendMail, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
+import { sendMail, allRecipients, buildRaw, resolveIdentityAndAccount, invalidRecipients, sendRawMessage, assertComposePayload } from './smtpClient.js';
 import { buildMdn, receiptAddressOf } from './readReceipt.js';
 import { trustedDomains } from './trustedDomains.js';
 import { collapseQuotedHtml, anchorsIn } from './quoteCollapse.js';
@@ -28,6 +28,7 @@ import { runFilters } from './filters.js';
 import { followRename, forgetFolder, planFolderDelete } from './folderRename.js';
 import * as archive from './archive.js';
 import * as autoArchive from './autoArchive.js';
+import * as draftFates from './draftFates.js';
 import * as followUps from './followUps.js';
 import * as outOfOffice from './outOfOffice.js';
 import { OwnAddresses, domainsOf as catchAllDomainsOf, effectiveFrom, effectiveName, assertFrom } from './catchAll.js';
@@ -75,6 +76,8 @@ import * as jmapClient from './jmapClient.js';
 import * as imapClient from './imapClient.js';
 import * as scheduledSend from './scheduledSend.js';
 import * as snooze from './snooze.js';
+import * as returned from './returned.js';
+import { normalizeId, threadKeyFrom } from './threading.js';
 import * as exportLib from './export.js';
 import * as accountOverrides from './accountOverrides.js';
 import { currentUser, runAsAccount, runAsViewer, runWithAccount, userKey } from './session.js';
@@ -106,7 +109,6 @@ import '../public/js/listSort.js';
 import * as pushI18n from './pushI18n.js';
 import * as draftLinks from './draftLinks.js';
 import * as uidValidity from './uidValidity.js';
-import { normalizeId } from './threading.js';
 
 const reqLog = log.scope('http');
 const htmlLog = log.scope('html');
@@ -1203,7 +1205,18 @@ app.get('/api/accounts/allowed-hosts', (req, res) => res.json({ hosts: allowedMa
 // to start watching, changed monitoring settings, or one that's gone — so the
 // timer/IDLE-watcher set is re-planned right away instead of waiting for the
 // supervisor's next pass (see sync.js#reschedule).
-app.post('/api/accounts', wrap(async (req, res) => { const a = accounts.saveAccount(req.body); sync.reschedule(); res.json(a); }));
+app.post('/api/accounts', wrap(async (req, res) => {
+  // Not refused outright: two logins that only look alike do exist, so the
+  // wizard asks and sends `allowDuplicate` when the answer was yes.
+  const { allowDuplicate, ...input } = req.body || {};
+  const twin = allowDuplicate ? null : accounts.mailboxTwin(input);
+  if (twin) {
+    return res.status(409).json({ error: 'This mailbox is already connected', duplicate: { id: twin.id, label: twin.label, email: twin.email, disabled: !!twin.disabled } });
+  }
+  const a = accounts.saveAccount(input);
+  sync.reschedule();
+  res.json(a);
+}));
 app.put('/api/accounts/:id', requireOwnAccount, wrap(async (req, res) => {
   const id = req.params.id;
   const uKey = currentUser().userKey;
@@ -1226,6 +1239,7 @@ app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => {
   const others = granteesOf(req.params.id);
   accounts.deleteAccount(req.params.id);
   snooze.forgetAccount(req.params.id);
+  returned.forgetAccount(req.params.id);
   sync.reschedule();
   others.forEach(events.broadcastAccounts);
   res.json({ ok: true });
@@ -1480,14 +1494,14 @@ function unreadFirstOn({ q } = {}) {
 // unifiedMerge.js, mirroring unifiedLive's own merge-multiple-sources shape
 // above. With one group (the common no-shared-accounts case) this issues
 // exactly the one query the old code always issued — no behavior change.
-function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order = NEWEST_FIRST }) {
+function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order = NEWEST_FIRST, pins = null, pinsOnly = false }) {
   const need = page * pageSize;
   const threaded = conversationsOn({ q, unreadOnly, flaggedOnly });
   const unreadFirst = unreadFirstOn({ q });
   const groupResults = [];
   for (const [groupKey, groupAccounts] of groups) {
     groupResults.push(
-      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted, ...order })
+      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted, ...order, pins: pins?.filter((p) => p.ownerKey === groupKey), pinsOnly })
     );
   }
   const { sort, subjectOf } = order;
@@ -1495,6 +1509,29 @@ function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flagg
     unreadFirst,
     compare: ListSort.comparator(sort, { outgoing: box === 'sent', ...(subjectOf ? { subjectOf: (m) => subjectOf(m.subject, m.account?.id) } : {}) }),
   });
+}
+
+/**
+ * Puts the messages that came back from a snooze (server/returned.js) in front
+ * of the first page of a listing, wherever their date would have them.
+ *
+ * `body` is the listing WITHOUT them: the cache query leaves them out itself,
+ * a page read live from the mail server has them taken out here. `query` runs
+ * the same listing for the pinned ones only, so the unread filter, hidden
+ * folders and conversations apply to them as to every other row. `total` and
+ * the pages count the rest; `returnedTotal` says how many stand above it.
+ */
+function withReturned(body, pins, { page, accountId = null, query, live = false }) {
+  if (!pins.length) return body;
+  const since = (m) => m.returned?.since || 0;
+  const top = returned.mark(query(pins).messages, pins, { accountId, top: true }).sort((a, b) => since(b) - since(a));
+  let { messages, total } = body;
+  if (live) {
+    const pinned = new Set(pins.map((p) => JSON.stringify([p.accountId, p.folder, String(p.uid)])));
+    messages = messages.filter((m) => !pinned.has(JSON.stringify([m.account?.id || accountId, m.folder || pins[0].folder, String(m.uid)])));
+    total = Math.max(messages.length, total - top.length);
+  }
+  return { ...body, total, messages: page === 1 ? [...top, ...messages] : messages, returnedTotal: top.length };
 }
 
 // schedule.mutedFolderPairsFor, correct across owner-key groups — same
@@ -1938,8 +1975,12 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // folder's whole history — and it sent a real "why didn't it find yesterday's
   // mail?" hunt looking at the cache when the actual limit was folder scope.
   let scopeUsed = indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
+  // What came back from a snooze stands above the list. A search and the starred
+  // list are asked for something else, and there it keeps its place by date.
+  const pins = returned.pinsFor(currentUser().viewerKey, list.map((a) => ({ id: a.id, ownerKey: asTarget(a).ownerKey })));
+  const onTop = !q && !flaggedOnly;
   let result = cacheEligible
-    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order })
+    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null })
     : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
@@ -1952,8 +1993,12 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
     result = await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order });
     scopeUsed = 'inboxes';
   }
+  result = onTop ? withReturned(result, pins, {
+    page, query: (only) => queryUnifiedGrouped(groups, { box, page: 1, pageSize: only.length, q, unreadOnly, flaggedOnly, mutedPairs, pins: only, pinsOnly: true }),
+  }) : { ...result, messages: returned.mark(result.messages, pins) };
   res.json({
     total: result.total, page, pageSize, unified: true, messages: shortenSubjects(result.messages), scope: scopeUsed,
+    ...(result.returnedTotal ? { returnedTotal: result.returnedTotal } : {}),
     ...(result.incomplete ? { incomplete: true } : {}),
     ...(result.covered ? { covered: result.covered } : {}),
     ...searchGaps(q, list, { live: scopeUsed === 'inboxes' }),
@@ -4093,6 +4138,27 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   const wholeFolder = !!q && req.query.scope === 'folder-live';
   const needsLive = q ? !cache.bodySearchServable(q, [searchAcc]) : false;
   const indexAnswered = !needsLive && !!q && queryNeedsBodySearch(q);
+  // Back from a snooze: above the list, as in the unified view.
+  const pins = returned.pinsFor(currentUser().viewerKey, [{ id: searchAcc.id, ownerKey: currentUser().userKey }], { folder });
+  const onTop = !q && !flaggedOnly;
+  // The one listing both answers below are cut from.
+  const listed = (opts) => cache.queryFolder(currentUser().userKey, searchAcc.id, folder, {
+    unreadOnly, flaggedOnly, showDeleted: settings.showDeleted,
+    // Two different sets, on purpose. The LISTING reads this folder plus
+    // Sent, so a row can be drawn from the reply you sent; only threads
+    // with a message in THIS folder are listed (cache.js#pageThreads).
+    // The COUNT is over the whole conversation, so the number on a row is
+    // the number of messages that open from it — wherever they are filed.
+    threaded: conversationsOn({ q, unreadOnly, flaggedOnly }),
+    unreadFirst: unreadFirstOn({ q }),
+    ...order, outgoing,
+    threadFolders: listScopeFolders(searchAcc, currentUser().userKey, folder),
+    convoFolders: threadScopeFolders(searchAcc, currentUser().userKey, folder),
+    ...opts,
+  });
+  const place = (body, live = false) => (onTop
+    ? withReturned(body, pins, { page, accountId: searchAcc.id, live, query: (only) => listed({ page: 1, pageSize: only.length, pins: only, pinsOnly: true }) })
+    : { ...body, messages: returned.mark(body.messages, pins, { accountId: searchAcc.id }) });
   if (config.cacheEnabled && !needsLive && !wholeFolder) {
     const acc = searchAcc;
     const uKey = currentUser().userKey;
@@ -4101,22 +4167,10 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
       // starred view's subtree read) and this folder's server STATUS unread count
       // (for the completeness check further down).
       const folderRow = cache.getFolders(uKey, acc.id).find((f) => f.path === folder);
-      const cached = cache.queryFolder(uKey, acc.id, folder, {
-        page, pageSize, q, unreadOnly, flaggedOnly,
-        subtreeDelimiter: flaggedOnly ? (folderRow?.delimiter || '/') : null,
-        showDeleted: settings.showDeleted,
-        // Two different sets, on purpose. The LISTING reads this folder plus
-        // Sent, so a row can be drawn from the reply you sent; only threads
-        // with a message in THIS folder are listed (cache.js#pageThreads).
-        // The COUNT is over the whole conversation, so the number on a row is
-        // the number of messages that open from it — wherever they are filed.
-        threaded: conversationsOn({ q, unreadOnly, flaggedOnly }),
-        unreadFirst: unreadFirstOn({ q }),
-        ...order, outgoing,
-        threadFolders: listScopeFolders(acc, uKey, folder),
-        convoFolders: threadScopeFolders(acc, uKey, folder),
-        indexed: !!acc.searchIndex,
-      });
+      const cached = place(listed({
+        page, pageSize, q, subtreeDelimiter: flaggedOnly ? (folderRow?.delimiter || '/') : null,
+        indexed: !!acc.searchIndex, pins: onTop ? pins : null,
+      }));
       // The cache only ever holds this folder's newest syncBackfillLimit messages (see
       // store.js — 250 by default), not full history. A real search that comes up
       // completely empty here might just be older mail the cache never kept, not a
@@ -4133,7 +4187,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
       // after those 16 were read. Go live whenever the server says there is
       // more unread here than the cache can see.
       const statusUnseen = folderRow?.unseen;
-      const unreadIncomplete = unreadOnly && statusUnseen != null && statusUnseen > cached.total;
+      const unreadIncomplete = unreadOnly && statusUnseen != null && statusUnseen > cached.total + (cached.returnedTotal || 0);
       // Neither fallback applies to the starred view: going live would silently drop
       // the subfolders it just searched, answering a narrower question than the one
       // asked. Better to report only what the cache holds (this folder tree's newest
@@ -4155,6 +4209,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     const newest = await imap.listMessages(folder, { page: 1, pageSize: LIVE_SORT_MAX, query: q, unreadOnly, flaggedOnly });
     result = { ...newest, page, pageSize, ...livePage([newest], { page, pageSize, order, outgoing, accountId: searchAcc.id }) };
   }
+  result = place(result, true);
   res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }) });
 }));
 
@@ -4534,6 +4589,12 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // The same for an invitation that was answered from here.
   if (msg.invitation) msg.invitation = invitationView(msg);
   if (msg.attachments) msg.attachments = msg.attachments.map((a) => ({ ...a, filename: attachmentName(a) }));
+  // Which draft this is, however often it has been saved since — two windows on
+  // the same one must not both send it (server/draftFates.js).
+  if (folder === accounts.getAccount(currentUserAccountId())?.draftsFolder) {
+    msg.draftId = draftFates.idOf(msg);
+    draftFates.noteOpened(currentUser().userKey, msg.draftId, currentUserAccountId(), uid);
+  } else delete msg.draftId;
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4798,14 +4859,17 @@ app.post('/api/message/:folder/:uid/receipt', wrap(async (req, res) => {
   // the sender actually wrote to rather than whichever identity happens to be
   // the default.
   const identity = store.getIdentities().find((i) => i.accountId === acc.id) || null;
+  const lang = store.getSettings().language || 'en';
   const raw = buildMdn({
     to,
     from: identity?.email || acc.email,
     fromName: identity?.name || '',
     originalSubject: msg.subject,
     originalMessageId: msg.messageId,
-    originalDate: msg.date ? new Date(msg.date).toUTCString() : '',
+    originalDate: msg.date || null,
     originalTo: identity?.email || acc.email,
+    lang,
+    t: (key) => pushI18n.t(lang, key),
     messageId: `<mdn-${Date.now()}-${Math.random().toString(36).slice(2)}@hmelj>`,
   });
   await sendRawMessage({ accountId: acc.id, raw, to });
@@ -5201,8 +5265,17 @@ async function settleSourceCounts(uKey, acctId, folder, uids, removed) {
   else cache.adjustFolderCounts(uKey, acctId, folder, removed);
 }
 
+/** Thrown away by hand: a window that still has it open is told, and asked
+ *  before it sends it (server/draftFates.js). */
+function noteDraftsDiscarded(folder, uids) {
+  const { userKey: uKey, accountId } = currentUser();
+  if (folder !== accounts.getAccount(accountId)?.draftsFolder) return;
+  for (const draftId of draftFates.noteDiscarded(uKey, accountId, uids)) events.draftFate(uKey, accountId, { draftId, state: 'discarded', at: Date.now() });
+}
+
 async function moveAndMirror(folder, uids, target) {
   const result = await imap.moveMessages(folder, uids, target);
+  if (target === accounts.getAccount(currentUserAccountId())?.trashFolder) noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
@@ -5373,10 +5446,14 @@ app.post('/api/messages/:folder/snooze', wrap(async (req, res) => {
   // message by if its uid turns out to have changed under us.
   const before = new Map();
   if (config.cacheEnabled) {
-    for (const m of cache.getMessagesByUids(uKey, acc.id, folder, uids)) before.set(String(m.uid), m);
+    for (const m of cache.getMessagesByUids(uKey, acc.id, folder, uids)) {
+      before.set(String(m.uid), { ...m, messageId: cache.rawRow(uKey, acc.id, folder, m.uid)?.message_id });
+    }
   }
 
   const moved = await moveAndMirror(folder, uids, target);
+  // Snoozed once more: dealt with for now, until the new time.
+  const standing = returned.takeFor(viewerKey, acc.id, folder, uids);
   const out = [];
   // Reported once even when several messages were snoozed at once: the reason
   // is the same for all of them, and three identical toasts is noise.
@@ -5431,8 +5508,9 @@ app.post('/api/messages/:folder/snooze', wrap(async (req, res) => {
     out.push(snooze.remember(viewerKey, {
       accountId: acc.id,
       // For a shared account the mailbox is someone else's, and the wake has to
-      // run as its owner — see the field's comment in snooze.js.
-      ownerUsername: acc.shared ? acc.ownerUsername : currentUser().username,
+      // run as its owner — see the field's comment in snooze.js. Asked by key:
+      // the account record is the owner's own here and says nothing of sharing.
+      ownerUsername: listUsers().find((u) => userKey(u.username) === uKey)?.username || currentUser().username,
       fromFolder: folder,
       snoozeFolder: target,
       uid: landed !== undefined ? landed : null,
@@ -5442,6 +5520,7 @@ app.post('/api/messages/:folder/snooze', wrap(async (req, res) => {
       fromAddr: env.from?.address || '',
       fromName: env.from?.name || '',
       wakeAt: when,
+      returnedSince: standing.get(String(uid)) || null,
       ...calendar,
     }));
   }
@@ -5539,9 +5618,55 @@ app.post('/api/snoozed/:id/wake', wrap(async (req, res) => {
   const moved = await runAsAccount({ id: owner.id, username: owner.username }, rec.accountId,
     () => snoozeWakeMove(viewerKey, rec, { markUnread: false }), { purpose: 'snooze' });
   snooze.forget(viewerKey, rec.id);
+  // Fetched back by hand is not "came back": it takes its place by date. Only
+  // the Undo of a snooze that took it off the top of the list puts it there
+  // again, as it was.
+  if (req.body?.undo && rec.returnedSince && !moved.gone) {
+    returned.remember(viewerKey, {
+      accountId: rec.accountId, ownerUsername: rec.ownerUsername, folder: rec.fromFolder, uid: moved.uid,
+      messageId: moved.messageId || rec.messageId, starred: moved.starred, since: rec.returnedSince,
+    });
+  }
   await dropSnoozeCalendarEvent(viewerKey, rec);
   res.json({ ok: true, ...moved });
 }));
+
+/** Ticked off at the top of the list (server/returned.js), and its Undo. The
+ *  records are the caller's own, whoever the mailbox belongs to. */
+app.post('/api/returned/done', (req, res) => {
+  res.json({ ok: true, count: returned.settle(currentUser().viewerKey, req.body?.ids) });
+});
+app.post('/api/returned/restore', (req, res) => {
+  res.json({ ok: true, count: returned.restore(currentUser().viewerKey, req.body?.ids) });
+});
+
+/**
+ * Is a message held at the top of the list still in its folder, although the
+ * cache does not have it? Then its row is put back. Runs in the account's
+ * context (server/returned.js#recheck).
+ */
+async function returnedIsStillThere(rec) {
+  const read = async (uid) => {
+    const [flags] = uid == null ? [] : await imap.refreshFlags(rec.folder, [uid]);
+    if (!flags || flags.gone || flags.deleted) return null;
+    const msg = await imap.getMessage(rec.folder, uid);
+    const messageId = normalizeId(msg.messageId);
+    // After a rebuilt mailbox the same number can be another message.
+    return rec.messageId && messageId && messageId !== rec.messageId ? null : { uid, flags, msg, messageId };
+  };
+  const found = await read(rec.uid)
+    || (rec.messageId && imap.canFindByMessageId() ? await read(await imap.uidOfMessageId(rec.folder, rec.messageId)) : null);
+  if (!found) return false;
+  const { uid, flags, msg, messageId } = found;
+  const ownerKey = userKey(rec.ownerUsername);
+  const specialUse = cache.getFolders(ownerKey, rec.accountId).find((f) => f.path === rec.folder)?.specialUse || null;
+  cache.upsertMessages(ownerKey, rec.accountId, rec.folder, specialUse, [{
+    ...flags, uid, subject: msg.subject, from: msg.from?.[0] || null, to: msg.to || [], date: msg.date,
+    hasAttachment: !!msg.attachments?.some((a) => !a.inline), messageId,
+    threadKey: threadKeyFrom({ messageId: msg.messageId, inReplyTo: msg.inReplyTo, references: msg.references }),
+  }]);
+  return true;
+}
 
 /** Move one to a different time, leaving the message where it is. */
 app.patch('/api/snoozed/:id', wrap(async (req, res) => {
@@ -5582,6 +5707,8 @@ async function snoozeWakeMove(uKey, rec, { markUnread = true } = {}) {
   }
   if (uid == null) return { gone: true };
 
+  // Its row, before the move takes it out of the cache: see placeRow below.
+  const row = config.cacheEnabled ? cache.rawRow(ownerKey, rec.accountId, rec.snoozeFolder, uid) : null;
   // Held to the value it was noted under, unless it has just been looked up.
   const moved = await uidValidity.holdTo(rec.accountId, rec.snoozeFolder, uid === rec.uid && !stale() ? rec.uidv : null,
     () => moveAndMirror(rec.snoozeFolder, [uid], rec.fromFolder));
@@ -5611,9 +5738,15 @@ async function snoozeWakeMove(uKey, rec, { markUnread = true } = {}) {
   if (config.cacheEnabled) {
     try { await sync.syncFolderNow(ownerKey, accounts.getAccount(rec.accountId), rec.fromFolder); }
     catch (e) { log.debug(`Could not re-sync ${rec.fromFolder} after waking: ${e.message}`); }
+    // That sync reads the newest messages by DATE, and one that slept for three
+    // weeks may well not be among them.
+    if (row && landed !== undefined) {
+      const specialUse = cache.getFolders(ownerKey, rec.accountId).find((f) => f.path === rec.fromFolder)?.specialUse || null;
+      cache.placeRow(row, { folder: rec.fromFolder, uid: landed, specialUse, seen: markUnread ? false : null });
+    }
   }
   events.broadcastForAccount(ownerKey, rec.accountId);
-  return { uid: landed ?? null, folder: rec.fromFolder };
+  return { uid: landed ?? null, folder: rec.fromFolder, messageId: row?.message_id || rec.messageId || null, starred: row ? !!row.flagged : null };
 }
 
 /** Takes the calendar entry away again when a snooze ends early — the reminder
@@ -5653,6 +5786,7 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
   forgetDraftLink((table) => {
     for (const uid of req.body.uids || []) draftLinks.unlinkDraft(table, currentUserAccountId(), uid);
   });
+  noteDraftsDiscarded(folder, req.body.uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
@@ -5717,6 +5851,12 @@ async function dropPreviousDraft(previous, { count = true } = {}) {
   events.broadcastForAccount(userKey(ownerUser.username), acc.id);
 }
 
+/** Not sent after all (server/draftFates.js): the next try is an ordinary one,
+ *  and a window that said "already sent" stops saying it. */
+function releaseDraft(claim) {
+  if (draftFates.release(claim)) events.draftFate(claim.ownerKey, claim.accountId, { draftId: claim.draftId, state: 'open' });
+}
+
 async function saveDraft(payload, acc, previousUid) {
   const previous = previousDraft(payload, acc, previousUid);
   assertComposePayload(payload); // a 400 with a reason, not a TypeError 500 from Buffer.from
@@ -5738,7 +5878,10 @@ async function saveDraft(payload, acc, previousUid) {
     inReplyTo: payload.inReplyTo || undefined,
     references: payload.references || undefined,
     priority: ['high', 'low'].includes(payload.priority) ? payload.priority : undefined,
-    headers: payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : undefined,
+    headers: {
+      ...(payload.readReceipt ? { 'Disposition-Notification-To': fromEmail } : {}),
+      ...(draftFates.cleanId(payload.draftId) ? { [draftFates.HEADER]: payload.draftId } : {}),
+    },
     subject: payload.subject || '',
     html: payload.html || undefined,
     text: payload.text || undefined,
@@ -5775,6 +5918,7 @@ async function saveDraft(payload, acc, previousUid) {
     const { messages } = await imap.listMessages(acc.draftsFolder, { page: 1, pageSize: 1 });
     uid = messages[0]?.uid || null;
   }
+  draftFates.noteSaved(currentUser().userKey, payload.draftId, acc.id, uid);
   // Covers both callers below (manual/autosave via /api/drafts, and a
   // failed send's recovery copy via /api/send) with one line — currentUser()
   // resolves correctly either way: the /api/drafts route's ambient context
@@ -5822,6 +5966,9 @@ app.patch('/api/scheduled/:id', wrap(async (req, res) => {
 
 app.delete('/api/scheduled/:id', wrap(async (req, res) => {
   const payload = scheduledSend.cancel(currentUser().viewerKey, req.params.id);
+  // Taken back: whoever has the draft open somewhere may send it again.
+  releaseDraft(payload.draftClaim);
+  delete payload.draftClaim;
   res.json({ ok: true, payload });
 }));
 
@@ -5833,6 +5980,7 @@ scheduledSend.setHooks({
     const { acc, ownerUser } = resolveIdentityAndAccount(payload, { anyIdentity: true });
     return runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
   },
+  releaseDraft,
   markOriginal: async (original) => {
     const target = resolveOriginalTarget(original);
     if (target) await markOriginal(target);
@@ -6030,7 +6178,7 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
-  if (!payload?.to) return res.status(400).json({ error: 'Add at least one recipient' });
+  if (!allRecipients(payload)) return res.status(400).json({ error: 'Add at least one recipient' });
   // Refused NOW rather than when a queued send runs — see smtpClient.js#lockDown
   // for what a non-string body could make nodemailer do.
   try {
@@ -6053,10 +6201,37 @@ app.post('/api/send', wrap(async (req, res) => {
   // From the outbox of a device that was offline: it sends again whatever it got
   // no answer for, including a message that did arrive. Once is enough. Here and
   // not further up: a request refused above has sent nothing.
-  if (payload.sendKey) {
-    const key = String(payload.sendKey).slice(0, 100);
-    delete payload.sendKey;
-    if (!cache.claimFilterSend(currentUser().viewerKey, '', key, 'outbox')) return res.json({ queued: true, already: true });
+  const sendKey = payload.sendKey ? String(payload.sendKey).slice(0, 100) : '';
+  delete payload.sendKey;
+  if (sendKey && !cache.claimFilterSend(currentUser().viewerKey, '', sendKey, 'outbox')) return res.json({ queued: true, already: true });
+  // Resolved with the caller's own access, like originalTarget below.
+  const previous = previousDraft(payload, acc);
+  // Held back for a moment ("undo send"), see below.
+  const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
+  // The same draft may be open in a second window or on another device, and may
+  // have been sent there (server/draftFates.js). After the key above, so that the
+  // repetition of a send that did arrive is recognised as that; the key is given
+  // back when nothing is sent. Nothing between here and the three exits below
+  // may wait, or two windows could both get through.
+  const { resend } = payload;
+  delete payload.resend;
+  delete payload.draftClaim; // ours to say, never the browser's
+  payload.draftId = draftFates.cleanId(payload.draftId) || undefined;
+  if (payload.draftId) {
+    const home = previous || { acc, ownerUser };
+    const got = draftFates.claim(userKey(home.ownerUser.username), payload.draftId, {
+      state: payload.sendAt ? 'scheduled' : undoSeconds ? 'queued' : 'sending',
+      at: payload.sendAt ? Number(payload.sendAt) || Date.now() : Date.now(),
+      to: allRecipients(payload),
+      resend,
+    });
+    if (got.fate) {
+      if (sendKey) cache.releaseFilterSend(currentUser().viewerKey, '', sendKey, 'outbox');
+      return res.status(409).json({ error: draftFates.reason(got.fate), draftFate: got.fate });
+    }
+    payload.draftClaim = { ...got.claim, accountId: home.acc.id };
+    const fate = { draftId: payload.draftId, state: payload.sendAt ? 'scheduled' : 'sent', at: payload.sendAt ? Number(payload.sendAt) : Date.now() };
+    events.draftFate(payload.draftClaim.ownerKey, home.acc.id, fate);
   }
   // The Message-ID, minted now — before the message is held back, queued or
   // sent — so that whichever of the three exits below it takes, the id rides
@@ -6069,8 +6244,6 @@ app.post('/api/send', wrap(async (req, res) => {
     const domain = from.includes('@') ? from.split('@').pop().replace(/[^A-Za-z0-9.-]/g, '') : '';
     payload.messageId = `<${crypto.randomUUID()}@${domain || 'hmelj.local'}>`;
   }
-  // Resolved with the caller's own access, like originalTarget below.
-  const previous = previousDraft(payload, acc);
   // Only the values the composer offers; anything else means no reminder.
   if (!followUps.ALLOWED_DAYS.includes(Number(payload.followUpDays))) delete payload.followUpDays;
   // Resolved here, while the request's own ALS context is still the caller's —
@@ -6096,7 +6269,6 @@ app.post('/api/send', wrap(async (req, res) => {
   // the browser so the window is honoured even when the tab is closed a second
   // after Send: the message is already on the server's queue, and closing the
   // tab simply means nobody takes the offer.
-  const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
   if (undoSeconds > 0) {
     const rec = scheduledSend.schedule(currentUser().viewerKey, { ...payload, undo: true }, Date.now() + undoSeconds * 1000);
     await dropPreviousDraft(previous);
@@ -6106,7 +6278,13 @@ app.post('/api/send', wrap(async (req, res) => {
   }
 
   if (payload.sendAt) {
-    const rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt);
+    let rec;
+    try { rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt); }
+    catch (e) { // not a date, too far ahead: nothing is on its way
+      if (sendKey) cache.releaseFilterSend(currentUser().viewerKey, '', sendKey, 'outbox');
+      releaseDraft(payload.draftClaim);
+      throw e;
+    }
     // The draft this was composed from is finished with, exactly as it would be
     // after an immediate send.
     await dropPreviousDraft(previous);
@@ -6126,6 +6304,7 @@ app.post('/api/send', wrap(async (req, res) => {
   const ownerKey = userKey(ownerUser.username);
   try {
     const sent = await sendMail(payload);
+    draftFates.settle(payload.draftClaim, 'sent');
     // The reminder starts now that the message has really gone — and only
     // then: a send that failed leaves nothing to follow up on. Never allowed to
     // fail the send itself.
@@ -6155,10 +6334,11 @@ app.post('/api/send', wrap(async (req, res) => {
       level: 'error',
       category: 'send',
       message: `Could not send "${payload.subject || '(no subject)'}"`,
-      detail: `${e.message}\nTo: ${payload.to}\nSaved back to Drafts.`,
+      detail: `${e.message}\nTo: ${allRecipients(payload)}\nSaved back to Drafts.`,
       accountId: acc.id,
       accountLabel: acc.label,
     });
+    releaseDraft(payload.draftClaim);
     // Preserved exactly like a failed autosave would be — replacing the
     // compose window's own draft copy in place if it had one, never both a
     // stale draft AND a lost message.
@@ -6204,12 +6384,14 @@ sync.start();
 jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is
 // disabled — a scheduled message must still go out on a cache-less instance.
+draftFates.markInterrupted();
 scheduledSend.start();
 // Snoozed mail comes back on its own timer, for the same reason scheduled
 // sending has one: it must work whether or not the cache is enabled, so it does
 // not hang off the sync supervisor. The hook is what lets snooze.js move a
 // message without importing this file (a cycle) — see setHooks there.
 snooze.setHooks({ wakeMove: snoozeWakeMove });
+returned.setHooks({ isStillThere: returnedIsStillThere });
 snooze.start();
 // Same reasoning again: contact sync writes to DATA_DIR, not to the message
 // cache, so it has nothing to do with whether the cache is on.
