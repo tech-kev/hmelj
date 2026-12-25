@@ -15,7 +15,7 @@
 import * as imap from './mailClient.js';
 import * as cache from './cache.js';
 import * as userLog from './userLog.js';
-import { matches, isBlank, samePath } from './filters.js';
+import { wants, samePath } from './filters.js';
 import { isInArchive } from './scope.js';
 import { store } from './store.js';
 import { config } from './config.js';
@@ -34,19 +34,6 @@ export function archiveFilters(filters, accountId) {
     .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
 }
 
-/** filters.js#matches, reading the message's text only where the answer hangs
- *  on it: that is a download per message. */
-async function wants(msg, filter, textOf) {
-  const rules = (filter.rules || []).filter((r) => !isBlank(r));
-  const rest = rules.filter((r) => r.field !== 'content');
-  if (filter.match === 'always' || rest.length === rules.length) return matches(msg, filter);
-  if (rest.length) {
-    const sofar = matches(msg, { ...filter, rules: rest });
-    if (filter.match === 'any' ? sofar : !sofar) return sofar;
-  }
-  return matches(msg, filter, await textOf(msg));
-}
-
 /**
  * Where each message goes: [{ target, uids, add, remove, filter }], in the order
  * the messages were given. The first matching filter that moves decides the
@@ -63,7 +50,7 @@ export async function groupByTarget(uids, messages, filters, { folder, home, tex
     const flags = new Map();
     let target = home, by = null;
     for (const f of msg ? filters : []) {
-      if (!await wants(msg, f, textOf)) continue;
+      if (!await wants(msg, f, () => textOf(msg))) continue;
       const actions = f.actions || [];
       for (const a of actions) if (FLAG_ACTIONS[a.type]) flags.set(...FLAG_ACTIONS[a.type]);
       const to = actions.find((a) => a.type === 'move' && a.value && !samePath(a.value, folder))?.value;

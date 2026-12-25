@@ -1,9 +1,10 @@
-// Hmelj — what the background jobs of server/jobs.js actually do. Two kinds:
+// Hmelj — what the background jobs of server/jobs.js actually do. Three kinds:
 //
 //   mail         one operation (delete, move, flags, expunge) over many
 //                messages of one account, in chunks;
 //   unsubscribe  leaves many newsletters at once and, if asked, then deletes
-//                their mail.
+//                their mail;
+//   filters      the person's filters over everything in one folder.
 //
 // ── What the list shows meanwhile ────────────────────────────────────────────
 // The moment a job is started, its messages count as gone (or read, or unread),
@@ -25,8 +26,9 @@ import * as userLog from './userLog.js';
 import * as draftLinks from './draftLinks.js';
 import * as draftFates from './draftFates.js';
 import * as uidValidity from './uidValidity.js';
+import * as filterState from './filterState.js';
 import * as archiveRules from './archiveRules.js';
-import { noteFiled } from './filters.js';
+import { activeFilters, sendsMail, readsText, planMessage, noteFiled, samePath } from './filters.js';
 import { anchorsIn } from './quoteCollapse.js';
 import { store } from './store.js';
 import { config } from './config.js';
@@ -282,10 +284,10 @@ async function recover(ctx, key) {
 }
 
 /** For the start of a run: everything an earlier process left open. */
-async function recoverAll(ctx) {
+async function recoverAll(ctx, found = null) {
   let n = 0;
-  for (const { key } of ctx.items('intent')) {
-    try { n += await recover(ctx, key); }
+  for (const { key, op } of ctx.items('intent')) {
+    try { const here = await recover(ctx, key); n += here; found?.(op, here); }
     catch (e) { if (e.fatal) throw e; blog.warn('Could not find out what an interrupted step had done:', e.message); }
   }
   // Counted from what is there: the last figure may not have been saved.
@@ -297,7 +299,7 @@ async function recoverAll(ctx) {
 /** applyChunk with patience: a dropped connection or a busy server gets two
  *  more tries. Throws what the last one threw. `key` is the chunk's name in the
  *  job's items. */
-async function applyWithRetry(ctx, chunk, key) {
+async function applyWithRetry(ctx, chunk, key, delays = RETRY_DELAYS_MS) {
   let unread = null;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -309,9 +311,9 @@ async function applyWithRetry(ctx, chunk, key) {
         return { ...await applyChunk(chunk), unread };
       });
     } catch (e) {
-      if (e.fatal || e.renumbered || ctx.cancelled || attempt >= RETRY_DELAYS_MS.length) throw e;
+      if (e.fatal || e.renumbered || ctx.cancelled || attempt >= delays.length) throw e;
       blog.debug(`${chunk.op} in ${chunk.folder} failed (${e.message}), trying again`);
-      await sleep(RETRY_DELAYS_MS[attempt], ctx.signal);
+      await sleep(delays[attempt], ctx.signal);
       if (ctx.cancelled) throw e;
     }
   }
@@ -407,6 +409,9 @@ function chunksOf(groups, { op, target, add, remove, archive }) {
  * state: { cursor, redo: [chunk…], bad: [chunk…], undo, uidv: { folder: value } }
  * ------------------------------------------------------------------------- */
 
+/** "All of it" as a search every backend already has: older than next year. */
+const nextYear = () => new Date(Date.now() + 366 * 86400e3);
+
 const groupsOf = (job) => {
   if (!job.payload.resolve) return job.payload.groups || [];
   return jobs.items(job.id, 'groups')[0]?.groups || null;
@@ -446,8 +451,7 @@ jobs.register('mail', {
     const { payload, state, job } = ctx;
     if (payload.resolve && !groupsOf(job)) {
       const { kind, folder, before } = payload.resolve;
-      // "All of it" as a search every backend already has: older than next year.
-      const cutoff = kind === 'all' ? new Date(Date.now() + 366 * 86400e3) : new Date(before);
+      const cutoff = kind === 'all' ? nextYear() : new Date(before);
       const { uids, uidv } = await ctx.inAccount(async ({ ownerKey }) => ({
         uids: await imap.findOlderThan(folder, cutoff), uidv: uidValidity.current(ownerKey, job.accountId, folder),
       }));
@@ -744,6 +748,260 @@ jobs.register('unsubscribe', {
     }
   },
 });
+
+/* ---------------------------------------------------------------------------
+ * filters
+ *
+ * payload: { folder, filters } — the filters as they were when the person said
+ * go; none of them sends mail (filters.js#sendsMail).
+ *
+ * Which messages is settled ONCE, at the start: moving some of them would make
+ * the pages of a listing slip, and what arrives meanwhile is filtered by the
+ * sync. They are kept as an item ('groups', like a resolved `mail` job).
+ *
+ * Block by block: read the envelopes, work out what is to happen to each message
+ * (filters.js#planMessage), then do it for all messages with the same steps
+ * together. Only copying goes one by one — asked again after an answer that got
+ * lost, it would leave two.
+ *
+ * state: { cursor, again, renumbered, matched, moved, deleted, undo }
+ * items: 'failed' (messages a filter could not be applied to, tried again by a
+ * retry), 'copied' (copies made in a block that is not finished).
+ * ------------------------------------------------------------------------- */
+
+const BLOCK = 200;
+// With a rule about the text, messages have to be downloaded one by one: smaller
+// blocks, so that the progress moves.
+const BLOCK_WITH_TEXT = 25;
+
+const FILTER_OPS = {
+  move: ({ value }) => ({ op: 'move', target: value }),
+  delete: () => ({ op: 'delete' }),
+  markRead: () => ({ op: 'flags', add: [SEEN] }),
+  markUnread: () => ({ op: 'flags', remove: [SEEN] }),
+  star: () => ({ op: 'flags', add: [FLAGGED] }),
+};
+
+jobs.register('filters', {
+  summary: ({ state }) => ({
+    errors: state.errors || [], cancelling: !!state.cancelling,
+    matched: state.matched || 0, moved: state.moved || 0, deleted: state.deleted || 0,
+    undoable: state.undone ? 0 : (state.undo || 0), undone: !!state.undone,
+  }),
+
+  onSettled(job) {
+    const access = jobs.accessFor(job.userId, job.accountId);
+    if (access) events.broadcastForAccount(access.ownerKey, job.accountId);
+  },
+
+  // On from where it stopped, after what failed. Renumbered meanwhile: the uids
+  // are worth nothing, so from the beginning.
+  onRetry(job) {
+    if (!job.state.renumbered) return { ...job, state: { ...job.state, again: true } };
+    for (const kind of ['groups', 'failed', 'copied', 'intent']) jobs.removeItems(job.id, kind, jobs.items(job.id, kind).map((i) => i.key));
+    const { renumbered, cursor, again, uidv, ...state } = job.state;
+    return { ...job, state, total: 0, done: 0 };
+  },
+
+  async run(ctx) {
+    const { payload: { folder, filters }, state, job } = ctx;
+    const tick = mailTicker(() => jobs.accessFor(job.userId, job.accountId)?.ownerKey, job.accountId);
+    const sources = new Set(), targets = new Set();
+    const count = (what, n) => { state[what] = (state[what] || 0) + n; };
+    const final = (op, n) => { count(op === 'delete' ? 'deleted' : 'moved', n); count('matched', n); };
+
+    /** Something the whole block needs, with patience for a server that is away. */
+    const patiently = async (fn) => {
+      for (let attempt = 0; ; attempt++) {
+        try { return await fn(); } catch (e) {
+          if (e.renumbered) { state.renumbered = true; ctx.save(); }
+          if (e.renumbered || e.fatal || ctx.cancelled) throw e;
+          if (attempt >= RETRY_DELAYS_MS.length) throw Object.assign(e, { fatal: true });
+          await sleep(RETRY_DELAYS_MS[attempt], ctx.signal);
+          if (ctx.cancelled) throw e;
+        }
+      }
+    };
+    /** After a failure: is it this step, or is nobody there at all? The second
+     *  must not count hundreds of messages as failed. */
+    const orGiveUp = async (e) => {
+      if (e.fatal || e.renumbered || ctx.cancelled) throw e;
+      try { await ctx.inAccount(() => imap.folderStatus(folder)); } catch (x) { throw x.fatal ? x : e; }
+    };
+
+    if (!ctx.items('groups').length) {
+      const { uids, uidv } = await patiently(() => ctx.inAccount(async ({ ownerKey }) => ({
+        uids: await imap.findOlderThan(folder, nextYear(), { cap: MAX_MESSAGES }), uidv: uidValidity.current(ownerKey, job.accountId, folder),
+      })));
+      if (ctx.cancelled) return;
+      const list = [...new Set(uids)];
+      if (typeof list[0] === 'number') list.sort((a, b) => b - a); // newest first
+      ctx.putItem('groups', 'resolved', { groups: [{ folder, uids: list, uidv }] });
+    }
+    const { uids: all, uidv } = ctx.items('groups')[0].groups[0];
+    const failed = new Map(ctx.items('failed').map((i) => [i.key, i.uid]));
+    const redo = state.again ? [...failed.values()] : [];
+    state.cursor ??= 0;
+    const save = () => ctx.save({ total: all.length, done: state.cursor - failed.size, failed: failed.size - redo.length });
+    save();
+
+    const run = Date.now();
+    let step = 0;
+    const said = new Set();
+    // Steps the server has refused before: no more waiting, and once not one
+    // message got through (the folder is gone), no more trying each by itself.
+    const refused = new Set(), hopeless = new Set();
+
+    /** One failure per kind is told, not one per message. */
+    const complain = (s, e) => {
+      const key = JSON.stringify([s.filter, s.type, e.message]);
+      if (said.has(key)) return;
+      said.add(key);
+      ctx.noteError(e.message, s.filter);
+      return ctx.inAccount(({ ownerKey }) => userLog.record(ownerKey, {
+        level: 'error', category: 'filter', message: `Filter "${s.filter}": ${s.type} failed`,
+        detail: `${e.message}\nFolder: ${folder}`, accountId: job.accountId, accountLabel: job.accountLabel,
+      }));
+    };
+
+    /** One step for these messages. Returns the ones it could not be done to. */
+    const together = async (s, list) => {
+      const name = JSON.stringify([s.type, s.value]);
+      const act = async (part, delays) => {
+        const chunk = { ...FILTER_OPS[s.type](s), folder, uidv, uids: part.map((m) => m.uid) };
+        const key = `${run}-${step++}`;
+        const result = await applyWithRetry(ctx, chunk, key, delays);
+        count('undo', noteUndo(ctx, key, chunk, result));
+        sources.add(folder);
+        if (result.destination) targets.add(result.destination);
+        if (s.type === 'move' && result.uidMap) {
+          // Only what a sync could take for new mail is worth a note.
+          const recent = part.filter((m) => new Date(m.internalDate || m.date || 0) > Date.now() - filterState.MAX_CATCHUP_MS - 86400e3 && result.uidMap[m.uid] !== undefined);
+          await ctx.inAccount(() => noteFiled(s.value, Object.fromEntries(recent.map((m) => [m.uid, result.uidMap[m.uid]]))));
+        }
+        if (chunk.op !== 'flags') final(chunk.op, part.length);
+        save();
+        tick();
+      };
+      const lost = [];
+      for (let i = 0; i < list.length && !ctx.cancelled; i += CHUNK) {
+        const part = list.slice(i, i + CHUNK);
+        try { await act(part, refused.has(name) ? [] : undefined); continue; } catch (e) {
+          await orGiveUp(e);
+          refused.add(name);
+          if (part.length === 1 || hopeless.has(name)) { lost.push(...part); await complain(s, e); continue; }
+        }
+        // Refused as a whole: one bad message must not keep the others back.
+        let worked = 0;
+        for (const m of part) {
+          if (ctx.cancelled) break;
+          try { await act([m], []); worked++; } catch (e) { await orGiveUp(e); lost.push(m); await complain(s, e); }
+        }
+        if (!worked) hopeless.add(name);
+      }
+      return lost;
+    };
+
+    const copies = async (s, list) => {
+      const lost = [];
+      const made = new Set(ctx.items('copied').map((i) => i.key));
+      for (const m of list) {
+        if (ctx.cancelled) break;
+        const key = JSON.stringify([m.uid, s.filter, s.value]);
+        if (made.has(key)) continue;
+        try {
+          await inFolder(ctx, { folder, uidv }, async ({ ownerKey }) => {
+            const result = await imap.copyMessages(folder, [m.uid], s.value);
+            ctx.putItem('copied', key, { uid: m.uid });
+            noteFiled(s.value, result?.uidMap);
+            sync.noteLocalWrite(ownerKey, job.accountId, s.value);
+          });
+          targets.add(s.value);
+        } catch (e) { await orGiveUp(e); lost.push(m); await complain(s, e); }
+      }
+      return lost;
+    };
+
+    const readText = (uid) => async () => {
+      try {
+        const full = await inFolder(ctx, { folder, uidv }, () => imap.getMessage(folder, uid));
+        return full.text || full.html || '';
+      } catch (e) { await orGiveUp(e); return null; }
+    };
+
+    /** Returns the messages of the block that failed; null when stopped. */
+    const filterBlock = async (uids) => {
+      const messages = await inFolder(ctx, { folder, uidv }, async () => {
+        const list = await imap.getEnvelopes(folder, uids);
+        // Marked as deleted and not shown: not there, as for the newest 200.
+        return store.getSettings().showDeleted ? list : list.filter((m) => !m.deleted);
+      });
+      const plans = new Map(); // the steps -> the messages they are for
+      for (const m of messages) {
+        if (ctx.cancelled) return null;
+        const steps = await planMessage(folder, m, filters, readText(m.uid));
+        if (!steps.length) continue;
+        const key = JSON.stringify(steps);
+        if (!plans.has(key)) plans.set(key, { steps, list: [] });
+        plans.get(key).list.push(m);
+      }
+      const bad = [];
+      let kept = 0;
+      for (const { steps, list } of plans.values()) {
+        let left = list;
+        for (const s of steps) {
+          if (!left.length) break;
+          // What failed takes no further step: see the end of filters.js#runFilters.
+          const lost = new Set(await (s.type === 'copy' ? copies(s, left) : together(s, left)));
+          if (ctx.cancelled) return null;
+          bad.push(...lost);
+          left = left.filter((m) => !lost.has(m));
+        }
+        if (!['move', 'delete'].includes(steps.at(-1).type)) kept += left.length;
+      }
+      count('matched', kept);
+      return bad.map((m) => m.uid);
+    };
+
+    const size = filters.some(readsText) ? BLOCK_WITH_TEXT : BLOCK;
+    try {
+      await recoverAll(ctx, final);
+      while ((redo.length || state.cursor < all.length) && !ctx.cancelled) {
+        const again = redo.length > 0;
+        const block = again ? redo.slice(0, size) : all.slice(state.cursor, state.cursor + size);
+        const bad = await patiently(() => filterBlock(block));
+        if (!bad) break;
+        if (again) {
+          redo.splice(0, block.length);
+          for (const u of block) failed.delete(String(u));
+          jobs.removeItems(job.id, 'failed', block);
+        } else state.cursor += block.length;
+        for (const u of bad) { failed.set(String(u), u); ctx.putItem('failed', u, { uid: u }); }
+        const lost = new Set(bad);
+        jobs.removeItems(job.id, 'copied', ctx.items('copied').filter((i) => !lost.has(i.uid)).map((i) => i.key));
+        save();
+        tick();
+      }
+    } finally {
+      await settleFolders(ctx, sources, targets);
+    }
+  },
+});
+
+/** The person's filters over everything in `folder`. Called inside the request,
+ *  like the ones at the end of this file. */
+export function startFilters({ folder, filterIds = null }) {
+  const acc = accounts.currentAccount();
+  if (jobs.activeFor(currentUser().userId, acc.id).some((j) => j.type === 'filters' && samePath(j.payload.folder, folder))) {
+    throw Object.assign(new Error('Your filters are already going through this folder.'), { status: 409 });
+  }
+  const filters = activeFilters(filterIds).filter((f) => !sendsMail(f));
+  if (!filters.length) throw bad('None of these filters can run over all messages of a folder.');
+  return jobs.create({
+    userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'filters',
+    params: { folder }, payload: { folder, filters },
+  });
+}
 
 /** A sender is still counted as left while this much later nothing newer came;
  *  after that the newsletter evidently ignored it, and leaving again is right. */

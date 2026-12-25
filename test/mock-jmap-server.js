@@ -287,6 +287,7 @@ export function startMockJmap({ user = 'me@example.com', pass = 'secret', sessio
 
   return {
     state,
+    addEmail,
     async start() {
       await new Promise((r) => server.listen(0, '127.0.0.1', r));
       base = `http://127.0.0.1:${server.address().port}`;

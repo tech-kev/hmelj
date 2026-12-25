@@ -541,9 +541,9 @@ async function idsWhere(filter, { cap = 5000 } = {}) {
   return ids.slice(0, cap);
 }
 
-export async function findOlderThan(path, before) {
+export async function findOlderThan(path, before, { cap } = {}) {
   const inMailbox = await resolveFolderId(path);
-  return idsWhere({ inMailbox, before: new Date(before).toISOString() });
+  return idsWhere({ inMailbox, before: new Date(before).toISOString() }, { cap });
 }
 
 export async function emptyFolder(path) {
@@ -703,6 +703,14 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   return { total, page, pageSize, messages };
 }
 
+/** imapClient.js#getEnvelopes' contract. An id survives a move here, so one that
+ *  now lies in another folder is left out by its mailboxes. */
+export async function getEnvelopes(path, uids) {
+  const here = await resolveFolderId(path);
+  const list = await emailGet(uids, EMAIL_PROPS, { bodyProperties: ['name'] });
+  return list.filter((m) => m.mailboxIds?.[here]).map(toJmapEnvelope);
+}
+
 // How many of the newest messages listNewMessages re-reads — the same window,
 // and the same reasoning, as graphClient.js and ewsClient.js.
 const RECENT_WINDOW_SIZE = 50;
@@ -777,11 +785,6 @@ export async function refreshFlags(path, uids) {
       forwarded: kw(m, '$forwarded'),
       deleted: false,
     }));
-}
-
-/** imapClient.js#getEnvelopes' contract. */
-export async function getEnvelopes(path, uids) {
-  return (await emailGet(uids, EMAIL_PROPS, { bodyProperties: ['name'] })).map(toJmapEnvelope);
 }
 
 // ---------- single message ----------

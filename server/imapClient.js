@@ -1362,7 +1362,8 @@ async function describe(c, uids) {
 }
 
 /** The list fields of the given messages, whatever the cache holds of them. For
- *  archiveRules.js; every backend has one. Without the body structure, so
+ *  archiveRules.js and bulkJobs.js; every backend has one. One that has left the
+ *  folder is simply missing. Without the body structure, so
  *  `hasAttachment` says nothing here. */
 export async function getEnvelopes(path, uids) {
   if (!uids.length) return [];

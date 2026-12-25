@@ -1733,9 +1733,9 @@ export async function getEnvelopes(path, uids) {
     </m:ItemShape>
     <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
   </m:GetItem>`);
-  const parsed = xmlParser.parse(xml);
-  return asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage)
-    .flatMap((m) => (m.ResponseCode === 'NoError' ? itemsOf(m.Items) : [])).map((it) => toEwsEnvelope(it, acc, path));
+  const answers = asArray(xmlParser.parse(xml)?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
+  checkResponseCodesAllowingGone(answers, 'GetItem', uids);
+  return answers.flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
 }
 
 /** Neither Move nor Copy nor Delete need a ChangeKey — that's only for

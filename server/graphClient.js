@@ -437,9 +437,9 @@ async function idsIn(folderId, { filter = '', cap = 5000 } = {}) {
  * midnight of the chosen day, which makes the two agree: everything delivered
  * before that day starts.
  */
-export async function findOlderThan(path, before) {
+export async function findOlderThan(path, before, { cap } = {}) {
   const id = await resolveFolderId(path);
-  return idsIn(id, { filter: `receivedDateTime lt ${new Date(before).toISOString()}` });
+  return idsIn(id, { filter: `receivedDateTime lt ${new Date(before).toISOString()}`, cap });
 }
 
 export async function emptyFolder(path) {

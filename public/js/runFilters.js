@@ -4,12 +4,17 @@
 // that was there before the filter was, and it moves, deletes or forwards for
 // real — so it says what is about to happen and asks first, instead of going
 // over the open folder at a click.
+//
+// Two reaches: the newest 200 messages, while the dialog waits, or everything in
+// the folder, as a background task (js/tasks.js). The second leaves out filters
+// that forward or answer: over years of old mail that is a mass mailing. The
+// server skips them as well (server/bulkJobs.js#startFilters).
 /* global $, state, esc, escAttr, activeAccounts, ensureFolders, folderPathLabel,
-   loadMessages, loadFolders, isInArchive, Dialog, Settings, API, I18n, toast */
+   loadMessages, loadFolders, isInArchive, Dialog, Settings, API, I18n, Tasks, toast */
 const RunFilters = (() => {
   const ALL = 'all';
   const SEP = '\u001f'; // between account id and folder path; in neither of them
-  const t = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), I18n.t(key));
+  const t = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, () => v), I18n.t(key));
 
   /** The enabled filters that apply to one account, or to any of `accounts`. */
   const applying = (filters, accounts) => filters.filter((f) => f.enabled && (!f.accountId || accounts.some((a) => a.id === f.accountId)));
@@ -31,6 +36,9 @@ const RunFilters = (() => {
       .map((account) => ({ account, folder: place === ALL ? 'INBOX' : path, ids: applying(filters, [account]).filter((f) => picked.has(f.id)).map((f) => f.id) }))
       .filter((run) => run.ids.length);
   }
+
+  const does = (f, ...types) => (f.actions || []).some((x) => types.includes(x.type));
+  const sendsMail = (f) => does(f, 'redirect', 'reply');
 
   /** Mails, not hits: two filters can catch the same one. */
   function tally(applied) {
@@ -54,6 +62,16 @@ const RunFilters = (() => {
     if (go) Settings.open('filters');
   }
 
+  /** One task per mailbox; the panel shows them from here on. */
+  async function startTasks(runs) {
+    const refused = [];
+    for (const run of runs) {
+      try { Tasks.add(await API.runFiltersOverAll(run.folder, run.account.id, run.ids)); } catch (e) { refused.push([run.account.label, I18n.t(e.message)]); }
+    }
+    if (refused.length === runs.length) throw new Error(refused[0][1]);
+    if (refused.length) toast(refused.map((r) => r.join(': ')).join(' · '), 9000);
+  }
+
   async function open() {
     const accounts = activeAccounts();
     let filters;
@@ -74,6 +92,7 @@ const RunFilters = (() => {
     const chosen = new Map(); // filter id -> ticked by hand
     let running = null; // the dialog's root while it is up
     const place = (root) => root.querySelector('#rf-place').value;
+    const overAll = (root) => root.querySelector('#rf-scope').value === 'all';
     const placeAccounts = (root) => (place(root) === ALL ? accounts : accounts.filter((a) => a.id === place(root).split(SEP)[0]));
 
     // Over the Archive the filters for archiving start ticked, elsewhere the others.
@@ -83,20 +102,53 @@ const RunFilters = (() => {
     const paint = (root) => {
       const here = applying(filters, placeAccounts(root));
       const name = (id) => accounts.find((a) => a.id === id)?.label || '';
-      root.querySelector('#rf-list').innerHTML = here.map((f) => `<label class="rf-filter">
-          <input type="checkbox" value="${escAttr(f.id)}"${ticked(root, f) ? ' checked' : ''}>
+      const off = (f) => overAll(root) && sendsMail(f);
+      root.querySelector('#rf-list').innerHTML = here.map((f) => `<label class="rf-filter${off(f) ? ' rf-off' : ''}">
+          <input type="checkbox" value="${escAttr(f.id)}"${off(f) ? ' disabled' : ticked(root, f) ? ' checked' : ''}>
           <span class="rf-name" data-no-i18n>${esc(f.name || I18n.t('New filter'))}</span>
           ${accounts.length > 1 ? `<span class="rf-acct" data-no-i18n>${esc(f.accountId ? name(f.accountId) : I18n.t('All accounts'))}</span>` : ''}
           ${f.when === 'archive' ? `<span class="rf-note">${esc(t('on archiving'))}</span>` : ''}
-          ${f.actions?.some((x) => x.type === 'redirect' || x.type === 'reply') ? `<span class="rf-note">${esc(t('sends mail'))}</span>` : ''}
+          ${sendsMail(f) ? `<span class="rf-note">${esc(t(off(f) ? 'sends mail, so not over all messages' : 'sends mail'))}</span>` : ''}
         </label>`).join('') || `<p class="set-hint">${esc(t('No filter that is switched on applies to this account.'))}</p>`;
-      root.querySelector('#rf-all').hidden = here.length < 2;
+      root.querySelector('#rf-all').hidden = boxes(root).length < 2;
       paintAll(root);
     };
-    const boxes = (root) => [...root.querySelectorAll('.rf-filter input')];
+    const boxes = (root) => [...root.querySelectorAll('.rf-filter input:not(:disabled)')];
     const paintAll = (root) => {
       const on = boxes(root).filter((b) => b.checked).length;
       root.querySelector('#rf-all').textContent = t(on === boxes(root).length ? 'Select none' : 'Select all');
+      paintReach(root);
+    };
+
+    // How many messages a run over everything would check: asked for once per
+    // place, of the mail server, since the cache only knows the newest.
+    const counts = new Map(); // place -> number, null when nobody could say, or the promise
+    const countOf = (root) => {
+      const at = place(root);
+      if (!counts.has(at)) {
+        const boxesAt = at === ALL ? accounts.map((a) => [a.id, 'INBOX']) : [at.split(SEP)];
+        counts.set(at, Promise.all(boxesAt.map(([id, path]) => API.folderStatus(path, id)))
+          .then((all) => all.reduce((n, s) => n + s.total, 0)).catch(() => null)
+          .then((n) => { counts.set(at, Number.isFinite(n) ? n : null); if (root.isConnected) paintReach(root); }));
+      }
+      return counts.get(at);
+    };
+    /** What is about to be gone through, and that something will be deleted. */
+    const paintReach = (root) => {
+      const all = overAll(root);
+      const n = all ? countOf(root) : 0;
+      const counting = n instanceof Promise;
+      root.querySelector('#rf-reach').textContent = !all
+        ? t('Only the newest 200 messages of a folder are checked. Whatever a filter does — move, delete, forward — happens right away.')
+        : counting ? t('Counting the messages…')
+          : [n === null ? t('All messages in the folder are checked.') : n === 1 ? t('1 message is checked.') : t('{n} messages are checked.', { n: n.toLocaleString(I18n.lang()) }),
+            t('This goes on in the background, even when you close Hmelj, and can be stopped at any time.')].join(' ');
+      const on = picked(root);
+      const deleting = all ? usable.filter((f) => on.has(f.id) && does(f, 'delete')).map((f) => t('“{name}”', { name: f.name || I18n.t('New filter') })) : [];
+      const warn = root.querySelector('#rf-warn');
+      warn.hidden = !deleting.length;
+      warn.textContent = deleting.length ? t('Careful: every message that matches {names} will be deleted.', { names: deleting.join(', ') }) : '';
+      root.querySelector('.dialog-buttons .send-btn').disabled = counting;
     };
     const picked = (root) => new Set(boxes(root).filter((b) => b.checked).map((b) => b.value));
 
@@ -107,9 +159,15 @@ const RunFilters = (() => {
       <select id="rf-place" class="dialog-input" data-no-i18n>
         ${accounts.length > 1 ? `<option value="${ALL}"${start === ALL ? ' selected' : ''}>${esc(I18n.t('All inboxes'))}</option>${accounts.map((a) => `<optgroup label="${escAttr(a.label)}">${options(a)}</optgroup>`).join('')}` : options(accounts[0])}
       </select>
+      <label class="dialog-label rf-scope-label" for="rf-scope">${esc(t('Which messages'))}</label>
+      <select id="rf-scope" class="dialog-input" data-no-i18n>
+        <option value="newest">${esc(t('Newest 200'))}</option>
+        <option value="all">${esc(t('All messages in the folder'))}</option>
+      </select>
       <div class="rf-head"><span class="dialog-label" id="rf-which">${esc(I18n.t('Filters'))}</span><button type="button" class="link-btn" id="rf-all" data-no-i18n></button></div>
       <div class="rf-list" id="rf-list" role="group" aria-labelledby="rf-which"></div>
-      <p class="set-hint">${esc(t('Only the newest 200 messages of a folder are checked. Whatever a filter does — move, delete, forward — happens right away.'))}</p>`,
+      <p class="set-hint" id="rf-reach" aria-live="polite" data-no-i18n></p>
+      <p class="rf-warn" id="rf-warn" role="alert" data-no-i18n hidden></p>`,
     {
       okLabel: I18n.t('Run'),
       onOpen: (root) => {
@@ -120,6 +178,7 @@ const RunFilters = (() => {
           if (archive !== inArchive(root)) { archive = !archive; chosen.clear(); }
           paint(root);
         });
+        root.querySelector('#rf-scope').addEventListener('change', () => paint(root));
         root.querySelector('#rf-list').addEventListener('change', (e) => {
           chosen.set(e.target.value, e.target.checked);
           paintAll(root);
@@ -133,6 +192,7 @@ const RunFilters = (() => {
       getValue: (root) => plan(place(root), accounts, filters, picked(root)),
       validate: (root) => (picked(root).size ? '' : t('Choose at least one filter.')),
       submit: async (runs) => {
+        if (overAll(running)) return startTasks(runs);
         const ok = running.querySelector('.dialog-buttons .send-btn');
         const label = ok.textContent;
         ok.disabled = true;

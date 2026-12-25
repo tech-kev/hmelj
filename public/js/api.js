@@ -502,6 +502,8 @@ const API = {
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
   // `filterIds`: only these of the enabled filters; without it, all of them.
   runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds }),
+  /** Over every message of the folder: a background task (js/tasks.js). */
+  runFiltersOverAll: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds, all: true }),
 
   // Not account-scoped (see cache.js#suggestWord — one word index per Hmelj
   // login user, across every account) — no ?account= needed.
