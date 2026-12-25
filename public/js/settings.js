@@ -33,7 +33,7 @@ const Settings = (() => {
       { id: 'notifications', label: 'Notifications', icon: 'bell', sub: 'New mail, on this device and your others',
         keys: ['Send test notification', 'Your devices', 'Turn on', 'Push', 'Allow background activity'] },
       { id: 'scheduler', label: 'Scheduler', icon: 'mute', sub: 'When notifications stay quiet',
-        keys: ['Quiet hours', 'National holidays (Slovenia)', 'Add a custom holiday', 'Notifications', 'Mute'] },
+        keys: ['Quiet hours', 'Public holidays', 'Country', 'State', 'Add a custom holiday', 'Notifications', 'Mute'] },
       { id: 'security', label: 'Login', icon: 'key', sub: 'Password, app passwords and single sign-on',
         keys: ['Change password', 'Change username', 'Two-step verification', 'App passwords', 'Single sign-on', 'Recovery codes'] },
     ]],
@@ -2552,7 +2552,7 @@ const Settings = (() => {
     document.getElementById('f-add')?.addEventListener('click', () => {
       const f = {
         id: uid(), name: I18n.t('New filter'), enabled: true, match: 'all', accountId: defaultFilterAccountId(),
-        rules: [{ field: 'subject', op: 'contains', value: '' }], actions: [{ type: 'move', value: 'INBOX' }],
+        rules: [{ field: 'subject', op: 'contains', value: '' }], actions: [{ type: 'move', value: '' }],
       };
       filters.push(f);
       openFilterEditor(f.id, { isNew: true });
@@ -2571,8 +2571,8 @@ const Settings = (() => {
    *
    * The move target defaults to the account's Archive folder where it has one:
    * "do something about this sender" usually means "get it out of my Inbox",
-   * and pre-selecting the Inbox itself — what + Add filter does — would offer a
-   * filter that moves mail to where it already is.
+   * and pre-selecting the Inbox itself would offer a filter that moves mail to
+   * where it already is. Without an Archive the folder is left to choose.
    *
    * `rules` adds ready-made ones (the search panel, advancedSearch.js), and
    * `everyAccount` scopes the filter to all accounts instead of one.
@@ -2592,7 +2592,7 @@ const Settings = (() => {
       match: 'all',
       accountId: account ? account.id : everyAccount ? null : defaultFilterAccountId(),
       rules: rules.length ? rules : [{ field: 'subject', op: 'contains', value: '' }],
-      actions: [{ type: 'move', value: moveTo || account?.archiveFolder || 'INBOX' }],
+      actions: [{ type: 'move', value: moveTo || account?.archiveFolder || '' }],
     };
     filters.push(f);
     return openFilterEditor(f.id, { isNew: true });
@@ -2690,7 +2690,7 @@ const Settings = (() => {
     </div>`;
   }
 
-  function actionRow(a = { type: 'move', value: 'INBOX' }, accountId) {
+  function actionRow(a = { type: 'move', value: '' }, accountId) {
     const needsFolder = a.type === 'move' || a.type === 'copy';
     const needsText = a.type === 'redirect' || a.type === 'reply';
     return `<div class="action-row">
@@ -3473,7 +3473,7 @@ const Settings = (() => {
         const fixed = isProtectedFolder(f.path, foldersAccountId) ? `disabled title="${escAttr(I18n.t('Special folders cannot be renamed or deleted'))}"` : '';
         return `<div class="card"><div class="row">
         <span>${esc(f.path)}</span>
-        ${f.unseen != null ? `<span class="set-hint" style="margin:0">${f.total} msgs, ${f.unseen} unread</span>` : ''}
+        ${f.unseen != null ? `<span class="set-hint" style="margin:0">${esc(FolderDialogs.countText(f))}</span>` : ''}
         ${/* A real folder on the server — which is the point, so a snoozed
               message is gone from the Inbox in Outlook and on the phone too —
               but Hmelj's, not a mailbox you keep. Named here so renaming or
@@ -3560,12 +3560,14 @@ const Settings = (() => {
         catch (e) { toast('Create failed: ' + I18n.t(e.message)); }
       });
       body().querySelectorAll('.fo-del').forEach((b) => b.addEventListener('click', async () => {
-        if (!await Dialog.confirm(I18n.t(`Delete folder "${b.dataset.path}" and all its messages?`), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct))?.account); }); toast('Folder deleted'); }
-        catch (e) { toast('Delete failed: ' + e.message); }
+        const answer = await FolderDialogs.confirmDelete({ account: foldersAccount(), path: b.dataset.path, folders: folderList,
+          delimiter: folderDelimiter(foldersAccountId), isProtected: (p) => isProtectedFolder(p, foldersAccountId) });
+        if (!answer) return;
+        try { await withPickedAccount(async (acct) => { Object.assign(foldersAccount(), (await API.deleteFolder(b.dataset.path, acct, answer))?.account); }); toast('Folder deleted'); }
+        catch (e) { toast('Delete failed: ' + I18n.t(e.message)); if (answer.subfolders) withPickedAccount(async () => {}).catch(() => {}); }
       }));
       body().querySelectorAll('.fo-empty').forEach((b) => b.addEventListener('click', async () => {
-        if (!await Dialog.confirm(I18n.t(`Permanently delete ALL messages in "${b.dataset.path}"?`), { title: I18n.t('Empty'), okLabel: I18n.t('Empty'), danger: true })) return;
+        if (!await FolderDialogs.confirmEmpty({ accountId: foldersAccountId, path: b.dataset.path })) return;
         // The server works through it by itself; the pill says how far it is.
         try { await withPickedAccount(async (acct) => { Tasks.add(await API.emptyFolder(b.dataset.path, acct)); }); }
         catch (e) { toast('Empty failed: ' + e.message); }
@@ -3608,7 +3610,7 @@ const Settings = (() => {
 
   /* ---------- notification scheduler ----------
    * Per-account and per-folder notification schedules (server/schedule.js), plus the
-   * Slovenian holiday calendar (server/holidays.js) a schedule can opt into skipping.
+   * public holiday calendar (server/holidays.js) a schedule can opt into skipping.
    * Grid polarity (confirmed with the user, not guessed): the day/time grid is when TO
    * notify — a day left unchecked, or a time outside its range, stays quiet. Schedule
    * config lives directly on the account record (notificationSchedule,
@@ -3621,6 +3623,7 @@ const Settings = (() => {
   let schedulerFolderList = [];
   let schedulerHolidayYear = new Date().getFullYear();
   let schedulerHolidayList = [];
+  let schedulerRegion = null; // {country, state, states: [{code, name}]}, null while unknown
 
   const SCHED_DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
   /** A Monday-first list of seven, in the order the user's week runs
@@ -3665,11 +3668,11 @@ const Settings = (() => {
                 ${TimeField.html(d.from || '08:00', `class="sched-day-from" data-day="${key}" ${d.active ? '' : 'disabled'}`)}
                 <span>–</span>
                 ${TimeField.html(d.to || '18:00', `class="sched-day-to" data-day="${key}" ${d.active ? '' : 'disabled'}`)}
-              </div></div>`;
+              </div><p class="set-hint sched-same" data-day="${key}" role="status" hidden>${I18n.t('From and to are the same: this day stays quiet all day.')}</p></div>`;
             }).join('')}
           </div>
           <label class="mini-toggle" style="margin-top:10px">
-            <input type="checkbox" class="sched-skip-holidays" ${value.skipHolidays ? 'checked' : ''}> ${I18n.t('Skip Slovenian national holidays (work-free days)')}
+            <input type="checkbox" class="sched-skip-holidays" ${value.skipHolidays ? 'checked' : ''}> ${I18n.t('Stay quiet on public holidays (work-free days)')}
           </label>
         </div>
       </div>`;
@@ -3682,6 +3685,15 @@ const Settings = (() => {
     const modeSel = container.querySelector('.sched-mode');
     const gridWrap = container.querySelector('.sched-grid-wrap');
     modeSel.addEventListener('change', () => { gridWrap.hidden = modeSel.value !== 'scheduled'; });
+    // A window of no length is "never" to the server (schedule.js#inNotifyRange),
+    // which is not what somebody who typed 08:00–08:00 expects to have set.
+    const paintSame = () => container.querySelectorAll('.sched-same').forEach((hint) => {
+      const time = (which) => container.querySelector(`.sched-day-${which}[data-day="${hint.dataset.day}"]`);
+      const from = time('from');
+      hint.hidden = from.disabled || !TimeField.read(from) || TimeField.read(from) !== TimeField.read(time('to'));
+    });
+    paintSame();
+    container.addEventListener('change', paintSame);
     container.querySelectorAll('.sched-day-active').forEach((cb) => cb.addEventListener('change', () => {
       const day = cb.dataset.day;
       container.querySelector(`.sched-day-from[data-day="${day}"]`).disabled = !cb.checked;
@@ -3724,6 +3736,9 @@ const Settings = (() => {
     return { mode, days, skipHolidays: container.querySelector('.sched-skip-holidays').checked };
   }
 
+  /** The silence markers in the sidebar work from a copy of the calendar. */
+  function holidaysChanged() { ScheduleUtil.forgetHolidays(); ensureSilenceHolidays(); }
+
   async function renderScheduler() {
     if (!state.accounts.length) {
       body().innerHTML = `<p class="set-hint" style="grid-column:auto">No mail accounts yet.</p>`;
@@ -3738,6 +3753,8 @@ const Settings = (() => {
     catch (e) { toast('Cannot load folders: ' + e.message); schedulerFolderList = []; }
     try { schedulerHolidayList = await API.holidays(schedulerHolidayYear); }
     catch { schedulerHolidayList = []; }
+    schedulerRegion = await API.holidayRegion().catch(() => null);
+    if (tab !== 'scheduler') return; // another page was opened meanwhile
 
     body().innerHTML = `
       <div class="card" style="margin-bottom:14px"><div class="row">
@@ -3764,7 +3781,7 @@ const Settings = (() => {
             // the sidebar menu; this tab never creates one.
             const mutedUntil = ScheduleUtil.folderMutedUntil(account, f.path);
             return `<div class="card"><div class="row">
-              <span>${esc(f.path)}</span>
+              <span data-no-i18n>${esc(folderPathLabel(f, schedulerFolderList))}</span>
               <span class="spacer"></span>
               ${mutedUntil ? `<span class="set-hint" style="margin:0 10px 0 0">${iconHtml('bell-off')} ${I18n.t('muted until')} ${esc(fmtDate(mutedUntil))}</span>
               <button class="link-btn sch-folder-unmute" data-path="${escAttr(f.path)}">${I18n.t('Unmute')}</button>` : ''}
@@ -3776,8 +3793,13 @@ const Settings = (() => {
         </div>
       </div>
       <div class="card">
-        <div class="row" style="margin-bottom:8px"><b>${I18n.t('National holidays (Slovenia)')}</b></div>
-        <p class="set-hint" style="grid-column:auto;margin:0 0 10px">${I18n.t('Generated automatically each year (Easter is calculated). Toggle whether a holiday counts as work-free — a schedule with "Skip holidays" checked stays quiet on every work-free day below. Not in Slovenia? Add your own holidays below — enter a date once and it recurs every year automatically, just like the built-in ones.')}</p>
+        <div class="row" style="margin-bottom:8px"><b>${I18n.t('Public holidays')}</b></div>
+        <p class="set-hint" style="grid-column:auto;margin:0 0 10px">${I18n.t('A schedule with “Stay quiet on public holidays” ticked is silent on every day marked work-free below. Untick a day to be notified on it all the same.')}</p>
+        <div class="row hol-region">
+          <label>${I18n.t('Country')}${sel('sch-hol-country', [['none', I18n.t('No public holidays')], ['DE', I18n.t('Germany')], ['SI', I18n.t('Slovenia')]], schedulerRegion?.country || 'none')}</label>
+          ${schedulerRegion?.country === 'DE' ? `<label>${I18n.t('State')}${sel('sch-hol-state', [['', I18n.t('Nationwide holidays only')], ...schedulerRegion.states.map((x) => [x.code, x.name])], schedulerRegion.state)}</label>` : ''}
+        </div>
+        ${schedulerRegion?.country === 'DE' && !schedulerRegion.state ? `<p class="set-hint" style="grid-column:auto;margin:0 0 10px">${I18n.t('Choose your state to add its own holidays, Corpus Christi or All Saints for example.')}</p>` : ''}
         <div class="row" style="margin-bottom:10px">
           <label style="margin-right:8px">${I18n.t('Year')}</label>
           ${sel('sch-hol-year', [schedulerHolidayYear - 1, schedulerHolidayYear, schedulerHolidayYear + 1].map((y) => [y, y]), schedulerHolidayYear)}
@@ -3785,7 +3807,7 @@ const Settings = (() => {
         <div class="card-list">
           ${schedulerHolidayList.map((h) => `<div class="card"><div class="row">
             <span style="min-width:90px">${esc(dayOf(`${h.date}T00:00`))}</span>
-            <span>${esc(h.name)}${h.custom ? ` <span class="set-hint" style="margin:0">(${I18n.t('custom')})</span>` : ''}</span>
+            <span><span data-no-i18n>${esc(h.name)}</span>${h.custom || h.note ? ` <span class="set-hint" style="margin:0">(${I18n.t(h.custom ? 'custom' : h.note)})</span>` : ''}</span>
             <span class="spacer"></span>
             <label class="mini-toggle">
               ${h.custom
@@ -3827,6 +3849,20 @@ const Settings = (() => {
       catch (e) { toast('Save failed: ' + e.message); }
     });
 
+    const saveRegion = async () => {
+      try {
+        await API.saveHolidayRegion({ country: document.getElementById('sch-hol-country').value, state: document.getElementById('sch-hol-state')?.value || '' });
+        toast('Saved');
+        holidaysChanged();
+      } catch (e) { toast('Save failed: ' + e.message); }
+      const top = body().scrollTop, id = document.activeElement?.id;
+      await renderScheduler();
+      if (tab !== 'scheduler') return;
+      body().scrollTop = top;
+      if (id) document.getElementById(id)?.focus({ preventScroll: true });
+    };
+    document.getElementById('sch-hol-country').addEventListener('change', saveRegion);
+    document.getElementById('sch-hol-state')?.addEventListener('change', saveRegion);
     document.getElementById('sch-hol-year').addEventListener('change', (e) => { schedulerHolidayYear = +e.target.value; renderScheduler(); });
     body().querySelectorAll('.sch-hol-workfree').forEach((cb) => cb.addEventListener('change', async () => {
       // Full override map from every currently-rendered row that now differs from its
@@ -3837,20 +3873,20 @@ const Settings = (() => {
         const h = schedulerHolidayList.find((x) => x.date === c.dataset.date);
         if (h && c.checked !== h.workFreeDefault) overrides[c.dataset.date] = c.checked;
       });
-      try { await API.saveHolidayOverrides(overrides, schedulerHolidayYear); toast('Saved'); }
+      try { await API.saveHolidayOverrides(overrides, schedulerHolidayYear); toast('Saved'); holidaysChanged(); }
       catch (e) { toast('Save failed: ' + e.message); }
     }));
 
-    // Custom holidays: unlike the built-in Slovenian ones above, a custom entry's
+    // Custom holidays: unlike the built-in ones above, a custom entry's
     // workFree is its own field (no separate override map — see holidays.js's doc
     // comment on resolveHolidaysForYear), so this patches the entry directly.
     body().querySelectorAll('.sch-hol-custom-workfree').forEach((cb) => cb.addEventListener('change', async () => {
-      try { await API.patchCustomHoliday(cb.dataset.id, { workFree: cb.checked }); toast('Saved'); }
+      try { await API.patchCustomHoliday(cb.dataset.id, { workFree: cb.checked }); toast('Saved'); holidaysChanged(); }
       catch (e) { toast('Save failed: ' + e.message); cb.checked = !cb.checked; }
     }));
     body().querySelectorAll('.sch-hol-delete').forEach((btn) => btn.addEventListener('click', async () => {
       if (!await Dialog.confirm(I18n.t('Delete this custom holiday?'), { title: I18n.t('Delete'), okLabel: I18n.t('Delete') })) return;
-      try { await API.deleteCustomHoliday(btn.dataset.id); toast('Deleted'); renderScheduler(); }
+      try { await API.deleteCustomHoliday(btn.dataset.id); toast('Deleted'); holidaysChanged(); renderScheduler(); }
       catch (e) { toast('Delete failed: ' + e.message); }
     }));
     document.getElementById('sch-hol-add').addEventListener('click', async () => {
@@ -3866,7 +3902,7 @@ const Settings = (() => {
         name,
         workFree: document.getElementById('sch-hol-new-workfree').checked,
       };
-      try { await API.addCustomHoliday(data); toast('Saved'); renderScheduler(); }
+      try { await API.addCustomHoliday(data); toast('Saved'); holidaysChanged(); renderScheduler(); }
       catch (e) { toast('Save failed: ' + e.message); }
     });
 
@@ -3882,7 +3918,7 @@ const Settings = (() => {
       // Dialog.form() is called (Dialog.build() has already appended it to document.body
       // by then, even though the returned Promise itself hasn't resolved) rather than only
       // after the user clicks OK.
-      const formPromise = Dialog.form(I18n.t('Folder notification schedule') + ': ' + path, scheduleEditorHtml(current), {
+      const formPromise = Dialog.form(I18n.t('Folder notification schedule') + ': ' + folderPathLabel(schedulerFolderList.find((f) => f.path === path) || { path, name: path }, schedulerFolderList), scheduleEditorHtml(current), {
         wide: true,
         getValue: (r) => r,
       });
@@ -4011,12 +4047,16 @@ const Settings = (() => {
           everything: root.querySelector('#ap-all')?.checked !== false,
           pubIds: [...root.querySelectorAll('.ap-pub')].filter((b) => b.checked).map((b) => b.value),
         }),
+        // Without a collection picked it would be the opposite of what was meant:
+        // to the server an empty list is "all of them", which is what every password
+        // was before this choice existed — see appPasswords.create.
+        validate: (root) => {
+          const some = (sel) => [...root.querySelectorAll(sel)].some((b) => b.checked);
+          const nothing = !some('#ap-scope-cal, #ap-scope-card') || (root.querySelector('#ap-all')?.checked === false && !some('.ap-pub'));
+          return nothing ? I18n.t('Choose at least one thing for it to reach') : '';
+        },
       });
-    if (!vals || vals === 'cancel') return;
-    // Without a collection picked it would be the opposite of what was meant:
-    // to the server an empty list is "all of them", which is what every password
-    // was before this choice existed — see appPasswords.create.
-    if (!vals.scopes.length || (!vals.everything && !vals.pubIds.length)) { toast(I18n.t('Choose at least one thing for it to reach')); return; }
+    if (!vals) return;
     try {
       const { secret } = await API.createAppPassword(vals.label, vals.scopes, vals.everything ? [] : vals.pubIds);
       await loadAppPasswords();
@@ -4029,6 +4069,7 @@ const Settings = (() => {
       // on every platform; run() focuses and selects the first field for us, so
       // the common case is one keystroke.
       await Dialog.alert('', {
+        keep: true,
         title: I18n.t('Your new app password'),
         bodyHtml: `
           <p class="dialog-message">${esc(I18n.t('Copy it now — it is not stored in a form that can be shown again.'))}</p>
@@ -4100,6 +4141,7 @@ const Settings = (() => {
   function showRecoveryCodes(codes) {
     const list = codes.map((c) => `<li>${esc(c)}</li>`).join('');
     return Dialog.alert('', {
+      keep: true,
       title: I18n.t('Recovery codes'),
       bodyHtml: `<p class="set-hint" style="margin-top:0">${esc(I18n.t('Save these somewhere safe. Each one signs you in once if you lose your authenticator — this is the only time they are shown.'))}</p>
         <ul class="totp-codes">${list}</ul>
@@ -4138,6 +4180,7 @@ const Settings = (() => {
        ${error ? `<p class="set-hint" role="alert" style="color:var(--danger)">${esc(error)}</p>` : ''}`,
       {
         okLabel: I18n.t('Turn on'),
+        keep: true, // the key on screen is new every time, and the phone may have it already
         getValue: (root) => root.querySelector('#totp-code').value.trim(),
         onOpen: (root) => {
           // The URI carries the secret, so it is built by the server and only
@@ -5829,6 +5872,10 @@ const Settings = (() => {
   /** Add/edit one account preset. Resolves the saved preset, or null on cancel. */
   async function presetEditor(p = null) {
     const v = (x, d = '') => escAttr(x ?? d);
+    // The shipped presets' help is a catalogue text: read here in the user's
+    // language, and stored as it was unless somebody rewrites it, so everybody
+    // else goes on reading it in theirs.
+    const helpText = (typed) => (p?.helpText && typed === I18n.t(p.helpText).trim() ? p.helpText : typed);
     const bodyHtml = `<div class="wiz-grid">
       <div class="full"><label>Name</label><input id="pe-name" value="${v(p?.name)}" placeholder="My provider"></div>
       <div><label>IMAP server</label><input id="pe-ihost" value="${v(p?.imapHost)}" placeholder="imap.example.com"></div>
@@ -5837,7 +5884,7 @@ const Settings = (() => {
       <div><label>SMTP server</label><input id="pe-shost" value="${v(p?.smtpHost)}" placeholder="smtp.example.com"></div>
       <div><label>Port</label><input id="pe-sport" type="number" min="1" max="65535" value="${v(p?.smtpPort, 465)}"></div>
       <div class="full"><label class="mini-toggle"><input type="checkbox" id="pe-stls" ${!p || p.smtpTls !== false ? 'checked' : ''}> Use TLS (recommended)</label></div>
-      <div class="full"><label>Help text (shown to users in the wizard)</label><textarea id="pe-help" rows="2" style="width:100%">${esc(p?.helpText || '')}</textarea></div>
+      <div class="full"><label>Help text (shown to users in the wizard)</label><textarea id="pe-help" rows="2" style="width:100%" data-no-i18n>${esc(I18n.t(p?.helpText || ''))}</textarea></div>
       <div class="full"><label>Help link (optional)</label><input id="pe-helpurl" value="${v(p?.helpUrl)}" placeholder="https://…"></div>
     </div>`;
     const root = await Dialog.form(p?.id ? 'Edit preset' : 'Add preset', bodyHtml, { okLabel: I18n.t('Save'), wide: true, getValue: (r) => r });
@@ -5847,7 +5894,7 @@ const Settings = (() => {
       name: g('pe-name').value.trim(),
       imapHost: g('pe-ihost').value.trim(), imapPort: +g('pe-iport').value || 993, imapTls: g('pe-itls').checked,
       smtpHost: g('pe-shost').value.trim(), smtpPort: +g('pe-sport').value || 465, smtpTls: g('pe-stls').checked,
-      helpText: g('pe-help').value.trim(), helpUrl: g('pe-helpurl').value.trim(),
+      helpText: helpText(g('pe-help').value.trim()), helpUrl: g('pe-helpurl').value.trim(),
     };
     // Asked again with what was typed, not from the beginning.
     if (!input.name) { toast('Preset name is required'); return presetEditor({ ...input, id: p?.id }); }
@@ -6182,9 +6229,17 @@ const Settings = (() => {
       // reload. Settings reopens on the same page afterwards (see init) —
       // the change was made from here, so that is where the user is looking.
       // An editor with unsaved work is asked about first, as on closing;
-      // dismissing the question keeps the page, and the new language waits.
-      settleEditors().then((ok) => {
-        if (!ok) return;
+      // dismissing the question takes the language back as well: the page still
+      // speaks the old one, and the field must not claim otherwise.
+      settleEditors().then(async (ok) => {
+        if (!ok) {
+          const before = I18n.lang();
+          try { await saveServerSettings({ language: before }); } catch (e) { toast(I18n.t('Could not save that') + ': ' + e.message, 6000); return; }
+          draft.language = before;
+          const field = document.getElementById('s-lang');
+          if (field) { field.value = before; field.focus({ preventScroll: true }); }
+          return;
+        }
         try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
         AppUpdate.reload({ settled: true });
       });
@@ -6697,7 +6752,8 @@ const Settings = (() => {
       ${!davInfo.hasPassword ? `<p class="set-hint" style="grid-column:auto;color:var(--danger)">${
         esc(I18n.t('You will also need an app password — create one under Settings › Login. Your Hmelj password is not accepted for this.'))}</p>` : ''}
       ${pubs.length ? `<div class="set-hint" style="margin:0 0 8px">
-        ${esc(I18n.t('Server address'))}: <code>${esc(davInfo.baseUrl)}</code> · ${esc(I18n.t('Username'))}: <code>${esc(state.username)}</code>
+        ${esc(I18n.t('Server address'))}: <code>${esc(davInfo.baseUrl)}</code>
+        <button type="button" class="link-btn" id="dav-copy" title="${escAttr(I18n.t('Copy address'))}">${esc(I18n.t('Copy'))}</button> · ${esc(I18n.t('Username'))}: <code>${esc(state.username)}</code>
       </div>` : ''}
       ${!pubs.length ? `<p class="set-hint" style="grid-column:auto">${esc(I18n.t('Nothing published yet.'))}</p>` : `
       <div class="card-list">${pubs.map((p) => `
@@ -6714,6 +6770,10 @@ const Settings = (() => {
           esc(I18n.t('Some sources show only that the time is taken, with no details.'))}</div>` : ''}
         </div>`).join('')}</div>`}`;
 
+    document.getElementById('dav-copy')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(davInfo.baseUrl); toast(I18n.t('Copied')); }
+      catch { toast(I18n.t('Could not copy to clipboard')); }
+    });
     document.getElementById('dav-add-cal').addEventListener('click', () => editDavPublished(null, 'calendar'));
     document.getElementById('dav-add-card').addEventListener('click', () => editDavPublished(null, 'addressbook'));
     host.querySelectorAll('.dav-edit').forEach((b) => b.addEventListener('click', () =>
@@ -7023,6 +7083,17 @@ const Settings = (() => {
 
   async function saveSavedNow(btn) {
     collectSaved();
+    // The server drops an entry that searches for nothing, which from here looked
+    // like "saved" and was a deletion. Removing one has its own button.
+    const empty = savedSearches.find((sv) => !sv.query.trim());
+    if (empty) {
+      if (tab !== 'saved') switchTab('saved');
+      const field = body().querySelector(`[data-saved="${CSS.escape(empty.id)}"] .sv-query`);
+      field?.setAttribute('aria-invalid', 'true');
+      field?.focus();
+      toast(I18n.t('"{name}" needs something to search for. To delete it, use Remove.').replace('{name}', empty.name.trim() || I18n.t('Untitled')), 6000);
+      return false;
+    }
     if (btn) btn.disabled = true;
     try {
       // Adopt the server's normalised list (it drops empty queries and fills
@@ -7206,6 +7277,7 @@ const Settings = (() => {
     showPage(!narrow() || !!startTab);
     clearSearch();
     const activeBtn = paintActiveTab();
+    giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     document.getElementById('settings-modal').hidden = false;
     renderTab();
     body().scrollTop = 0;
@@ -7242,8 +7314,22 @@ const Settings = (() => {
     return choice !== 'save' || saveEditors(dirty);
   }
 
+  /** A click beside the window: the same as its X, except that the pages with a
+   *  form of their own (the account form, a password, the administration) ask
+   *  before what was typed there goes. Filters, contacts and the other editors
+   *  are asked about by close() itself. */
+  async function closeFromOutside() {
+    if (narrow()) return; // full screen there; the rest is the strip under the status bar
+    if (FORM_TABS.has(tab) && typedHere?.() && !await Dialog.discardTyped()) return;
+    close();
+  }
+  const FORM_TABS = new Set(['accounts', 'security', 'admin']);
+  let typedHere = null, giveFocusBack = null;
+
   function hide() {
     document.getElementById('settings-modal').hidden = true;
+    giveFocusBack?.();
+    giveFocusBack = null;
     // The font size previews while it is typed (see renderAppearance); put
     // the saved one back in case the last keystrokes never became a change.
     applyUiFont();
@@ -7283,7 +7369,7 @@ const Settings = (() => {
 
   /* ---------- search ----------
    * Finds pages and single fields by name, short help, the long explanation
-   * behind the `?`, and each page's extra words (TABS[].keys) — in the
+   * behind the `?`, the choices a field offers, and each page's extra words (TABS[].keys) — in the
    * language the app is shown in and in English, so either spelling finds it.
    * The simple pages are searched field by field: their markup is built by
    * plain functions from the draft, so the index is that markup, read back.
@@ -7307,7 +7393,9 @@ const Settings = (() => {
         if (!label) continue;
         const help = row.querySelector('.set-help')?.dataset.help || '';
         const sub = row.querySelector('.set-sub')?.textContent || '';
-        out.push({ tab: t.id, kind: 'field', label, text: [label, I18n.t(label), sub, help].join(' \u0001 ') });
+        // What there is to choose from: "Trash" finds the setting for deleting.
+        const options = [...row.querySelectorAll('option')].map((o) => o.textContent.trim()).filter(Boolean);
+        out.push({ tab: t.id, kind: 'field', label, options, text: [label, I18n.t(label), sub, help, ...options, ...options.map((o) => I18n.t(o))].join(' \u0001 ') });
       }
     }
     return out;
@@ -7344,7 +7432,8 @@ const Settings = (() => {
             // For a page hit found through one of its extra words, say which.
             const why = h.kind === 'tab' ? (h.keys.find((k) => fold(k).includes(needle) || fold(I18n.t(k)).includes(needle)) || '') : '';
             const main = h.kind === 'field' ? I18n.t(h.label) : I18n.t(meta.label);
-            const sub = h.kind === 'field' ? I18n.t(meta.label) : (why ? I18n.t(why).replace(/^\+\s*/, '') : '');
+            const option = h.kind === 'field' && !fold(main).includes(needle) ? h.options.find((o) => fold(o).includes(needle) || fold(I18n.t(o)).includes(needle)) : '';
+            const sub = h.kind === 'field' ? I18n.t(meta.label) + (option ? ` · ${I18n.t(option)}` : '') : (why ? I18n.t(why).replace(/^\+\s*/, '') : '');
             return `<button type="button" class="set-nav-item set-hit" role="listitem" data-tab="${h.tab}"${h.kind === 'field' ? ` data-field="${escAttr(h.label)}"` : ''}>
               <span class="set-nav-ic">${iconHtml(meta.icon)}</span>
               <span class="set-hit-text"><span class="set-nav-label" data-no-i18n>${esc(main)}</span>${sub ? `<span class="set-hit-sub" data-no-i18n>${esc(sub)}</span>` : ''}</span>
@@ -7452,6 +7541,8 @@ const Settings = (() => {
     document.getElementById('btn-settings-close').addEventListener('click', close);
     document.getElementById('btn-settings-close-nav').addEventListener('click', close);
     document.getElementById('btn-settings-back').addEventListener('click', backToList);
+    typedHere = Dialog.watchTyping(body());
+    Dialog.onOutsideClick(document.getElementById('settings-modal'), closeFromOutside);
     // Crossing the phone breakpoint with Settings open (rotating a tablet):
     // a desktop always shows both panes, a phone the page it was on.
     matchMedia('(max-width: 900px)').addEventListener('change', () => showPage(true));

@@ -322,21 +322,20 @@ export function planWrite({ detail, scope, next, master, folderId, deleting = fa
   }
 
   if (!master?.id) throw Object.assign(new Error('The repeating event this belongs to could not be found on the server.'), { status: 409 });
+  if (scope === 'all' && deleting) return [{ op: 'delete', id: master.id }];
+  const zone = next?.zone || next?.clock || detail.zone || 'UTC';
+  const oldRule = recur.fromEws(master.recurrence);
+  const masterStart = Date.parse(toDate(master.start, detail.allDay)?.iso) || detail.start;
   if (scope === 'all') {
-    return deleting
-      ? [{ op: 'delete', id: master.id }]
-      : [{ op: 'update', id: master.id, fields: fieldsFor(next, { wasRecurring: true, prev: detail }) }];
+    return [{ op: 'update', id: master.id, fields: fieldsFor(recur.wholeSeries({ detail, next, masterStart, oldRule, zone }), { wasRecurring: true, prev: detail }) }];
   }
 
   // "This and everything after it": Exchange has no split operation either, so
   // the old series is capped the day before and a new one carries the change
   // forward. Capped FIRST, or both series cover this occurrence's day and every
   // subscriber sees it twice until the second write lands.
-  const zone = next?.zone || detail.zone || 'UTC';
-  const oldRule = recur.fromEws(master.recurrence);
   const capped = oldRule ? recur.cappedBefore(oldRule, detail.start, zone) : null;
   if (!capped) throw Object.assign(new Error('That repeating event does not state a rule Hmelj can split.'), { status: 400 });
-  const masterStart = Date.parse(master.start) || detail.start;
 
   const ops = [{
     op: 'update', id: master.id,
@@ -351,7 +350,7 @@ export function planWrite({ detail, scope, next, master, folderId, deleting = fa
       // nothing.
       start: next.start ?? detail.start,
       end: next.end ?? detail.end,
-      rrule: next.rrule !== undefined ? next.rrule : oldRule,
+      rrule: recur.restOfRule({ detail, next, masterStart, oldRule, zone }),
     }) });
   }
   return ops;

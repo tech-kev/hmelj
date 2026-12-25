@@ -23,6 +23,7 @@
 import http from 'http';
 import crypto from 'crypto';
 import { URL } from 'url';
+import { startMockCalendar } from './mock-graph-calendar.js';
 
 const now = Date.now();
 const iso = (offsetMin) => new Date(now - offsetMin * 60000).toISOString();
@@ -123,6 +124,7 @@ export function startMockGraph(port = 3077) {
     batchCalls: 0,
   };
 
+  const calendar = startMockCalendar(mkId);
   const contacts = [
     { displayName: 'Ana Novak', emailAddresses: [{ name: 'Ana Novak', address: 'ana@example.com' }] },
     { displayName: 'Bo Kovač', emailAddresses: [{ name: 'Bo', address: 'bo@example.com' }, { name: 'Bo work', address: 'bo@firma.si' }] },
@@ -230,6 +232,9 @@ export function startMockGraph(port = 3077) {
       folders.delete(f.id);
       return { status: 204, body: null };
     }
+
+    const fromCalendar = calendar.handle(method, p, q, bodyText);
+    if (fromCalendar) return fromCalendar;
 
     // ---- messages ----
     if (method === 'GET' && (m = /^\/me\/mailFolders\/([^/]+)\/messages$/.exec(p))) {
@@ -396,6 +401,7 @@ export function startMockGraph(port = 3077) {
       state,
       folders,
       messages,
+      calendar,
       ids: { inboxId, sentId, draftsId, trashId, junkId, archiveId, projectsId, nestedId },
       addMessage,
       base: `http://127.0.0.1:${port}`,

@@ -109,7 +109,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Find in message** (Ctrl/Cmd+F), live match count, without modifying the message
 - **Sender verification** — the SPF/DKIM/DMARC result your own server recorded: a quiet chip when the checks pass, a warning when a message claims a domain it may not use, or wears a contact's name over a different address. Mail nobody checked is left unmarked rather than treated as suspect
 - **Tell the name check it is wrong** — a ticketing system that sends as *Name Surname &lt;service-desk@firma.si&gt;* is character for character the shape the spoofed-name warning exists to catch. **This sender is fine** adds that address to an allowlist and the warning stops, for that address only
-- **Calendar invitations** — accept, tentative or decline, with or without a reply
+- **Calendar invitations** — accept, tentative or decline, with or without a reply; the answer puts the event in your calendar or takes it out, and the organiser's later changes and cancellations follow on their own. An invitation you have not answered is never added by itself
 - **Read receipts** — asked for and answered on your terms, never automatically
 - **Print · View headers · Save as EML · Open in a new view**
 
@@ -136,7 +136,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Spam and Archive** in one gesture, with the return trip remembered per message
 - **☀ Today** — one page with today's events, follow-ups that came due, snoozed mail coming back and the unread mail since midnight
 - **📎 Attachments** — every attachment of the mail Hmelj has downloaded, by type (PDF, documents, spreadsheets, images…), sortable and searchable as you type, opening in the same viewer as the reading pane
-- **Add to calendar** from any message — the event editor opens with the date and time the message mentions (English and Slovenian), its people as attendees, and a note of where it came from
+- **Add to calendar** from any message — the event editor opens with the date and time the message mentions (English and Slovenian) and a note of where it came from; nobody is invited unless you add them
 - **Select mode** (click the avatar, Ctrl+click a row, Shift+click for a whole run, or select by read/unread/star, a page or the whole list), swipe gestures, right-click menus, undo on destructive actions — including deleting or moving a whole selection
 - **Attachments** — preview overlay for images/PDF/audio/video and Word/Excel documents, or *Download all* as one zip
 - **Search options** — a form behind the slider icon in the search box, with sender, subject, size, date and folder, that writes the query for you
@@ -150,23 +150,23 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Drag and drop** — drop one message or a whole selection on a folder to move it
 - **Large jobs run in the background** — deleting or moving hundreds of messages shows its progress and does not block anything
 - **Subject rules** — shorten machine-generated subjects in the list and in notifications, without touching what is on the server
-- **Folders** — one stack per account with the full tree to any depth, hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
+- **Folders** — one stack per account with the full tree to any depth (its name opens the Inbox, the arrow folds it), hide per folder, unread counters, and **create, rename, delete, empty, mute or mark-read straight from a folder's right-click menu** in the sidebar. A new subfolder is nested with that account's own separator, not an assumed one
 - **Archive by date** — *Archive before…* on any folder asks for a date, tells you how many messages that is, and then moves them. Or set **auto-archive** per account and mail older than N days leaves the Inbox once a day on its own, logged each time. Mail that arrived *on* the date you pick stays
 
 ### Calendar & contacts
 - **Calendars from anywhere** — CalDAV, Google, Microsoft 365, Exchange, or one that lives in Hmelj itself, all in one month/week/day/agenda view
-- **Create and edit** — repeats, all-day events, attendees, time-zone-correct display, and *Add to calendar* straight from a message
+- **Create and edit** — click an empty day or hour to start there, drag an event to another day or time with the mouse, repeats that end never, on a date or after so many times, all-day events, attendees, time-zone-correct display, and *Add to calendar* straight from a message
 - **Reminders** delivered as push, whether or not Hmelj is open
 - **Contacts** — address book, learned from the mail you actually send, sortable by name or address and filterable (*Without a name*, *Same name several addresses*, local vs synced) for going through it quickly, with vCard import, a direct pull from Microsoft or Exchange, and a **CSV importer you point at your own columns** — pick which is name, surname and e-mail over a live preview, so any company export goes in, not only a Google-shaped one
 - **Contact groups** — name a set of addresses, then type that name into To, Cc or Bcc; Hmelj puts the people in when the message goes out. Backspace at a recipient boundary takes the whole name, group or person, the way Outlook does
-- **Colours that mean something** — a colour per calendar and, over it, a colour per event, so one *Bins* calendar can carry paper in blue and plastic in yellow
+- **Colours that mean something** — a colour per calendar and, over it, a colour per event or for a single date of a series, so one *Bins* calendar can carry paper in blue and plastic in yellow
 - **Hmelj as a CalDAV/CardDAV server** — subscribe a phone or another app, with per-device app passwords and busy-only sharing. A password can be limited to **particular published collections**, so somebody can have the family calendar and nothing else; whatever you publish keeps its colours on the way out
 
 ### Notifications
 - **Web Push (VAPID)** for browsers and PWAs, working with Hmelj fully closed, with no keys to set up
 - **Android push** over the app's own connection to your server (Firebase is optional), with *Mark as read* / *Delete* on the notification and an unread badge
 - **A status line and a test per device** — Settings › Notifications says whether this device is notified, and if not, why ([how-to, German](docs/benachrichtigungen.md))
-- **Quiet hours** per account and per folder, with weekday selection and a holiday calendar
+- **Quiet hours** per account and per folder, with weekday selection and a public holiday calendar (Germany nationwide or by state, Slovenia, or just your own dates)
 - **Mute a folder** for an hour, until morning, or until a time you pick
 - **Per-device** — see and remove every registered device
 

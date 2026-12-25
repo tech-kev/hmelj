@@ -448,6 +448,11 @@ const Notifications = (() => {
     }).join('');
     host.querySelectorAll('.nt-remove').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('.nt-dev').dataset.id;
+      // Another device is not asked: it registers again the next time Hmelj is
+      // opened there. Said before, not found out afterwards.
+      if (id !== mine && !await Dialog.confirm(
+        `${describe(devices.find((d) => d.id === id))}\n\n${t('This device gets no notifications until Hmelj is opened on it again: then it puts itself back on the list. To keep it off, log out of Hmelj on that device.')}`,
+        { title: t('Remove device from the list?'), okLabel: t('Remove'), danger: true })) return;
       b.disabled = true;
       try {
         // Taking this very device off the list means "not here": without

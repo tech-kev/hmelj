@@ -96,6 +96,31 @@ try {
   await sync(); await sleep(300);
   ok(dev.got.length === 1, 'and once');
 
+  console.log('its buttons, pressed after the message has moved');
+  {
+    const q = `account=${acc.id}`;
+    const boxes = () => Object.fromEntries(['INBOX', 'INBOX.Filed', 'Trash'].map((f) => [f, imap.server.getMailbox(f).messages]));
+    const { uid, messageId } = p.data;
+    ok(/@test\.local/.test(messageId || ''), 'the notification names the message itself, not only its place', JSON.stringify(p.data));
+    // As another program would: Hmelj has not looked since, and by then another
+    // message has the old uid.
+    await c.mailboxOpen('INBOX'); await c.messageMove([uid], 'INBOX.Filed', { uid: true }); await c.mailboxClose();
+    imap.server.appendMessage('INBOX', [], new Date(), rawMail({ from: 'x@test.local', to: USER, subject: 'Other' }));
+    boxes().INBOX.at(-1).uid = uid;
+    const before = boxes().INBOX.length;
+    const seen = (f) => boxes()[f].filter((m) => f !== 'INBOX' || m.uid === uid).map((m) => m.flags.includes('\\Seen'));
+    await call('POST', `/api/messages/INBOX/flags?${q}`, { uids: [uid], messageId, add: ['\\Seen'], remove: [] });
+    ok(seen('INBOX.Filed').join() === 'true' && seen('INBOX').join() === 'false', '"Mark as read" finds it and leaves the other one alone', JSON.stringify([seen('INBOX.Filed'), seen('INBOX')]));
+    await call('POST', `/api/messages/INBOX/delete?${q}`, { uids: [uid], messageId });
+    ok(!boxes()['INBOX.Filed'].length && boxes().Trash.length === 1 && boxes().INBOX.length === before, 'so does "Delete"');
+    const again = await call('POST', `/api/messages/INBOX/delete?${q}`, { uids: [uid], messageId });
+    ok(again.gone && boxes().Trash.length === 1, 'pressed on another device as well, it does not delete it for good');
+    // An app from before this sends the uid alone.
+    await call('POST', `/api/messages/INBOX/flags?${q}`, { uids: [uid], add: ['\\Seen'], remove: [] });
+    ok(seen('INBOX').join() === 'true', 'an older app still works, by uid');
+    await sync(); await sleep(300); dev.got.length = 1;
+  }
+
   console.log('silence');
   await call('POST', `/api/accounts/${acc.id}/folder-mute`, { folder: 'INBOX', until: Date.now() + 3600e3 });
   await deliver('Muted'); await sync(); await sleep(500);

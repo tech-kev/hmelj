@@ -58,7 +58,11 @@ const { goneUids } = await import('../server/sync.js');
 eq(goneUids(['1', '2', '3'], [{ uid: 1 }, { uid: 3 }]), ['2'], 'the one that did not come back is gone');
 eq(goneUids(['1', '2'], [{ uid: 1 }, { uid: 2 }]), [], 'nothing is, when all of them did');
 eq(goneUids(['1', '2'], []), [], 'an empty answer proves nothing');
+eq(goneUids(['1', '2'], [], 5), [], 'nor does it while the server still counts messages there');
+eq(goneUids(['1', '2'], [], 0), ['1', '2'], 'but with the server saying the folder is empty, all of them are');
 eq(goneUids(['AAMk1', 'AAMk2'], [{ uid: 'AAMk1' }]), [], 'nor does a gap in an Exchange answer');
+eq(goneUids(['AAMk1', 'AAMk2'], [{ uid: 'AAMk1' }, { uid: 'AAMk2', gone: true }]), ['AAMk2'], 'an item Exchange reports as not found is gone');
+eq(goneUids(['AAMk1', 'AAMk2'], [{ uid: 'AAMk1', gone: true }, { uid: 'AAMk2', gone: true }]), ['AAMk1', 'AAMk2'], 'also when it is every one of them');
 
 console.log('callers that pass no fetchedAt are unaffected');
 cache.removeMessages(UK, ACC, 'INBOX', [3]);

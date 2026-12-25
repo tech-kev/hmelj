@@ -156,7 +156,7 @@ export function summarize({ methods }) {
     // the two things that make a "pass" mean anything: a message can be
     // perfectly signed by a domain that is not the one it claims to be from.
     dkimDomain: methods?.dkim?.['header.d'] || '',
-    spfDomain: methods?.spf?.['smtp.mailfrom'] || methods?.spf?.['smtp.helo'] || '',
+    spfDomain: methods?.spf?.['smtp.mailfrom'] || methods?.spf?.['envelope-from'] || methods?.spf?.['smtp.helo'] || '',
     fromDomain: methods?.dmarc?.['header.from'] || '',
   };
 }

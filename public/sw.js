@@ -23,6 +23,7 @@ const SHELL = [
   // reason connection.js is: without them the app loads and then cannot read a
   // single cached message, which is precisely the situation they exist for.
   '/js/searchSyntax.js',
+  '/js/listSort.js',
   '/js/settingLimits.js',
   '/js/offlineDb.js',
   '/js/offline.js',
@@ -59,16 +60,20 @@ const SHELL = [
   // entry means the global is undefined offline and the whole app dies on that
   // line, not just the calendar.
   '/js/eventTime.js',
+  '/js/inviteStatus.js',
   '/js/fromAddress.js',
   '/js/fromPicker.js',
+  '/js/calendarDrag.js',
   '/js/calendar.js',
   '/js/shortcuts.js',
   '/js/accountSwitcher.js',
+  '/js/runFilters.js',
   '/js/logout.js',
   '/js/dragMove.js',
   '/js/singlePane.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
+  '/js/folderDialogs.js',
   '/js/advancedSearch.js',
   '/js/notifications.js',
   '/js/appUpdate.js',
@@ -547,7 +552,7 @@ async function handleFollowUpClick() {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const data = e.notification.data || {};
-  const { accountId, folder, uid } = data;
+  const { accountId, folder, uid, messageId } = data;
   const action = e.action; // '' for a plain tap; 'read'/'delete'/'snooze' for the action buttons above
   e.waitUntil((async () => {
     if (data.kind === 'calendar') return handleCalendarClick(action, data);
@@ -558,10 +563,12 @@ self.addEventListener('notificationclick', (e) => {
         // as leaving it off (the server would look for an account by that id
         // and 400), and the "N more" summary push carries no accountId.
         const acct = accountId ? '?account=' + encodeURIComponent(accountId) : '';
+        // The message may have moved since: with its Message-ID the server finds it,
+        // and leaves alone whatever has that uid by now.
         if (action === 'read') {
-          await apiPost(`/api/messages/${encodeURIComponent(folder)}/flags${acct}`, { uids: [uid], add: ['\\Seen'], remove: [] });
+          await apiPost(`/api/messages/${encodeURIComponent(folder)}/flags${acct}`, { uids: [uid], messageId, add: ['\\Seen'], remove: [] });
         } else {
-          await apiPost(`/api/messages/${encodeURIComponent(folder)}/delete${acct}`, { uids: [uid] });
+          await apiPost(`/api/messages/${encodeURIComponent(folder)}/delete${acct}`, { uids: [uid], messageId });
         }
         // Handling the action from the tray changed the unread count, and
         // with no window open nothing else would correct the badge — it would

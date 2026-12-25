@@ -2184,7 +2184,102 @@
     "First turn on “Keep mail available offline”": "Activez d’abord « Garder les messages disponibles hors ligne »",
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Une action de la boîte d’envoi n’a pas pu être effectuée. Ouvrez la boîte d’envoi pour en voir la raison.",
     "[blocked image]": "[image bloquée]",
-    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons."
+    "Saved back to Drafts.": "Enregistré de nouveau dans les brouillons.",
+    "Busy": "Occupé",
+    "invitation.ics": "invitation.ics",
+    "Not entered by itself: the mail does not come from the person who is answering.": "Non inscrit automatiquement : ce message ne vient pas de la personne qui répond.",
+    "Not applied by itself: the mail does not come from the organizer.": "Non appliqué automatiquement : ce message ne vient pas de l’organisateur.",
+    "Not applied by itself: the event in your calendar has a different organizer.": "Non appliqué automatiquement : l’événement de votre calendrier a un autre organisateur.",
+    "Not applied by itself: the sender of this mail could not be confirmed.": "Non appliqué automatiquement : l’expéditeur de ce message n’a pas pu être confirmé.",
+    "Add to the calendar": "Ajouter au calendrier",
+    "Apply the change": "Appliquer la modification",
+    "Remove from the calendar": "Retirer du calendrier",
+    "Enter the answer": "Inscrire la réponse",
+    "Added to the calendar": "Ajouté au calendrier",
+    "Updated in the calendar": "Mis à jour dans le calendrier",
+    "Answer entered in the calendar": "Réponse inscrite dans le calendrier",
+    "Not in the calendar: there is none you can add events to.": "Pas dans le calendrier : vous n’avez aucun calendrier modifiable.",
+    "This meeting has been cancelled since.": "Cette réunion a été annulée depuis.",
+    "Not in the calendar yet": "Pas encore dans le calendrier",
+    "This mail is out of date, the calendar has a newer version.": "Ce message est dépassé, le calendrier contient une version plus récente.",
+    "Cancelled, removed from the calendar": "Annulé, retiré du calendrier",
+    "Removed from the calendar": "Retiré du calendrier",
+    "In the calendar": "Dans le calendrier",
+    "Show event": "Afficher l’événement",
+    "The time has changed. Does it still suit you?": "L’heure a changé. Cela vous convient-il toujours ?",
+    "Your answer so far:": "Votre réponse jusqu’ici :",
+    "Your calendar has another organizer’s event under this identifier, it was left alone.": "Votre calendrier contient sous cet identifiant l’événement d’un autre organisateur, il n’a pas été modifié.",
+    "It could not be entered in the calendar.": "Impossible de l’inscrire dans le calendrier.",
+    "Nothing to change": "Rien à modifier",
+    "Event moved": "Événement déplacé",
+    "Move the event?": "Déplacer l’événement ?",
+    "Everyone invited is told the new time by email.": "Tous les invités reçoivent la nouvelle heure par e-mail.",
+    "Repeat ends": "Fin de la répétition",
+    "On a date": "À une date",
+    "After a number of times": "Après un nombre de fois",
+    "Last day": "Dernier jour",
+    "Number of events": "Nombre d’événements",
+    "An event can repeat 1 to 999 times": "Un événement peut se répéter de 1 à 999 fois",
+    "The repeat ends before it begins": "La répétition se termine avant de commencer",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "Un événement récurrent de Microsoft ou Exchange ne peut pas être déplacé vers un autre calendrier.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Cette série se répète un jour précis de la semaine dans le mois. Pour la déplacer à un autre jour, modifiez aussi la répétition.",
+    "Discard your input?": "Abandonner votre saisie ?",
+    "What you typed here has not been saved.": "Ce que vous avez saisi ici n’est pas encore enregistré.",
+    "Stay quiet on public holidays (work-free days)": "Rester silencieux les jours fériés (jours chômés)",
+    "From and to are the same: this day stays quiet all day.": "Début et fin sont identiques : ce jour reste silencieux toute la journée.",
+    "Public holidays": "Jours fériés",
+    "A schedule with “Stay quiet on public holidays” ticked is silent on every day marked work-free below. Untick a day to be notified on it all the same.": "Un horaire avec « Rester silencieux les jours fériés » coché se tait chaque jour marqué chômé ci-dessous. Décochez un jour pour être averti malgré tout.",
+    "Country": "Pays",
+    "State": "Land (Allemagne)",
+    "No public holidays": "Aucun jour férié",
+    "Germany": "Allemagne",
+    "Slovenia": "Slovénie",
+    "Nationwide holidays only": "Jours fériés nationaux uniquement",
+    "Choose your state to add its own holidays, Corpus Christi or All Saints for example.": "Choisissez votre Land pour ajouter ses propres jours fériés, par exemple la Fête-Dieu ou la Toussaint.",
+    "only in some Catholic municipalities": "seulement dans certaines communes catholiques",
+    "only in the city of Augsburg": "seulement dans la ville d’Augsbourg",
+    "only in mostly Catholic municipalities": "seulement dans les communes majoritairement catholiques",
+    "Enter a complete date.": "Saisissez une date complète.",
+    "Remove device from the list?": "Retirer l’appareil de la liste ?",
+    "This device gets no notifications until Hmelj is opened on it again: then it puts itself back on the list. To keep it off, log out of Hmelj on that device.": "Cet appareil ne reçoit plus de notifications jusqu’à la prochaine ouverture de Hmelj : il se réinscrit alors de lui-même. Pour qu’il reste absent, déconnectez-vous de Hmelj sur cet appareil.",
+    "Filters sort your mail by themselves: move the newsletter to a folder, star what the boss writes. Here you run them over mail that has already arrived.": "Les filtres trient vos messages tout seuls : déplacer la newsletter dans un dossier, marquer ce qu’écrit le chef. Ici, vous les appliquez aux messages déjà arrivés.",
+    "All your filters are switched off.": "Tous vos filtres sont désactivés.",
+    "You have no filters yet.": "Vous n’avez pas encore de filtre.",
+    "Open filters": "Ouvrir les filtres",
+    "Create a filter": "Créer un filtre",
+    "sends mail": "envoie des messages",
+    "No filter that is switched on applies to this account.": "Aucun filtre activé ne s’applique à ce compte.",
+    "Applies your filters to mail that is already in a folder. New mail is filtered by itself.": "Applique vos filtres aux messages déjà présents dans un dossier. Les nouveaux messages sont filtrés automatiquement.",
+    "Only the newest 200 messages of a folder are checked. Whatever a filter does — move, delete, forward — happens right away.": "Seuls les 200 messages les plus récents d’un dossier sont examinés. Ce que fait un filtre (déplacer, supprimer, transférer) est effectué immédiatement.",
+    "Run": "Appliquer",
+    "Running…": "En cours…",
+    "Choose at least one filter.": "Choisissez au moins un filtre.",
+    "Filters run: 1 message affected": "Filtres appliqués : 1 message concerné",
+    "Filters run: {n} messages affected": "Filtres appliqués : {n} messages concernés",
+    "Filters run: no message matched": "Filtres appliqués : aucun message ne correspond",
+    "{n} failed, see Settings › Log": "{n} en échec, voir Paramètres › Journal",
+    "not reachable: {names}": "injoignable : {names}",
+    "Only the newest {held} of {total} messages were searched.": "Seuls les {held} messages les plus récents sur {total} ont été parcourus.",
+    "Only the newest {held} of {total} messages are sorted here.": "Seuls les {held} messages les plus récents sur {total} sont triés ici.",
+    "Search the whole folder": "Rechercher dans tout le dossier",
+    "Keep more messages": "Conserver plus de messages",
+    "\"{name}\" needs something to search for. To delete it, use Remove.": "« {name} » a besoin d’un texte de recherche. Pour la supprimer, utilisez « Supprimer ».",
+    "It has subfolders: {list}": "Il contient des sous-dossiers : {list}",
+    "Delete the subfolders and their messages too": "Supprimer aussi les sous-dossiers et leurs messages",
+    "Otherwise the subfolders stay with their messages.": "Sinon, les sous-dossiers restent avec leurs messages.",
+    "Its subfolders and their messages go with it: {list}": "Ses sous-dossiers et leurs messages sont supprimés avec lui : {list}",
+    "Its subfolders stay: {list}": "Ses sous-dossiers restent : {list}",
+    "This folder cannot be deleted: a special folder of the account is inside it ({name}).": "Ce dossier ne peut pas être supprimé : il contient un dossier spécial du compte ({name}).",
+    "A special folder of this account is inside that folder": "Ce dossier contient un dossier spécial du compte",
+    "and {n} more": "et {n} autres",
+    "This folder is already empty": "Ce dossier est déjà vide",
+    "Permanently delete the one message in “{name}”?": "Supprimer définitivement le seul message de « {name} » ?",
+    "Permanently delete all {n} messages in “{name}”?": "Supprimer définitivement les {n} messages de « {name} » ?",
+    "1 message": "1 message",
+    "{n} messages": "{n} messages",
+    "A folder name cannot contain * or %": "Un nom de dossier ne peut pas contenir * ni %",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Le serveur de messagerie a renuméroté ce dossier, rien n’a donc été modifié. Il est en cours de relecture. Réessayez dans un instant.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Le dossier est relu. L’analyse de la boîte doit le parcourir encore une fois."
   },
   "prefixes": [
     [
@@ -2430,6 +2525,22 @@
     [
       "The mail server refused: ",
       "Le serveur de messagerie a refusé : "
+    ],
+    [
+      "Event updated from a mail: ",
+      "Événement mis à jour par un message : "
+    ],
+    [
+      "Cancelled event removed: ",
+      "Événement annulé retiré : "
+    ],
+    [
+      "Answer to an invitation noted: ",
+      "Réponse à une invitation inscrite : "
+    ],
+    [
+      "A calendar mail could not be applied: ",
+      "Un message de calendrier n’a pas pu être appliqué : "
     ]
   ],
   "regexes": [
@@ -2748,6 +2859,30 @@
     [
       "^Filter \"(.*)\": (\\w+) failed$",
       "Filtre « $1 » : échec de l’action ($2)"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 n’a pas répondu en $2 s."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "Le certificat de $1 a expiré."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "Le certificat de $1 est établi pour un autre nom de serveur. Vérifiez l’adresse."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "Le certificat de $1 n’est pas fiable."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 n’y propose pas de connexion sécurisée (https). Vérifiez l’adresse et le port."
+    ],
+    [
+      "^The mail server has renumbered \"(.*)\"$",
+      "Le serveur de messagerie a renuméroté « $1 »"
     ]
   ]
 }

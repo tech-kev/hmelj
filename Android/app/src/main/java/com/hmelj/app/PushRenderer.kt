@@ -44,6 +44,7 @@ object PushRenderer {
         var accountId: String? = null
         var folder: String? = null
         var uid: String? = null
+        var messageId: String? = null
         var actions: JSONArray? = null
         // Calendar reminders travel the same FCM path as mail and are told
         // apart by `kind` — see server/calendarReminders.js#payloadFor. They
@@ -65,6 +66,7 @@ object PushRenderer {
                     folder = d.optString("folder").takeIf { it.isNotEmpty() }
                     // uid is a number in the payload; every use of it here is as text.
                     uid = if (d.has("uid") && !d.isNull("uid")) d.get("uid").toString() else null
+                    messageId = d.optString("messageId").takeIf { it.isNotEmpty() }
                     calendarId = d.optString("calendarId").takeIf { it.isNotEmpty() }
                     occurrenceStart = if (d.has("start") && !d.isNull("start")) d.get("start").toString() else null
                 }
@@ -177,7 +179,7 @@ object PushRenderer {
             // for a notification that stands for ONE message: the server's
             // "N more new messages" summary carries no uid, and there'd be
             // nothing for a button to act on.
-            addTrayActions(context, builder, actions, id, accountId, f, u)
+            addTrayActions(context, builder, actions, id, accountId, f, u, messageId)
         }
 
         try {
@@ -207,6 +209,7 @@ object PushRenderer {
         accountId: String?,
         folder: String,
         uid: String,
+        messageId: String?,
     ) {
         val buttons = listOf(
             Triple(NotificationActionReceiver.ACTION_READ, R.string.notification_action_mark_read, R.drawable.ic_notif_mark_read),
@@ -216,7 +219,7 @@ object PushRenderer {
             builder.addAction(
                 icon,
                 titleFor(actions, name) ?: context.getString(fallbackTitle),
-                NotificationActionReceiver.pendingIntent(context, name, notificationId, accountId, folder, uid),
+                NotificationActionReceiver.pendingIntent(context, name, notificationId, accountId, folder, uid, messageId),
             )
         }
     }

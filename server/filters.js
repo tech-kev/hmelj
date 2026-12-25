@@ -6,6 +6,7 @@ import { myAddressesFor } from './contacts.js';
 import { currentUser } from './session.js';
 // cache.js is safe to import here; sync.js is not (it imports this module), which
 // is why folder-cache reconciliation is reported back to the caller instead.
+import * as uidValidity from './uidValidity.js';
 import { claimFilterSend, releaseFilterSend, claimFilterApplied, releaseFilterApplied } from './cache.js';
 import * as userLog from './userLog.js';
 import { log } from './log.js';
@@ -258,13 +259,21 @@ function orderedActions(actions) {
   return [...(actions || [])].sort((a, b) => (TERMINAL_ACTIONS.has(a.type) ? 1 : 0) - (TERMINAL_ACTIONS.has(b.type) ? 1 : 0));
 }
 
+/** How many messages of a folder a run by hand looks at, newest first. The
+ *  dialog names it (public/js/runFilters.js). */
+const RUN_LIMIT = 200;
+
 /**
  * `messages`, when passed, is used as-is instead of re-fetching the folder —
  * the background poller (sync.js) already has fresh envelopes for the UIDs
  * it just detected as new, so filtering those costs nothing extra on top of
  * the sync itself, rather than a whole separate `listMessages` round trip.
+ *
+ * `only`: a list of filter ids, for "Run filters" with some of them unticked.
+ * It narrows down what would run anyway — a filter that is switched off, or
+ * belongs to another account, does not run for being named here.
  */
-export async function runFilters(folder, { onlyUnseen = false, messages: providedMessages = null, once = false } = {}) {
+export async function runFilters(folder, { onlyUnseen = false, messages: providedMessages = null, once = false, only = null } = {}) {
   // Always called inside an account's ALS context (sync.js's pollFolder, or
   // the /api/filters/run route via requireAuth's ?account= param) — never
   // undefined in practice, but treat a missing accountId as "matches
@@ -272,11 +281,18 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   const activeAccountId = currentUser().accountId || null;
   // "All accounts" before the account's own, as Settings lists them and says:
   // the stored order is the one they were created in.
-  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId))
+  const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId) && (!only || only.includes(f.id)))
     .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
-  if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [] };
+  if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [], wentTo: new Map() };
 
-  const messages = providedMessages || (await listMessages(folder, { page: 1, pageSize: 200, unreadOnly: onlyUnseen })).messages;
+  if (!providedMessages) {
+    const { messages } = await listMessages(folder, { page: 1, pageSize: RUN_LIMIT, unreadOnly: onlyUnseen });
+    const { userKey } = currentUser();
+    // A run takes a while; its uids stay those of the listing just read.
+    return uidValidity.holdTo(activeAccountId, folder, uidValidity.current(userKey, activeAccountId, folder),
+      () => runFilters(folder, { messages, once, only }));
+  }
+  const messages = providedMessages;
   const applied = [];
   // Which uids are no longer in `folder` when we're done, and which folders we
   // put things into. This module does the IMAP work but deliberately owns no
@@ -288,6 +304,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   // for all that time the unified list shows it twice, once from the stale row
   // and once from the real one in the folder it was filed into.
   const departed = [];
+  const wentTo = new Map(); // uid -> the folder it was filed into; '' when deleted
   const touched = new Set();
 
   for (const msg of messages) {
@@ -319,7 +336,8 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
         flog.debug(`${folder}/${msg.uid}: "${filter.name}" already applied — skipping`);
         continue;
       }
-      applied.push({ uid: msg.uid, subject: msg.subject, filter: filter.name });
+      const entry = { uid: msg.uid, subject: msg.subject, filter: filter.name };
+      applied.push(entry);
 
       let moved = false;
       // Deliberately separate from `moved`, which is control flow ("stop
@@ -356,6 +374,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
               }
               noteFiled(action.value, (await moveMessages(folder, [msg.uid], action.value))?.uidMap);
               touched.add(action.value);
+              wentTo.set(msg.uid, action.value);
               moved = true;
               departedHere = true;
               break;
@@ -377,6 +396,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
             case 'star': await setFlags(folder, [msg.uid], { add: ['\\Flagged'] }); break;
             case 'delete': {
               const res = await deleteMessages(folder, [msg.uid]);
+              wentTo.set(msg.uid, '');
               moved = true;
               // deleteBehavior='flag' just adds \\Deleted and leaves the message
               // exactly where it is — the uid is still valid and the cached row
@@ -465,6 +485,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
             accountId: u.accountId,
           });
           actionFailed = true;
+          entry.failed = true;
           // Give the claim back, so a later run may try this filter on this
           // message again. Same reasoning as releaseSend: a claim that stands
           // after a failure means the rule silently never runs — the message
@@ -479,5 +500,5 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
       if (moved) break; // stop processing further filters for this message
     }
   }
-  return { matched: applied.length, applied, departed, targets: [...touched] };
+  return { matched: applied.length, applied, departed, targets: [...touched], wentTo };
 }

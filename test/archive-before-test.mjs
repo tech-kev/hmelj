@@ -41,10 +41,20 @@ console.log('the boundary');
   const d = startOfDay(new Date('2026-03-15T22:40:00Z'));
   ok(d.getHours() === 0, 'a timestamp late in the UTC day still normalises to local midnight');
 }
-for (const bad of ['', 'not a date', undefined, NaN]) {
+for (const bad of ['', '2026-02-31', 'not a date', undefined, NaN]) {
   let threw = false;
   try { startOfDay(bad); } catch { threw = true; }
   ok(threw, `refused rather than silently archiving everything: ${JSON.stringify(bad)}`);
+}
+{
+  // `new Date('2026-03-15')` is midnight UTC: the day before, west of Greenwich.
+  const zone = process.env.TZ;
+  for (const tz of ['America/New_York', 'Pacific/Honolulu', 'Europe/Berlin', 'Pacific/Auckland', 'UTC']) {
+    process.env.TZ = tz;
+    const d = startOfDay('2026-03-15');
+    eq([d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours()], [2026, 3, 15, 0], `the picked day is that day in ${tz}`);
+  }
+  if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
 }
 
 console.log('\nan age in days');

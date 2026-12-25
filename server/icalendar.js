@@ -506,15 +506,16 @@ export function parseCalendar(text) {
  */
 export function parseInvitation(text) {
   const cal = parseCalendar(text);
-  // The FIRST event only. A recurring meeting's exception components
-  // (RECURRENCE-ID) follow the master, and taking their fields would describe
-  // the wrong occurrence in the reading pane.
-  const ev = cal?.events?.[0];
+  // One event only: the meeting itself. Taking the fields of a changed date
+  // (RECURRENCE-ID) sent along with it would describe the wrong occurrence in
+  // the reading pane; only a message about nothing else is about that date.
+  const ev = cal?.events?.find((e) => !e.recurrenceId) || cal?.events?.[0];
   if (!ev) return null;
   return {
     method: cal.method || 'PUBLISH',
     uid: ev.uid || null,
     sequence: ev.sequence || 0,
+    dtstamp: ev.dtstamp || null,
     summary: ev.summary || '',
     location: ev.location || '',
     description: ev.description || '',

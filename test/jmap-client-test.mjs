@@ -125,6 +125,22 @@ ok(S.vacation.isEnabled && S.vacation.fromDate === '2026-12-20T00:00:00Z' && S.v
 const oof = await run(() => jmap.getOof());
 ok(oof.enabled && oof.subject === 'Away' && oof.message === 'Back in January.', 'and read back');
 
+console.log('\nnewsletters');
+{
+  const analytics = await import(new URL('../server/analytics.js', import.meta.url).href);
+  const news = (n, headers) => run(() => jmap.appendMessage('INBOX', Buffer.from([
+    `From: Bergwelt <post@bergwelt.example>`, 'To: me@example.com', `Subject: Ausgabe ${n}`, `Date: ${new Date(Date.now() - n * 60e3).toUTCString()}`,
+    `Message-ID: <news${n}@bergwelt.example>`, ...headers, 'Content-Type: text/plain; charset=utf-8', '', 'Hallo.', ''].join('\r\n')), []));
+  const list = ['List-Unsubscribe: <https://bergwelt.example/abmelden?u=1>,\r\n <mailto:weg@bergwelt.example>', 'List-Unsubscribe-Post: List-Unsubscribe=One-Click'];
+  await news(1, list); await news(2, list); await news(3, []);
+  const key = session.userKey(user.username);
+  await run(() => analytics.scanAccount(key, accounts.currentAccount(), { full: true }));
+  const { rows } = analytics.subscriptions(key, acc.id, {});
+  ok(rows.length === 1 && rows[0].address === 'post@bergwelt.example', 'a scan recognises them by their List-Unsubscribe header', JSON.stringify(rows));
+  const how = (await run(() => analytics.resolveUnsubscribe(key, acc.id))).get('post@bergwelt.example');
+  ok(how?.oneClick && how.http === 'https://bergwelt.example/abmelden?u=1', 'and knows how each is left, folded header included', JSON.stringify(how));
+}
+
 console.log('\npush');
 const got = await new Promise((resolve) => {
   let close;
