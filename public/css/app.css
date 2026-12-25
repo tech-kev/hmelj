@@ -2741,6 +2741,9 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    wide. Each sender is a small card instead, at every width: name and address
    across the whole first line, the numbers and the buttons on the second. */
 .an-sortbar.an-sortbar-always { display: flex; max-width: 28em; }
+.an-sub-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 0 0 8px; }
+.an-sub-top .an-sortbar { flex: 1 1 18em; margin: 0; }
+.an-sub-done { margin-left: auto; min-height: 32px; }
 .an-sub-list { border: 1px solid var(--border); border-radius: 8px; }
 .an-sub-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
@@ -5284,6 +5287,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .an-subbar-acts { margin-left: 0; width: 100%; }
   .an-subbar-acts .btn-sm { flex: 1 1 auto; min-height: 40px; }
   .an-sub-acts { width: 100%; }
+  .an-sub-done { margin-left: 0; min-height: 40px; }
 }
 
 /* ===== Settings → Notifications (notifications.js) =====

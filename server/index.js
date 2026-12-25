@@ -3827,8 +3827,12 @@ app.post('/api/analytics/subscriptions/methods', wrap(async (req, res) => {
 // stack trace and server file paths — instead of a JSON error the page can show.
 app.get('/api/analytics/subscriptions', wrap(async (req, res) => {
   const acc = accounts.currentAccount();
+  const uKey = currentUser().userKey;
+  const done = scope.doneFolders(cache.getFolders(uKey, acc.id), acc, refileFolderFor(acc, 'archive', uKey));
   res.json({
-    ...analytics.subscriptions(currentUser().userKey, acc.id, { unsubscribed: store.getUnsubscribes() }),
+    ...analytics.subscriptions(uKey, acc.id, { unsubscribed: store.getUnsubscribes(), done }),
+    // Whether archived mail can be told from mail in the Inbox (not on Gmail).
+    archiveKnown: done.archive.length > 0,
     // Whether this account's scans can see List-Unsubscribe at all — Exchange
     // and Graph cannot, and an empty table would otherwise read as "you have
     // no subscriptions", which is not what is true.
