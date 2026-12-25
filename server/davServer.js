@@ -42,6 +42,7 @@ import * as contactSources from './contactSources.js';
 import * as calendarBackends from './calendar/index.js';
 import * as cache from './cache.js';
 import { store } from './store.js';
+import * as pushI18n from './pushI18n.js';
 import { xmlEscape } from './dav/client.js';
 import { parseCalendar, patchEvent, unfold, foldLine } from './icalendar.js';
 import { newCard, serializeCard } from './vcard.js';
@@ -70,7 +71,7 @@ const etagOf = (text) => `"${crypto.createHash('sha1').update(text).digest('hex'
  */
 const BUSY_KEEPS = new Set(['UID', 'DTSTAMP', 'DTSTART', 'DTEND', 'DURATION', 'RRULE', 'RDATE', 'EXDATE',
   'RECURRENCE-ID', 'SEQUENCE', 'STATUS', 'TRANSP', 'CREATED', 'LAST-MODIFIED']);
-function maskBusy(ical) {
+function maskBusy(ical, title) {
   const out = [];
   const inside = []; // the components we are in, outermost first
   for (const line of unfold(ical).split('\n').filter(Boolean)) {
@@ -80,7 +81,7 @@ function maskBusy(ical) {
     const event = at === 'VCALENDAR/VEVENT';
     if (at.startsWith('VCALENDAR/VTIMEZONE') || (event && verb)) {
       out.push(line);
-      if (event && /^BEGIN$/i.test(verb)) out.push('SUMMARY:Busy');
+      if (event && /^BEGIN$/i.test(verb)) out.push(`SUMMARY:${title}`);
     } else if (event || at === 'VCALENDAR') {
       const prop = line.split(/[:;]/, 1)[0].trim().toUpperCase();
       if (verb || (event ? BUSY_KEEPS.has(prop) : ['VERSION', 'PRODID', 'CALSCALE'].includes(prop))) out.push(line);
@@ -104,6 +105,7 @@ function calendarMembers(uKey, pub) {
   // (calendarEvents.js#rowToEvent) and lets the subscriber's own choice win
   // over it, so the two ends meet without either storing anything new.
   const eventColors = calendarStore.eventColorsFor(uKey);
+  const busy = pushI18n.t(store.getSettingsFor(uKey).language || 'en', 'Busy');
   for (const src of sources) {
     const calId = src.calendar.calendar.id;
     // Everything the calendar holds, which for a subscriber is the right answer:
@@ -120,7 +122,7 @@ function calendarMembers(uKey, pub) {
       // what a thing IS, which is the one thing "busy only" exists not to say.
       const color = src.detail === 'busy' ? '' : (eventColors[`${calId}:${row.uid}`] || '');
       const ical = src.detail === 'busy'
-        ? maskBusy(row.ical)
+        ? maskBusy(row.ical, busy)
         : (color ? patchEvent(row.ical, { COLOR: `COLOR:${color}` }) : row.ical);
       // An aggregate can hold two calendars with colliding UIDs, so the member
       // name carries which calendar it came from. A single publication does not

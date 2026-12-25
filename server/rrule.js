@@ -447,6 +447,17 @@ export function untilInstant(value, zone) {
   return z ? wallToInstant(parts, 'UTC') : wallToInstant(parts, zone);
 }
 
+/** Two rules that mean the same, however they were spelled. The form rebuilds
+ *  its rule from the controls, so an untouched one need not come back verbatim. */
+export function sameRule(a, b) {
+  const norm = (r) => {
+    const p = parseRRule(r);
+    return p ? JSON.stringify(Object.entries({ ...p, byday: p.byday?.map((d) => `${d.n}${d.day}`).sort() })
+      .filter(([, v]) => v !== undefined).sort(([x], [y]) => x.localeCompare(y))) : '';
+  };
+  return norm(a) === norm(b);
+}
+
 /** Exported for the test suite, which asserts on the pieces as well as the
  *  whole — a wrong `bydayInMonth` is far easier to read as a failed assertion
  *  about "the last Friday in February" than as a missing occurrence. */

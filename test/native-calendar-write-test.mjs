@@ -118,6 +118,37 @@ eq(Object.keys(patch).join(','), 'subject', 'one property in, one property out')
 ok(!('location' in patch) && !('start' in patch),
    'nothing else is mentioned — "not sent" is what stops an edit clobbering the rest');
 
+console.log('the whole series, opened from its second occurrence');
+{
+  // 9 March is open; the series began on the 2nd and must go on doing so.
+  const form = { summary: 'Standup', start: OCC.start, end: OCC.end, allDay: false, zone: 'Europe/Vienna', attendees: [] };
+  const g = (over, detail = OCC, master = GRAPH_MASTER, scope = 'all') => graphCal.planWrite({ detail, scope, next: { ...form, ...over }, master, calendarId: 'C' });
+  const x = (over, scope = 'all') => ewsCal.planWrite({ detail: OCC, scope, next: { ...form, ...over }, master: EWS_MASTER, folderId: 'F' });
+  let b = g({ summary: 'Renamed' })[0].body;
+  ok(!('start' in b) && !('recurrence' in b), 'a new title says nothing about times or the rule', JSON.stringify(b));
+  ok(!/calendar:(Start|End|Recurrence|IsAllDay)/.test(x({ summary: 'Renamed' })[0].fields), 'nor on Exchange');
+  b = g({ start: AT(2026, 3, 9, 9), end: AT(2026, 3, 9, 9, 30) })[0].body;
+  eq(b.start.dateTime.slice(0, 16), '2026-03-02T09:00', 'an hour later: the series still begins on the 2nd');
+  eq(b.end.dateTime.slice(0, 16), '2026-03-02T09:30', 'with its new length');
+  b = g({ start: AT(2026, 3, 11, 8), end: AT(2026, 3, 11, 8, 15) })[0].body;
+  eq(`${b.start.dateTime.slice(0, 10)} ${b.recurrence.pattern.daysOfWeek} ${b.recurrence.range.startDate}`, '2026-03-04 wednesday 2026-03-04', 'two days later: Mondays become Wednesdays');
+  const fields = x({ start: AT(2026, 3, 11, 8), end: AT(2026, 3, 11, 8, 15) })[0].fields;
+  ok(fields.includes('<t:Start>2026-03-04T08:00:00Z</t:Start>') && fields.includes('<t:DaysOfWeek>Wednesday</t:DaysOfWeek>'), 'and on Exchange', fields);
+  // Opened in summer, begun in winter: the clock on the wall counts.
+  const july = { ...OCC, start: AT(2026, 7, 6, 7), end: AT(2026, 7, 6, 7, 15) };
+  eq(g({ start: AT(2026, 7, 6, 8), end: AT(2026, 7, 6, 8, 15) }, july)[0].body.start.dateTime.slice(0, 16), '2026-03-02T09:00', 'across daylight saving');
+  b = g({ rrule: 'FREQ=DAILY;COUNT=5' })[0].body;
+  eq(`${b.start.dateTime.slice(0, 10)} ${b.recurrence.range.numberOfOccurrences}`, '2026-03-02 5', 'a new rule starts where the series starts');
+  b = g({ rrule: null })[0].body;
+  eq(`${b.start.dateTime.slice(0, 10)} ${b.recurrence}`, '2026-03-09 null', 'no longer repeating: the one that was open remains');
+  const counted = { ...GRAPH_MASTER, recurrence: { ...GRAPH_MASTER.recurrence, range: { type: 'numbered', numberOfOccurrences: 5, startDate: '2026-03-02' } } };
+  eq(g({}, OCC, counted, 'future')[1].body.recurrence.range.numberOfOccurrences, 4, 'a split leaves what is left of the count, not all of it again');
+  const monthly = { ...GRAPH_MASTER, recurrence: { pattern: { type: 'relativeMonthly', index: 'first', daysOfWeek: ['monday'], interval: 1 }, range: { type: 'noEnd' } } };
+  throws(() => g({ start: AT(2026, 3, 10, 8), end: AT(2026, 3, 10, 8, 15) }, OCC, monthly), (e) => e.status === 400, 'the first Monday cannot become a Tuesday unasked');
+  eq(graphCal._internals.toGraphEvent({ start: AT(2026, 3, 9, 8), end: AT(2026, 3, 9, 9), rrule: 'FREQ=WEEKLY' }).recurrence.pattern.daysOfWeek[0], 'monday', '"every week" names its day');
+  eq(graphCal._internals.toGraphEvent({ start: AT(2026, 3, 9, 8), end: AT(2026, 3, 9, 9), rrule: 'FREQ=MONTHLY' }).recurrence.pattern.dayOfMonth, 9, '"every month" its date');
+}
+
 console.log('Exchange — which id each scope addresses');
 ops = ewsCal.planWrite({ detail: OCC, scope: 'one', next: { summary: 'Moved' }, master: null, folderId: 'F1' });
 eq(ops[0].id, 'OCC1', '"just this one" updates the occurrence itself');

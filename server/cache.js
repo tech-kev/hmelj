@@ -3022,6 +3022,12 @@ export function calendarEvent(userKey, calendarId, uid, recurrenceId = '') {
   ).get(userKey, calendarId, uid, recurrenceId) || null;
 }
 
+/** Every component stored under one iCalendar UID, in whichever calendar — a
+ *  calendar mail names the meeting and not where it was filed. */
+export function calendarEventsByUid(userKey, uid) {
+  return db.prepare('SELECT * FROM calendar_events WHERE user_key=? AND uid=? ORDER BY recurrence_id').all(userKey, uid);
+}
+
 /** Every exception belonging to a series, so an expansion can replace the
  *  occurrences they override. */
 export function calendarExceptions(userKey, calendarId, uid) {

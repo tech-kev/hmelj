@@ -79,7 +79,7 @@ export async function startSmtp() {
       stream.on('data', (d) => { raw += d; });
       stream.on('end', () => {
         const m = /^Subject:\s*(.*)$/im.exec(raw.split(/\r?\n\r?\n/)[0] || '');
-        sent.push({ to: session.envelope.rcptTo.map((r) => r.address), subject: m ? m[1].trim() : '' });
+        sent.push({ to: session.envelope.rcptTo.map((r) => r.address), subject: m ? m[1].trim() : '', raw });
         cb();
       });
     },

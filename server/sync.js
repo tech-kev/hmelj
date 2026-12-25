@@ -19,6 +19,7 @@ import * as cache from './cache.js';
 import { store } from './store.js';
 import { runFilters, claimFiled } from './filters.js';
 import * as outOfOffice from './outOfOffice.js';
+import * as invitations from './invitations.js';
 import { learnSenderNames } from './contacts.js';
 import * as userLog from './userLog.js';
 import * as push from './push.js';
@@ -715,12 +716,17 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
       } catch (e) {
         slog.warn(`Out-of-office check failed for ${account.label}/${path}:`, e.message);
       }
+      // Read now, before a filter can file them away; applied after the
+      // filters, because one that is thrown out must not touch the calendar.
+      const calendarMails = invitations.pick(uKey, account, folder, fresh);
+      let wentTo = null;
       try {
         // `once` makes the run idempotent (cache.js#claimFilterApplied): a
         // message this filter has already been applied to is skipped, so a
         // catch-up window that overlaps a previous one — or a wiped cache
         // re-presenting old mail as new — cannot file anything twice.
         const r = await runFilters(path, { messages: filterable, once: true });
+        wentTo = r.wentTo;
         if (r.matched) slog.info(`${account.label}/${path}: filters matched ${r.matched} of ${filterable.length} new message(s)`);
         // Only AFTER the run, and only to the newest thing actually seen: a
         // mark advanced before the work would skip that work forever if it then
@@ -775,6 +781,12 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
           accountId: account.id,
           accountLabel: account.label,
         });
+      }
+      // Updates, cancellations and answers to meetings that are already in the
+      // calendar. Returns at once; the work goes on in the background.
+      if (calendarMails.length) {
+        invitations.takeIn(uKey, account, calendarMails.filter(({ uid }) => !wentTo?.has(uid)
+          || (wentTo.get(uid) && !invitations.isDiscarded(account, { path: wentTo.get(uid) }))));
       }
       // Same "genuinely new, not backlog/resurfaced" set filters just used —
       // a filter above may have already moved/deleted some of these, which

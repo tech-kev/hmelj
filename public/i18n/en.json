@@ -2185,6 +2185,44 @@
     "Something in the Outbox could not be done. Open the Outbox to see why.": "Something in the Outbox could not be done. Open the Outbox to see why.",
     "[blocked image]": "[blocked image]",
     "Saved back to Drafts.": "Saved back to Drafts.",
+    "Busy": "Busy",
+    "invitation.ics": "invitation.ics",
+    "Not entered by itself: the mail does not come from the person who is answering.": "Not entered by itself: the mail does not come from the person who is answering.",
+    "Not applied by itself: the mail does not come from the organizer.": "Not applied by itself: the mail does not come from the organizer.",
+    "Not applied by itself: the event in your calendar has a different organizer.": "Not applied by itself: the event in your calendar has a different organizer.",
+    "Not applied by itself: the sender of this mail could not be confirmed.": "Not applied by itself: the sender of this mail could not be confirmed.",
+    "Add to the calendar": "Add to the calendar",
+    "Apply the change": "Apply the change",
+    "Remove from the calendar": "Remove from the calendar",
+    "Enter the answer": "Enter the answer",
+    "Added to the calendar": "Added to the calendar",
+    "Updated in the calendar": "Updated in the calendar",
+    "Answer entered in the calendar": "Answer entered in the calendar",
+    "Not in the calendar: there is none you can add events to.": "Not in the calendar: there is none you can add events to.",
+    "This meeting has been cancelled since.": "This meeting has been cancelled since.",
+    "Not in the calendar yet": "Not in the calendar yet",
+    "This mail is out of date, the calendar has a newer version.": "This mail is out of date, the calendar has a newer version.",
+    "Cancelled, removed from the calendar": "Cancelled, removed from the calendar",
+    "Removed from the calendar": "Removed from the calendar",
+    "In the calendar": "In the calendar",
+    "Show event": "Show event",
+    "The time has changed. Does it still suit you?": "The time has changed. Does it still suit you?",
+    "Your answer so far:": "Your answer so far:",
+    "Your calendar has another organizer’s event under this identifier, it was left alone.": "Your calendar has another organizer’s event under this identifier, it was left alone.",
+    "It could not be entered in the calendar.": "It could not be entered in the calendar.",
+    "Nothing to change": "Nothing to change",
+    "Event moved": "Event moved",
+    "Move the event?": "Move the event?",
+    "Everyone invited is told the new time by email.": "Everyone invited is told the new time by email.",
+    "Repeat ends": "Repeat ends",
+    "On a date": "On a date",
+    "After a number of times": "After a number of times",
+    "Last day": "Last day",
+    "Number of events": "Number of events",
+    "An event can repeat 1 to 999 times": "An event can repeat 1 to 999 times",
+    "The repeat ends before it begins": "The repeat ends before it begins",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "A repeating Microsoft or Exchange event cannot be moved to another calendar.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.",
     "Discard your input?": "Discard your input?",
     "What you typed here has not been saved.": "What you typed here has not been saved.",
     "Stay quiet on public holidays (work-free days)": "Stay quiet on public holidays (work-free days)",
@@ -2485,6 +2523,22 @@
     [
       "The mail server refused: ",
       "The mail server refused: "
+    ],
+    [
+      "Event updated from a mail: ",
+      "Event updated from a mail: "
+    ],
+    [
+      "Cancelled event removed: ",
+      "Cancelled event removed: "
+    ],
+    [
+      "Answer to an invitation noted: ",
+      "Answer to an invitation noted: "
+    ],
+    [
+      "A calendar mail could not be applied: ",
+      "A calendar mail could not be applied: "
     ]
   ],
   "regexes": [
@@ -2799,6 +2853,26 @@
     [
       "^the text to find is longer than (\\d+) characters$",
       "the text to find is longer than $1 characters"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 did not answer within $2s."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "The certificate of $1 has expired."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "The certificate of $1 belongs to another server name — check the address."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "The certificate of $1 is not trusted."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 does not offer a secure connection (https) there — check the address and port."
     ]
   ]
 }

@@ -122,6 +122,15 @@ export function upsert(input, existingId = null) {
     }))
     .filter((s) => s.calendarId || s.bookId || s.sourceId === 'local-contacts');
 
+  // One that is not there would be published as an empty calendar, for good. One
+  // that was there when this was saved and is gone since does not stand in the way.
+  const kept = new Set((existing?.sources || []).map((s) => s.calendarId));
+  for (const s of sources) {
+    if (s.calendarId && !kept.has(s.calendarId) && !calendarStore.resolveCalendarFor(uKey, s.calendarId)) {
+      throw Object.assign(new Error('No such calendar'), { status: 404 });
+    }
+  }
+
   if (!sources.length) throw Object.assign(new Error('A published collection needs at least one source'), { status: 400 });
 
   const mode = sources.length > 1 || input.mode === 'aggregate' ? 'aggregate' : 'single';

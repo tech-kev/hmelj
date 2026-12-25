@@ -282,7 +282,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   // the stored order is the one they were created in.
   const filters = store.getFilters().filter((f) => f.enabled && (!f.accountId || f.accountId === activeAccountId) && (!only || only.includes(f.id)))
     .sort((a, b) => (a.accountId ? 1 : 0) - (b.accountId ? 1 : 0));
-  if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [] };
+  if (!filters.length) return { matched: 0, applied: [], departed: [], targets: [], wentTo: new Map() };
 
   const messages = providedMessages || (await listMessages(folder, { page: 1, pageSize: RUN_LIMIT, unreadOnly: onlyUnseen })).messages;
   const applied = [];
@@ -296,6 +296,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
   // for all that time the unified list shows it twice, once from the stale row
   // and once from the real one in the folder it was filed into.
   const departed = [];
+  const wentTo = new Map(); // uid -> the folder it was filed into; '' when deleted
   const touched = new Set();
 
   for (const msg of messages) {
@@ -365,6 +366,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
               }
               noteFiled(action.value, (await moveMessages(folder, [msg.uid], action.value))?.uidMap);
               touched.add(action.value);
+              wentTo.set(msg.uid, action.value);
               moved = true;
               departedHere = true;
               break;
@@ -386,6 +388,7 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
             case 'star': await setFlags(folder, [msg.uid], { add: ['\\Flagged'] }); break;
             case 'delete': {
               const res = await deleteMessages(folder, [msg.uid]);
+              wentTo.set(msg.uid, '');
               moved = true;
               // deleteBehavior='flag' just adds \\Deleted and leaves the message
               // exactly where it is — the uid is still valid and the cached row
@@ -489,5 +492,5 @@ export async function runFilters(folder, { onlyUnseen = false, messages: provide
       if (moved) break; // stop processing further filters for this message
     }
   }
-  return { matched: applied.length, applied, departed, targets: [...touched] };
+  return { matched: applied.length, applied, departed, targets: [...touched], wentTo };
 }
