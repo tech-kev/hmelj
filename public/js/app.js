@@ -4539,10 +4539,14 @@ function paintSavedSearchCounts() {
   paintSavedSectionCount();
 }
 
-/** `query`: a search to open the folder with. */
-async function openFolder(path, page = 1, { query = '' } = {}) {
-  // Not a place to go while All inboxes is switched off, only to search in.
-  if (path === 'INBOX' && !query && state.currentAccount === 'all' && !hasNoAccounts() && !AccountSwitcher.allOn()) return switchAccount(AccountSwitcher.home());
+/** The last argument opens the folder with something already in it: a search
+ *  (`query`, its `scope`, the id of the `saved` one), or the calendar's view and
+ *  day (viewUrl.js). */
+async function openFolder(path, page = 1, { query = '', scope = 'folder', saved = null, calendar = null } = {}) {
+  // Not a place to go while All inboxes is switched off, only to search in. With
+  // every account disabled there is no other one to go to.
+  const start = AccountSwitcher.home();
+  if (path === 'INBOX' && !query && !saved && state.currentAccount === 'all' && start !== 'all' && !AccountSwitcher.allOn()) return switchAccount(start);
   // A search stayed active across folder/account switches otherwise — every
   // subsequent folder got silently filtered by whatever was last searched
   // for, showing "no messages" anywhere that search term doesn't happen to
@@ -4550,9 +4554,9 @@ async function openFolder(path, page = 1, { query = '' } = {}) {
   // "I'm done with those search results" signal, so drop it here rather
   // than relying on every call site to remember to.
   state.query = query;
-  state.searchScope = 'folder';
+  state.searchScope = scope;
   state.searchScopeUsed = null;
-  state.savedSearchId = null;
+  state.savedSearchId = saved;
   const searchInput = $('#search-input');
   if (searchInput) searchInput.value = query;
   updateSearchClearBtn();
@@ -4567,7 +4571,8 @@ async function openFolder(path, page = 1, { query = '' } = {}) {
   renderAccounts();
   closeMessage();
   closeSidebarIfMobile();
-  if (path === CALENDAR_FOLDER) { Calendar.open(); return; }
+  ViewUrl.sync();
+  if (path === CALENDAR_FOLDER) { Calendar.open(calendar); return; }
   if (path === TODAY_FOLDER || path === ATTACH_FOLDER) {
     Calendar.close();
     applyScheduledChrome(true); // nothing to select, sort or filter by flag
@@ -5105,6 +5110,7 @@ async function openScheduledPreview(item) {
   navPush(); // hardware back closes the preview instead of exiting
   state.openKey = item.id;
   SinglePane.enter();
+  ViewUrl.sync();
   paintScheduled();
   state.openRowIndex = stepRows().findIndex((x) => x.key === state.openKey);
   const view = $('#message-view');
@@ -5377,6 +5383,7 @@ function stepBackToLastPage(data) {
 }
 
 async function loadMessages() {
+  ViewUrl.sync(); // a page, a filter or a search: they all end up here
   // The calendar owns the whole content area and fetches its own data. Checked
   // before the no-mailbox guard below, deliberately: a calendar does not need a
   // mail account, and returning early there would leave the grid blank for
@@ -5691,6 +5698,7 @@ async function followOpenThread() {
   if (key === state.openKey && row.threadCount === old.threadCount) return;
   if (stickyOpen?.key === state.openKey) stickyOpen = { ...stickyOpen, key };
   state.openKey = key;
+  ViewUrl.sync();
   view.__row = row;
   let members;
   try { members = (await API.thread(row.threadId, listedFolderFor(row), accountOf(row))).messages; } catch { return; }
@@ -7941,10 +7949,15 @@ function navCollapseOneLevel() {
 // left to land on and would leave the app. One entry always stays in place,
 // so the app is only ever left through the OS's own app switcher.
 window.addEventListener('popstate', (e) => {
+  // Another address was entered in the open app: not a press of Back.
+  if (ViewUrl.onPopState(e)) return;
   // On a desktop there is one entry to come back from: the open message.
-  if (SinglePane.onPopState(e) || !shouldTrapBackNav()) return;
-  navCollapseOneLevel();
-  navPush();
+  if (!SinglePane.onPopState(e) && shouldTrapBackNav()) {
+    navCollapseOneLevel();
+    navPush();
+  }
+  // The entry just landed on brought back the address it had.
+  ViewUrl.sync();
 });
 
 /**
@@ -8286,6 +8299,7 @@ function openUserMenu() {
   if (page) { buildMorePage(); sheet.scrollTop = 0; }
   userMenuReturnFocus = document.activeElement;
   $('#user-menu-backdrop').classList.add('open');
+  ViewUrl.sync();
   paintBottomNav();
   // Same rule as openCtxMenu: opened from the keyboard, the first entry has
   // the focus so the arrows work at once; opened by a click or a tap, the sheet
@@ -8298,6 +8312,7 @@ function closeUserMenu() {
   const bd = $('#user-menu-backdrop');
   if (!bd.classList.contains('open')) return;
   bd.classList.remove('open');
+  ViewUrl.sync();
   paintBottomNav();
   const back = userMenuReturnFocus;
   userMenuReturnFocus = null;
@@ -8316,6 +8331,7 @@ function closeMessage() {
   $('#message-view').hidden = true;
   $('#empty-state').hidden = false;
   const covered = SinglePane.leave();
+  ViewUrl.sync();
   // The list comes back with the mark on what was just read, and the keyboard
   // carries on from there. Not on a phone, which has no such mark.
   if (covered && !isMobileViewport() && state.messages.some((m) => rowKey(m) === lastKey)) state.cursorKey = lastKey;
@@ -8493,6 +8509,7 @@ async function openMessage(m, { stepped = false } = {}) {
   // the list's place, and Back returns to it exactly where it was scrolled to
   // — which is why this comes before the list is painted again.
   SinglePane.enter(m);
+  ViewUrl.sync();
   renderList();
   // Where it sits in the list, for stepMessage: with "unread only" on, the row
   // being read can drop out of the list once it is marked read, and the swipe
@@ -11247,7 +11264,8 @@ async function boot() {
     state.offlineBoot = true;
   }
   keepStartQuery();
-  if (!session.loggedIn) { location.replace('/login.html'); return; }
+  if (!session.loggedIn) { ViewUrl.keep(); location.replace('/login.html'); return; }
+  ViewUrl.begin(session.username, { ignore: /[?&](compose|msgUid|view|settings)=/.test(startQuery) });
   // Before anything reads or writes the offline store: it binds to this login,
   // and wipes itself if the last person to use this device was someone else.
   await Offline.init(session.username);
@@ -11368,8 +11386,12 @@ async function boot() {
     // added here or shared by somebody else (hence the live connection).
     renderAccounts();
     connectEvents();
-    addFirstAccount();
-    bootDone(); // the calendar does without a mailbox
+    // The calendar does without a mailbox, and so do most pages of Settings.
+    const view = ViewUrl.start();
+    if (view?.folder === CALENDAR_FOLDER) openFolder(CALENDAR_FOLDER, 1, view);
+    else if (!view?.settings || view.settings === 'accounts') { if (view) view.settings = null; addFirstAccount(); }
+    await ViewUrl.settle(view, false);
+    bootDone();
     return;
   }
   await startMail();
@@ -11390,9 +11412,9 @@ async function startMail() {
   // active[0]?.id falls back to 'all' when every account is disabled — an
   // edge case, but must not crash (unified view over zero accounts just
   // shows nothing, rather than throwing on active[0] being undefined).
-  // The account chosen last on this device (accountSwitcher.js), or All
-  // inboxes when that was the choice, or nothing was ever chosen.
-  state.currentAccount = AccountSwitcher.home();
+  // The first account, unless the address says what was open (viewUrl.js).
+  const view = ViewUrl.start();
+  state.currentAccount = view ? view.account : AccountSwitcher.home();
   API.account = state.currentAccount === 'all' ? null : state.currentAccount;
   renderAccounts();
 
@@ -11401,12 +11423,13 @@ async function startMail() {
   conn.title = active.map((a) => a.label).join(', ') || I18n.t('No active mail accounts');
 
   await loadFolders();
-  await openFolder('INBOX');
+  const there = view ? await ViewUrl.showList(view) : await openFolder('INBOX');
   // Establishes the hardware-back trap even if the very first back press
   // ever happens before any other navigation — without this, a fresh
   // launch sitting at rest has no history entry of ours to catch that
   // press at all yet (see the block above closeMessage()).
   navPush();
+  await ViewUrl.settle(view, there);
   bootDone();
 
   // periodic refresh of folder counts — skipped entirely while the server is

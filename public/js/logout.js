@@ -18,7 +18,7 @@
 // anybody straight back in — so offline there is no logging out at all, and it
 // says so instead of pretending.
 /* global Dialog, I18n, state, esc, Compose, Connection, Offline, Outbox,
-   Notifications, toast */
+   Notifications, ViewUrl, toast */
 const Logout = (() => {
   /** What the dialog says, as [{text, warn}]. Text is English (i18n keys). */
   function lines({ offlineCopies = false, push = false, unsavedDraft = false, queued = 0 } = {}) {
@@ -78,6 +78,7 @@ const Logout = (() => {
       if (res.ok) out = await res.json().catch(() => ({}));
     } catch { /* unreachable after all */ }
     if (!out) { await offline(); return; }
+    ViewUrl.forget();
     // The offline store holds this person's mail in plain form on this device.
     // Logging out is the one unambiguous "I am done here", so it goes — a
     // session that merely expired does not wipe it (see api.js's 401 path),

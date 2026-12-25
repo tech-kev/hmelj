@@ -100,9 +100,11 @@ const Settings = (() => {
   function lastTab() {
     let saved = null;
     try { saved = localStorage.getItem(TAB_KEY); } catch { /* ignore */ }
-    if (!saved) return 'appearance';
-    const btn = document.querySelector(`#settings-tabs button[data-tab="${CSS.escape(saved)}"]`);
-    return btn && !btn.hidden ? saved : 'appearance';
+    return saved && hasTab(saved) ? saved : 'appearance';
+  }
+  function hasTab(id) {
+    const btn = document.querySelector(`#settings-tabs button[data-tab="${CSS.escape(id)}"]`);
+    return !!btn && !btn.hidden;
   }
 
   /** The grouped navigation (TAB_GROUPS). Built once in init(); the Admin
@@ -158,6 +160,7 @@ const Settings = (() => {
   function showPage(on) {
     pageShown = on;
     document.querySelector('#settings-modal .set-modal')?.classList.toggle('set-show-page', on);
+    ViewUrl.sync();
   }
 
   /** Switches tabs programmatically — same effect as clicking a nav button.
@@ -180,6 +183,7 @@ const Settings = (() => {
     // On a phone, picking a page from the list is a step deeper — one entry
     // for the back key to come back out of (see navPush in app.js).
     if (narrow() && !pageShown) { showPage(true); navPush(); }
+    ViewUrl.sync();
     renderTab();
     // A new tab starts at its top. Without this the body keeps whatever offset
     // the previous tab was left at, so switching from the bottom of a long
@@ -6404,7 +6408,7 @@ const Settings = (() => {
     const has = (...ks) => ks.some((k) => keys.includes(k));
     if (has('language')) {
       // The catalogue is loaded once per page, so a new language means a
-      // reload. Settings reopens on the same page afterwards (see init) —
+      // reload. Settings reopens on the same page afterwards (viewUrl.js) —
       // the change was made from here, so that is where the user is looking.
       // An editor with unsaved work is asked about first, as on closing;
       // dismissing the question takes the language back as well: the page still
@@ -6418,7 +6422,6 @@ const Settings = (() => {
           if (field) { field.value = before; field.focus({ preventScroll: true }); }
           return;
         }
-        try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
         AppUpdate.reload({ settled: true });
       });
       return;
@@ -7457,6 +7460,7 @@ const Settings = (() => {
     const activeBtn = paintActiveTab();
     giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     document.getElementById('settings-modal').hidden = false;
+    ViewUrl.sync();
     renderTab();
     body().scrollTop = 0;
     activeBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -7506,6 +7510,7 @@ const Settings = (() => {
 
   function hide() {
     document.getElementById('settings-modal').hidden = true;
+    ViewUrl.sync();
     giveFocusBack?.();
     giveFocusBack = null;
     // The font size previews while it is typed (see renderAppearance); put
@@ -7515,6 +7520,18 @@ const Settings = (() => {
 
   function isOpen() {
     return !document.getElementById('settings-modal').hidden;
+  }
+
+  /** What the address keeps (viewUrl.js): the open page, or 'list' for the
+   *  phone's list of pages; null while Settings is closed. */
+  const where = () => (!isOpen() ? null : pageShown ? tab : 'list');
+  /** Opens what an address names. A page that does not exist here (or not for
+   *  this user) leads to where Settings opens by itself. */
+  async function show(name) {
+    if (where() === name) return;
+    if (!isOpen()) await open(hasTab(name) ? name : undefined);
+    else if (hasTab(name)) switchTab(name);
+    else if (narrow()) backToList();
   }
 
   /** One "back" press inside an open Settings, for app.js's
@@ -7643,24 +7660,6 @@ const Settings = (() => {
     row.querySelector('input, select, textarea, button:not(.set-help)')?.focus({ preventScroll: true });
   }
 
-  /* After a language change the page reloads (see applySideEffects); this
-   * session key brings Settings back on the page it was changed from. */
-  const REOPEN_KEY = 'hmelj-settings-reopen';
-  function reopenAfterReload() {
-    let t = null;
-    try { t = sessionStorage.getItem(REOPEN_KEY); sessionStorage.removeItem(REOPEN_KEY); } catch { return; }
-    if (!t) return;
-    // init() runs early in boot; wait until the app has its accounts and
-    // lists before opening, like the single-sign-on return path does.
-    const started = Date.now();
-    const tryOpen = () => {
-      const ready = state.settings && !document.getElementById('app')?.hidden && document.readyState === 'complete';
-      if (ready) setTimeout(() => open(t), 300);
-      else if (Date.now() - started < 20000) setTimeout(tryOpen, 200);
-    };
-    tryOpen();
-  }
-
   function init() {
     renderNav();
     const nav = document.getElementById('settings-tabs');
@@ -7724,7 +7723,6 @@ const Settings = (() => {
     // Crossing the phone breakpoint with Settings open (rotating a tablet):
     // a desktop always shows both panes, a phone the page it was on.
     matchMedia('(max-width: 900px)').addEventListener('change', () => showPage(true));
-    reopenAfterReload();
   }
 
   function setAdmin(isAdmin) {
@@ -7733,5 +7731,5 @@ const Settings = (() => {
     if (btn) btn.hidden = !isAdmin;
   }
 
-  return { init, open, close, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
+  return { init, open, close, show, where, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
 })();

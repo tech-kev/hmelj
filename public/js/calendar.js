@@ -164,6 +164,7 @@ const Calendar = (() => {
   const dayKeyUtc = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 
   async function load({ quiet = false } = {}) {
+    ViewUrl.sync();
     const seq = ++loadSeq;
     const r = range();
     if (!quiet && !events.length) body().innerHTML = `<div class="cal-loading">${esc(I18n.t('Loading…'))}</div>`;
@@ -1369,7 +1370,15 @@ const Calendar = (() => {
 
   const isOpen = () => opened;
 
-  function open() {
+  /** What the address keeps (viewUrl.js). Today is left out, so that it is
+   *  still today when the address is opened tomorrow. */
+  function where() {
+    const day = dayKeyOf(anchor);
+    return { view, date: day === dayKeyOf(nowHere()) ? null : day };
+  }
+
+  /** `at`: the view and day an address asks for, in place of the usual ones. */
+  function open(at = null) {
     opened = true;
     document.body.classList.add('calendar-mode');
     el('calendar-view').hidden = false;
@@ -1377,8 +1386,8 @@ const Calendar = (() => {
     try { saved = localStorage.getItem(VIEW_KEY); } catch { /* ignore */ }
     // Agenda on a phone: see the header. A view the user explicitly chose is
     // respected, so this is only the default they start from.
-    view = VIEWS.includes(saved) ? saved : (isNarrow() ? 'agenda' : 'month');
-    anchor = nowHere();
+    view = at?.view || (VIEWS.includes(saved) ? saved : (isNarrow() ? 'agenda' : 'month'));
+    anchor = at?.date ? new Date(at.date + 'T12:00:00') : nowHere();
     load();
   }
 
@@ -1459,6 +1468,6 @@ const Calendar = (() => {
     });
   }
 
-  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, showEvent, newEvent: newEventHere,
+  return { init, open, close, refresh, isOpen, where, renderSidebar, setView, createFrom, showDay, showEvent, newEvent: newEventHere,
     __test: { layout, toView, fromView, whenText, splitEnd, untilDay, untilValue } };
 })();
