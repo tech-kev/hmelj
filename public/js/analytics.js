@@ -215,7 +215,10 @@ const Analytics = (() => {
   /* ---------- open / close ---------- */
 
   let giveFocusBack = null;
-  async function open() {
+  /** `at`: { tab, account } from an address (viewUrl.js). */
+  async function open(at = null) {
+    if (at && [...document.querySelectorAll('#an-tabs button')].some((b) => b.dataset.tab === at.tab)) tab = at.tab;
+    if (at?.account) accountId = at.account; // checked against the list below
     giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     modal().hidden = false;
     const sel = document.getElementById('an-account');
@@ -227,6 +230,7 @@ const Analytics = (() => {
       accountId = (state.currentAccount !== 'all' && state.currentAccount) || accounts[0]?.id || null;
     }
     sel.value = accountId;
+    ViewUrl.sync();
     resetSelection();
     await reload();
     pollScan();
@@ -234,6 +238,7 @@ const Analytics = (() => {
 
   function close() {
     modal().hidden = true;
+    ViewUrl.sync();
     clearTimeout(scanTimer);
     scanTimer = null;
     giveFocusBack?.();
@@ -241,6 +246,7 @@ const Analytics = (() => {
   }
 
   function isOpen() { return !modal().hidden; }
+  const where = () => (isOpen() ? { tab, account: accountId } : null);
 
   function resetSelection() {
     picked.clear();
@@ -1154,6 +1160,7 @@ const Analytics = (() => {
     });
     document.getElementById('an-account').addEventListener('change', async (e) => {
       accountId = e.target.value;
+      ViewUrl.sync();
       lastQuery = null;
       subsData = null;
       resetSelection();
@@ -1166,6 +1173,7 @@ const Analytics = (() => {
       // would be deleted from a tab that does not even list it.
       if (tab !== b.dataset.tab) resetSelection();
       tab = b.dataset.tab;
+      ViewUrl.sync();
       render();
     }));
     document.getElementById('btn-an-scan').addEventListener('click', async () => {
@@ -1193,5 +1201,5 @@ const Analytics = (() => {
     document.getElementById('btn-an-cancel').addEventListener('click', () => API.anScanCancel(accountId).catch(() => {}));
   }
 
-  return { init, open, close, isOpen, onScanFinished, onJob, onOpened };
+  return { init, open, close, isOpen, where, onScanFinished, onJob, onOpened };
 })();

@@ -74,6 +74,7 @@ const SHELL = [
   '/js/logout.js',
   '/js/dragMove.js',
   '/js/singlePane.js',
+  '/js/viewUrl.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/returned.js',
