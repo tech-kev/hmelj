@@ -72,8 +72,8 @@ export async function listMessages(path, opts = {}) {
 }
 
 export const listNewMessages = (...a) => client().listNewMessages(...a);
-// Only an IMAP scan ever finds a List-Unsubscribe header in the first place
-// (see the scanMessages of the other three), so only IMAP has this one.
+// Only an IMAP or JMAP scan ever finds a List-Unsubscribe header in the first
+// place (see the scanMessages of the other two), so only those have this one.
 export const fetchListHeaders = async (...a) => client().fetchListHeaders?.(...a) ?? new Map();
 export const refreshFlags = (...a) => client().refreshFlags(...a);
 export const scanMessages = (...a) => client().scanMessages(...a);
@@ -99,5 +99,11 @@ export const respondToMeeting = (...a) => {
 export const copyMessages = (...a) => client().copyMessages(...a);
 export const deleteMessages = (...a) => client().deleteMessages(...a);
 export const hardDelete = (...a) => client().hardDelete(...a);
+// IMAP only (see there): null where a backend cannot say.
+export const describeMessages = async (...a) => client().describeMessages?.(...a) ?? null;
+export const nextUid = async (...a) => client().nextUid?.(...a) ?? null;
+export const arrivedSince = async (...a) => client().arrivedSince?.(...a) ?? null;
+export const canFindByMessageId = () => !!client().uidOfMessageId;
+export const uidOfMessageId = async (...a) => client().uidOfMessageId?.(...a) ?? null;
 export const appendMessage = (...a) => client().appendMessage(...a);
 export const imapStatus = (...a) => client().imapStatus(...a);

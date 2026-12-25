@@ -219,7 +219,8 @@ const Compose = (() => {
   // window has moved on must not end up in the next message. `key` names the
   // message on this device's offline queue (outbox.js), where it has no uid.
   let draft = { uid: null, accountId: null, key: '' }; // nothing open yet
-  function newDraft(savedUid = null, accountId = null) { return { uid: savedUid, accountId, key: uid() }; }
+  // `uidv`: the numbering its uid is from (api.js#_uidv).
+  function newDraft(savedUid = null, accountId = null, uidv) { return { uid: savedUid, accountId, uidv, key: uid() }; }
   // Attachments still on their way in (a forward's, a reopened draft's), as one
   // promise, or null. Sending or saving waits for it: without that, a forward
   // sent quickly went out without its files, and said nothing.
@@ -1194,7 +1195,8 @@ const Compose = (() => {
     if (!msg || msg.uid == null) return undefined;
     const folder = msg.__folder || state.currentFolder;
     if (!folder || folder.startsWith('__')) return undefined; // a smart folder is not a real mailbox
-    return { accountId: msg.__account || API.account, folder, uid: msg.uid, kind };
+    const accountId = msg.__account || API.account;
+    return { accountId, folder, uid: msg.uid, uidv: API.uidvOf(folder, accountId), kind };
   }
 
   function forward(msg, folder) {
@@ -1337,7 +1339,7 @@ const Compose = (() => {
       // matches neither opens under the usual identity, as it always did.
       ...draftSender(msg),
     });
-    draft = newDraft(msg.uid, accountOf(msg));
+    draft = newDraft(msg.uid, accountOf(msg), API.uidvOf(state.accounts.find((a) => a.id === accountOf(msg))?.draftsFolder, accountOf(msg)));
     // After open(), which clears it — same ordering, and the same reason, as
     // reply() and forward() above.
     const inReplyTo = link?.inReplyTo || msg.inReplyTo || undefined;
@@ -2840,7 +2842,7 @@ const Compose = (() => {
         const r = await API.saveDraft({ ...p, ...previousCopy(mine) }, acctId);
         mine.uid = r.uid;
         // Queued offline, the copy it will replace is still where it was.
-        if (!r?.queued) mine.accountId = acctId;
+        if (!r?.queued) { mine.accountId = acctId; mine.uidv = r.uidv; }
         if (draft !== mine) return true;
         dirty = false;
         // Snapshot captured BEFORE the request went out, not recomputed now —
@@ -2879,12 +2881,12 @@ const Compose = (() => {
   /** What every save and send says about the copy it replaces — with the
    *  account it is in, since another sender may have been picked meanwhile. */
   function previousCopy(d) {
-    return { draftKey: d.key, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined };
+    return { draftKey: d.key, previousUid: d.uid, previousAccountId: d.uid ? d.accountId || undefined : undefined, previousUidv: d.uid ? d.uidv || undefined : undefined };
   }
 
   /** A draft queued offline has reached the server (outbox.js#replay). */
-  function draftStored(key, uid, accountId) {
-    if (key && draft.key === key) { draft.uid = uid; draft.accountId = accountId; }
+  function draftStored(key, uid, accountId, uidv) {
+    if (key && draft.key === key) { draft.uid = uid; draft.accountId = accountId; draft.uidv = uidv; }
   }
 
   /**
@@ -2979,9 +2981,10 @@ const Compose = (() => {
     window.Outbox?.dropDraft?.(draft.key);
     if (draft.uid) {
       const draftUid = draft.uid;
+      const { uidv } = draft;
       const acctId = draft.accountId || currentIdentity().accountId || state.accounts[0]?.id;
       const acct = state.accounts.find((a) => a.id === acctId);
-      await API.deleteMsgs(acct?.draftsFolder || 'Drafts', [draftUid], acct?.id).catch(() => {});
+      await API.deleteMsgs(acct?.draftsFolder || 'Drafts', [draftUid], acct?.id, uidv || undefined).catch(() => {});
       // If this draft is also what the reading pane is showing, the pane has to
       // let go of it — otherwise the message stays on screen after the row it
       // came from is gone, which is what a deleted draft used to look like.

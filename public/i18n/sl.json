@@ -2277,7 +2277,9 @@
     "Permanently delete all {n} messages in “{name}”?": "Trajno izbrisati vsa sporočila ({n}) v mapi »{name}«?",
     "1 message": "1 sporočilo",
     "{n} messages": "{n} sporočil",
-    "A folder name cannot contain * or %": "Ime mape ne sme vsebovati znakov * ali %"
+    "A folder name cannot contain * or %": "Ime mape ne sme vsebovati znakov * ali %",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Poštni strežnik je to mapo na novo oštevilčil, zato ni bilo nič spremenjeno. Mapa se znova bere. Poskusi znova čez trenutek.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Mapa se znova bere. Analiza nabiralnika jo mora še enkrat pregledati."
   },
   "prefixes": [
     [
@@ -2877,6 +2879,10 @@
     [
       "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
       "$1 tam ne ponuja varne povezave (https). Preveri naslov in vrata."
+    ],
+    [
+      "^The mail server has renumbered \"(.*)\"$",
+      "Poštni strežnik je na novo oštevilčil »$1«"
     ]
   ]
 }

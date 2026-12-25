@@ -262,12 +262,14 @@ const Outbox = (() => {
   function send(op) {
     const p = op.payload || {};
     const acct = op.account || undefined;
+    // From when it was done, not from now; null for one queued before it was kept.
+    const v = p.uidv ?? null;
     switch (op.type) {
-      case 'flags': return API.flags(p.folder, p.uids, p.add, p.remove, acct);
-      case 'delete': return API.deleteMsgs(p.folder, p.uids, acct);
-      case 'move': return API.move(p.folder, p.uids, p.target, acct);
-      case 'copy': return API.copy(p.folder, p.uids, p.target, acct);
-      case 'refile': return API.refile(p.folder, p.uids, p.box, p.revert, acct);
+      case 'flags': return API.flags(p.folder, p.uids, p.add, p.remove, acct, v);
+      case 'delete': return API.deleteMsgs(p.folder, p.uids, acct, v);
+      case 'move': return API.move(p.folder, p.uids, p.target, acct, v);
+      case 'copy': return API.copy(p.folder, p.uids, p.target, acct, v);
+      case 'refile': return API.refile(p.folder, p.uids, p.box, p.revert, acct, v);
       case 'send': return API.send(op.sendKey ? { ...p.payload, sendKey: op.sendKey } : p.payload, acct);
       case 'draft': return API.saveDraft(p.payload, acct);
       default: return Promise.reject(new Error('unknown queued action: ' + op.type));
@@ -312,11 +314,13 @@ const Outbox = (() => {
           await drop(op.id);
           // The window it was written in may still be open: its next save has to
           // replace this copy, not stand next to it.
-          if (op.type === 'draft' && r?.uid && typeof Compose !== 'undefined') Compose.draftStored(op.payload?.payload?.draftKey, r.uid, op.account);
+          if (op.type === 'draft' && r?.uid && typeof Compose !== 'undefined') Compose.draftStored(op.payload?.payload?.draftKey, r.uid, op.account, r.uidv);
           sent++;
         } catch (e) {
           if (e?.offline) { await update(op); break; } // gives the claim back
-          const gone = e?.status === 404 || e?.status === 410;
+          // 409: the mail server has renumbered the folder since, so nobody can say
+          // any more which message this was about (server/uidValidity.js).
+          const gone = e?.status === 404 || e?.status === 410 || (e?.status === 409 && op.payload?.uids);
           if (gone) {
             dropped.push({ op, reason: e.message });
             await drop(op.id);

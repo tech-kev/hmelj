@@ -2277,7 +2277,9 @@
     "Permanently delete all {n} messages in “{name}”?": "Permanently delete all {n} messages in “{name}”?",
     "1 message": "1 message",
     "{n} messages": "{n} messages",
-    "A folder name cannot contain * or %": "A folder name cannot contain * or %"
+    "A folder name cannot contain * or %": "A folder name cannot contain * or %",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "The folder is read again. The mailbox analysis has to scan it once more."
   },
   "prefixes": [
     [

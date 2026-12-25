@@ -81,6 +81,8 @@ class MailActionWorker(context: Context, params: WorkerParameters) : Worker(cont
         val uidValue: Any = uid.toLongOrNull() ?: uid
         val body = JSONObject().apply {
             put("uids", JSONArray().put(uidValue))
+            // Lets the server find the message where it is by now.
+            inputData.getString(KEY_MESSAGE_ID)?.takeIf { it.isNotEmpty() }?.let { put("messageId", it) }
             if (action == NotificationActionReceiver.ACTION_READ) {
                 put("add", JSONArray().put("\\Seen"))
                 put("remove", JSONArray())
@@ -247,6 +249,7 @@ class MailActionWorker(context: Context, params: WorkerParameters) : Worker(cont
         private const val KEY_ACCOUNT = "accountId"
         private const val KEY_FOLDER = "folder"
         private const val KEY_UID = "uid"
+        private const val KEY_MESSAGE_ID = "messageId"
         private const val KEY_CALENDAR = "calendarId"
         private const val KEY_START = "occurrenceStart"
         /** Matches the button's own title and the browser's snooze in
@@ -261,12 +264,13 @@ class MailActionWorker(context: Context, params: WorkerParameters) : Worker(cont
          * NOT unique work: two notifications acted on in the same moment are two
          * independent jobs, and REPLACE would silently drop one of them.
          */
-        fun enqueue(context: Context, action: String, accountId: String?, folder: String, uid: String, notificationId: Int) {
+        fun enqueue(context: Context, action: String, accountId: String?, folder: String, uid: String, messageId: String?, notificationId: Int) {
             val data = Data.Builder()
                 .putString(KEY_ACTION, action)
                 .putString(KEY_ACCOUNT, accountId ?: "") // Data has no null values; "" is read back as "no account"
                 .putString(KEY_FOLDER, folder)
                 .putString(KEY_UID, uid)
+                .putString(KEY_MESSAGE_ID, messageId ?: "")
                 .build()
             val req = OneTimeWorkRequestBuilder<MailActionWorker>()
                 .setInputData(data)

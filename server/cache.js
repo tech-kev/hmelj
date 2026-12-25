@@ -157,6 +157,17 @@ CREATE TABLE IF NOT EXISTS sync_state (
   PRIMARY KEY (user_key, account_id, folder)
 );
 
+-- Which UIDVALIDITY the uids stored for a folder belong to (server/uidValidity.js).
+CREATE TABLE IF NOT EXISTS folder_validity (
+  user_key TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  value TEXT NOT NULL,
+  -- JSON list of messageMark()s: set while the folder waits to be read again.
+  known TEXT,
+  PRIMARY KEY (user_key, account_id, folder)
+);
+
 CREATE TABLE IF NOT EXISTS folders (
   user_key TEXT NOT NULL,
   account_id TEXT NOT NULL,
@@ -1899,9 +1910,11 @@ export function getMessagesByUids(userKey, accountId, folder, uids) {
  * same Message-ID anywhere else in the account — never the Sent or Drafts copy.
  */
 export function locateNotified(userKey, accountId, folder, uid, messageId) {
-  const row = db.prepare(
-    'SELECT folder, uid, seen, special_use FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid=? AND deleted=0',
-  ).get(userKey, accountId, folder, uidKey(uid))
+  const at = db.prepare(
+    'SELECT folder, uid, seen, special_use, message_id FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid=? AND deleted=0',
+  ).get(userKey, accountId, folder, uidKey(uid));
+  // A renumbered folder can hold another message under that uid.
+  const row = (at && (!messageId || !at.message_id || at.message_id === messageId) ? at : null)
     || (messageId && db.prepare(
       `SELECT folder, uid, seen, special_use FROM messages
        WHERE user_key=? AND account_id=? AND message_id=? AND deleted=0
@@ -1969,6 +1982,15 @@ export function clearFolder(userKey, accountId, folder) {
   // exactly without measuring anything: nothing is left in it.
   db.prepare('UPDATE folders SET total=0, unseen=0 WHERE user_key=? AND account_id=? AND path=?')
     .run(userKey, accountId, folder);
+}
+
+/** Everything stored by uid for a folder whose uids have lost their meaning
+ *  (uidValidity.js). Unlike clearFolder the folder is not empty, so its counts
+ *  stay, and so does sync_state: this is not a first sync. */
+export function forgetFolderRows(userKey, accountId, folder) {
+  db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
+  pruneMessageContent(userKey, accountId, folder, []);
+  db.prepare('DELETE FROM attachment_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
 }
 
 /** Same idea as clearFolder, for the "Delete folder" action — drops the
@@ -2165,6 +2187,7 @@ export function renameUserKey(oldKey, newKey) {
     db.prepare('UPDATE messages SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE folders SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE sync_state SET user_key=? WHERE user_key=?').run(newKey, oldKey);
+    db.prepare('UPDATE OR REPLACE folder_validity SET user_key=? WHERE user_key=?').run(newKey, oldKey);
   });
   tx();
 }
@@ -2834,6 +2857,7 @@ export function deleteAccountCache(userKey, accountId) {
   db.prepare('DELETE FROM attachment_index WHERE user_key=? AND account_id=?').run(userKey, accountId);
   db.prepare('DELETE FROM folders WHERE user_key=? AND account_id=?').run(userKey, accountId);
   db.prepare('DELETE FROM sync_state WHERE user_key=? AND account_id=?').run(userKey, accountId);
+  db.prepare('DELETE FROM folder_validity WHERE user_key=? AND account_id=?').run(userKey, accountId);
 }
 
 /* ---------------- calendar events ---------------- */

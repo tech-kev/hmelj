@@ -2277,7 +2277,9 @@
     "Permanently delete all {n} messages in “{name}”?": "Alle {n} Nachrichten in „{name}“ endgültig löschen?",
     "1 message": "1 Nachricht",
     "{n} messages": "{n} Nachrichten",
-    "A folder name cannot contain * or %": "Ein Ordnername darf kein * und kein % enthalten"
+    "A folder name cannot contain * or %": "Ein Ordnername darf kein * und kein % enthalten",
+    "The mail server has renumbered this folder, so nothing was changed. It is being read again. Please try again in a moment.": "Der Mailserver hat diesen Ordner neu nummeriert, deshalb wurde nichts geändert. Er wird gerade neu eingelesen. Versuche es gleich noch einmal.",
+    "The folder is read again. The mailbox analysis has to scan it once more.": "Der Ordner wird neu eingelesen. Die Postfach-Analyse muss ihn noch einmal durchsuchen."
   },
   "prefixes": [
     [
@@ -2877,6 +2879,10 @@
     [
       "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
       "$1 bietet dort keine sichere Verbindung (https) an. Prüfe Adresse und Port."
+    ],
+    [
+      "^The mail server has renumbered \"(.*)\"$",
+      "Der Mailserver hat „$1“ neu nummeriert"
     ]
   ]
 }

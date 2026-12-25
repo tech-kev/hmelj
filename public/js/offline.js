@@ -996,6 +996,17 @@ const Offline = (() => {
     dropSnapshot();
   }
 
+  /** A folder the mail server has renumbered (api.js#_uidv): what is saved of it
+   *  is filed under uids that are other messages now. */
+  async function forgetFolder(account, folder) {
+    if (!await usable()) return;
+    const prefix = OfflineDb.k(currentUser(), account, folder, '');
+    for (const row of await OfflineDb.getAllByPrefix('envelopes', prefix) || []) await OfflineDb.deleteBody(row.key);
+    await OfflineDb.deleteByPrefix('envelopes', prefix);
+    for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
+    dropSnapshot();
+  }
+
   /** Kick a pass shortly from now, collapsing a burst of callers into one. */
   function schedulePrefetch(delayMs = 5000) {
     clearTimeout(prefetchTimer);
@@ -1016,7 +1027,7 @@ const Offline = (() => {
   return {
     init, wipe, clearMail, usable, enabled,
     remember, recall, cachedSession, rememberSession,
-    buildList, envelopes, attachment, forget,
+    buildList, envelopes, attachment, forget, forgetFolder,
     loadFonts, fontUrl, cacheFonts,
     prefetch, schedulePrefetch,
     usage,

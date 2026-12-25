@@ -623,6 +623,10 @@ export function buildJmapFilter(query, fullText = false) {
 
 // ---------- message list ----------
 
+// Read off the message as sent (RFC 8621 §4.1.2); null when it has none.
+const LIST_HEADER = 'header:List-Unsubscribe:asRaw';
+const LIST_POST_HEADER = 'header:List-Unsubscribe-Post:asRaw';
+
 const EMAIL_PROPS = ['id', 'threadId', 'mailboxIds', 'keywords', 'size', 'receivedAt', 'sentAt',
   'subject', 'from', 'to', 'hasAttachment', 'messageId', 'attachments'];
 
@@ -646,6 +650,7 @@ export function toJmapEnvelope(m) {
     flagged: kw(m, '$flagged'),
     answered: kw(m, '$answered'),
     forwarded: kw(m, '$forwarded'),
+    ...(LIST_HEADER in m ? { bulk: !!m[LIST_HEADER] } : {}),
     deleted: false, // no per-message \Deleted in JMAP; being in Trash is the state
     draft: kw(m, '$draft'),
     size: Number(m.size) || 0,
@@ -663,7 +668,7 @@ export function toJmapEnvelope(m) {
  * back-reference into Email/get. Search keeps date order and an exact total —
  * JMAP has no relevance-ordered search mode to work around, unlike Graph.
  */
-export async function listMessages(path, { page = 1, pageSize = 50, query = '', unreadOnly = false, flaggedOnly = false, fullText = false } = {}) {
+export async function listMessages(path, { page = 1, pageSize = 50, query = '', unreadOnly = false, flaggedOnly = false, fullText = false, extraProps = [] } = {}) {
   const t0 = Date.now();
   const inMailbox = await resolveFolderId(path);
   const position = Math.max(0, (page - 1) * pageSize);
@@ -681,7 +686,7 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     }, 'q'],
     ['Email/get', {
       '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-      properties: EMAIL_PROPS,
+      properties: [...EMAIL_PROPS, ...extraProps],
       bodyProperties: ['name'],
     }, 'g'],
   ]);
@@ -716,12 +721,13 @@ export async function listNewMessages(path, _sinceUid) {
 }
 
 /** Analytics full-folder scan, over this module's own paging. Unlike Graph,
- *  JMAP has real sizes, so size-based charts work. */
+ *  JMAP has real sizes, so size-based charts work, and any header can be asked
+ *  for along with the rest, so newsletters are recognised as on IMAP. */
 export async function scanMessages(path, { sinceUid = 0, batchSize = 250, onBatch } = {}) {
   let scanned = 0;
   let total = null;
   for (let page = 1; ; page++) {
-    const res = await listMessages(path, { page, pageSize: batchSize });
+    const res = await listMessages(path, { page, pageSize: batchSize, extraProps: [LIST_HEADER] });
     const items = res?.messages || [];
     if (total === null) total = res?.total ?? items.length;
     if (!items.length) break;
@@ -734,13 +740,24 @@ export async function scanMessages(path, { sinceUid = 0, batchSize = 250, onBatc
       date: m.date ? new Date(m.date).getTime() : 0,
       size: m.size || 0,
       seen: !!m.seen,
-      bulk: false,
+      bulk: !!m.bulk,
     }));
     scanned += rows.length;
     if (onBatch) await onBatch(rows, scanned, total);
     if (scanned >= total || items.length < batchSize) break;
   }
   return { scanned, total: total || scanned };
+}
+
+/** imapClient.js#fetchListHeaders' contract: both headers as the message has
+ *  them; one that has left the folder is missing. */
+export async function fetchListHeaders(path, uids) {
+  const list = await emailGet(uids, ['id', 'mailboxIds', LIST_HEADER, LIST_POST_HEADER]);
+  const here = await resolveFolderId(path);
+  return new Map(list.filter((m) => m.mailboxIds?.[here]).map((m) => [m.id, [
+    m[LIST_HEADER] ? `List-Unsubscribe:${m[LIST_HEADER]}` : '',
+    m[LIST_POST_HEADER] ? `List-Unsubscribe-Post:${m[LIST_POST_HEADER]}` : '',
+  ].filter(Boolean).join('\r\n')]));
 }
 
 export async function refreshFlags(path, uids) {
