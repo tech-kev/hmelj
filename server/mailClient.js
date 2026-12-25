@@ -71,6 +71,13 @@ export async function listMessages(path, opts = {}) {
   };
 }
 
+// Every message of a folder, for a device that keeps a whole account
+// (public/js/offlineAll.js): first the ids alone, then the list rows of some of
+// them. Not listMessages page by page, which reads and sorts the folder's dates
+// anew for each page. Rows carry `mid` where the server has an id that a message
+// keeps in every folder; `idsOnly` asks for nothing but that.
+export const listAllIds = (...a) => client().listAllIds(...a);
+export const listByIds = (...a) => client().listByIds(...a);
 export const listNewMessages = (...a) => client().listNewMessages(...a);
 // Only an IMAP or JMAP scan ever finds a List-Unsubscribe header in the first
 // place (see the scanMessages of the other two), so only those have this one.

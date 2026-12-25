@@ -166,8 +166,10 @@ const CONTENT_VERSION = 5;
  * Cache-first parsed-message read. Returns the exact same shape
  * mailClient.getMessage() always has (`{uid, subject, from, to, html,
  * text, attachments, ...}`) whether served from cache or fetched live.
+ * `keep: false` reads without adding to the cache: a device that copies a whole
+ * account asks for every message once, and none of that is worth keeping here.
  */
-export async function getMessage(uKey, accountId, folder, uid) {
+export async function getMessage(uKey, accountId, folder, uid, { keep = true } = {}) {
   if (config.cacheEnabled) {
     const cached = cache.getMessageContent(uKey, accountId, folder, uid);
     // A cached message is JSON written by whatever messageParse.js was running
@@ -180,7 +182,7 @@ export async function getMessage(uKey, accountId, folder, uid) {
   }
   const msg = await mailClient.getMessage(folder, uid);
   msg.__v = CONTENT_VERSION;
-  if (config.cacheEnabled) {
+  if (config.cacheEnabled && keep) {
     try {
       const json = JSON.stringify(msg);
       const tooBig = json.length > MAX_CACHE_BYTES

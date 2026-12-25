@@ -98,6 +98,23 @@ export function doneFolders(folders, account, archiveFolder) {
 }
 
 /**
+ * What "save all mail on this device" (public/js/offlineAll.js) covers: every
+ * folder without Trash and Spam. Map path -> 'own', or 'label' for a folder that
+ * only shows messages of another one again: with Gmail that is everything beside
+ * All Mail. Labels are still listed, so that they can be opened without a
+ * connection, but their messages are not further messages.
+ */
+export function deviceCopyScope(folders, account) {
+  const away = doneFolders(folders, account, null).away;
+  const kept = folders.filter((f) => !['\\Flagged', '\\Important'].includes(f.specialUse)
+    && !away.some((r) => f.path === r || f.path.startsWith(r + (f.delimiter || '/'))));
+  const labels = isLabelOverlapProne(account) && kept.some((f) => f.specialUse === '\\All');
+  // Elsewhere an "all messages" folder is a view of the others.
+  return new Map(kept.filter((f) => labels || f.specialUse !== '\\All')
+    .map((f) => [f.path, labels && f.specialUse !== '\\All' ? 'label' : 'own']));
+}
+
+/**
  * Does this folder's unread count contribute to the account's badge (and
  * therefore to the "All inboxes" total, the tab title, the PWA app badge and
  * the Android launcher badge)?

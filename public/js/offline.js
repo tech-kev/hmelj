@@ -20,6 +20,11 @@
 //     building the list locally. Such an answer is labelled, never passed off as
 //     the server's.
 //
+// An account can also be kept whole on this device, every message of it instead
+// of the newest N. That run is in offlineAll.js; what this file knows of it is
+// wholeAccounts(): their mail is not subject to the limits below, and a list of
+// theirs is always built here, because here is all of it.
+//
 // Policy only. The IndexedDB mechanics are in offlineDb.js; queued WRITES and
 // the overlay they impose on these reads are in outbox.js.
 const Offline = (() => {
@@ -60,9 +65,8 @@ const Offline = (() => {
 
   let user = null;
   let ready = null;           // Promise<boolean> — the bindUser handshake
-  let envSnapshot = null;     // in-memory copy of the envelopes store (see envelopes())
-  let envEpoch = 0;           // counts the writes that made such a copy stale
-  const dropSnapshot = () => { envSnapshot = null; envEpoch++; };
+  let lastHits = null;        // the last list built here: its pages are cut from it
+  const envelopesChanged = () => { lastHits = null; };
 
   /* ---------- small helpers ---------- */
 
@@ -94,12 +98,9 @@ const Offline = (() => {
     if (!username) return Promise.resolve(false);
     user = String(username);
     // Before bindUser, which may be about to wipe the store because the last
-    // person to use this device was someone else. The snapshot is an in-memory
-    // copy of what was there a moment ago, and a wipe cannot reach it — leaving
-    // it in place would show the previous user's message list to this one until
-    // the next reload. Records are user-prefixed as a second line of defence,
-    // but this is the first.
-    dropSnapshot();
+    // person to use this device was someone else: a wipe cannot reach what is
+    // still in memory.
+    envelopesChanged();
     try { localStorage.setItem(USER_KEY, user); } catch { /* private mode */ }
     ready = OfflineDb.bindUser(user).then((ok) => {
       if (ok) OfflineDb.requestPersistence(); // fire-and-forget; a refusal is fine
@@ -110,7 +111,7 @@ const Offline = (() => {
 
   /** Everything gone — logout, a different user, or the Settings button. */
   async function wipe() {
-    dropSnapshot();
+    envelopesChanged();
     await OfflineDb.wipe();
     try { localStorage.removeItem(USER_KEY); } catch {}
     user = null;
@@ -119,11 +120,35 @@ const Offline = (() => {
 
   /** "Delete saved mail" in Settings: the mail, and only the mail. What is
    *  waiting in the outbox is not a copy of anything, and the session and the
-   *  account list are what the next download starts from. */
+   *  account list are what the next download starts from. An account kept whole
+   *  no longer is: otherwise all of it would be on its way back at once. */
   async function clearMail() {
-    for (const s of ['lists', 'envelopes', 'bodies', 'bodyIndex']) await OfflineDb.clear(s);
+    await OfflineDb.deleteByPrefix('meta', OfflineDb.k('whole', currentUser(), ''));
+    for (const s of ['lists', 'envelopes', 'texts', 'bodies', 'bodyIndex']) await OfflineDb.clear(s);
     for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
-    dropSnapshot();
+    envelopesChanged();
+  }
+
+  /* ---------- accounts kept whole (offlineAll.js) ---------- */
+
+  const wholeKey = (account) => OfflineDb.k('whole', currentUser(), account);
+  /** Asked in the middle of a pass as well: from the moment somebody wants all of
+   *  an account, the pass and offlineAll.js would load the same messages twice. */
+  const isWhole = async (account) => !!await OfflineDb.get('meta', wholeKey(account));
+  /** Map account -> what offlineAll.js has noted about it. */
+  async function wholeAccounts() {
+    const rows = await OfflineDb.getAllByPrefix('meta', OfflineDb.k('whole', currentUser(), ''));
+    return new Map(rows.map((r) => [r.account, r]));
+  }
+
+  /** Whether everything this list could show is on this device: then it is built
+   *  here, rather than taken from a saved answer that knew only the newest mail. */
+  async function hasWholeList(url) {
+    const whole = await wholeAccounts();
+    if (!whole.size) return false;
+    const one = query(url).get('account');
+    const ids = one ? [one] : (await accountsForPrefetch()).filter((a) => !a.disabled).map((a) => a.id);
+    return ids.length > 0 && ids.every((id) => whole.get(id)?.listed);
   }
 
   async function usable() {
@@ -194,26 +219,33 @@ const Offline = (() => {
 
   /* ---------- envelopes ---------- */
 
-  /** The envelopes store, kept in memory between writes.
-   *
-   * Read on every offline search keystroke and on every prefetch pass, and a
-   * whole mailbox's worth of envelopes is a few thousand records of a few
-   * hundred bytes — cheaper to hold one copy than to re-read it, and simpler
-   * than maintaining compound indexes for the two questions ever asked of it
-   * ("newest N of this account", "which of these match this text"). */
-  async function envelopes() {
-    if (envSnapshot) return envSnapshot;
-    if (!await usable()) return [];
-    const prefix = OfflineDb.k(currentUser()) + '\u0000';
-    const epoch = envEpoch;
-    const rows = await OfflineDb.getAllByPrefix('envelopes', prefix);
-    if (epoch === envEpoch) envSnapshot = rows; // written to meanwhile: right for now, not worth keeping
-    return rows;
+  /** Is there any mail on this device? */
+  async function hasMail() {
+    return await usable() && await OfflineDb.count('envelopes', OfflineDb.k(currentUser(), '')) > 0;
   }
 
-  /** Text an offline search matches against. Built once, at write time — a
-   *  search must not deserialize and re-derive this for every row on every
-   *  keystroke. Body text is folded in later, when a body is cached. */
+  const rowsOf = async (account, folder, uids) => (await usable() ? OfflineDb.getMany('envelopes', uids.map((uid) => bodyKey(account, folder, uid))) : []);
+
+  /** The messages of one account, light enough to hold a whole mailbox of them:
+   *  the newest `keep` in `top`, everything older in `rest`. `body` is the key its
+   *  body is saved under; the same message in a second folder counts once. */
+  async function newestOf(account, keep = Infinity, inFolder = () => true) {
+    const rows = [];
+    await OfflineDb.scan('envelopes', OfflineDb.k(currentUser(), account, ''), (slice) => {
+      for (const e of slice) if (inFolder(e.folder)) rows.push({ key: e.key, body: e.midKey || e.key, folder: e.folder, uid: e.uid, date: e.date || 0 });
+    });
+    rows.sort((a, b) => b.date - a.date);
+    const top = new Map();
+    const rest = [];
+    for (const r of rows) {
+      if (top.has(r.body)) continue;
+      if (top.size < keep) top.set(r.body, r); else rest.push(r);
+    }
+    return { top: [...top.values()], rest };
+  }
+
+  /** Text an offline search matches against, beside that of the body (`texts`).
+   *  Built once, at write time. */
   function searchTextOf(m) {
     const people = [...(m.from ? [m.from] : []), ...(m.to || []), ...(m.cc || [])]
       .map((p) => `${p?.name || ''} ${p?.address || ''}`).join(' ');
@@ -234,7 +266,6 @@ const Offline = (() => {
     const urlAccount = query(url).get('account') || '';
     const m = path(url).match(/^\/api\/messages\/([^/]+)$/);
     const urlFolder = m ? decodeURIComponent(m[1]) : '';
-    const u = currentUser();
     const records = [];
     for (const msg of rows) {
       const account = msg.account?.id || urlAccount;
@@ -242,28 +273,76 @@ const Offline = (() => {
       // A unified row with neither is not addressable and must not be stored:
       // it could never be opened again, and it would pollute every local list.
       if (!account || !folder || msg.uid === undefined) continue;
-      records.push({
-        key: OfflineDb.k(u, account, folder, msg.uid),
-        user: u, account, folder, uid: msg.uid,
-        date: dateMs(msg.date),
-        search: searchTextOf(msg),
-        // Without the mark of a message back from a snooze: once it is ticked
-        // off, nothing would come by to take it away again here.
-        msg: msg.returned ? { ...msg, returned: undefined } : msg,
-      });
+      records.push(envelopeOf(account, folder, msg));
     }
-    if (!records.length) return;
-    // The text of a saved body was folded in when that body was stored, and is
-    // not folded in again: a list refresh must not take it out of the search.
-    await Promise.all(records.map(async (r) => {
-      const text = (await OfflineDb.get('envelopes', r.key))?.text;
-      if (text) Object.assign(r, { text, search: `${r.search} ${text}` });
-    }));
-    // One transaction for the whole page: 50 separate ones is 50 commits.
-    await OfflineDb.putMany('envelopes', records);
-    // The snapshot is now stale in a way that matters immediately (the row the
-    // user is about to search for). Cheapest correct answer: drop it.
-    dropSnapshot();
+    if (records.length) await writeEnvelopes(records);
+  }
+
+  /** `mid` is the server's id of the message itself, the same in every folder it
+   *  is in (Gmail's labels). Its body is then saved once, under that. */
+  function envelopeOf(account, folder, { mid, ...msg }) {
+    const u = currentUser();
+    return {
+      key: OfflineDb.k(u, account, folder, msg.uid),
+      user: u, account, folder, uid: msg.uid,
+      date: dateMs(msg.date),
+      search: searchTextOf(msg),
+      ...(mid ? { midKey: OfflineDb.k(u, account, '', mid) } : {}),
+      // Without the mark of a message back from a snooze: once it is ticked
+      // off, nothing would come by to take it away again here.
+      msg: msg.returned ? { ...msg, returned: undefined } : msg,
+    };
+  }
+
+  /** One transaction for the whole page: 50 separate ones is 50 commits. */
+  async function writeEnvelopes(records, guard = null) {
+    const done = await OfflineDb.commit(['envelopes', 'texts', 'bodies', 'bodyIndex'], guard, (t) => {
+      const store = t.objectStore('envelopes');
+      for (const r of records) {
+        store.get(r.key).onsuccess = (e) => {
+          const known = e.target.result?.midKey;
+          // A list does not say it, and must not take it away again.
+          if (known) r.midKey ||= known;
+          store.put(r);
+          if (r.midKey && !known) rekeyBody(t, r.key, r.midKey);
+        };
+      }
+    });
+    envelopesChanged();
+    return done;
+  }
+
+  /** A body saved under its folder's uid, now that the message's own id is known. */
+  function rekeyBody(t, from, to) {
+    const bodies = t.objectStore('bodies');
+    const texts = t.objectStore('texts');
+    bodies.get(from).onsuccess = (e) => {
+      const rec = e.target.result;
+      if (!rec) return;
+      texts.get(from).onsuccess = (x) => {
+        dropBody(t, from);
+        bodies.count(to).onsuccess = (c) => {
+          if (c.target.result) return;
+          OfflineDb.writeBody(t, { ...rec, key: to });
+          if (x.target.result) texts.put({ ...x.target.result, key: to });
+        };
+      };
+    };
+  }
+
+  function dropBody(t, key) {
+    for (const s of ['bodies', 'bodyIndex', 'texts']) t.objectStore(s).delete(key);
+  }
+
+  /** The saved body of a message, under whichever of the two keys it is. */
+  async function savedBody({ account, folder, uid }) {
+    const own = bodyKey(account, folder, uid);
+    const rec = await OfflineDb.get('bodies', own);
+    if (rec) return rec;
+    const env = await OfflineDb.get('envelopes', own);
+    const shared = env?.midKey && await OfflineDb.get('bodies', env.midKey);
+    // Saved from another folder, where it has another uid.
+    return shared ? { ...shared, msg: { ...shared.msg, uid: env.uid } } : null;
   }
 
   /* ---------- inline (cid:) images ---------- */
@@ -306,8 +385,9 @@ const Offline = (() => {
 
   /** Replace every cid: image reference in `html` with a data: URL. Returns
    *  null when there was nothing to do, so a caller can tell "already fine"
-   *  from "tried and failed". */
-  async function inlineCids(html) {
+   *  from "tried and failed". `strict`: a lost connection is thrown, so that the
+   *  message is not put away without its pictures. */
+  async function inlineCids(html, { strict = false } = {}) {
     if (!html) return null;
     const urls = [...new Set([...html.matchAll(CID_SRC)].map((m) => m[1]))];
     if (!urls.length) return null;
@@ -324,6 +404,7 @@ const Offline = (() => {
         // A timeout is about the SERVER, not this image: stop asking it for
         // things rather than working through the rest of the list.
         if (e?.name === 'AbortError') { standDown(); break; }
+        if (strict && e?.name === 'TypeError') throw e;
         continue; // too big, or gone — leave it for replaceUninlined()
       }
       budget -= data.length;
@@ -457,7 +538,7 @@ const Offline = (() => {
       if (!await usable()) return null;
       const ref = attachmentRef(url);
       if (!ref) return null;
-      const rec = await OfflineDb.get('bodies', bodyKey(ref.account, ref.folder, ref.uid));
+      const rec = await savedBody(ref);
       const dataUrl = rec?.msg?.__offlineAttachments?.[ref.index];
       if (!dataUrl) return null;
       const res = await fetch(dataUrl); // a data: URL — no network involved
@@ -470,6 +551,11 @@ const Offline = (() => {
    *  and fold them into its stored record. Inline images are skipped — they are
    *  already in the HTML (see inlineCids). */
   async function saveAttachmentsFor(rec) {
+    await storeBody(rec, await withAttachments(rec), { inlined: rec.inlined });
+  }
+
+  /** The message with them in it. `strict` as for inlineCids. */
+  async function withAttachments(rec, { strict = false } = {}) {
     const msg = rec.msg || {};
     const list = (msg.attachments || []).filter((a) => !a.inlineUsed && (a.size || 0) <= ATTACH_MAX_ONE);
     const saved = { ...(msg.__offlineAttachments || {}) };
@@ -485,13 +571,14 @@ const Offline = (() => {
         budget -= data.length;
       } catch (e) {
         if (e?.name === 'AbortError') { standDown(); break; } // the server is busy — see standDown()
+        if (strict && e?.name === 'TypeError') throw e;
         /* too large, or gone — the next pass retries */
       }
       if (budget <= 0) break;
     }
     // The marker goes on whether or not anything was saved, so a message whose
     // attachments are all too big is not re-examined on every pass forever.
-    await storeBody(rec, { ...msg, __offlineAttachments: saved, __attachmentsDone: true }, { inlined: rec.inlined });
+    return { ...msg, __offlineAttachments: saved, __attachmentsDone: true };
   }
 
   /* ---------- remember (the success path) ---------- */
@@ -521,20 +608,41 @@ const Offline = (() => {
     } catch { /* a cache that cannot write is not an error the user should see */ }
   }
 
-  /** Write one message body, keep the cache under its cap, and fold the body
-   *  text into that message's envelope so offline search can find words that
-   *  only appear inside the message. */
-  async function storeBody(ref, msg, { inlined }) {
-    const key = bodyKey(ref.account, ref.folder, ref.uid);
+  // How much of a body a search looks at. A 400 KB newsletter would otherwise put
+  // its entire boilerplate in the way of every search.
+  const TEXT_MAX = 4000;
+
+  /** Write one message body and its searchable text, and keep the cache under its
+   *  cap. With `guard`, the account is kept whole and has none (offlineAll.js). */
+  async function storeBody(ref, msg, { inlined, guard = null }) {
+    if (!currentUser()) return { done: 'gone', bytes: 0 };
+    const own = bodyKey(ref.account, ref.folder, ref.uid);
+    const env = await OfflineDb.get('envelopes', own);
+    const key = env?.midKey || own;
+    if (!inlined) {
+      // Opened online after it was saved: the answer refers to its pictures on the
+      // server, and the copy here has them.
+      const had = await OfflineDb.get('bodies', key);
+      if (had?.inlined) {
+        const { html, __offlineAttachments, __attachmentsDone } = had.msg;
+        msg = { ...msg, html, __offlineAttachments, __attachmentsDone };
+        inlined = true;
+      }
+    }
     const record = {
       key, user: currentUser(), account: ref.account, folder: ref.folder, uid: ref.uid,
       date: dateMs(msg.date),
       at: Date.now(), inlined: !!inlined, msg,
     };
     record.bytes = OfflineDb.sizeOf(record);
-    await OfflineDb.putBody(record);
-    await mergeBodyText(key, msg);
-    await maybeEvict(record.bytes);
+    const text = env ? String(msg.text || '').slice(0, TEXT_MAX).toLowerCase() : '';
+    const done = await OfflineDb.commit(['bodies', 'bodyIndex', 'texts'], guard, (t) => {
+      OfflineDb.writeBody(t, record);
+      if (text) t.objectStore('texts').put({ key, text });
+    });
+    if (text) envelopesChanged();
+    if (!guard) await maybeEvict(record.bytes);
+    return { done, bytes: record.bytes };
   }
 
   // Eviction has to look at every cached body to decide anything, so it must
@@ -552,22 +660,7 @@ const Offline = (() => {
     if (!force && bytesSinceEvictCheck < EVICT_CHECK_BYTES) return;
     bytesSinceEvictCheck = 0;
     const cap = Math.max(8, Number(deviceSettings().offlineMaxMb) || DEFAULTS.offlineMaxMb) * 1024 * 1024;
-    await OfflineDb.evictTo(cap);
-  }
-
-  /** The searchable text of a message that has a body: subject and people, plus
-   *  a bounded slice of the body itself. Bounded because this is loaded whole
-   *  into memory on every offline search — a 400 KB newsletter would put its
-   *  entire boilerplate in the way of every keystroke. */
-  async function mergeBodyText(key, msg) {
-    const env = await OfflineDb.get('envelopes', key);
-    if (!env) return;
-    const text = String(msg.text || '').slice(0, 4000).toLowerCase();
-    if (!text) return;
-    const next = `${searchTextOf(env.msg)} ${text}`;
-    if (next === env.search && env.text) return;
-    await OfflineDb.put('envelopes', { ...env, text, search: next });
-    dropSnapshot();
+    await OfflineDb.evictTo(cap, new Set((await wholeAccounts()).keys()));
   }
 
   /* ---------- recall (the offline path) ---------- */
@@ -586,11 +679,12 @@ const Offline = (() => {
       if (kind === 'body') {
         const ref = bodyRef(url);
         if (!ref) return null;
-        const rec = await OfflineDb.get('bodies', bodyKey(ref.account, ref.folder, ref.uid));
+        const rec = await savedBody(ref);
         if (!rec) return null;
         const msg = { ...rec.msg, html: replaceUninlined(rec.msg.html), _cachedAt: rec.at };
         return window.Outbox?.decorateMessage?.(msg, ref) ?? msg;
       }
+      if (kind === 'list' && await hasWholeList(url)) return null;
       const rec = await OfflineDb.get(kind === 'list' ? 'lists' : 'kv', urlKey(url));
       if (!rec) return null;
       return decorate(url, rec.data, rec.at);
@@ -656,20 +750,20 @@ const Offline = (() => {
 
   /** The folders of one account as far as this device knows them: the saved
    *  folder list, or failing that the folders its saved messages sit in. */
-  async function foldersOf(account, all) {
+  async function foldersOf(account) {
     const rec = await OfflineDb.get('kv', urlKey(`/api/folders?account=${encodeURIComponent(account)}`));
     if (Array.isArray(rec?.data) && rec.data.length) return rec.data;
-    return [...new Set(all.filter((e) => e.account === account).map((e) => e.folder))]
-      .map((path) => ({ path, name: path.split(/[/.]/).pop() }));
+    const keys = await OfflineDb.keysByPrefix('envelopes', OfflineDb.k(currentUser(), account, ''));
+    return [...new Set(keys.map((key) => key.split('\u0000')[2]))].map((path) => ({ path, name: path.split(/[/.]/).pop() }));
   }
 
   /** The mailboxes an `in:` search means, for every account the view covers. */
-  async function namedScopes(terms, accountIds, all) {
+  async function namedScopes(terms, accountIds) {
     const accounts = await accountsForPrefetch();
     const scopes = [];
     const unknown = new Map();
     for (const id of accountIds) {
-      const r = SearchSyntax.resolveFolders(terms, await foldersOf(id, all), accounts.find((a) => a.id === id));
+      const r = SearchSyntax.resolveFolders(terms, await foldersOf(id), accounts.find((a) => a.id === id));
       for (const folder of r.paths) scopes.push({ account: id, folder });
       for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
     }
@@ -677,12 +771,21 @@ const Offline = (() => {
     return { scopes, unknown: [...unknown].filter(([, n]) => n === accountIds.length).map(([name]) => name) };
   }
 
-  /** Accounts with messages in reach that a term could not be checked against,
-   *  because the saved row does not say (no size, no attachment names). */
-  function unanswered(rows, terms, fields, missing, accounts) {
-    if (![...terms.required, ...terms.excluded].some((t) => fields.includes(t.field))) return [];
-    const ids = new Set(rows.filter((e) => missing(e.msg)).map((e) => e.account));
-    return accounts.filter((a) => ids.has(a.id)).map((a) => a.label || a.email);
+  /** "Search everywhere": every folder of these accounts except Trash and Spam.
+   *  Of an account kept whole, the folders that hold its messages. */
+  async function everyScope(accountIds) {
+    const accounts = await accountsForPrefetch();
+    const whole = await wholeAccounts();
+    const scopes = [];
+    for (const id of accountIds) {
+      const a = accounts.find((x) => x.id === id) || {};
+      for (const f of await foldersOf(id)) {
+        if (whole.has(id) && f.deviceCopy !== undefined ? f.deviceCopy !== 'own'
+          : [a.trashFolder, a.junkFolder].includes(f.path) || ['\\Trash', '\\Junk'].includes(f.specialUse)) continue;
+        scopes.push({ account: id, folder: f.path });
+      }
+    }
+    return scopes;
   }
 
   /**
@@ -700,59 +803,107 @@ const Offline = (() => {
    * current view covers, because only it knows what "all inboxes" means for
    * this user's accounts.
    */
-  async function buildList({ scopes, page = 1, pageSize = 50, q = '', unread = false, flagged = false, sort = null, outgoing = false }) {
-    if (!await usable()) return null;
-    const all = await envelopes();
-    if (!all.length) return null;
+  async function buildList({ scopes = [], page = 1, pageSize = 50, q = '', unread = false, flagged = false, sort = null, outgoing = false, everywhere = false }) {
+    if (!await hasMail()) return null;
     const { terms: inTerms, rest } = SearchSyntax.splitFolderTerms(q);
     let unknownFolders = [];
-    if (inTerms.length) {
-      const ids = [...new Set((scopes?.length ? scopes : all).map((s) => s.account))];
-      ({ scopes, unknown: unknownFolders } = await namedScopes(inTerms, ids, all));
+    if (inTerms.length || everywhere) {
+      const ids = [...new Set(scopes.length ? scopes.map((s) => s.account) : (await accountsForPrefetch()).map((a) => a.id))];
+      if (inTerms.length) ({ scopes, unknown: unknownFolders } = await namedScopes(inTerms, ids));
+      else scopes = await everyScope(ids);
     }
-    const want = inTerms.length || scopes?.length ? new Set(scopes.map((s) => `${s.account}\u0000${s.folder}`)) : null;
-    const terms = SearchSyntax.parse(SearchSyntax.resolveDates(rest));
-    const inScope = all.filter((e) => (!want || want.has(`${e.account}\u0000${e.folder}`))
-      && !(unread && e.msg.seen) && !(flagged && !e.msg.flagged));
-    const hits = inScope.filter((e) => SearchSyntax.matches(e.msg, terms, { text: e.search }));
-    const accounts = await accountsForPrefetch();
-    const notSearched = unanswered(inScope, terms, ['filename', 'filetype'], (m) => m.hasAttachment && m.attachmentNames == null, accounts);
-    const notSearchedSize = unanswered(inScope, terms, ['larger', 'smaller'], (m) => !(m.size > 0), accounts);
-    hits.sort((a, b) => (b.date || 0) - (a.date || 0));
-    if (!ListSort.isDefault(sort)) {
-      const cmp = ListSort.comparator(sort, { outgoing });
-      hits.sort((a, b) => cmp(a.msg, b.msg));
-    }
-    // The queue is applied HERE rather than to the finished list, because only
-    // the envelope knows which account its row belongs to — a locally-built
-    // listing has neither a row-level account (that only exists in the unified
-    // view) nor a request URL to read one off. A row a queued delete or move
-    // has taken out of this mailbox drops out entirely.
-    const live = [];
-    for (const e of hits) {
-      const row = window.Outbox?.decorateRow?.(e.msg, e.account, e.folder) ?? e.msg;
-      if (!row) continue;
-      // A local row must always name its own mailbox — BOTH halves of it. It
-      // may be shown in a view that spans several, and unlike the server's
-      // answer there is no request URL standing behind it to fall back on.
-      // `folder` was set here from the start; `account` was not, and in the
-      // unified view (where API.account is null by definition) that left every
-      // action on such a row sending no ?account= at all — the server answers
-      // that with "No mail account selected", so marking one read failed with a
-      // 400 whenever the list had come from here rather than from the server.
-      // Only the id is known at this level; buildRow's chip fills in the label
-      // and colour from state.accounts.
-      live.push({ ...row, folder: row.folder || e.folder, account: row.account || (e.account ? { id: e.account } : undefined) });
-    }
-    const start = (page - 1) * pageSize;
+    const plain = !rest && !unread && !flagged && ListSort.isDefault(sort)
+      && !scopes.some((s) => window.Outbox?.removesFrom?.(s.account, s.folder));
+    const { rows, total, notSearched = [], notSearchedSize = [] } = plain
+      ? await newestPage(scopes, page, pageSize)
+      : await filteredPage({ scopes, page, pageSize, rest, unread, flagged, sort, outgoing });
     return {
-      total: live.length, page, pageSize,
-      messages: live.slice(start, start + pageSize),
+      total, page, pageSize,
+      messages: rows,
       scope: 'offline', _local: true, _cachedAt: Date.now(),
       ...(unknownFolders.length ? { unknownFolders } : {}),
       ...(notSearched.length ? { notSearched } : {}),
       ...(notSearchedSize.length ? { notSearchedSize } : {}),
     };
+  }
+
+  /** Newest first and nothing left out: the page alone is read, however large the
+   *  folder is. */
+  async function newestPage(scopes, page, pageSize) {
+    const u = currentUser();
+    const offset = (page - 1) * pageSize;
+    let total = 0;
+    const found = [];
+    for (const { account, folder } of scopes) {
+      total += await OfflineDb.count('envelopes', OfflineDb.k(u, account, folder, ''));
+      found.push(...await OfflineDb.newest(u, account, folder, ...(scopes.length === 1 ? [offset, pageSize] : [0, offset + pageSize])));
+    }
+    if (scopes.length > 1) found.sort((a, b) => (b.date || 0) - (a.date || 0));
+    const slice = scopes.length === 1 ? found : found.slice(offset, offset + pageSize);
+    return { total, rows: slice.map(listRow).filter(Boolean) };
+  }
+
+  /** Everything else has to look at each row. The hits are kept for the next page. */
+  async function filteredPage({ page, pageSize, ...what }) {
+    const id = JSON.stringify([currentUser(), what]);
+    if (lastHits?.id !== id) lastHits = { id, ...await findRows(what) };
+    const { hits, ...gaps } = lastHits;
+    // The queue is applied HERE rather than to what is kept, because it changes
+    // with every click. A row a queued delete or move has taken out of this
+    // mailbox drops out entirely.
+    const live = hits.map(listRow).filter(Boolean);
+    const start = (page - 1) * pageSize;
+    return { total: live.length, rows: live.slice(start, start + pageSize), ...gaps };
+  }
+
+  async function findRows({ scopes, rest, unread, flagged, sort, outgoing }) {
+    const terms = SearchSyntax.parse(SearchSyntax.resolveDates(rest));
+    const all = [...terms.required, ...terms.excluded];
+    const asks = (...fields) => all.some((t) => fields.includes(t.field));
+    const inText = all.some((t) => !t.field || t.field === 'body');
+    const byName = asks('filename', 'filetype');
+    const bySize = asks('larger', 'smaller');
+    // Accounts with messages in reach that a term could not be checked against,
+    // because the saved row does not say (no size, no attachment names).
+    const noNames = new Set();
+    const noSize = new Set();
+    const hits = new Map();
+    for (const { account, folder } of scopes) {
+      await OfflineDb.scan('envelopes', OfflineDb.k(currentUser(), account, folder, ''), async (slice) => {
+        const rows = slice.filter((e) => !(unread && e.msg.seen) && !(flagged && !e.msg.flagged));
+        const texts = inText && rows.length ? await OfflineDb.getMany('texts', rows.map((e) => e.midKey || e.key)) : [];
+        rows.forEach((e, i) => {
+          if (byName && e.msg.hasAttachment && e.msg.attachmentNames == null) noNames.add(e.account);
+          if (bySize && !(e.msg.size > 0)) noSize.add(e.account);
+          const text = texts[i] ? `${e.search} ${texts[i].text}` : e.search;
+          // Once, also where the folders searched show it twice.
+          if (SearchSyntax.matches(e.msg, terms, { text }) && !hits.has(e.midKey || e.key)) hits.set(e.midKey || e.key, e);
+        });
+      });
+    }
+    const found = [...hits.values()].sort((a, b) => (b.date || 0) - (a.date || 0));
+    if (!ListSort.isDefault(sort)) {
+      const cmp = ListSort.comparator(sort, { outgoing });
+      found.sort((a, b) => cmp(a.msg, b.msg));
+    }
+    const accounts = await accountsForPrefetch();
+    const named = (ids) => accounts.filter((a) => ids.has(a.id)).map((a) => a.label || a.email);
+    return { hits: found, notSearched: named(noNames), notSearchedSize: named(noSize) };
+  }
+
+  /** A saved row as a list shows it, or null when a queued action has taken it out
+   *  of its mailbox. Only the envelope knows which account its row belongs to.
+   *
+   *  A local row must always name its own mailbox — BOTH halves of it. It may be
+   *  shown in a view that spans several, and unlike the server's answer there is
+   *  no request URL standing behind it to fall back on. Without the account every
+   *  action on such a row in the unified view sent no ?account= at all, and failed
+   *  with a 400. Only the id is known at this level; buildRow's chip fills in the
+   *  label and colour from state.accounts. */
+  function listRow(e) {
+    const row = window.Outbox?.decorateRow ? window.Outbox.decorateRow(e.msg, e.account, e.folder) : e.msg;
+    if (!row) return null;
+    return { ...row, folder: row.folder || e.folder, account: row.account || (e.account ? { id: e.account } : undefined) };
   }
 
   /* ---------- prefetch ---------- */
@@ -798,7 +949,8 @@ const Offline = (() => {
     try {
       const s = deviceSettings();
       const keep = Math.max(0, Number(s.offlineMessages) || 0);
-      const accounts = (await accountsForPrefetch()).filter((a) => !a.disabled);
+      const whole = await wholeAccounts(); // offlineAll.js looks after those
+      const accounts = (await accountsForPrefetch()).filter((a) => !a.disabled && !whole.has(a.id));
       for (const acct of accounts) {
         if (!window.Connection?.isOnline?.() || Date.now() < standDownUntil) return false;
         await primeEnvelopes(acct.id, keep);
@@ -819,6 +971,7 @@ const Offline = (() => {
       // whatever the running counter says.
       await maybeEvict(0, { force: true });
       await OfflineDb.put('meta', { key: 'lastPrefetch', value: Date.now() });
+      window.OfflineAll?.check();
       return window.Connection?.isOnline?.() !== false && Date.now() >= standDownUntil;
     } catch { /* nothing here is worth a toast; the next pass tries again */ }
     return false;
@@ -854,14 +1007,25 @@ const Offline = (() => {
    *  envelopes stay: they are tiny, they are what offline search reads, and a
    *  row whose body is gone still opens to an honest card. */
   async function pruneBodiesBeyond(accountId, keep) {
-    const ranked = (await envelopes())
-      .filter((e) => e.account === accountId)
-      .sort((a, b) => (b.date || 0) - (a.date || 0));
-    const doomed = new Set(ranked.slice(keep).map((e) => e.key));
-    if (!doomed.size) return;
-    for (const row of await OfflineDb.getAll('bodyIndex')) {
-      if (doomed.has(row.key)) await OfflineDb.deleteBody(row.key);
+    if (await isWhole(accountId)) return;
+    const { top, rest } = await newestOf(accountId, keep);
+    if (!rest.length) return;
+    const kept = new Set(top.map((e) => e.body));
+    const doomed = new Set(rest.map((e) => e.body).filter((key) => !kept.has(key)));
+    for (const key of await OfflineDb.keysByPrefix('bodyIndex', OfflineDb.k(currentUser(), accountId, ''))) {
+      if (doomed.has(key)) await OfflineDb.deleteBody(key);
     }
+  }
+
+  /** Everything of an account beyond its newest `keep`, list entries and all: it is
+   *  not kept whole any more, and nobody would compare those with the server. */
+  async function trim(account, keep) {
+    const byFolder = new Map();
+    for (const e of (await newestOf(account, keep)).rest) {
+      if (!byFolder.has(e.folder)) byFolder.set(e.folder, []);
+      byFolder.get(e.folder).push(e.uid);
+    }
+    for (const [folder, uids] of byFolder) await forget(account, folder, uids);
   }
 
   /** The accounts to prefetch for. Read from the cache rather than app.js's
@@ -883,7 +1047,7 @@ const Offline = (() => {
     const pageSize = 50;
     const pages = Math.min(10, Math.ceil(keep / pageSize));
     for (let page = 1; page <= pages; page++) {
-      if (!window.Connection?.isOnline?.()) return;
+      if (!window.Connection?.isOnline?.() || await isWhole(accountId)) return;
       await waitForQuiet();
       let data;
       const url = `/api/messages/INBOX?page=${page}&account=${encodeURIComponent(accountId)}`;
@@ -914,26 +1078,23 @@ const Offline = (() => {
    * than a random prefix of it.
    */
   async function fetchMissingBodies(accountId, keep) {
-    const envs = (await envelopes())
-      .filter((e) => e.account === accountId)
-      .sort((a, b) => (b.date || 0) - (a.date || 0))
-      .slice(0, keep);
+    const envs = (await newestOf(accountId, keep)).top;
     // "Which of these do we already have" answered with ONE read of the small
     // index, rather than a lookup per message — at three hundred messages an
     // account that is three hundred transactions, every pass, to discover that
     // nothing needs doing.
-    const have = new Set((await OfflineDb.getAll('bodyIndex')).map((r) => r.key));
+    const have = new Set(await OfflineDb.keysByPrefix('bodyIndex', OfflineDb.k(currentUser(), accountId, '')));
     // Group by folder: the batch route is folder-scoped, like every other
     // message route in this API.
     const byFolder = new Map();
     for (const e of envs) {
-      if (have.has(e.key)) continue;
+      if (have.has(e.body)) continue;
       if (!byFolder.has(e.folder)) byFolder.set(e.folder, []);
       byFolder.get(e.folder).push(e);
     }
     for (const [folder, list] of byFolder) {
       for (let i = 0; i < list.length; i += BODY_BATCH) {
-        if (!window.Connection?.isOnline?.() || !enabled()) return;
+        if (!window.Connection?.isOnline?.() || !enabled() || await isWhole(accountId)) return;
         if (Date.now() < standDownUntil) return;
         await waitForQuiet();
         const slice = list.slice(i, i + BODY_BATCH);
@@ -969,14 +1130,10 @@ const Offline = (() => {
    *  already saved. Newest first, like everything else here, and it stops the
    *  moment the connection does. */
   async function fetchMissingAttachments(accountId, keep) {
-    const envs = (await envelopes())
-      .filter((e) => e.account === accountId)
-      .sort((a, b) => (b.date || 0) - (a.date || 0))
-      .slice(0, keep);
-    for (const e of envs) {
-      if (!window.Connection?.isOnline?.() || !enabled()) return;
+    for (const e of (await newestOf(accountId, keep)).top) {
+      if (!window.Connection?.isOnline?.() || !enabled() || await isWhole(accountId)) return;
       if (Date.now() < standDownUntil) return;
-      const rec = await OfflineDb.get('bodies', e.key);
+      const rec = await OfflineDb.get('bodies', e.body);
       if (!rec || rec.msg?.__attachmentsDone) continue;
       if (!(rec.msg?.attachments || []).length) continue;
       await waitForQuiet();
@@ -990,23 +1147,32 @@ const Offline = (() => {
    *  are the same fact arriving by different routes. */
   async function forget(account, folder, uids) {
     if (!uids?.length || !await usable()) return;
-    for (const uid of uids) {
-      const key = bodyKey(account, folder, uid);
-      await OfflineDb.deleteBody(key);
-      await OfflineDb.del('envelopes', key);
+    for (let i = 0; i < uids.length; i += 200) {
+      await OfflineDb.commit(['envelopes', 'texts', 'bodies', 'bodyIndex'], null, (t) => {
+        const store = t.objectStore('envelopes');
+        for (const uid of uids.slice(i, i + 200)) {
+          const key = bodyKey(account, folder, uid);
+          store.get(key).onsuccess = (e) => {
+            const shared = e.target.result?.midKey;
+            store.delete(key);
+            dropBody(t, key);
+            if (!shared) return;
+            // Gone from one folder. The body stays for as long as another has it.
+            store.index('midKey').count(IDBKeyRange.only(shared)).onsuccess = (n) => { if (!n.target.result) dropBody(t, shared); };
+          };
+        }
+      });
     }
-    dropSnapshot();
+    envelopesChanged();
   }
 
   /** A folder the mail server has renumbered (api.js#_uidv): what is saved of it
    *  is filed under uids that are other messages now. */
   async function forgetFolder(account, folder) {
     if (!await usable()) return;
-    const prefix = OfflineDb.k(currentUser(), account, folder, '');
-    for (const row of await OfflineDb.getAllByPrefix('envelopes', prefix) || []) await OfflineDb.deleteBody(row.key);
-    await OfflineDb.deleteByPrefix('envelopes', prefix);
+    const keys = await OfflineDb.keysByPrefix('envelopes', OfflineDb.k(currentUser(), account, folder, ''));
+    await forget(account, folder, keys.map((key) => key.split('\u0000')[3]));
     for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
-    dropSnapshot();
   }
 
   /** Kick a pass shortly from now, collapsing a burst of callers into one. */
@@ -1022,17 +1188,20 @@ const Offline = (() => {
   /* ---------- storage figures, for Settings ---------- */
 
   async function usage() {
-    if (!currentUser()) return { bytes: 0, counts: { bodies: 0, envelopes: 0, outbox: 0 }, quota: null, used: null };
+    if (!currentUser()) return { bytes: 0, accounts: {}, counts: { bodies: 0, envelopes: 0, outbox: 0 }, quota: null, used: null };
     return OfflineDb.usage();
   }
 
   return {
     init, wipe, clearMail, usable, enabled,
     remember, recall, cachedSession, rememberSession,
-    buildList, envelopes, attachment, forget, forgetFolder,
+    buildList, hasMail, rowsOf, attachment, forget, forgetFolder,
     loadFonts, fontUrl, cacheFonts,
     prefetch, schedulePrefetch,
     usage,
+    // For offlineAll.js.
+    currentUser, deviceSettings, saveDataOn, accountsForPrefetch, wholeKey, wholeAccounts,
+    envelopeOf, writeEnvelopes, newestOf, trim, storeBody, inlineCids, withAttachments,
   };
 })();
 if (typeof window !== 'undefined') window.Offline = Offline;

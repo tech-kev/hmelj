@@ -703,6 +703,20 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   return { total, page, pageSize, messages };
 }
 
+/** imapClient.js#listAllIds and #listByIds. An email is one object however many
+ *  mailboxes it is in, so its id is also its `mid`. */
+export async function listAllIds(path) {
+  return idsWhere({ inMailbox: await resolveFolderId(path) }, { cap: Infinity });
+}
+
+export async function listByIds(path, uids, { idsOnly = false } = {}) {
+  const here = await resolveFolderId(path);
+  const list = await emailGet(uids, idsOnly ? ['id', 'mailboxIds'] : EMAIL_PROPS, idsOnly ? {} : { bodyProperties: ['name'] });
+  const draft = path === currentAccount().draftsFolder;
+  return list.filter((m) => m.mailboxIds?.[here])
+    .map((m) => ({ ...(idsOnly ? { uid: m.id } : toJmapEnvelope(m)), ...(draft ? { draft } : {}), mid: m.id }));
+}
+
 // How many of the newest messages listNewMessages re-reads — the same window,
 // and the same reasoning, as graphClient.js and ewsClient.js.
 const RECENT_WINDOW_SIZE = 50;

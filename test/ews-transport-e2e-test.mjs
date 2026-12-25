@@ -54,6 +54,10 @@ try {
   ok(list.body.messages?.length === 6, 'the inbox lists', JSON.stringify(list.body).slice(0, 200));
   const one = await call('GET', `/api/message/INBOX/${encodeURIComponent(list.body.messages[0].uid)}?account=${acc.id}`);
   ok(/Text|Ananas/.test(one.body.text || one.body.html || ''), 'and a message opens', JSON.stringify(one.body).slice(0, 200));
+  // What a device that keeps the whole account asks for (offlineAll.js).
+  const all = await call('GET', `/api/messages/INBOX/ids?account=${acc.id}`);
+  const rows = await call('POST', `/api/messages/INBOX/rows?account=${acc.id}`, { uids: [...all.body.uids, 'not-there'] });
+  ok(all.body.uids.length === 6 && rows.body.messages?.length === 6 && rows.body.messages.every((m) => list.body.messages.find((x) => x.uid === m.uid)?.subject === m.subject), 'every id of a folder, and the rows of given ids', JSON.stringify(rows.body).slice(0, 200));
 
   const sync = () => call('POST', `/api/sync-now?account=${acc.id}`);
   await sync(); await sync();

@@ -5394,6 +5394,7 @@ async function loadMessages() {
       const local = await Offline.buildList({
         scopes: offlineScopes(), page: state.page, pageSize: state.settings.messagesPerPage || 50,
         q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort(), outgoing: listIsOutgoing(),
+        everywhere: searchScopeParam() === 'account',
       });
       if (local && seq === loadMessagesSeq) { clearTimeout(loadingTimer); data = local; }
     }
@@ -5894,8 +5895,8 @@ Connection.onChange(async (online) => {
     // empty cache has usually filled it by the time the connection goes, and
     // the banner would otherwise still be apologising for mail that is right
     // there on the screen.
-    Offline.envelopes().then((e) => {
-      state.offlineHasCache = e.length > 0;
+    Offline.hasMail().then((has) => {
+      state.offlineHasCache = has;
       updateOfflineBanner();
     });
     return;
@@ -7407,6 +7408,7 @@ const SEARCH_SCOPE_TEXT = {
   // this says what was read rather than implying the whole mailbox, and keeps
   // the escalation link for the mail that sits behind that window.
   index: 'Searched inside recently cached messages, including their text.',
+  offline: 'Searched the mail saved on this device, including its text.',
 };
 
 function searchScopeRow() {
@@ -11364,7 +11366,11 @@ async function startMail() {
   /* ---------- offline mode ---------- */
   // Whether there is anything saved to read at all decides what the offline
   // banner says, so it is answered once here rather than guessed at each time.
-  state.offlineHasCache = state.offlineBoot || (await Offline.envelopes()).length > 0;
+  state.offlineHasCache = state.offlineBoot || await Offline.hasMail();
+  OfflineAll.init({ tell: (id, what) => {
+    const name = state.accounts.find((a) => a.id === id)?.label || '';
+    toast(I18n.t(what === 'space' ? 'No more room on this device. Saving “{name}” has stopped.' : 'All mail of “{name}” is saved on this device.').replace('{name}', () => name), 8000);
+  } });
   Outbox.onChange(() => { paintOutboxBadge(); updateOfflineBanner(); });
   paintOutboxBadge();
   updateOfflineBanner();
@@ -11383,6 +11389,7 @@ async function startMail() {
     // is a background download, and the first seconds after boot belong to the
     // person waiting for their inbox.
     Offline.schedulePrefetch(8000);
+    OfflineAll.schedule(8000);
     // Same reasoning, same delay class: a font file is a few hundred kilobytes
     // and nothing on screen is waiting for it. Deliberately not inside
     // refreshCustomFonts(), which runs while the inbox is still loading.
