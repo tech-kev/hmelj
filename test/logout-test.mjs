@@ -23,6 +23,7 @@ function make({ online = true, answer = 'logout', confirm = true, unsaved = fals
     Notifications: { get active() { return push; }, logout: async () => { log.push('push-off'); } },
     fetch: async (u) => { log.push(u); if (!server) throw new Error('down'); return server; },
     location: { replace: (u) => log.push('go ' + u) },
+    ViewUrl: { forget: () => log.push('forget') },
   });
   vm.runInContext(src + '\nthis.L = Logout;', ctx);
   return { L: ctx.L, log, asked: () => asked };
@@ -46,7 +47,7 @@ console.log('the question');
 console.log('what happens');
 {
   ok((await run({ answer: null })).log.join() === 'ask', 'cancelled: nothing at all');
-  ok((await run()).log.join() === 'ask,push-off,/api/logout,wipe,go /login.html', 'in order, and the wipe only after the server ended the session');
+  ok((await run()).log.join() === 'ask,push-off,/api/logout,forget,wipe,go /login.html', 'in order, and the wipe only after the server ended the session');
   ok((await run({ unsaved: true })).log[1] === 'draft', 'a half-written message is saved first');
   ok((await run({ unsaved: true, saves: false, confirm: false })).log.join() === 'ask,draft,confirm', 'not saved: asked again, and No stays');
   ok((await run({ unsaved: true, saves: false })).log.at(-1) === 'go /login.html', 'and Yes goes on');

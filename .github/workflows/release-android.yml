@@ -1,10 +1,13 @@
 name: Release Android APK
 
 # Official release build — triggered only by pushing a version tag (git tag v1.0.0;
-# git push origin v1.0.0), independent of build-android.yml's CI build. Deliberately has
-# NO path filter: an official release usually tags a commit already pushed to main earlier,
-# whose diff often touches nothing under Android/** — a path filter here would cause GitHub
-# Actions to silently skip this job on exactly the pushes that matter most.
+# git push origin v1.0.0), independent of build-android.yml's CI build.
+#
+# The app only shows what the server delivers, so most releases do not change it. An APK is
+# built when something under Android/ changed since the previous version tag; otherwise the
+# release is published without one, and updaters such as Obtainium keep offering the last
+# release that has one. Deliberately not a path filter on the trigger: that looks at the
+# commits of the push, and a tag usually points at one pushed to main earlier.
 
 on:
   push:
@@ -12,7 +15,51 @@ on:
       - 'v*'
 
 jobs:
+  changed:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      app: ${{ steps.app.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The app takes its version from package.json (Android/app/build.gradle); updaters
+      # compare it with the tag.
+      - name: Tag and package.json must agree
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME, but package.json says $version"
+            exit 1
+          fi
+
+      - name: Has the app changed since the previous version?
+        id: app
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          if [ -n "$previous" ] && git diff --quiet "$previous" "$GITHUB_REF_NAME" -- Android; then
+            echo "Android/ is unchanged since $previous"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Android/ changed since ${previous:-the beginning}"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish the release without an APK
+        if: steps.app.outputs.changed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --notes "The Android app is unchanged. The APK is attached to the latest earlier release that has one."
+
   build:
+    needs: changed
+    if: needs.changed.outputs.app == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -150,9 +197,10 @@ jobs:
           path: Android/app/build/outputs/apk/release/*.apk
           retention-days: 90
 
-      - name: Attach APKs to GitHub Release
+      # Only the APK people install. With the debug one next to it, updaters asked which of the
+      # two to take; it is in this run's artifacts.
+      - name: Attach APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            Android/app/build/outputs/apk/debug/*.apk
             Android/app/build/outputs/apk/release/*.apk

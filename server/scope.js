@@ -78,6 +78,43 @@ export function isInArchive(folder, account) {
 }
 
 /**
+ * Where mail lies that has been dealt with: `archive` (the Archive with all its
+ * subfolders) and `away` (Trash and Spam). By the account's settings and by what
+ * the server flags. `archiveFolder` is the resolved one (index.js#refileFolderFor).
+ *
+ * A \All folder is never either: it also holds what is still in the Inbox. For
+ * the same reason Gmail has no archive here — its scan reads All Mail only, and
+ * a row from there does not say whether the message has left the Inbox.
+ */
+export function doneFolders(folders, account, archiveFolder) {
+  const all = new Set(folders.filter((f) => f.specialUse === '\\All').map((f) => f.path));
+  const paths = (list) => [...new Set(list.filter((p) => p && !all.has(p) && p.toUpperCase() !== 'INBOX'))];
+  const flagged = (use) => folders.filter((f) => f.specialUse === use).map((f) => f.path);
+  const roots = isLabelOverlapProne(account) ? [] : paths([archiveFolder, ...flagged('\\Archive')]);
+  return {
+    archive: paths([...roots, ...folders.filter((f) => roots.some((r) => isInArchive(f, { archiveFolder: r }))).map((f) => f.path)]),
+    away: paths([account?.trashFolder, account?.junkFolder, ...flagged('\\Trash'), ...flagged('\\Junk')]),
+  };
+}
+
+/**
+ * What "save all mail on this device" (public/js/offlineAll.js) covers: every
+ * folder without Trash and Spam. Map path -> 'own', or 'label' for a folder that
+ * only shows messages of another one again: with Gmail that is everything beside
+ * All Mail. Labels are still listed, so that they can be opened without a
+ * connection, but their messages are not further messages.
+ */
+export function deviceCopyScope(folders, account) {
+  const away = doneFolders(folders, account, null).away;
+  const kept = folders.filter((f) => !['\\Flagged', '\\Important'].includes(f.specialUse)
+    && !away.some((r) => f.path === r || f.path.startsWith(r + (f.delimiter || '/'))));
+  const labels = isLabelOverlapProne(account) && kept.some((f) => f.specialUse === '\\All');
+  // Elsewhere an "all messages" folder is a view of the others.
+  return new Map(kept.filter((f) => labels || f.specialUse !== '\\All')
+    .map((f) => [f.path, labels && f.specialUse !== '\\All' ? 'label' : 'own']));
+}
+
+/**
  * Does this folder's unread count contribute to the account's badge (and
  * therefore to the "All inboxes" total, the tab title, the PWA app badge and
  * the Android launcher badge)?

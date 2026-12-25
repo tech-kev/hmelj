@@ -24,6 +24,9 @@ import * as imap from './mailClient.js';
 import * as cache from './cache.js';
 import * as sync from './sync.js';
 import * as uidValidity from './uidValidity.js';
+import * as archiveRules from './archiveRules.js';
+import { noteFiled } from './filters.js';
+import { isInArchive } from './scope.js';
 import { config } from './config.js';
 import { log } from './log.js';
 
@@ -79,7 +82,8 @@ export function batches(uids, size = ARCHIVE_BATCH) {
 }
 
 /**
- * Move everything in `folder` older than `before` into `target`.
+ * Move everything in `folder` older than `before` into `target`, or into the
+ * folder a filter for archiving names (archiveRules.js).
  *
  * Must be called inside the account's ALS context (session.js#runAsAccount) —
  * every mail call below resolves the account from it, exactly as the routes do.
@@ -87,33 +91,42 @@ export function batches(uids, size = ARCHIVE_BATCH) {
  * caller already has them and because for a shared account they are the
  * OWNER's, which is what the cache is keyed by.
  *
- * Returns `{ moved, batches }`. Never throws for "nothing to do".
+ * Returns `{ moved, batches, targets }`, the last being the folders the mail went
+ * to. Never throws for "nothing to do".
  */
 export async function sweepFolder({ uKey, acctId, folder, target, before }) {
   if (!target) throw new Error('No Archive folder is set for this account');
-  if (folder === target) return { moved: 0, batches: 0 };
+  if (folder === target) return { moved: 0, batches: 0, targets: [] };
   const cutoff = startOfDay(before);
   const uids = await imap.findOlderThan(folder, cutoff);
-  if (!uids.length) return { moved: 0, batches: 0 };
+  if (!uids.length) return { moved: 0, batches: 0, targets: [] };
   const uidv = uidValidity.current(uKey, acctId, folder); // what these uids belong to, for a sweep of minutes
 
   let moved = 0;
-  const chunks = batches(uids);
-  for (const chunk of chunks) {
-    await uidValidity.holdTo(acctId, folder, uidv, () => imap.moveMessages(folder, chunk, target));
-    moved += chunk.length;
+  const targets = new Set();
+  const lost = new Set();
+  const move = async (part, to) => {
+    const res = await imap.moveMessages(folder, part, to);
+    noteFiled(to, res?.uidMap);
+    moved += part.length;
+    targets.add(to);
     if (config.cacheEnabled) {
       // Per batch, not once at the end: a sweep of ten thousand takes a while,
       // and a sidebar count that stays wrong for all of it — or worse, a poll
       // landing mid-sweep and writing back a count from before it started — is
       // what noteLocalWrite exists to prevent.
       sync.noteLocalWrite(uKey, acctId, folder);
-      sync.noteLocalWrite(uKey, acctId, target);
-      cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, chunk));
+      sync.noteLocalWrite(uKey, acctId, to);
+      cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, part));
     }
+    return res;
+  };
+  const chunks = batches(uids);
+  for (const chunk of chunks) {
+    await uidValidity.holdTo(acctId, folder, uidv, () => archiveRules.file(folder, chunk, target, move, { lost }));
   }
-  alog.info(`${folder} → ${target}: archived ${moved} message(s) older than ${cutoff.toISOString().slice(0, 10)}`);
-  return { moved, batches: chunks.length };
+  alog.info(`${folder} → ${[...targets].join(', ')}: archived ${moved} message(s) older than ${cutoff.toISOString().slice(0, 10)}`);
+  return { moved, batches: chunks.length, targets: [...targets] };
 }
 
 /**
@@ -125,10 +138,11 @@ export async function sweepFolder({ uKey, acctId, folder, target, before }) {
  * already where mail goes to be forgotten, and moving their contents to the
  * Archive would rescue it instead; Snoozed is mail with a wake-up time on it,
  * and moving it breaks server/snooze.js's own bookkeeping; and the Archive
- * itself is the destination.
+ * itself is the destination, with everything in the folders inside it archived
+ * already.
  */
-export function isArchivableFolder(account, path, target) {
-  if (!path || path === target) return false;
+export function isArchivableFolder(account, path, target, delimiter = '/') {
+  if (!path || path === target || isInArchive({ path, delimiter }, account)) return false;
   const off = [account.sentFolder, account.draftsFolder, account.trashFolder,
     account.junkFolder, account.archiveFolder, account.snoozeFolder].filter(Boolean);
   return !off.includes(path);

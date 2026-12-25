@@ -15,6 +15,13 @@ if (hasFirebaseConfig) {
     apply plugin: 'com.google.gms.google-services'
 }
 
+// The app carries the version of the release it is published in, from the one place
+// that number is kept. An updater such as Obtainium compares the installed app with the
+// name of the GitHub release: with a count of its own the app never matched it, and an
+// update was on offer for ever. 1.7.0 becomes versionCode 10700.
+def hmeljVersion = new groovy.json.JsonSlurper().parse(new File(rootDir, "../package.json")).version as String
+def hmeljVersionCode = hmeljVersion.tokenize('.-').take(3).collect { it as int }.inject(0) { sum, n -> sum * 100 + n }
+
 // Which application ids google-services.json actually has a client for. The
 // google-services plugin FAILS THE BUILD for an application id it doesn't
 // recognise, which had two consequences worth naming:
@@ -71,8 +78,8 @@ android {
         applicationId "com.hmelj.app"
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName "1.3.0"
+        versionCode hmeljVersionCode
+        versionName hmeljVersion
 
         resValue "string", "app_name", "Hmelj"
         resValue "string", "brand_name", "Hmelj"

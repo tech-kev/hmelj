@@ -413,7 +413,7 @@ Stalwart — and then Hmelj can read it.
 <li><strong>Follow-up reminders</strong> — ⏰ when sending; it comes back if nobody answers, and a reply clears it on its own</li>
 <li><strong>Out of office</strong> — per account, with dates; Exchange's own automatic replies on Exchange, once per sender everywhere else</li>
 <li><strong>Before it goes out</strong> — "you said it was attached", and "you replied to one of nine"</li>
-<li><strong>Spell checking</strong> as you type — Slovenian and English, detected automatically</li>
+<li><strong>Spell checking</strong> as you type — English, German and Slovenian, detected automatically</li>
 <li><strong>Contact autocomplete</strong>, learned from the mail you actually send</li>
 <li><strong>Contact groups</strong> — one name in To, Cc or Bcc stands for a whole set of addresses</li>
 <li><strong>Backspace takes a whole recipient</strong> at a boundary, group or person, the way Outlook does</li>
@@ -429,7 +429,7 @@ Stalwart — and then Hmelj can read it.
 <li><strong>Select mode</strong> — Ctrl+click, Shift+click for a whole run, or pick All / Read / Unread / starred, a page or the whole list — then act on everything at once, with Undo</li>
 <li><strong>Swipe gestures</strong> on mobile, with a configurable direction</li>
 <li><strong>Search</strong> — Gmail-style syntax, cached-first with a one-click "search everywhere"</li>
-<li><strong>Search inside messages</strong> — a local full-text index, opt-in per account, with a size ceiling</li>
+<li><strong>Search the text of mails too</strong> — a local full-text index, opt-in per account, with a size ceiling</li>
 <li><strong>Saved searches</strong> — pinned in the sidebar with their own unread count, re-run live every time you open one</li>
 <li><strong>☀ Today</strong> — today's events, due follow-ups, snoozed mail coming back and unread mail since midnight, on one page</li>
 <li><strong>📎 Attachments</strong> — every downloaded attachment, filtered by type and searchable</li>
@@ -1573,6 +1573,11 @@ locked off rather than offered as a false choice.
   The unified view spans every folder of an account except Sent, Trash, Junk and Drafts,
   so mail your server filed into a subfolder still shows up there.
 </p>
+<p>
+  Hmelj opens with the first account in the order of <em>Settings › Mail accounts</em>. The
+  same page switches <em>All inboxes</em> off for whoever does not want it; searching all
+  accounts at once still works then.
+</p>
 
 <h2 id="list-menu">Right-click / long-press</h2>
 <p>Right-click a row on a desktop, long-press it on a phone:</p>
@@ -1638,7 +1643,7 @@ locked off rather than offered as a false choice.
 </p>
 <p>
   It stops at the last overlay, deliberately. The back key carries on into the page itself —
-  closing the message you are reading, then returning to All inboxes — and Escape doing that
+  closing the message you are reading, then returning to the first account's Inbox — and Escape doing that
   would be a surprise rather than a convenience.
 </p>
 <p>
@@ -2364,7 +2369,7 @@ one timestamp risks the message coming back subtly different from the one you ap
 <li>
   <strong>Warn about a missing attachment.</strong> If what you wrote mentions an
   attachment and nothing is attached, Hmelj asks before sending. It reads
-  <strong>English and Slovenian</strong>, including forms typed without šumniki
+  <strong>English, German and Slovenian</strong>, including forms typed without šumniki
   (<em>prilozeno</em> counts), and matches the stems rather than exact words, so
   <em>priloga</em>, <em>prilogi</em> and <em>prilagam</em> all trigger it.
 </li>
@@ -2459,7 +2464,7 @@ one timestamp risks the message coming back subtly different from the one you ap
 
 <h2 id="compose-spell">Spell checking</h2>
 <p>
-  On by default. Slovenian and English, detected automatically from what you are writing.
+  On by default. English, German and Slovenian, detected automatically from what you are writing.
   Spelling only — no grammar. Turning it off hands the job back to your browser's own
   spellchecker.
 </p>
@@ -2797,7 +2802,8 @@ matches</strong>, or <strong>All messages</strong> (no conditions at all).</p>
 <ul>
 <li><strong>Automatically</strong>, as the background sync finds new mail. This is the main path.</li>
 <li><strong>On Inbox open</strong>, if <em>Run filters when opening Inbox</em> is on (Settings → General).</li>
-<li><strong>On demand</strong> — <em>Run filters</em> in the user menu: choose the folder and which of the filters to run. It checks the newest 200 messages there and says how many were affected.</li>
+<li><strong>On demand</strong> — <em>Run filters</em> in the user menu: choose the folder and which of the filters to run. It checks the newest 200 messages there and says how many were affected; <em>All messages in the folder</em> goes through every one of them as a background task that can be stopped, continued and undone. Filters that forward or answer do not take part in that.</li>
+<li><strong>When you archive</strong>, for filters whose <em>When</em> says so. The message stays where it is until you archive it, and the first filter that matches decides which folder it goes to, for example <em>Archive/Invoices</em>. When none matches it goes to the Archive as usual. These filters move and mark, nothing else.</li>
 </ul>
 <p>
   A filter that fails — an unreachable server, a folder that no longer exists — is recorded
@@ -3687,7 +3693,7 @@ other country, or on top, add your own dates: each comes back every year.
 <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
 <tbody>
 <tr><td>Undo send window (seconds)</td><td>How long Send holds a message back so you can pull it out again. <code>0</code> sends immediately, 120 is the maximum. The wait is on the server, so it still applies if you close Hmelj.</td></tr>
-<tr><td>Warn about a missing attachment</td><td>Checks your own text — English and Slovenian, šumniki optional — for a mention of an attachment when nothing is attached</td></tr>
+<tr><td>Warn about a missing attachment</td><td>Checks your own text — English, German and Slovenian, šumniki optional — for a mention of an attachment when nothing is attached</td></tr>
 <tr><td>Warn about a missing subject</td><td>Asks before sending a message whose subject line is empty</td></tr>
 <tr><td>Offer Reply to all</td><td>When you press Reply on a message that had other people on it</td></tr>
 <tr><td>Default format</td><td>HTML (rich text) or plain text</td></tr>
@@ -3695,7 +3701,7 @@ other country, or on top, add your own dates: each comes back every year.
 <tr><td>Quoted message on reply</td><td>Below my reply · Above my reply · Do not quote</td></tr>
 <tr><td>Autosave drafts every</td><td>Seconds; <code>0</code> disables autosave</td></tr>
 <tr><td>Request read receipts by default</td><td></td></tr>
-<tr><td>Check spelling as I type</td><td>Slovenian and English, detected automatically. Off uses the browser's own spellchecker.</td></tr>
+<tr><td>Check spelling as I type</td><td>English, German and Slovenian, detected automatically. Off uses the browser's own spellchecker.</td></tr>
 </tbody>
 </table>
 </div>
@@ -3752,7 +3758,7 @@ of Hmelj</a>.</p>
 <p>See <a data-section="accounts" href="#accounts">Accounts</a>. This tab also carries
 <strong>Share</strong>, the entry into the Folders tab for a given account, each
 account's <strong>Out of office</strong> reply (see <a data-section="compose" data-scroll="compose-ooo" href="#compose-ooo">Out of office</a>),
-and its <strong>Search inside messages</strong> switch with its live index size.</p>
+and its <strong>Search the text of mails too</strong> switch with its live index size.</p>
 
 <h2 id="set-login">Login</h2>
 <p>
@@ -4171,6 +4177,16 @@ over plain HTTP on a LAN address will not offer to install.
   storage cap — says so plainly when you open it, and opens normally once you are back.
 </p>
 
+<h2 id="offline-all">Saving all of an account's mail</h2>
+<p>
+  <em>Settings › Offline</em> lists your mail accounts, each with <strong>Save all
+  mail</strong>. It says beforehand how many there are and roughly how much space they
+  take, then loads them with a progress display; it can be stopped and continued, and goes on
+  where it left off. Hmelj has to stay open while it runs. Trash and Spam are left out. The
+  limits on number and size do not apply to such an account: new mail joins by itself, and
+  <em>Keep only the newest</em> goes back to them. The choice counts for this device only.
+</p>
+
 <h2 id="offline-search">Searching offline</h2>
 <p>
   The search box keeps working; it searches what is saved on the device rather than asking
@@ -4251,9 +4267,10 @@ over plain HTTP on a LAN address will not offer to install.
   normal sideloading prompt, not a warning about the app.
 </p>
 <p>
-  Each release carries a <strong>release</strong> APK (what you want) and a
-  <strong>debug</strong> APK (larger, unoptimised, for diagnosing a problem). Both are
-  signed, so an update installs over the previous version.
+  The app shows what your server delivers, so not every release changes it: take the APK of
+  the newest release that has one. It carries the version of that release, which lets an
+  updater such as Obtainium tell whether there is something new. All are signed with the
+  same key, so an update installs over the previous version.
 </p>
 <div class="callout warning">
 An APK you build yourself is signed with <em>your</em> key, and Android refuses to install
@@ -4529,10 +4546,8 @@ would produce an APK that installs once and can never be updated.
 
 <h2 id="build-release">Cutting a release</h2>
 <div class="steps">
-<p><strong>1.</strong> Bump the version in <code>package.json</code>, and
-<code>versionCode</code> / <code>versionName</code> in
-<code>Android/app/build.gradle</code>. Play refuses an upload whose
-<code>versionCode</code> is not higher than the last one.</p>
+<p><strong>1.</strong> Bump the version in <code>package.json</code>. The Android app takes
+its version from there too, and the tag has to be the same number.</p>
 <p><strong>2.</strong> Update <code>CHANGELOG.md</code>, commit, and push.</p>
 <p><strong>3.</strong> Tag and push the tag:</p>
 </div>
@@ -4543,7 +4558,7 @@ git push origin v1.0.0</pre></div>
 <p>That one push starts both release workflows:</p>
 <ul>
 <li><strong>Docker</strong> — pushes <code>:latest</code>, <code>:1.0.0</code> and <code>:1.0</code>.</li>
-<li><strong>Android</strong> — builds the debug and release APKs and attaches them to the GitHub Release, and builds the AAB as a run <span id="dyn-ci-label">GitHub Actions artifact</span>. The AAB is deliberately <em>not</em> attached to the public Release: download it from the run and upload it to Play Console yourself, to the Internal testing track first.</li>
+<li><strong>Android</strong> — when <code>Android/</code> changed since the previous version tag, builds the APK and attaches it to the GitHub Release, and builds the AAB as a run <span id="dyn-ci-label">GitHub Actions artifact</span>. The AAB is deliberately <em>not</em> attached to the public Release: download it from the run and upload it to Play Console yourself, to the Internal testing track first.</li>
 </ul>
 
 <h2 id="build-pages">Publishing these docs</h2>

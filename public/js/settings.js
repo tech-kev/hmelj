@@ -39,7 +39,7 @@ const Settings = (() => {
     ]],
     ['Reading and writing', [
       { id: 'reading', label: 'Reading', icon: 'reading', sub: 'Reading pane, images and fonts',
-        keys: ['Senders whose name is never questioned'] },
+        keys: ['No name warning for these senders'] },
       { id: 'compose', label: 'Writing', icon: 'compose', sub: 'Format, safety nets and sending' },
       { id: 'identities', label: 'Identities', icon: 'signature', sub: 'Senders and their signatures',
         keys: ['Signature', 'Reply-To', 'Organization', '+ Add alias', '+ Add identity'] },
@@ -48,15 +48,15 @@ const Settings = (() => {
     ['Organisation', [
       { id: 'folders', label: 'Folders', icon: 'folder', sub: 'Special folders and what the sidebar shows',
         keys: ['Special folders', 'Sent', 'Drafts', 'Trash', 'Junk', 'Archive', 'Show in sidebar', 'Rename'] },
-      { id: 'filters', label: 'Filters', icon: 'filter', sub: 'Rules for incoming mail',
-        keys: ['+ Add filter', 'Run filters', 'Move to folder', 'Redirect to address', 'Reply with message'] },
+      { id: 'filters', label: 'Filters', icon: 'filter', sub: 'Rules for new mail and for archiving',
+        keys: ['+ Add filter', 'Run filters', 'When I archive a message', 'Move to folder', 'Redirect to address', 'Reply with message'] },
       { id: 'subject', label: 'Subject rules', icon: 'subject-rules', sub: 'Trim annoying prefixes from subject lines',
         keys: ['Subject', 'Replace with'] },
       { id: 'saved', label: 'Saved searches', icon: 'search', sub: 'Shown in the folder sidebar' },
     ]],
     ['Accounts and data', [
       { id: 'accounts', label: 'Mail accounts', icon: 'mail', sub: 'Connect, arrange and share mailboxes',
-        keys: ['Add mail account', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
+        keys: ['Add mail account', 'Drag the ⠿ handle to change the order.', 'Show “All inboxes”', 'Disable', 'Search the text of mails too', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
       { id: 'contacts', label: 'Contacts', icon: 'contacts', sub: 'Addresses and groups',
         keys: ['+ Add contact', 'Import', 'vCard', 'CSV', 'Groups', 'CardDAV', 'Add people I send to', 'Learn names from incoming mail', 'Quick delete'] },
       { id: 'calendars', label: 'Calendars', icon: 'calendar', sub: 'Connected and local calendars',
@@ -100,9 +100,11 @@ const Settings = (() => {
   function lastTab() {
     let saved = null;
     try { saved = localStorage.getItem(TAB_KEY); } catch { /* ignore */ }
-    if (!saved) return 'appearance';
-    const btn = document.querySelector(`#settings-tabs button[data-tab="${CSS.escape(saved)}"]`);
-    return btn && !btn.hidden ? saved : 'appearance';
+    return saved && hasTab(saved) ? saved : 'appearance';
+  }
+  function hasTab(id) {
+    const btn = document.querySelector(`#settings-tabs button[data-tab="${CSS.escape(id)}"]`);
+    return !!btn && !btn.hidden;
   }
 
   /** The grouped navigation (TAB_GROUPS). Built once in init(); the Admin
@@ -123,6 +125,16 @@ const Settings = (() => {
       </div>`).join('');
   }
 
+  /* Where a page's settings count. Everything is stored with the login, except
+   * DEVICE_SETTINGS_KEYS (app.js); a page that has both marks those rows
+   * (`device` in field()). */
+  const SCOPE_ALL = 'Applies on all your devices, in the app and in the browser.';
+  const SCOPE_MIXED = 'Applies on all your devices, except what is marked “This device only”.';
+  const SCOPE = {
+    appearance: SCOPE_MIXED, general: SCOPE_MIXED, notifications: 'On or off is set on each device separately.',
+    offline: 'Applies on this device only.', admin: 'Applies to everyone on this server.', log: '',
+  };
+
   /** Marks the open page in the navigation and writes its heading. */
   function paintActiveTab() {
     let activeBtn;
@@ -134,6 +146,7 @@ const Settings = (() => {
     const meta = tabMeta(tab);
     document.getElementById('settings-page-title').textContent = I18n.t(meta.label);
     document.getElementById('settings-page-sub').textContent = I18n.t(meta.sub);
+    document.getElementById('settings-page-scope').textContent = I18n.t(SCOPE[tab] ?? SCOPE_ALL);
     paintStatus();
     return activeBtn;
   }
@@ -147,6 +160,7 @@ const Settings = (() => {
   function showPage(on) {
     pageShown = on;
     document.querySelector('#settings-modal .set-modal')?.classList.toggle('set-show-page', on);
+    ViewUrl.sync();
   }
 
   /** Switches tabs programmatically — same effect as clicking a nav button.
@@ -169,6 +183,7 @@ const Settings = (() => {
     // On a phone, picking a page from the list is a step deeper — one entry
     // for the back key to come back out of (see navPush in app.js).
     if (narrow() && !pageShown) { showPage(true); navPush(); }
+    ViewUrl.sync();
     renderTab();
     // A new tab starts at its top. Without this the body keeps whatever offset
     // the previous tab was left at, so switching from the bottom of a long
@@ -209,13 +224,13 @@ const Settings = (() => {
    * stacks label over control, as it always has (see `.dialog .set-row`).
    */
   function field(label, inputHtml, hint = '', opts = {}) {
-    const { sub = '', wide = false } = opts;
+    const { sub = '', wide = false, device = false } = opts;
     const name = String(label || '').replace(/<[^>]*>/g, '').trim();
     // The visible name sits in the other column, so a screen reader needs it on
     // the control itself. A control inside its own <label> has one already.
     if (!inputHtml.includes('<label')) inputHtml = inputHtml.replace(/<(input|select|textarea)\b(?![^>]*aria-label)/, (m) => `${m} aria-label="${escAttr(I18n.t(name))}"`);
     return `<div class="set-row${wide ? ' set-row-wide' : ''}" data-set-label="${escAttr(name)}">`
-      + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>`
+      + `<div class="set-row-text"><label>${label}${hint ? helpBadge(label, hint) : ''}</label>${device ? ` <span class="nt-mine set-device">${esc(I18n.t('This device only'))}</span>` : ''}`
       + `${sub ? `<div class="set-sub">${esc(I18n.t(sub))}</div>` : ''}</div>`
       + `<div class="set-row-ctl">${inputHtml}</div></div>`;
   }
@@ -345,11 +360,11 @@ const Settings = (() => {
         <label>${esc(I18n.t('Background'))} <input type="color" id="theme-custom-bg" value="${escAttr(customBg)}"></label>
         <label>${esc(I18n.t('Foreground'))} <input type="color" id="theme-custom-fg" value="${escAttr(customFg)}"></label>
       </div>
-      <p class="set-theme-note">${esc(I18n.t('Theme and fonts are kept on this device only.'))}</p>
+      <p class="set-theme-note"><span class="nt-mine set-device">${esc(I18n.t('This device only'))}</span> ${esc(I18n.t('Your other devices keep their own theme.'))}</p>
       <div class="set-grid">
-      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface' })}
-      ${field('App font size', num('s-uifontsize', 'uiFontSize'), '', { sub: 'Scales everything' })}
-      ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)))}
+      ${field('App font', fontSel('s-uifont', draft.uiFont, { ui: true }), 'Used everywhere in the app — the message reading pane has its own font setting under Reading.', { sub: 'Applies to the whole interface', device: true })}
+      ${field('App font size', num('s-uifontsize', 'uiFontSize'), '', { sub: 'Scales everything', device: true })}
+      ${field('App font weight', sel('s-uiweight', [[400, 'Normal'], [700, 'Bold']], migrateUiWeight(draft.uiFontWeight)), '', { device: true })}
       ${field('List density', sel('s-listlayout', LIST_LAYOUTS, draft.listLayout || 'table'), '', { sub: 'Height of a row in the message list' })}
       ${field('Account colour in the list', sel('s-acctstyle', [['chip', 'Badge only'], ['bar', 'Thick side bar'], ['tint', 'Whole row tinted'], ['bartint', 'Side bar and light tint'], ['label', 'Account name as a tag']], draft.accountColorStyle || 'chip'), 'How clearly each row shows which mail account it belongs to, in the account\'s own colour (Settings › Mail accounts). With a side bar, unread mail is shown by bold text alone.')}
     </div>`;
@@ -398,7 +413,7 @@ const Settings = (() => {
     // together with the font fields that used to follow it here.
     return `<div class="set-grid">
       ${field('Language', sel('s-lang', I18n.languages, draft.language || 'en'))}
-      ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. This device only, like the theme and fonts — and only on a phone or tablet, where it means something.', { sub: 'While Hmelj is open, on this device' })}
+      ${field('Keep the screen on', chk('s-keepawake', draft.keepScreenOn !== false), 'Stops the screen dimming and locking while Hmelj is open. Only does something on a phone or tablet.', { sub: 'While Hmelj is open', device: true })}
       ${field('Week starts on', sel('s-weekstart', [['monday', 'Monday'], ['sunday', 'Sunday']], draft.weekStart || 'monday'))}
       ${field('Time format', sel('s-time', [['24', '24-hour (14:30)'], ['12', '12-hour (2:30 PM)']], draft.timeFormat))}
       ${field('Date format', sel('s-date', [['DD.MM.YYYY', '31.12.2026'], ['MM/DD/YYYY', '12/31/2026'], ['YYYY-MM-DD', '2026-12-31'], ['D MMM YYYY', `31 ${I18n.months()[11]} 2026`]], draft.dateFormat))}
@@ -479,14 +494,15 @@ const Settings = (() => {
       trustedSenders = (await API.trustedSenders().catch(() => null))?.senders || [];
       if (!document.getElementById('s-trusted-senders')) return; // tab changed while loading
     }
-    host.innerHTML = `<div class="set-section" style="margin-top:0">${esc(I18n.t('Senders whose name is never questioned'))}</div>
-      <div class="set-hint" style="margin:0 0 8px">${esc(I18n.t('A ticketing system sends as the person who touched the ticket, over its own address — which looks exactly like an impersonation and is not one. Added from the warning on a message, or from an address\'s right-click menu. Only the name check is skipped; a failed SPF/DKIM/DMARC check still warns.'))}</div>
+    host.innerHTML = `<div class="set-section" style="margin-top:0">${esc(I18n.t('No name warning for these senders'))}</div>
+      <div class="set-hint" style="margin:0 0 8px">${esc(I18n.t('Hmelj warns you when a mail carries the name of one of your contacts but comes from a different address. That can be a forgery. Some services are allowed to do it, though: a ticketing system, for example, writes in a colleague\'s name.'))}</div>
+      <div class="set-hint" style="margin:0 0 8px">${esc(I18n.t('For the senders listed here that warning is off. To add one, press "This sender is fine" in the warning on the mail, or right-click the address there (on a phone, press and hold it). If a mail fails the check for forged senders (SPF, DKIM, DMARC), you are still warned.'))}</div>
       ${trustedSenders.length
         ? trustedSenders.map((a) => `<div class="row" style="gap:8px;align-items:center">
             <span class="grow">${esc(a)}</span>
             <button class="link-btn ts-del" data-addr="${escAttr(a)}" title="${escAttr(I18n.t('Warn about this sender’s name again'))}">${iconHtml('close')}</button>
           </div>`).join('')
-        : `<div class="set-hint" style="margin:0">${esc(I18n.t('None yet.'))}</div>`}`;
+        : `<div class="set-hint" style="margin:0">${esc(I18n.t('None yet, there is nothing you need to do here.'))}</div>`}`;
     host.querySelectorAll('.ts-del').forEach((b) => b.addEventListener('click', async () => {
       try {
         trustedSenders = (await API.untrustSender(b.dataset.addr)).senders || [];
@@ -515,6 +531,9 @@ const Settings = (() => {
     'Off by default, and the images inside a message are saved either way — this is about the files attached to it, which are usually the largest thing in a mailbox by a wide margin.')}
       ${field('Storage limit (MB)', num('s-offline-max', 'offlineMaxMb'),
     'The ceiling for saved mail on this device. When it is reached the oldest messages are dropped first, so what stays is always the newest — their list entries remain either way.')}
+      <div class="set-section">Save all mail of an account</div>
+      <p class="offline-note">${esc(I18n.t('The whole mailbox can then be read without a connection, old mail included. Trash and Spam are left out. The number and the storage limit above do not apply to it.'))}</p>
+      <div class="offline-accounts" id="offline-accounts"></div>
       <div class="set-section">On this device</div>
       <div class="offline-usage" id="offline-usage">${esc(I18n.t('Reading…'))}</div>
       <div class="offline-actions">
@@ -528,6 +547,7 @@ const Settings = (() => {
   function renderOffline() {
     body().innerHTML = offlineHtml();
     refreshOfflineUsage();
+    watchOfflineAccounts();
     document.getElementById('btn-offline-now').addEventListener('click', async (e) => {
       if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
       if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
@@ -545,12 +565,15 @@ const Settings = (() => {
       refreshOfflineUsage();
     });
     document.getElementById('btn-offline-clear').addEventListener('click', async () => {
+      const whole = (await OfflineAll.states()).size;
       if (!await Dialog.confirm(
-        I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.'),
+        I18n.t('Delete every message saved on this device for offline reading? Nothing is removed from the server.')
+          + (whole ? ` ${I18n.t('Accounts that are saved completely will then keep only their newest messages again.')}` : ''),
         { title: I18n.t('Delete saved mail'), okLabel: I18n.t('Delete'), danger: true })) return;
       await Offline.clearMail();
       toast(I18n.t('Saved mail deleted'));
       refreshOfflineUsage();
+      paintOfflineAccounts();
     });
   }
 
@@ -583,6 +606,144 @@ const Settings = (() => {
     if (u.quota) lines.push(`${I18n.t('Space this browser allows')}: ${mb(u.used || 0)} / ${mb(u.quota)}`);
     if (u.counts.outbox) lines.push(`${I18n.t('Waiting in the Outbox')}: ${u.counts.outbox}`);
     el.innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+  }
+
+  /* ---------- whole accounts (offlineAll.js) ---------- */
+
+  const roomText = (n) => (n >= 1024 ** 3 ? `${I18n.num(n / 1024 ** 3, 1)} GB` : `${I18n.num(n && Math.max(0.1, n / 1024 ** 2), n && n < 10 * 1024 ** 2 ? 1 : 0)} MB`);
+  const fill = (text, values) => I18n.t(text).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+
+  /** What one account's row says and offers. `own` and `count` are only needed
+   *  for an account that is not kept whole. */
+  function offlineAccountView(s, own, count) {
+    if (!s) {
+      const v = { done: I18n.num(own.bodies), total: I18n.num(count || 0), size: roomText(own.bytes) };
+      return { text: count ? fill('{done} of {total} messages saved, {size}', { ...v, done: I18n.num(Math.min(own.bodies, count)) }) : fill('{done} messages saved, {size}', v), buttons: ['start'] };
+    }
+    const v = { done: I18n.num(s.done), total: I18n.num(s.total), size: roomText(s.bytes || 0) };
+    const listing = s.phase === 'list' && !s.listed;
+    const text = listing ? (s.total ? fill('Reading the folders: {done} of {total}', v) : I18n.t('Reading the folders…')) : fill('{done} of {total} messages saved, {size}', v);
+    const bar = s.total ? s.done / s.total : 0;
+    if (s.paused === 'space') return { text, bar, note: I18n.t('No more room on this device. Free some space and press Continue, or keep only the newest messages.'), warn: true, buttons: ['resume', 'stop'] };
+    if (s.paused) return { text, bar, note: I18n.t('Paused'), buttons: ['resume', 'stop'] };
+    if (!s.open) {
+      const missing = [
+        s.failed ? fill('{n} messages could not be read. Hmelj tries again later.', { n: I18n.num(s.failed) }) : '',
+        s.lost ? fill('{n} folders could not be read. Hmelj tries again later.', { n: I18n.num(s.lost) }) : '',
+      ].filter(Boolean).join(' ');
+      return { text: s.done >= s.total ? fill('All {total} messages saved, {size}', v) : text, note: missing || I18n.t('New messages are added by themselves.'), buttons: ['stop'] };
+    }
+    if (!Connection.isOnline() || s.wait === 'offline') return { text, bar, note: I18n.t('No connection. It continues by itself as soon as the connection is back.'), buttons: ['pause'] };
+    if (s.wait === 'wifi') return { text, bar, note: I18n.t('Waiting for wifi, because this is a lot of data.'), buttons: ['now', 'stop'] };
+    if (s.wait) return { text, bar, note: I18n.t('The server is not answering right now. It continues by itself.'), buttons: ['pause'] };
+    return { text, bar, note: I18n.t('Keep Hmelj open until this is done. If you close it, it continues the next time.'), buttons: ['pause'] };
+  }
+
+  const OFFLINE_BUTTONS = {
+    start: ['Save all mail', (a) => offlineStart(a)],
+    pause: ['Pause', (a) => OfflineAll.pause(a.id)],
+    resume: ['Continue', (a) => OfflineAll.resume(a.id)],
+    now: ['Continue anyway', (a) => OfflineAll.resume(a.id)],
+    stop: ['Keep only the newest', (a) => offlineStop(a)],
+  };
+  const offlineCounts = new Map(); // account -> how many messages it has
+
+  /** The accounts and how far each is. Drawn once and then changed in place: with
+   *  the figures moving twice a second, a button redrawn between press and release
+   *  would never be pressed. */
+  async function paintOfflineAccounts() {
+    const host = document.getElementById('offline-accounts');
+    if (!host) return;
+    const accounts = allAccounts().filter((a) => !a.disabled);
+    const states = await OfflineAll.states();
+    // An account kept whole has its figures in its state; only the others, a few
+    // hundred messages each, are counted.
+    const saved = new Map();
+    for (const a of accounts) if (!states.has(a.id)) saved.set(a.id, await OfflineAll.savedOf(a.id));
+    if (!host.isConnected) return;
+    host.hidden = !accounts.length;
+    for (const a of accounts) {
+      let row = [...host.children].find((el) => el.dataset.id === a.id);
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'offline-acct';
+        row.dataset.id = a.id;
+        row.innerHTML = `<div class="offline-acct-text"><div class="offline-acct-name" data-no-i18n>${esc(a.label || a.email)}</div>
+          <div class="offline-acct-state" data-no-i18n></div>
+          <div class="offline-acct-bar" role="progressbar" aria-label="${escAttr(a.label || a.email)}" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+          <div class="set-sub offline-acct-note" data-no-i18n></div></div><div class="offline-acct-buttons"></div>`;
+        host.append(row);
+        OfflineAll.countOf(a.id).then((n) => { offlineCounts.set(a.id, n); paintOfflineAccounts(); }).catch(() => {});
+      }
+      const view = offlineAccountView(states.get(a.id), saved.get(a.id), offlineCounts.get(a.id));
+      const put = (sel, text) => { const el = row.querySelector(sel); if (el.textContent !== text) el.textContent = text; };
+      put('.offline-acct-state', view.text);
+      put('.offline-acct-note', view.note || '');
+      row.querySelector('.offline-acct-note').classList.toggle('warn', !!view.warn);
+      const bar = row.querySelector('.offline-acct-bar');
+      bar.hidden = view.bar === undefined;
+      bar.firstElementChild.style.width = `${Math.min(100, (view.bar || 0) * 100)}%`;
+      bar.setAttribute('aria-valuenow', Math.round((view.bar || 0) * 100));
+      const shape = view.buttons.join();
+      if (row.dataset.shape === shape) continue;
+      row.dataset.shape = shape;
+      row.querySelector('.offline-acct-buttons').replaceChildren(...view.buttons.map((b) => {
+        const el = document.createElement('button');
+        el.className = 'btn-sm';
+        el.textContent = I18n.t(OFFLINE_BUTTONS[b][0]);
+        el.addEventListener('click', async () => {
+          el.disabled = true;
+          try { await OFFLINE_BUTTONS[b][1](a); } finally { el.disabled = false; }
+        });
+        return el;
+      }));
+    }
+  }
+  let offlinePaint = null;
+  let offlineStale = false; // changed again while it was being drawn
+  const offlinePaintSoon = () => {
+    if (!document.getElementById('offline-accounts')) return;
+    if (offlinePaint) { offlineStale = true; return; }
+    offlinePaint = setTimeout(async () => {
+      offlineStale = false;
+      await paintOfflineAccounts();
+      offlinePaint = null;
+      if (offlineStale) offlinePaintSoon();
+    }, 400);
+  };
+  /** While it runs here, and now and then for a run in another tab. */
+  let offlineWatched = false;
+  function watchOfflineAccounts() {
+    if (!offlineWatched) { offlineWatched = true; OfflineAll.onChange(offlinePaintSoon); setInterval(offlinePaintSoon, 3000); }
+    paintOfflineAccounts();
+  }
+
+  async function offlineStart(a) {
+    if (!Connection.isOnline()) return toast(I18n.t('Not available while offline'));
+    if (!document.getElementById('s-offline').checked) return toast(I18n.t('First turn on “Keep mail available offline”'));
+    commitFields();
+    const e = await OfflineAll.estimate(a.id);
+    const tight = e.free !== null && e.bytes > e.free * 0.9;
+    const say = (text, values = {}) => `<p>${esc(fill(text, values))}</p>`;
+    const ok = await Dialog.form(I18n.t('Save all mail'), `<div class="dialog-message offline-ask">${[
+      say(e.total ? 'All {n} messages of “{name}” are saved on this device.' : 'All messages of “{name}” are saved on this device.', { n: I18n.num(e.total || 0), name: a.label || a.email }),
+      e.total ? say('That takes roughly {size}.', { size: roomText(e.bytes) }) : '',
+      e.free === null ? say('How much room is free cannot be told here. If it runs out, Hmelj stops and says so.')
+        : tight ? `<p class="warn">${esc(fill('Only {free} are free on this device. That will probably not be enough.', { free: roomText(e.free) }))}</p>` : say('{free} are free on this device.', { free: roomText(e.free) }),
+      say(document.getElementById('s-offline-att').checked ? 'Pictures in the messages are saved as well, and attachments up to 1 MB each.' : 'Pictures in the messages are saved as well, attachments are not. You can change that above with “Include attachments”.'),
+      e.metered ? `<p class="warn">${esc(I18n.t('You are on mobile data right now. This can use up a lot of it.'))}</p>` : '',
+      say('Hmelj has to stay open meanwhile. If it is closed, it continues the next time. On a phone it helps to leave “Keep the screen on” switched on (Settings › General).'),
+    ].join('')}</div>`, { okLabel: I18n.t(tight ? 'Start anyway' : 'Start'), danger: tight, getValue: () => true });
+    if (ok) await OfflineAll.start(a.id);
+  }
+
+  async function offlineStop(a) {
+    const n = Offline.deviceSettings().offlineMessages;
+    if (!await Dialog.confirm(
+      fill('Of “{name}” only the newest {n} messages stay on this device, and the storage limit applies again. Older ones are deleted here. Nothing is removed from the server.', { name: a.label || a.email, n: I18n.num(n) }),
+      { title: I18n.t('Keep only the newest'), okLabel: I18n.t('Delete older ones'), danger: true })) return;
+    await OfflineAll.stop(a.id);
+    refreshOfflineUsage();
   }
 
   /** A plain anchor navigation, never a Blob: an export can be gigabytes, and
@@ -650,10 +811,10 @@ const Settings = (() => {
       ${field('Autosave drafts every (seconds)', num('s-autosave', 'autosaveDraftSeconds'), '0 disables autosave.')}
       ${field('Undo send window (seconds)', num('s-undosend', 'undoSendSeconds'), 'How long Send holds a message back so you can take it out of the outbox again — a toast offers Undo for that long. 0 sends immediately. The wait is on the server, not in this tab, so the window still applies if you close Hmelj right after pressing Send; the message simply goes out when the time is up.', { sub: 'Waiting time before sending' })}
       ${field('Request read receipts by default', chk('s-receipt', draft.requestReadReceipt))}
-      ${field('Warn about a missing attachment', chk('s-attachwarn', draft.attachmentReminder !== false), 'Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote \'v prilogi\' does not ask.', { sub: 'When you mention an attachment' })}
+      ${field('Warn about a missing attachment', chk('s-attachwarn', draft.attachmentReminder !== false), 'Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.', { sub: 'When you mention an attachment' })}
       ${field('Warn about a missing subject', chk('s-subjectwarn', draft.subjectReminder !== false), 'Before sending, asks when the subject line is empty. Cancel puts the cursor in the subject field; Send anyway sends it as it is.')}
       ${field('Offer Reply to all', chk('s-replyall', draft.replyAllNudge !== false), 'When you press Reply on a message that had other people on it, offer to reply to all of them instead. A message addressed only to you never asks.')}
-      ${field('Check spelling as I type', chk('s-spellcheck', draft.spellcheck !== false), 'Slovenian and English, detected automatically. Spelling only — no grammar. Off uses your browser\'s own spellchecker instead.')}
+      ${field('Check spelling as I type', chk('s-spellcheck', draft.spellcheck !== false), 'Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser\'s own spellchecker is used. Spelling only, no grammar.')}
     </div>`;
   }
 
@@ -750,7 +911,7 @@ const Settings = (() => {
     }
   }
 
-  function accountCard(a) {
+  function accountCard(a, sortable) {
     const serverLabel = a.type === 'graph' ? 'Microsoft Graph' : (a.type === 'ews' ? a.ews.url : (a.type === 'jmap' ? `JMAP · ${a.jmap.url}` : a.imap.host));
     // Microsoft keeps its sign-in in `graph`, a Gmail/XOAUTH2 IMAP account in
     // `oauth` (see server/accounts.js) — everything below is identical for both.
@@ -794,16 +955,25 @@ const Settings = (() => {
       ? `<div class="row"><span class="set-hint" style="margin:0">${iconHtml('key')} ${I18n.t('Signs in with a stored app password.')}</span>
            <span class="spacer"></span><button class="btn-sm ac-switch-oauth" data-provider="${escAttr(switchable.id)}">${I18n.t('Switch to signing in')}</button></div>`
       : '';
-    return `<div class="card${a.disabled ? ' ac-disabled' : ''}" data-acct="${a.id}">
+    const dragHint = `${a.label}: ${I18n.t('Drag to reorder (or Alt with the arrow keys)')}`;
+    // Only its owner can switch a shared account back on.
+    const disabledRow = !a.disabled ? '' : `<div class="row">
+        <span class="set-hint grow" style="margin:0">${esc((isOwner ? I18n.t('Disabled: no mail is fetched, and the account is hidden from the sidebar, All inboxes and search. Nothing was deleted.')
+    : I18n.t('{name} has disabled this account: no mail is fetched, and it is hidden from the sidebar, All inboxes and search.').replace('{name}', () => a.ownerUsername)))}</span>
+        ${isOwner ? `<button class="btn-sm ac-toggle">${I18n.t('Enable')}</button>` : ''}
+      </div>`;
+    return `<div class="card ac-card${a.disabled ? ' ac-disabled' : ''}" data-acct="${a.id}">
       <div class="row">
+        ${sortable ? `<span class="f-drag" role="button" tabindex="0" data-no-i18n title="${escAttr(dragHint)}" aria-label="${escAttr(dragHint)}">⠿</span>` : ''}
         <span class="acct-dot" style="background:${escAttr(a.color)}"></span>
         <b>${esc(a.label)}</b>
         <span class="set-hint" style="margin:0">${esc(a.email)} · ${esc(serverLabel)}</span>
         <span class="spacer"></span>
         ${sharedBadge}
-        ${a.disabled ? '<span class="set-hint" style="margin:0;color:var(--danger)">disabled</span>'
+        ${a.disabled ? `<span class="set-hint" style="margin:0;color:var(--danger)">${I18n.t('Disabled')}</span>`
           : `<span class="ac-status" data-status-for="${a.id}">${accountStatusHtml(a.id)}</span>`}
       </div>
+      ${disabledRow}
       <div class="row">
         ${isOwner ? `<button class="btn-sm ac-edit">${I18n.t('Edit')}</button>` : ''}
         <button class="btn-sm ac-identities">${I18n.t('Identities')}</button>
@@ -811,7 +981,7 @@ const Settings = (() => {
         ${isOwner && !a.disabled ? `<button class="btn-sm ac-ooo">${I18n.t('Out of office')}</button>` : ''}
         <span class="spacer"></span>
         ${isOwner ? `<button class="btn-sm ac-share">${I18n.t('Share')}</button>` : ''}
-        ${isOwner ? `<button class="btn-sm ac-toggle">${a.disabled ? I18n.t('Enable') : I18n.t('Disable')}</button>` : ''}
+        ${isOwner && !a.disabled ? `<button class="btn-sm ac-toggle">${I18n.t('Disable')}</button>` : ''}
         <button class="btn-sm danger ${isOwner ? 'ac-del' : 'ac-leave'}">${isOwner ? I18n.t('Remove') : I18n.t('Leave')}</button>
       </div>
       ${isOwner ? oauthBadge : ''}
@@ -923,7 +1093,7 @@ const Settings = (() => {
   }
 
   /**
-   * "Search inside messages" — the per-account full-text index
+   * "Search the text of mails too" — the per-account full-text index
    * (server/cache.js#message_fts). Owner-only, and its own row rather than a
    * line in the wizard, because it is the one account setting whose cost a
    * person needs to SEE while deciding: the numbers next to it are the answer
@@ -937,6 +1107,9 @@ const Settings = (() => {
     if (searchIndexInfo && !searchIndexInfo.enabled) return '';
     const info = searchIndexInfo?.accounts?.[a.id];
     const on = info ? info.on : !!a.searchIndex;
+    // Nothing of a disabled account is searched or indexed; what there is of an
+    // index can still be dropped.
+    if (a.disabled && !on) return '';
     let detail = '';
     if (info && on) {
       const parts = [I18n.t('{n} messages indexed').replace('{n}', info.messages)];
@@ -948,11 +1121,14 @@ const Settings = (() => {
     }
     const full = searchIndexInfo && searchIndexInfo.maxMb > 0 && searchIndexInfo.bytes > searchIndexInfo.maxMb * 1024 * 1024;
     return `<div class="row">
-      <span class="set-hint" style="margin:0">${iconHtml('search')} ${I18n.t('Search inside messages')}${esc(detail)}</span>
+      <span class="set-hint" style="margin:0">${iconHtml('search')} ${I18n.t(on ? 'Search the text of mails too: on' : 'Search the text of mails too: off')}${esc(detail)}</span>
       ${full && on ? `<span class="set-hint wiz-status err" style="margin:0">${I18n.t('Size limit reached — pausing until older mail ages out')}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn-sm ac-index">${on ? I18n.t('Turn off') : I18n.t('Turn on')}</button>
-    </div>`;
+    </div>
+    <div class="set-hint" style="margin:0">${esc(on
+    ? I18n.t('Search also finds words in the text of the newest mails of each folder.')
+    : I18n.t('Turned on, search also finds words in the text of the newest mails of each folder, not only in subject, sender and recipients. This takes some space on the server.'))}</div>`;
   }
 
   function renderAccountsTab() {
@@ -1016,6 +1192,37 @@ const Settings = (() => {
     }
   }
 
+  /** What disabling does and does not do. Mail already scheduled still goes out:
+   *  scheduledSend.js does not ask whether the account is enabled. */
+  function confirmDisable(a) {
+    const shared = (a.sharedWith || []).map((s) => s.username);
+    return Dialog.confirm([
+      I18n.t('Hmelj then fetches no new mail for this account and sends no notifications about it. The account disappears from the sidebar, All inboxes and search.'),
+      I18n.t('Nothing is deleted, and you can enable it again here at any time. Mail you have already scheduled is still sent.'),
+      shared.length ? I18n.t('It also disappears for the people it is shared with: {names}').replace('{names}', () => shared.join(', ')) : '',
+    ].filter(Boolean).join('\n\n'), { title: I18n.t('Disable "{name}"?').replace('{name}', () => a.label), okLabel: I18n.t('Disable') });
+  }
+
+  /** Reordering the cards, with the filter list's handle (bindRowDrag). Every
+   *  account has a card, disabled ones too, so what is on screen is the whole
+   *  order. */
+  function bindAccountDrag(card) {
+    const handle = card.querySelector('.f-drag');
+    if (!handle) return;
+    const save = async () => {
+      const order = [...body().querySelectorAll('.ac-card')].map((el) => el.dataset.acct);
+      if (!await saveAccountOrder(order)) accountsUpdated();
+    };
+    bindRowDrag(card, save);
+    handle.addEventListener('keydown', (e) => {
+      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      if (!moveRow(card, e.key === 'ArrowUp' ? -1 : 1)) return;
+      handle.focus();
+      save();
+    });
+  }
+
   async function renderAccountsList() {
     // Needed by accountCard() to decide whether a password account could sign in
     // instead. Fetched once per Settings session and cached in the module — the
@@ -1026,11 +1233,27 @@ const Settings = (() => {
     // failure is equally non-fatal: searchIndexRow() falls back to a bare
     // toggle. Re-read after a toggle so the figures move without a reload.
     if (!searchIndexInfo) searchIndexInfo = await API.searchIndex().catch(() => null);
-    body().innerHTML = `<div class="card-list">
-      ${allAccounts().map(accountCard).join('')}
+    const accounts = allAccounts();
+    const sortable = accounts.length > 1;
+    body().innerHTML = `${activeAccounts().length > 1 ? field('Show “All inboxes”', chk('ac-unified', state.settings.unifiedInbox !== false), '', { sub: 'The Inboxes of all accounts in one list. Hmelj always opens with the first account.' }) : ''}
+      ${sortable ? `<p class="set-hint" style="margin:12px 0 10px">${esc(I18n.t('Drag the ⠿ handle to change the order.'))}</p>` : ''}
+      <div class="card-list">
+      ${accounts.map((a) => accountCard(a, sortable)).join('')}
       </div>
       <p><button class="link-btn" id="ac-add">+ Add mail account</button></p>
-      <p class="set-hint">Passwords are stored encrypted on the server (AES-256-GCM). Disabling an account keeps it configured but pauses background sync and hides it from the sidebar and All inboxes — handy if a provider is temporarily misbehaving, without losing the setup. Account changes here (add, edit, enable/disable, remove) save immediately.</p>`;
+      <p class="set-hint">${esc(I18n.t('Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately.'))}</p>`;
+    body().querySelectorAll('.ac-card').forEach(bindAccountDrag);
+    document.getElementById('ac-unified')?.addEventListener('change', async (e) => {
+      const box = e.target, on = box.checked;
+      box.disabled = true;
+      try {
+        await saveServerSettings({ unifiedInbox: on });
+        applyUnifiedInbox(on);
+      } catch (err) {
+        box.checked = !on;
+        toast('Save failed: ' + err.message, 5000);
+      } finally { box.disabled = false; }
+    });
     document.getElementById('ac-add').addEventListener('click', () => {
       wizardTarget = null;
       // Record it here too, not just on .ac-edit below: without this, going
@@ -1108,8 +1331,15 @@ const Settings = (() => {
     body().querySelectorAll('.ac-toggle').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-acct]').dataset.acct;
       const a = state.accounts.find((x) => x.id === id);
-      await API.patchAccount(id, { disabled: !a.disabled });
-      await reloadAccounts();
+      if (!a.disabled && !await confirmDisable(a)) return;
+      b.disabled = true;
+      try {
+        await API.patchAccount(id, { disabled: !a.disabled });
+        await reloadAccounts();
+      } catch (e) {
+        toast(I18n.t('Could not change that') + ': ' + e.message, 6000);
+        b.disabled = false;
+      }
     }));
     body().querySelectorAll('.ac-index').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-acct]').dataset.acct;
@@ -1117,8 +1347,8 @@ const Settings = (() => {
       // Turning it OFF throws away work and disk, so it asks first; turning it
       // on costs nothing that isn't already on disk and is silently reversible.
       if (on && !await Dialog.confirm(
-        I18n.t('Stop searching inside this account\'s messages? The index is deleted; your mail and its cached content are untouched.'),
-        { title: I18n.t('Search inside messages'), okLabel: I18n.t('Turn off') },
+        I18n.t('Stop searching the text of the mails in this account? Only the word list kept for it on the server is deleted; your mails stay.'),
+        { title: I18n.t('Search the text of mails too'), okLabel: I18n.t('Turn off') },
       )) return;
       b.disabled = true;
       try {
@@ -2175,6 +2405,9 @@ const Settings = (() => {
   const RULE_FIELDS = [['subject', 'Subject'], ['from', 'From'], ['to', 'To'], ['content', 'Content'], ['size', 'Size (KB)'], ['date', 'Date']];
   const RULE_OPS = [['contains', 'contains'], ['notContains', 'does not contain'], ['is', 'is exactly'], ['greater', 'greater than'], ['less', 'less than']];
   const ACTION_TYPES = [['move', 'Move to folder'], ['copy', 'Copy to folder'], ['redirect', 'Redirect to address'], ['reply', 'Reply with message'], ['markRead', 'Mark as read'], ['markUnread', 'Mark as unread'], ['star', 'Star'], ['delete', 'Delete']];
+  // A filter for archiving only files and marks; the server refuses the rest (store.js#ARCHIVE_ACTIONS).
+  const ARCHIVE_ACTIONS = ['move', 'markRead', 'markUnread', 'star'];
+  const FILTER_WHEN = [['arrival', 'When a message arrives'], ['archive', 'When I archive a message']];
 
   let filtersView = 'list'; // 'list' | 'edit'
   let editingFilterId = null;
@@ -2202,7 +2435,7 @@ const Settings = (() => {
 
   function filtersKey(list) {
     return JSON.stringify((list || []).map((f) => ({
-      id: f.id, name: f.name || '', enabled: !!f.enabled, match: f.match || 'all', accountId: f.accountId || null,
+      id: f.id, name: f.name || '', enabled: !!f.enabled, match: f.match || 'all', accountId: f.accountId || null, when: f.when || 'arrival',
       rules: (f.rules || []).map((r) => ({ field: r.field, op: r.op, value: r.value ?? '' })),
       actions: (f.actions || []).map((a) => ({ type: a.type, value: a.value ?? '' })),
     })));
@@ -2226,7 +2459,13 @@ const Settings = (() => {
     return (state.currentAccount !== 'all' ? state.currentAccount : allAccounts()[0]?.id) || null;
   }
 
-  function folderOptions(value, accountId) {
+  /** The Archive and the folders in it, for a filter that sorts what is archived. */
+  function archiveFolders(folders, accountId) {
+    const root = state.accounts.find((a) => a.id === accountId)?.archiveFolder;
+    return root ? folders.filter((f) => f.path === root || f.path.startsWith(root + (f.delimiter || '/'))) : [];
+  }
+
+  function folderOptions(value, accountId, when = 'arrival') {
     // `system` folders are Hmelj's own machinery (server/index.js) — today the
     // Snoozed folder. A rule that filed mail into it would move the message
     // with nothing recorded to bring it back, which is the one way to strand
@@ -2248,8 +2487,13 @@ const Settings = (() => {
     // Likewise nothing chosen yet: say so, instead of showing the first folder.
     const missing = !value ? `<option value="" selected>${esc(I18n.t('Choose a folder'))}</option>`
       : known ? '' : `<option value="${escAttr(value)}" selected>${esc(value)}</option>`;
-    return `<select class="fa-value-folder">` + missing + folders.map((f) =>
-      `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(f.path)}</option>`).join('') + '</select>';
+    const options = (list) => list.map((f) =>
+      `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(folderPathLabel(f, folders))}</option>`).join('');
+    // Sorting inside the Archive is what archiving filters are for: those first.
+    const near = when === 'archive' ? archiveFolders(folders, accountId) : [];
+    return `<select class="fa-value-folder" data-no-i18n>` + missing + (near.length
+      ? `<optgroup label="${escAttr(I18n.t('Archive'))}">${options(near)}</optgroup><optgroup label="${escAttr(I18n.t('Other folders'))}">${options(folders.filter((f) => !near.includes(f)))}</optgroup>`
+      : options(folders)) + '</select>';
   }
 
   /** The list, grouped: "All accounts" filters first (they run for every
@@ -2301,6 +2545,7 @@ const Settings = (() => {
              one called "Delete" or "Star" would be run through the catalogue
              and come back translated (see i18n.js's SKIP_SELECTOR). -->
         <b class="grow" data-no-i18n>${esc(f.name || I18n.t('New filter'))}</b>
+        ${f.when === 'archive' ? `<span class="f-when">${iconHtml('archive')}${esc(I18n.t('on archiving'))}</span>` : ''}
         ${f.enabled ? '' : `<span class="set-hint" style="margin:0">${I18n.t('Disabled')}</span>`}
         <span class="spacer"></span>
         <button class="btn-sm f-edit">${I18n.t('Edit')}</button>
@@ -2331,6 +2576,7 @@ const Settings = (() => {
       ${groups.length ? '' : `<p class="set-hint" style="grid-column:auto">${I18n.t('No filters yet.')}</p>`}
       <p style="margin:6px 0 0"><button class="link-btn" id="f-add">+ Add filter</button></p>
       <p class="set-hint f-hint">Filters run automatically in the background as new mail arrives, and on demand via "Run filters" in the sidebar. "Run filters when opening Inbox" (General) additionally re-applies them to your whole Inbox every time you open it.</p>
+      <p class="set-hint f-hint">${esc(I18n.t('A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.'))}</p>
       <p class="set-hint f-hint">Within one account they run top to bottom in the order shown here, and the first one that moves or deletes a message stops the rest for that message. Drag ⠿ to arrange them; filters set to "All accounts" run before the account's own.</p>
       <div class="f-footer">
         <span class="set-hint f-dirty" style="margin:0">${filtersDirty() ? I18n.t('Not saved yet') : ''}</span>
@@ -2403,14 +2649,19 @@ const Settings = (() => {
     }
   }
 
-  /** Moves a row one place within its own account group and keeps the focus
-   * on it. Groups are never crossed: a filter's account is a property of the
-   * filter, changed in its editor, not something a drag should silently
-   * rewrite. */
-  function moveFilterRow(row, dir) {
+  /** Moves a row one place within its own list. */
+  function moveRow(row, dir) {
     const sibling = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
     if (!sibling) return false;
     row.parentElement.insertBefore(dir < 0 ? row : sibling, dir < 0 ? sibling : row);
+    return true;
+  }
+
+  /** …within its own account group, keeping the focus on it. Groups are never
+   * crossed: a filter's account is a property of the filter, changed in its
+   * editor, not something a drag should silently rewrite. */
+  function moveFilterRow(row, dir) {
+    if (!moveRow(row, dir)) return false;
     readFilterOrderFromDom();
     row.focus();
     return true;
@@ -2419,20 +2670,22 @@ const Settings = (() => {
   /* Drag-to-reorder, on a handle rather than the whole row: the row itself is
      a button that opens the filter, and on a phone a draggable row would eat
      the scroll. Pointer events (not the HTML5 drag-and-drop API, which touch
-     browsers don't fire at all) so mouse, pen and finger all work the same. */
-  let filterDrag = null; // {row, id, startY, y, moved, raf} while one is in progress
+     browsers don't fire at all) so mouse, pen and finger all work the same.
+     Shared by the filter list and the account cards. */
+  let rowDrag = null; // {row, onDrop, id, startY, y, moved, raf} while one is in progress
   const DRAG_EDGE = 56;  // px from the list's edge where it starts scrolling itself
   const DRAG_SPEED = 16; // px per frame at the very edge, tapering to 0 at DRAG_EDGE
 
-  function bindFilterDrag(row) {
+  /** `onDrop` runs once the row was let go of somewhere, with the DOM in the new order. */
+  function bindRowDrag(row, onDrop) {
     const handle = row.querySelector('.f-drag');
     if (!handle) return;
     handle.addEventListener('pointerdown', (e) => {
-      if (filterDrag || (e.button != null && e.button !== 0)) return;
+      if (rowDrag || (e.button != null && e.button !== 0)) return;
       // Stops the text selection a mouse drag would otherwise start, and the
       // long-press callout on touch.
       e.preventDefault();
-      filterDrag = { row, id: e.pointerId, startY: e.clientY, y: e.clientY, moved: false, raf: 0 };
+      rowDrag = { row, onDrop, id: e.pointerId, startY: e.clientY, y: e.clientY, moved: false, raf: 0 };
       row.classList.add('dragging');
       /* Bound to `document`, NOT to the handle: the swap below MOVES the row
          in the DOM, and moving an element releases the pointer capture it
@@ -2440,30 +2693,30 @@ const Settings = (() => {
          stops hearing about the drag the moment the first swap happens, which
          is exactly why a drag used to manage one place and then die. From
          `document` the events arrive whether capture survived or not. */
-      document.addEventListener('pointermove', onFilterDragMove);
-      document.addEventListener('pointerup', endFilterDrag);
-      document.addEventListener('pointercancel', endFilterDrag);
+      document.addEventListener('pointermove', onRowDragMove);
+      document.addEventListener('pointerup', endRowDrag);
+      document.addEventListener('pointercancel', endRowDrag);
       // Alt-tabbing mid-drag can swallow the pointerup, which would leave the
       // auto-scroll's animation loop running for the life of the page.
-      window.addEventListener('blur', endFilterDrag);
-      filterDrag.raf = requestAnimationFrame(filterDragScroll);
+      window.addEventListener('blur', endRowDrag);
+      rowDrag.raf = requestAnimationFrame(rowDragScroll);
     });
   }
 
-  function onFilterDragMove(e) {
-    if (!filterDrag || e.pointerId !== filterDrag.id) return;
+  function onRowDragMove(e) {
+    if (!rowDrag || e.pointerId !== rowDrag.id) return;
     e.preventDefault();
-    if (Math.abs(e.clientY - filterDrag.startY) > 3) filterDrag.moved = true;
-    filterDrag.y = e.clientY;
-    dragFilterTo(e.clientY);
+    if (Math.abs(e.clientY - rowDrag.startY) > 3) rowDrag.moved = true;
+    rowDrag.y = e.clientY;
+    dragRowTo(e.clientY);
   }
 
   /** Draws the row at the pointer and swaps it with whichever neighbour it has
    * moved past. Also driven by the auto-scroll below, where the list moves
    * under a finger that is holding still. */
-  function dragFilterTo(clientY) {
-    const { row } = filterDrag;
-    row.style.transform = `translateY(${clientY - filterDrag.startY}px)`;
+  function dragRowTo(clientY) {
+    const { row } = rowDrag;
+    row.style.transform = `translateY(${clientY - rowDrag.startY}px)`;
     const mid = row.getBoundingClientRect().top + row.offsetHeight / 2;
     for (const other of [...row.parentElement.children]) {
       if (other === row) continue;
@@ -2482,20 +2735,20 @@ const Settings = (() => {
       row.style.transform = '';
       const was = row.getBoundingClientRect().top;
       row.parentElement.insertBefore(row, below ? other.nextElementSibling : other);
-      filterDrag.startY += row.getBoundingClientRect().top - was;
-      row.style.transform = `translateY(${clientY - filterDrag.startY}px)`;
+      rowDrag.startY += row.getBoundingClientRect().top - was;
+      row.style.transform = `translateY(${clientY - rowDrag.startY}px)`;
       break;
     }
   }
 
   /** Scrolls the list when the pointer is held near its top or bottom edge, so
-   * a filter can be dragged somewhere that isn't on screen when the drag
+   * a row can be dragged somewhere that isn't on screen when the drag
    * starts — on a phone that is most of the list. */
-  function filterDragScroll() {
-    if (!filterDrag) return;
+  function rowDragScroll() {
+    if (!rowDrag) return;
     const el = body();
     const box = el.getBoundingClientRect();
-    const y = filterDrag.y;
+    const y = rowDrag.y;
     let step = 0;
     if (y < box.top + DRAG_EDGE) step = -DRAG_SPEED * Math.min(1, (box.top + DRAG_EDGE - y) / DRAG_EDGE);
     else if (y > box.bottom - DRAG_EDGE) step = DRAG_SPEED * Math.min(1, (y - box.bottom + DRAG_EDGE) / DRAG_EDGE);
@@ -2507,30 +2760,30 @@ const Settings = (() => {
         // The list moved under a stationary finger: the row's resting place
         // shifted by exactly that much, so re-base or it slides away from the
         // finger — and re-run the crossing test, since no pointermove will.
-        filterDrag.startY -= scrolled;
-        filterDrag.moved = true;
-        dragFilterTo(filterDrag.y);
+        rowDrag.startY -= scrolled;
+        rowDrag.moved = true;
+        dragRowTo(rowDrag.y);
       }
     }
-    filterDrag.raf = requestAnimationFrame(filterDragScroll);
+    rowDrag.raf = requestAnimationFrame(rowDragScroll);
   }
 
-  function endFilterDrag(e) {
+  function endRowDrag(e) {
     // `blur` has no pointerId at all and always ends the drag; a pointer event
     // only ends the drag it belongs to (a second finger elsewhere does not).
-    if (!filterDrag || (e && 'pointerId' in e && e.pointerId !== filterDrag.id)) return;
-    const { row, moved, raf } = filterDrag;
+    if (!rowDrag || (e && 'pointerId' in e && e.pointerId !== rowDrag.id)) return;
+    const { row, onDrop, moved, raf } = rowDrag;
     cancelAnimationFrame(raf);
-    filterDrag = null;
-    document.removeEventListener('pointermove', onFilterDragMove);
-    document.removeEventListener('pointerup', endFilterDrag);
-    document.removeEventListener('pointercancel', endFilterDrag);
-    window.removeEventListener('blur', endFilterDrag);
+    rowDrag = null;
+    document.removeEventListener('pointermove', onRowDragMove);
+    document.removeEventListener('pointerup', endRowDrag);
+    document.removeEventListener('pointercancel', endRowDrag);
+    window.removeEventListener('blur', endRowDrag);
     row.classList.remove('dragging');
     row.style.transform = '';
     // The list was re-rendered underneath the drag — nothing to read back.
     if (!moved || !row.isConnected) return;
-    readFilterOrderFromDom();
+    onDrop();
     // A mouse-up over the row it started on still produces a click, on the
     // row rather than the handle — which would open the filter that was
     // just dragged. Swallow that one click.
@@ -2559,7 +2812,7 @@ const Settings = (() => {
         }
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEditor(row.dataset.fid); }
       });
-      bindFilterDrag(row);
+      bindRowDrag(row, readFilterOrderFromDom);
     });
     body().querySelectorAll('.f-del').forEach((b) => b.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -2675,12 +2928,17 @@ const Settings = (() => {
     for (const a of f.actions) {
       const v = String(a.value || '').trim();
       if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
+      if (f.when === 'archive' && a.type === 'move' && f.accountId && filterFolderCache[f.accountId]?.length && !filterFolderCache[f.accountId].some((x) => x.path === v)) return 'This folder does not exist any more. Choose another one.';
       if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
       if (a.type === 'redirect' && f.accountId && redirectsTo(f, f.accountId)) return 'This filter would redirect to the same mailbox it watches. Choose another address.';
       if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
     }
     return '';
   }
+
+  const whenHint = (when) => I18n.t(when === 'archive'
+    ? 'The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.'
+    : 'Runs by itself on new mail.');
 
   function filterEditor(f) {
     const accountId = f.accountId || defaultFilterAccountId();
@@ -2696,12 +2954,16 @@ const Settings = (() => {
         ${sel('', [['all', 'All rules must match'], ['any', 'At least one rule matches'], ['always', 'All messages']], f.match).replace('<select', '<select class="f-match"')}
         ${sel('', [['', I18n.t('All accounts')], ...allAccounts().map((a) => [a.id, a.label])], f.accountId || '').replace('<select', `<select class="f-account" title="${I18n.t('Account')}"`)}
       </div>
+      <div class="f-when-field"><label for="f-when">${esc(I18n.t('When'))}</label>
+        ${sel('f-when', FILTER_WHEN.map(([k, l]) => [k, I18n.t(l)]), f.when || 'arrival')}
+        <p class="set-hint" id="f-when-hint">${esc(whenHint(f.when))}</p>
+      </div>
       <div><label>Rules</label>
         <div class="f-rules">${(f.rules || []).map((r) => ruleRow(r)).join('')}</div>
         <button class="link-btn f-add-rule">+ rule</button>
       </div>
       <div><label>Actions</label>
-        <div class="f-actions">${(f.actions || []).map((a) => actionRow(a, accountId)).join('')}</div>
+        <div class="f-actions">${(f.actions || []).map((a) => actionRow(a, accountId, f.when)).join('')}</div>
         <button class="link-btn f-add-action">+ action</button>
       </div>
     </div>`;
@@ -2731,12 +2993,12 @@ const Settings = (() => {
     </div>`;
   }
 
-  function actionRow(a = { type: 'move', value: '' }, accountId) {
+  function actionRow(a = { type: 'move', value: '' }, accountId, when = 'arrival') {
     const needsFolder = a.type === 'move' || a.type === 'copy';
     const needsText = a.type === 'redirect' || a.type === 'reply';
     return `<div class="action-row">
-      ${sel('', ACTION_TYPES, a.type).replace('<select', '<select class="fa-type"')}
-      ${needsFolder ? folderOptions(a.value, accountId) : needsText ? `<input class="fa-value grow" value="${escAttr(a.value || '')}" placeholder="${a.type === 'redirect' ? 'address@example.com' : 'reply text'}">` : ''}
+      ${sel('', when === 'archive' ? ACTION_TYPES.filter(([k]) => ARCHIVE_ACTIONS.includes(k)) : ACTION_TYPES, a.type).replace('<select', '<select class="fa-type"')}
+      ${needsFolder ? folderOptions(a.value, accountId, when) : needsText ? `<input class="fa-value grow" value="${escAttr(a.value || '')}" placeholder="${a.type === 'redirect' ? 'address@example.com' : 'reply text'}">` : ''}
       <button class="link-btn fa-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
@@ -2779,8 +3041,9 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.f-add-action').forEach((b) => b.addEventListener('click', () => {
       const accountId = b.closest('[data-fid]').querySelector('.f-account').value || defaultFilterAccountId();
-      b.previousElementSibling.insertAdjacentHTML('beforeend', actionRow(undefined, accountId)); bindRowDeletes(); bindActionTypeSwaps();
+      b.previousElementSibling.insertAdjacentHTML('beforeend', actionRow(undefined, accountId, editorWhen())); bindRowDeletes(); bindActionTypeSwaps();
     }));
+    document.getElementById('f-when').addEventListener('change', onWhenChange);
     // Switching a filter's account swaps its move/copy dropdowns to that
     // account's own folder list (each row's current type/value is preserved
     // where possible — the value itself may no longer exist in the new
@@ -2797,13 +3060,35 @@ const Settings = (() => {
         // exactly wrong here — moving to the OTHER account's folder is what
         // switching accounts is meant to get away from. Pick again.
         if (row.querySelector('.fa-value-folder') && !(filterFolderCache[accountId] || []).some((f) => f.path === value)) value = '';
-        row.outerHTML = actionRow({ type, value }, accountId);
+        row.outerHTML = actionRow({ type, value }, accountId, editorWhen());
       });
       bindRowDeletes(); bindActionTypeSwaps();
     }));
     bindRowDeletes();
     bindActionTypeSwaps();
   }
+  const editorWhen = () => document.getElementById('f-when')?.value || 'arrival';
+
+  /** Another moment, other actions: what a filter may not do on archiving goes,
+   *  said out loud, and the folders are offered anew. */
+  function onWhenChange() {
+    const when = editorWhen();
+    const card = body().querySelector('.card[data-fid]');
+    const accountId = card.querySelector('.f-account').value || defaultFilterAccountId();
+    // Where nothing is chosen yet, the Archive is; the folders in it are next to it.
+    const archive = (when === 'archive' && archiveFolders(filterFolderCache[accountId] || [], accountId)[0]?.path) || '';
+    document.getElementById('f-when-hint').textContent = whenHint(when);
+    let dropped = 0;
+    card.querySelectorAll('.action-row').forEach((row) => {
+      const type = row.querySelector('.fa-type').value;
+      const value = row.querySelector('.fa-value-folder')?.value ?? row.querySelector('.fa-value')?.value ?? '';
+      if (when === 'archive' && !ARCHIVE_ACTIONS.includes(type)) { row.remove(); dropped++; } else row.outerHTML = actionRow({ type, value: value || (type === 'move' ? archive : '') }, accountId, when);
+    });
+    if (!card.querySelector('.action-row')) card.querySelector('.f-actions').innerHTML = actionRow({ type: 'move', value: archive }, accountId, when);
+    if (dropped) toast(I18n.t('On archiving a filter can only move, star or mark. The other actions were removed.'), 6000);
+    bindRowDeletes(); bindActionTypeSwaps();
+  }
+
   function bindRowDeletes() {
     body().querySelectorAll('.fr-del, .fa-del').forEach((b) => (b.onclick = () => b.parentElement.remove()));
     body().querySelectorAll('.fr-field').forEach((s) => (s.onchange = () => {
@@ -2822,7 +3107,7 @@ const Settings = (() => {
     body().querySelectorAll('.fa-type').forEach((s) => (s.onchange = () => {
       const row = s.parentElement;
       const accountId = row.closest('[data-fid]').querySelector('.f-account').value || defaultFilterAccountId();
-      row.outerHTML = actionRow({ type: s.value, value: '' }, accountId);
+      row.outerHTML = actionRow({ type: s.value, value: '' }, accountId, editorWhen());
       bindRowDeletes(); bindActionTypeSwaps();
     }));
   }
@@ -2842,6 +3127,7 @@ const Settings = (() => {
       enabled: card.querySelector('.f-enabled').checked,
       match: card.querySelector('.f-match').value,
       accountId: card.querySelector('.f-account').value || null,
+      when: card.querySelector('#f-when').value,
       rules: [...card.querySelectorAll('.rule-row')].map((r) => ({
         field: r.querySelector('.fr-field').value,
         op: r.querySelector('.fr-op').value,
@@ -2872,9 +3158,9 @@ const Settings = (() => {
    * Deliberately one flat view with no separate editor page, unlike Filters: a
    * rule is six fields, and a round trip through an editor to change "U-" to
    * "N-" would cost more than it explains. Order is moved with buttons rather
-   * than the Filters tab's drag handle — that is ~120 lines of tuned pointer
-   * handling wired to .f-drag, and generalising it to earn a second user would
-   * put a working interaction at risk for a list that holds a handful of rows.
+   * than the Filters tab's drag handle (bindRowDrag): the list can be filtered
+   * by the search box, and a drag between rows that hides others says nothing
+   * about where among those the rule should go.
    */
 
   let subjectRules = [];
@@ -6267,7 +6553,7 @@ const Settings = (() => {
     const has = (...ks) => ks.some((k) => keys.includes(k));
     if (has('language')) {
       // The catalogue is loaded once per page, so a new language means a
-      // reload. Settings reopens on the same page afterwards (see init) —
+      // reload. Settings reopens on the same page afterwards (viewUrl.js) —
       // the change was made from here, so that is where the user is looking.
       // An editor with unsaved work is asked about first, as on closing;
       // dismissing the question takes the language back as well: the page still
@@ -6281,7 +6567,6 @@ const Settings = (() => {
           if (field) { field.value = before; field.focus({ preventScroll: true }); }
           return;
         }
-        try { sessionStorage.setItem(REOPEN_KEY, tab); } catch { /* reopen is a nicety */ }
         AppUpdate.reload({ settled: true });
       });
       return;
@@ -7320,6 +7605,7 @@ const Settings = (() => {
     const activeBtn = paintActiveTab();
     giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     document.getElementById('settings-modal').hidden = false;
+    ViewUrl.sync();
     renderTab();
     body().scrollTop = 0;
     activeBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -7369,6 +7655,7 @@ const Settings = (() => {
 
   function hide() {
     document.getElementById('settings-modal').hidden = true;
+    ViewUrl.sync();
     giveFocusBack?.();
     giveFocusBack = null;
     // The font size previews while it is typed (see renderAppearance); put
@@ -7378,6 +7665,18 @@ const Settings = (() => {
 
   function isOpen() {
     return !document.getElementById('settings-modal').hidden;
+  }
+
+  /** What the address keeps (viewUrl.js): the open page, or 'list' for the
+   *  phone's list of pages; null while Settings is closed. */
+  const where = () => (!isOpen() ? null : pageShown ? tab : 'list');
+  /** Opens what an address names. A page that does not exist here (or not for
+   *  this user) leads to where Settings opens by itself. */
+  async function show(name) {
+    if (where() === name) return;
+    if (!isOpen()) await open(hasTab(name) ? name : undefined);
+    else if (hasTab(name)) switchTab(name);
+    else if (narrow()) backToList();
   }
 
   /** One "back" press inside an open Settings, for app.js's
@@ -7506,24 +7805,6 @@ const Settings = (() => {
     row.querySelector('input, select, textarea, button:not(.set-help)')?.focus({ preventScroll: true });
   }
 
-  /* After a language change the page reloads (see applySideEffects); this
-   * session key brings Settings back on the page it was changed from. */
-  const REOPEN_KEY = 'hmelj-settings-reopen';
-  function reopenAfterReload() {
-    let t = null;
-    try { t = sessionStorage.getItem(REOPEN_KEY); sessionStorage.removeItem(REOPEN_KEY); } catch { return; }
-    if (!t) return;
-    // init() runs early in boot; wait until the app has its accounts and
-    // lists before opening, like the single-sign-on return path does.
-    const started = Date.now();
-    const tryOpen = () => {
-      const ready = state.settings && !document.getElementById('app')?.hidden && document.readyState === 'complete';
-      if (ready) setTimeout(() => open(t), 300);
-      else if (Date.now() - started < 20000) setTimeout(tryOpen, 200);
-    };
-    tryOpen();
-  }
-
   function init() {
     renderNav();
     const nav = document.getElementById('settings-tabs');
@@ -7587,7 +7868,6 @@ const Settings = (() => {
     // Crossing the phone breakpoint with Settings open (rotating a tablet):
     // a desktop always shows both panes, a phone the page it was on.
     matchMedia('(max-width: 900px)').addEventListener('change', () => showPage(true));
-    reopenAfterReload();
   }
 
   function setAdmin(isAdmin) {
@@ -7596,5 +7876,5 @@ const Settings = (() => {
     if (btn) btn.hidden = !isAdmin;
   }
 
-  return { init, open, close, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
+  return { init, open, close, show, where, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
 })();

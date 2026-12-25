@@ -119,6 +119,7 @@ const API = {
     // is back, which is what ends an outage without waiting for the next probe.
     if (!background) window.Connection?.noteSuccess();
     if (res.status === 401 && !location.pathname.startsWith('/login')) {
+      if (typeof ViewUrl !== 'undefined') ViewUrl.keep(); // message.html has none
       location.replace('/login.html');
       throw new Error('Not authenticated');
     }
@@ -329,8 +330,8 @@ const API = {
   },
   // Composer spell checking (server/proofread.js). Word-level, not
   // document-level: {words:[...], language} in, {language, bad:{word:[…]}} out.
-  // {warm:true} instead of `words` just asks the server to start loading its
-  // dictionaries. Not account-scoped — it's the user's own vocabulary, and the
+  // {suggest:'word', language} asks for corrections of one word instead, and
+  // {warm:true} just has the server start loading its dictionaries. Not account-scoped — it's the user's own vocabulary, and the
   // message body never leaves the browser.
   proofread: (body) => API.post('/api/proofread', body),
   // The user's own activity log (Settings → Log; server/userLog.js). Paginated
@@ -501,6 +502,8 @@ const API = {
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
   // `filterIds`: only these of the enabled filters; without it, all of them.
   runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds }),
+  /** Over every message of the folder: a background task (js/tasks.js). */
+  runFiltersOverAll: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds, all: true }),
 
   // Not account-scoped (see cache.js#suggestWord — one word index per Hmelj
   // login user, across every account) — no ?account= needed.
@@ -710,6 +713,7 @@ const API = {
     fd.append('font', file);
     const res = await fetch('/api/admin/fonts', { method: 'POST', body: fd });
     if (res.status === 401 && !location.pathname.startsWith('/login')) {
+      if (typeof ViewUrl !== 'undefined') ViewUrl.keep(); // message.html has none
       location.replace('/login.html');
       throw new Error('Not authenticated');
     }

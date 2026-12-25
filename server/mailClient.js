@@ -71,10 +71,15 @@ export async function listMessages(path, opts = {}) {
   };
 }
 
+// Every id of a folder, for a device that keeps a whole account
+// (public/js/offlineAll.js); getEnvelopes has the rows. Not listMessages page by
+// page, which reads and sorts the folder's dates anew for each page.
+export const listAllIds = (...a) => client().listAllIds(...a);
 export const listNewMessages = (...a) => client().listNewMessages(...a);
 // Only an IMAP or JMAP scan ever finds a List-Unsubscribe header in the first
 // place (see the scanMessages of the other two), so only those have this one.
 export const fetchListHeaders = async (...a) => client().fetchListHeaders?.(...a) ?? new Map();
+export const getEnvelopes = (...a) => client().getEnvelopes(...a);
 export const refreshFlags = (...a) => client().refreshFlags(...a);
 export const scanMessages = (...a) => client().scanMessages(...a);
 export const getMessageSource = (...a) => client().getMessageSource(...a);

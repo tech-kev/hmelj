@@ -64,12 +64,12 @@ for (const f of ['i18n.js', 'connection.js', 'api.js', 'dialog.js', 'app.js']) {
   let src = fs.readFileSync(path.join(root, 'public/js', f), 'utf8');
   // See the header: appended INSIDE app.js's own script scope, which is the
   // only place its top-level consts are visible from.
-  if (f === 'app.js') src += '\n;globalThis.__t = { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked, collectListKeys };';
+  if (f === 'app.js') src += '\n;globalThis.__t = { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked, collectListKeys, selectWhere, syncSelectionToList };';
   try { vm.runInContext(src, ctx, { filename: f }); }
   catch (e) { if (f === 'app.js') throw e; }
 }
 
-const { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked, collectListKeys } = ctx.__t;
+const { state, selectRangeTo, rowKey, rowKeys, rowCtx, msgCtx, rowPicked, collectListKeys, selectWhere, syncSelectionToList } = ctx.__t;
 ok(typeof selectRangeTo === 'function', 'selectRangeTo is reachable at app.js top level');
 ok(state && 'selectAnchorKey' in state, 'and state carries the range anchor it reads');
 
@@ -200,6 +200,18 @@ console.log('\n"Select all in this list": the same keys as ticking every row');
   state.currentAccount = 'other'; state.currentFolder = 'Work';
   const keys = await collecting;
   eq(keys, ['acc\u0000INBOX\u000025', 'acc\u0000INBOX\u000026', 'acc\u0000INBOX\u00009'], 'a conversation answered last is deleted from the Inbox, not from Sent');
+}
+
+console.log('\n"Select all" in the folder of ONE account, whose rows name neither account nor folder');
+{
+  state.currentAccount = 'acc'; state.currentFolder = 'Archive'; state.selectMode = true;
+  state.messages = [{ uid: 1 }, { uid: 2, seen: true }, { uid: 3, threadUids: [3, 4], threadCount: 2 }];
+  try { selectWhere(null); } catch { /* the stub DOM cannot paint the list; the selection is set before that */ }
+  ok(state.messages.every(rowPicked), 'every row is ticked, not only counted');
+  eq([...state.selected], ['acc\u0000Archive\u00001', 'acc\u0000Archive\u00002', 'acc\u0000Archive\u00003', 'acc\u0000Archive\u00004'], 'under the keys the rows go by');
+  state.messages = [{ uid: 2, seen: true }, { uid: 7 }];
+  syncSelectionToList();
+  eq([...state.selected], ['acc\u0000Archive\u00002'], 'what has left the list leaves the selection, what is new is not ticked');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

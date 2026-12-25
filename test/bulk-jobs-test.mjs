@@ -174,6 +174,21 @@ try {
   });
   await finish(arch.id);
   eq([from(inbox(), bySender(20)), from(mail.imap.getMailbox('Archive').messages, bySender(20))], [0, 4], 'moved into the Archive');
+  const standing = async (n) => { const r = (await subs()).rows.find((x) => x.address === bySender(n).address); return r && [r.messages, r.open, r.archived]; };
+  const rescan = async (full) => { await call('POST', `/api/analytics/scan?${q}`, { full }); while ((await call('GET', `/api/analytics/scan-status?${q}`)).running) await sleep(100); };
+  eq(await standing(20), [4, 0, 4], 'its sender has nothing open any more, but still counts four messages');
+  eq(await standing(21), [4, 4, 0], 'the next one is untouched');
+  await rescan(false);
+  eq(await standing(20), [4, 0, 4], 'a scan of what is new does not bring it back');
+  await rescan(true);
+  eq(await standing(20), [4, 0, 4], 'nor does a full one');
+  const many = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40].map((i) => bySender(i).address);
+  const big = await call('POST', `/api/analytics/archive?${q}`, { filter: { fromAny: many } });
+  const small = await call('POST', `/api/analytics/delete?${q}`, { filter: { fromAny: [bySender(41).address] }, background: true });
+  const busy = (await subs()).pending;
+  eq([busy[bySender(21).address], busy[bySender(41).address]], ['archive', 'delete'], 'meanwhile the page is told who is being archived and who deleted');
+  await finish(big.id); await finish(small.id);
+  eq((await subs()).pending, {}, 'and afterwards that nobody is');
 
   console.log('\nwhat a request may not do');
   for (const [body, why] of [

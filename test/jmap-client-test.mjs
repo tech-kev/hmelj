@@ -74,6 +74,9 @@ ok(folders.some((x) => x.path === 'INBOX/Biblos' && x.parent === 'INBOX'), 'a ch
 const page = await run(() => jmap.listMessages('INBOX', { page: 1, pageSize: 2 }));
 ok(page.total === 3 && page.messages.length === 2, 'a page and the exact total');
 ok(page.messages[0].uid === S.ids.m3 && page.messages[1].uid === S.ids.m2, 'newest first');
+const everyId = await run(() => jmap.listAllIds('INBOX'));
+const given = await run(() => jmap.getEnvelopes('INBOX', [S.ids.m2, 'not-there']));
+ok(everyId.length === 3 && given.length === 1 && given[0].subject === page.messages[1].subject && given[0].mid === S.ids.m2, 'every id of a folder, and the rows of given ids', JSON.stringify(given));
 const m2 = page.messages[1];
 ok(m2.seen && m2.answered && !m2.flagged && m2.size > 0, 'keywords become flags, with a real size');
 ok(m2.threadKey === 'c:t-shared' && m2.messageId === 'm2@example.com', "threads come from the server's threadId");
@@ -91,6 +94,8 @@ await run(() => jmap.setFlags('INBOX', [S.ids.m3], { add: ['\\Seen', '\\Flagged'
 ok(S.emails.get(S.ids.m3).keywords.$seen && S.emails.get(S.ids.m3).keywords.$flagged, 'setFlags writes keywords');
 const flags = await run(() => jmap.refreshFlags('INBOX', [S.ids.m1, S.ids.m2, S.ids.m3, 'e-gone']));
 ok(flags.length === 3 && flags.find((r) => r.uid === S.ids.m3).flagged, 'refreshFlags across chunked gets; a vanished id is simply absent');
+const heads = await run(() => jmap.getEnvelopes('INBOX', [S.ids.m1, S.ids.m2, S.ids.m3, 'e-gone']));
+ok(heads.length === 3 && heads.find((m) => m.uid === S.ids.m3).subject === 'Lunch tomorrow?', 'getEnvelopes reads the list fields of given messages');
 const mv = await run(() => jmap.moveMessages('INBOX', [S.ids.m1], 'INBOX/Biblos'));
 ok(mv.uidMap[S.ids.m1] === S.ids.m1 && S.emails.get(S.ids.m1).mailboxIds['mb-biblos'] && !S.emails.get(S.ids.m1).mailboxIds['mb-inbox'], 'a move keeps the id');
 await run(() => jmap.copyMessages('INBOX/Biblos', [S.ids.m1], 'INBOX'));

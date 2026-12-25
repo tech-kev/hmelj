@@ -11,50 +11,42 @@
 //   - a tap on the current account's name opens a sheet with all of them, "All
 //     inboxes" and the way to the account settings.
 //
-// What was chosen last is where the app opens next time, on this device, and
-// where Back leads (see `home`). "All inboxes" counts as a choice like any
-// other: whoever picked that keeps starting there, and so does everybody who
-// never picked anything — that is what the app did before.
+// The app always opens with the first account in the order set in Settings, and
+// that is where Back leads (see `home`), whatever was looked at last. "All
+// inboxes" can be switched off there (settings.unifiedInbox); it is then neither
+// in the sheet nor in the swipe order.
 //
 // Only up to 900px. On a desktop the folder column shows every account at once
 // and needs no switcher. With a single account there is nothing to switch, and
 // nothing is shown.
 /* global $, state, esc, escAttr, iconHtml, activeAccounts, unreadTotal,
-   isMobileViewport, switchAccount, openCtxMenu, syncFilterButtons, inCalendar,
+   isMobileViewport, switchAccount, openCtxMenu, accountOrderMenuItems, bindLongPress, syncFilterButtons, inCalendar,
    Settings, I18n */
 const AccountSwitcher = (() => {
-  const KEY = 'hmelj-start-account';
   const ALL = 'all';
 
-  /* ---------- the choice ---------- */
+  /* ---------- the start view ---------- */
 
-  function saved() { try { return localStorage.getItem(KEY); } catch { return null; } }
-  function remember(id) { try { localStorage.setItem(KEY, id); } catch { /* private mode: only for this visit */ } }
+  /** The view the app opens with, and the last stop of the Back key. Without
+   *  any account there is nothing but the (empty) view of all. */
+  const home = () => activeAccounts()[0]?.id || ALL;
 
-  /** Which view belongs to a stored choice: the account, while it still exists
-   *  and is switched on, else All inboxes. One account is always itself. */
-  function resolve(accounts, stored) {
-    if (accounts.length === 1) return accounts[0].id;
-    return accounts.some((a) => a.id === stored) ? stored : ALL;
-  }
-  /** The view the app opens with, and the last stop of the Back key. */
-  const home = () => resolve(activeAccounts(), saved());
-
-  /** A folder was opened from an account's tree. That moves the start view
-   *  along between accounts, but never away from All inboxes: somebody who
-   *  starts there and looks into one folder has not chosen that account. */
-  function visited(id) { if (home() !== ALL) remember(id); }
+  /** Whether "All inboxes" is offered as a place to go. With one account it
+   *  would be the same as that account. */
+  const allOn = () => activeAccounts().length > 1 && state.settings?.unifiedInbox !== false;
 
   /** The view after `current` in swipe order: the accounts as the folder
    *  column lists them, then All inboxes, then around again. */
-  function neighbour(accounts, current, dir) {
-    const ring = [...accounts.map((a) => a.id), ALL];
+  function neighbour(accounts, current, dir, withAll = allOn()) {
+    const ring = accounts.map((a) => a.id);
+    if (withAll) ring.push(ALL);
     const at = ring.indexOf(current);
-    return ring[((at < 0 ? 0 : at) + dir + ring.length) % ring.length];
+    // In none of them ("All sent" with All inboxes off): in from the near end.
+    if (at < 0) return ring[dir > 0 ? 0 : ring.length - 1];
+    return ring[(at + dir + ring.length) % ring.length];
   }
 
   async function choose(id) {
-    remember(id);
     if (state.currentAccount === id && state.currentFolder === 'INBOX' && !state.query && !state.savedSearchId) return;
     // The starred filter is a destination of its own in the folder sheet;
     // carried along it would make the other mailbox look all but empty.
@@ -129,15 +121,35 @@ const AccountSwitcher = (() => {
       selected: a.id === cur,
       onClick: () => choose(a.id),
     }));
-    items.push({ divider: true }, {
+    if (allOn()) items.push({ divider: true }, {
       label: sheetRow({ lead: avatar(null), name: I18n.t('All inboxes'), count: unreadTotal(), on: cur === ALL }),
       selected: cur === ALL,
       onClick: () => choose(ALL),
-    }, { divider: true }, {
+    });
+    items.push({ divider: true }, {
       label: sheetRow({ lead: `<span class="acct-avatar as-manage" aria-hidden="true">${iconHtml('settings')}</span>`, name: I18n.t('Manage accounts') }),
       onClick: () => Settings.open('accounts'),
     });
     openCtxMenu(items, 0, 0, { title: 'Switch account', anchor: $('#btn-acct-switch') });
+  }
+
+  /** Held down, an account's button offers to change its place in the row. */
+  function openPlaceMenu(b, x, y) {
+    const a = activeAccounts().find((v) => v.id === b?.dataset.acct);
+    if (!a) return;
+    openCtxMenu([...accountOrderMenuItems(a.id, { across: true }), { divider: true },
+      { label: 'Manage accounts', icon: 'settings', onClick: () => Settings.open('accounts') }], x, y, { title: a.label, subtitle: a.email, anchor: b });
+  }
+  function bindHold(host) {
+    let held = null;
+    host.addEventListener('touchstart', (e) => { held = e.target.closest('.as-other'); }, { passive: true });
+    bindLongPress(host, (x, y) => openPlaceMenu(held, x, y));
+    host.addEventListener('contextmenu', (e) => {
+      const b = e.target.closest('.as-other');
+      if (!b) return;
+      e.preventDefault();
+      openPlaceMenu(b, e.clientX, e.clientY);
+    });
   }
 
   /* ---------- the swipe ---------- */
@@ -195,9 +207,10 @@ const AccountSwitcher = (() => {
     const host = $('#acct-switch');
     if (!host) return;
     bindSwipe(host);
+    bindHold(host);
     matchMedia('(max-width: 900px)').addEventListener('change', render);
     render();
   }
 
-  return { init, render, choose, home, visited, remember, openSheet, resolve, neighbour };
+  return { init, render, choose, home, allOn, openSheet, neighbour };
 })();

@@ -134,11 +134,8 @@ const Outbox = (() => {
    * cached /api/unread produces agrees with the one on screen.
    */
   async function unreadDeltaFor(type, account, folder, uids, add = [], remove = []) {
-    const envs = await window.Offline?.envelopes?.() || [];
-    const seenOf = new Map();
-    for (const e of envs) {
-      if (e.account === account && e.folder === folder) seenOf.set(String(e.uid), !!e.msg?.seen);
-    }
+    const rows = await window.Offline?.rowsOf?.(account, folder, uids || []) || [];
+    const seenOf = new Map(rows.filter(Boolean).map((e) => [String(e.uid), !!e.msg?.seen]));
     let delta = 0;
     for (const uid of uids || []) {
       const wasSeen = seenOf.get(String(uid));
@@ -415,6 +412,13 @@ const Outbox = (() => {
     return e && !e.removed ? withOverlay(msg, e) : msg;
   }
 
+  /** Whether a queued action takes anything out of this mailbox. */
+  function removesFrom(account, folder) {
+    const prefix = keyOf(account, folder, '');
+    for (const [key, e] of overlay) if (e.removed && key.startsWith(prefix)) return true;
+    return false;
+  }
+
   /**
    * One row, when the caller already knows which mailbox it came from — null
    * if a queued action took it out of that mailbox.
@@ -478,7 +482,7 @@ const Outbox = (() => {
   return {
     init, onChange, count, list, pending, isReady, isReplaying, shouldQueue,
     enqueue, drop, dropDraft, retry, clear, replay,
-    decorateList, decorateRow, decorateMessage, decorateUnread, decorateFolders,
+    decorateList, decorateRow, removesFrom, decorateMessage, decorateUnread, decorateFolders,
   };
 })();
 if (typeof window !== 'undefined') window.Outbox = Outbox;

@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-20261225101';
+const VERSION = 'hmelj-20261226170';
 const SHELL = [
   '/',
   '/index.html',
@@ -27,6 +27,7 @@ const SHELL = [
   '/js/settingLimits.js',
   '/js/offlineDb.js',
   '/js/offline.js',
+  '/js/offlineAll.js',
   '/js/outbox.js',
   '/i18n/en.json',
   '/i18n/de.json',
@@ -74,6 +75,7 @@ const SHELL = [
   '/js/logout.js',
   '/js/dragMove.js',
   '/js/singlePane.js',
+  '/js/viewUrl.js',
   '/js/composeGuards.js',
   '/js/unreadFirst.js',
   '/js/returned.js',
@@ -427,6 +429,16 @@ async function handlePush(data) {
   if (data.testId) await ackTest(data.testId);
 }
 
+/** One registration at a time, together with every open page: the lock is the
+ *  one of notifications.js#exclusive, and so are its two limits. */
+async function registerAlone(fn) {
+  const limited = () => Promise.race([fn(), new Promise((r) => setTimeout(r, 30000))]);
+  if (!self.navigator.locks) return limited();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 65000);
+  return self.navigator.locks.request('hmelj-push', { signal: ctl.signal }, () => { clearTimeout(timer); return limited(); });
+}
+
 /**
  * The browser rotated this device's push subscription out from under us.
  *
@@ -442,11 +454,17 @@ async function handlePush(data) {
  * subscription's own when the server cannot be asked. The endpoint it replaces
  * goes along, or the dead one would stay in the device list until a push to it
  * failed.
+ *
+ * Chrome (138 and later) also sends this, with both subscriptions empty, the
+ * moment a permission that had been taken away is given again. That is just
+ * when the page registers as well: whoever gets the lock second takes what
+ * the first one made.
  */
 self.addEventListener('pushsubscriptionchange', (e) => {
-  e.waitUntil((async () => {
+  e.waitUntil(registerAlone(async () => {
     try {
-      let sub = e.newSubscription;
+      const have = await self.registration.pushManager.getSubscription();
+      let sub = e.newSubscription || (have?.endpoint !== e.oldSubscription?.endpoint ? have : null);
       if (!sub) {
         const session = await fetch('/api/session', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         // Nobody is logged in here any more: this device is nobody's.
@@ -457,7 +475,7 @@ self.addEventListener('pushsubscriptionchange', (e) => {
       if (!sub) return;
       await apiPost('/api/push/subscribe', { subscription: sub.toJSON(), ua: self.navigator.userAgent, replaces: e.oldSubscription?.endpoint });
     } catch { /* no session, or offline — Notifications.ensure() catches it on the next page load */ }
-  })());
+  }).catch(() => { /* the lock was not to be had: likewise */ }));
 });
 
 /** Same request shape public/js/api.js's flags()/deleteMsgs() build —

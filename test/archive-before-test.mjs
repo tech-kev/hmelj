@@ -80,6 +80,9 @@ console.log('\nwhich folders may be swept');
   for (const p of ['[Gmail]/Poslano', 'Drafts', 'Trash', 'Junk', 'Archive', 'Hmelj/Snoozed'])
     ok(!isArchivableFolder(acc, p, T), `never ${p}`);
   ok(!isArchivableFolder(acc, T, T), 'and never the destination itself, whatever it is called');
+  ok(!isArchivableFolder(acc, 'Archive/Bills', T) && !isArchivableFolder({ archiveFolder: 'INBOX.Archive' }, 'INBOX.Archive.Bills', 'INBOX.Archive', '.'),
+    'nor a folder inside it: that mail is archived, and may have been sorted there');
+  ok(isArchivableFolder(acc, 'Archive old', T), 'one that is only called alike may be');
   ok(!isArchivableFolder(acc, '', T) && !isArchivableFolder(acc, null, T), 'an empty path is not a folder');
   // An account with no Junk/Archive set has '' in those fields; that must not
   // turn into "every folder is exempt".
