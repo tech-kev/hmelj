@@ -2252,7 +2252,45 @@
     "Permanently delete all {n} messages in “{name}”?": "Trajno izbrisati vsa sporočila ({n}) v mapi »{name}«?",
     "1 message": "1 sporočilo",
     "{n} messages": "{n} sporočil",
-    "A folder name cannot contain * or %": "Ime mape ne sme vsebovati znakov * ali %"
+    "A folder name cannot contain * or %": "Ime mape ne sme vsebovati znakov * ali %",
+    "Busy": "Zasedeno",
+    "invitation.ics": "vabilo.ics",
+    "Not entered by itself: the mail does not come from the person who is answering.": "Ni vneseno samodejno: sporočila ni poslala oseba, ki odgovarja.",
+    "Not applied by itself: the mail does not come from the organizer.": "Ni uveljavljeno samodejno: sporočila ni poslal organizator.",
+    "Not applied by itself: the event in your calendar has a different organizer.": "Ni uveljavljeno samodejno: dogodek v tvojem koledarju ima drugega organizatorja.",
+    "Not applied by itself: the sender of this mail could not be confirmed.": "Ni uveljavljeno samodejno: pošiljatelja tega sporočila ni bilo mogoče potrditi.",
+    "Add to the calendar": "Dodaj v koledar",
+    "Apply the change": "Uveljavi spremembo",
+    "Remove from the calendar": "Odstrani iz koledarja",
+    "Enter the answer": "Vnesi odgovor",
+    "Added to the calendar": "Dodano v koledar",
+    "Updated in the calendar": "Posodobljeno v koledarju",
+    "Answer entered in the calendar": "Odgovor vnesen v koledar",
+    "Not in the calendar: there is none you can add events to.": "Ni v koledarju: nimaš koledarja, v katerega lahko dodajaš dogodke.",
+    "This meeting has been cancelled since.": "Ta sestanek je bil medtem odpovedan.",
+    "Not in the calendar yet": "Še ni v koledarju",
+    "This mail is out of date, the calendar has a newer version.": "To sporočilo je zastarelo, v koledarju je novejša različica.",
+    "Cancelled, removed from the calendar": "Odpovedano, odstranjeno iz koledarja",
+    "Removed from the calendar": "Odstranjeno iz koledarja",
+    "In the calendar": "V koledarju",
+    "Show event": "Pokaži dogodek",
+    "The time has changed. Does it still suit you?": "Čas se je spremenil. Ti še ustreza?",
+    "Your answer so far:": "Tvoj dosedanji odgovor:",
+    "Your calendar has another organizer’s event under this identifier, it was left alone.": "Pod to oznako je v koledarju dogodek drugega organizatorja, ostal je nespremenjen.",
+    "It could not be entered in the calendar.": "V koledar ga ni bilo mogoče vnesti.",
+    "Nothing to change": "Ni sprememb",
+    "Event moved": "Dogodek premaknjen",
+    "Move the event?": "Premaknem dogodek?",
+    "Everyone invited is told the new time by email.": "Vsi povabljeni bodo o novem času obveščeni po e-pošti.",
+    "Repeat ends": "Ponavljanje se konča",
+    "On a date": "Na datum",
+    "After a number of times": "Po številu ponovitev",
+    "Last day": "Zadnji dan",
+    "Number of events": "Število dogodkov",
+    "An event can repeat 1 to 999 times": "Dogodek se lahko ponovi 1- do 999-krat",
+    "The repeat ends before it begins": "Ponavljanje se konča pred začetkom",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "Ponavljajočega se dogodka iz Microsofta ali Exchangea ni mogoče premakniti v drug koledar.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Ta niz se ponavlja na določen dan v tednu v mesecu. Če jo želiš premakniti na drug dan, spremeni tudi ponavljanje."
   },
   "prefixes": [
     [
@@ -2498,6 +2536,22 @@
     [
       "The mail server refused: ",
       "Poštni strežnik je zavrnil: "
+    ],
+    [
+      "Event updated from a mail: ",
+      "Dogodek posodobljen iz sporočila: "
+    ],
+    [
+      "Cancelled event removed: ",
+      "Odpovedan dogodek odstranjen: "
+    ],
+    [
+      "Answer to an invitation noted: ",
+      "Odgovor na vabilo vnesen: "
+    ],
+    [
+      "A calendar mail could not be applied: ",
+      "Koledarskega sporočila ni bilo mogoče uveljaviti: "
     ]
   ],
   "regexes": [
@@ -2816,6 +2870,26 @@
     [
       "^Filter \"(.*)\": (\\w+) failed$",
       "Filter »$1«: dejanje ni uspelo ($2)"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 ni odgovoril v $2 s."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "Potrdilo strežnika $1 je poteklo."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "Potrdilo strežnika $1 pripada drugemu imenu strežnika. Preveri naslov."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "Potrdilo strežnika $1 ni zaupanja vredno."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 tam ne ponuja varne povezave (https). Preveri naslov in vrata."
     ]
   ]
 }

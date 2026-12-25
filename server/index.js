@@ -21,6 +21,7 @@ import { performUnsubscribe, rememberUnsubscribe } from './unsubscribeSend.js';
 import { BOX_FOLDER, isBox, HOME_FALLBACK, noteOrigins, recallOrigin, dropOrigins, planReturn, originKey } from './refile.js';
 import { isActionable } from './icalendar.js';
 import { answerByMail, answerKey } from './itip.js';
+import * as invitations from './invitations.js';
 import { createByteLru, attachmentKey, etagFor, etagMatches } from './attachmentCache.js';
 import { zipSync, safeEntryName } from './zip.js';
 import { runFilters } from './filters.js';
@@ -2696,7 +2697,7 @@ app.get('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   // routinely carries every attendee's address. The provider's own opaque ids
   // go with it — they are how a write would be addressed, and the browser has
   // no use for them.
-  const { ical, providerId, itemId, ...safe } = detail;
+  const { ical, providerId, itemId, seriesId, ...safe } = detail;
   res.json(safe);
 }));
 
@@ -2755,9 +2756,13 @@ async function afterCalendarWrite(uKey, calendarId) {
  * iCalendar COLOR property any more — Google's CalDAV drops it, and Microsoft
  * and Exchange never stored iCalendar in the first place.
  */
-function applyEventColor(uKey, calendarId, uid, input) {
-  if (input?.color === undefined || !uid) return;
-  calendarStore.setEventColorFor(uKey, calendarId, uid, calendarWrite.normalizeEventColor(input.color) || '');
+function applyEventColor(uKey, calendarId, uid, input, edit = {}) {
+  if (!uid) return;
+  let color = input?.color === undefined ? undefined : calendarWrite.normalizeEventColor(input.color) || '';
+  // The form sends the colour it was opened with. Unchanged is not a choice:
+  // a new title for all events must not paint them like the one that was open.
+  if (color !== undefined && edit.was && color === (edit.was.color || '')) color = undefined;
+  calendarStore.recolorEventFor(uKey, calendarId, { uid, ...edit, color });
 }
 
 app.post('/api/calendar/events', wrap(async (req, res) => {
@@ -2785,13 +2790,18 @@ app.put('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   if (!calendarWrite.SCOPES.includes(scope)) {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
+  const was = calendarEvents.eventDetail(uKey, calendarId, req.params.uid, { occurrenceStart, timezone: viewerTimezone(req) });
   const result = await calendarWrite.updateEventFor(uKey, calendarId, req.params.uid, input, {
     scope, occurrenceStart, ...writeDeps(req),
   });
   // `result.uid` rather than the one in the URL: a "this and following" split
   // writes a NEW series under a new uid, and the colour belongs to the half the
   // edit produced.
-  applyEventColor(uKey, calendarId, result?.uid || req.params.uid, input);
+  applyEventColor(uKey, calendarId, req.params.uid, input, {
+    was, scope, newUid: result?.uid || req.params.uid, seriesId: was?.seriesId, recurring: !!was?.recurring,
+    occurrence: Number(occurrenceStart) || was?.start,
+    shift: was && Number.isFinite(Number(input.start ?? NaN)) ? Number(input.start) - was.start : 0,
+  });
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
 }));
@@ -2803,6 +2813,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   if (!calendarWrite.SCOPES.includes(scope)) {
     return res.status(400).json({ error: `scope must be one of ${calendarWrite.SCOPES.join(', ')}` });
   }
+  const { seriesId } = calendarEvents.eventDetail(uKey, calendarId, req.params.uid) || {};
   const result = await calendarWrite.deleteEventFor(uKey, calendarId, req.params.uid, {
     scope,
     occurrenceStart: req.query.start ? Number(req.query.start) : null,
@@ -2810,7 +2821,7 @@ app.delete('/api/calendar/event/:calendarId/:uid', wrap(async (req, res) => {
   });
   // Only when the whole event went. Deleting ONE occurrence, or capping a
   // series, leaves the rest of it on the calendar still wanting its colour.
-  if (scope === 'all') calendarStore.forgetEventColorFor(uKey, calendarId, req.params.uid);
+  if (scope === 'all') for (const uid of [req.params.uid, seriesId]) if (uid) calendarStore.forgetEventColorFor(uKey, calendarId, uid);
   await afterCalendarWrite(uKey, calendarId);
   res.json(result);
 }));
@@ -4429,6 +4440,24 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
   return { clean, blockedRemote };
 }
 
+/** What an attachment is called for the person looking. The calendar part of an
+ *  invitation rarely has a name, and messageParse.js only numbers it. */
+const attachmentName = (a) => (/^attachment-\d+$/.test(a.filename || '') && /^text\/calendar/i.test(a.contentType || '')
+  ? pushI18n.t(store.getSettings().language, 'invitation.ics') : a.filename);
+
+/** An invitation as the reading pane gets it: with the answer given and what
+ *  became of it in the calendar, without the raw document. */
+function invitationView(msg) {
+  const { ical, ...invitation } = msg.invitation;
+  let answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
+  let calendar = null;
+  try { calendar = invitations.statusFor(currentUser().viewerKey, accounts.currentAccount(), msg, answered); }
+  catch (e) { log.warn(`Could not tell what became of an invitation: ${e.message}`); } // the message still opens
+  // Moved after it was answered, without a new number: that is a new question.
+  if (calendar?.timeChanged && answered?.at < calendar.at) answered = null;
+  return { ...invitation, answered, calendar };
+}
+
 /**
  * One message, rendered the way a client wants it: sanitized HTML, the quoted
  * half marked, the unsubscribe-link guess, and whether this sender has already
@@ -4531,7 +4560,8 @@ async function readMessage(folder, uid, { allowImages = false } = {}) {
   // button was sitting there with no record of anything.
   const unsubscribed = store.getUnsubscribes()[senderKeyOf(msg)] || null;
   // The same for an invitation that was answered from here.
-  if (msg.invitation) msg.invitation.answered = store.getInvitationAnswers()[answerKey(msg.invitation)] || null;
+  if (msg.invitation) msg.invitation = invitationView(msg);
+  if (msg.attachments) msg.attachments = msg.attachments.map((a) => ({ ...a, filename: attachmentName(a) }));
   return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
 }
 
@@ -4696,8 +4726,9 @@ app.post('/api/message/:folder/:uid/unsubscribe', wrap(async (req, res) => {
  * later thing.
  *
  * An IMAP or JMAP account has no such server-side operation: there the answer is
- * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail). The
- * invitation itself stays in the mailbox.
+ * an iTIP METHOD:REPLY mail to the organizer (itip.js#answerByMail), and the
+ * calendar entry is ours to make (invitations.js#fileAnswer). The invitation
+ * itself stays in the mailbox.
  */
 app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
@@ -4719,6 +4750,17 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
   const result = imap.canRespondToMeeting()
     ? await imap.respondToMeeting(folder, uid, answer)
     : await answerByMail({ acc, uKey: currentUser().viewerKey, msg, ...answer });
+
+  // After the mail, so a failed send leaves nothing half done. A calendar that
+  // cannot be reached does not undo the answer; the card says so.
+  let filed = null;
+  if (!imap.canRespondToMeeting() && msg.invitation.ical && msg.invitation.uid) {
+    try { filed = await invitations.fileAnswer(currentUser().viewerKey, acc, msg, action); }
+    catch (e) {
+      log.scope('invitations').warn(`Could not file the answer in the calendar: ${e.message}`);
+      filed = { did: 'failed', error: e.message };
+    }
+  }
 
   store.noteInvitationAnswer(answerKey(msg.invitation), action);
   userLog.record(currentUser().viewerKey, {
@@ -4746,7 +4788,16 @@ app.post('/api/message/:folder/:uid/invitation', wrap(async (req, res) => {
     catch (e) { log.warn(`Could not re-sync "${folder}" after answering an invitation:`, e.message); }
   }
   events.broadcastForAccount(uKey, currentUserAccountId());
-  res.json({ ok: true, ...result });
+  res.json({ ok: true, ...result, filed, invitation: result.consumed ? null : invitationView(msg) });
+}));
+
+/** The card's button for a change that did not happen by itself. */
+app.post('/api/message/:folder/:uid/invitation/apply', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  const msg = await contentCache.getMessage(currentUser().userKey, acc.id, decodeURIComponent(req.params.folder), decodeURIComponent(req.params.uid));
+  if (!msg.invitation?.ical || !msg.invitation.uid) return res.status(400).json({ error: 'This message is not a meeting invitation that can be answered' });
+  const filed = await invitations.applyMail(currentUser().viewerKey, acc, msg);
+  res.json({ ok: true, filed, invitation: invitationView(msg) });
 }));
 
 /**
@@ -4890,7 +4941,7 @@ function sendAttachment(req, res, key, a, inline) {
   res.setHeader('ETag', etag);
   res.setHeader('Cache-Control', 'private, max-age=86400, immutable');
   res.setHeader('Content-Type', a.contentType || 'application/octet-stream');
-  if (inline !== null) res.setHeader('Content-Disposition', contentDisposition(inline ? 'inline' : 'attachment', a.filename));
+  if (inline !== null) res.setHeader('Content-Disposition', contentDisposition(inline ? 'inline' : 'attachment', attachmentName(a)));
   if (etagMatches(req.headers['if-none-match'], etag)) return res.status(304).end();
   // Explicit, so the viewer's progress bar has a total to count towards —
   // res.send would set it anyway, but this is load-bearing now, not incidental.
@@ -5025,7 +5076,7 @@ app.get('/api/message/:folder/:uid/attachments.zip', wrap(async (req, res) => {
     // sweepLive walks folders one at a time rather than in parallel.
     const got = await cachedAttachment(key, () => imap.getAttachment(folder, uid, a.index));
     files.push({
-      name: a.filename || `attachment-${a.index}`,
+      name: attachmentName(a) || `attachment-${a.index}`,
       data: Buffer.isBuffer(got.content) ? got.content : Buffer.from(got.content || ''),
       date: msg.date ? new Date(msg.date) : new Date(),
     });

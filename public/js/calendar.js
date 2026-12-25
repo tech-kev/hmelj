@@ -35,6 +35,7 @@ const Calendar = (() => {
   let windowInfo = null;           // the rolling window Graph/EWS are known over
   let loadSeq = 0;
   let opened = false;
+  let dragging = null;             // calendarDrag.js's handle, once wired up
 
   const el = (id) => document.getElementById(id);
   const body = () => el('cal-body');
@@ -272,6 +273,7 @@ const Calendar = (() => {
   /* ---------- views ---------- */
 
   function render() {
+    if (dragging?.active()) return; // a sync must not pull the event out of the hand
     el('cal-period').textContent = periodLabel();
     // The design's quiet "Heute, Mittwoch 23." — here it is also the way back.
     const now = nowHere();
@@ -375,7 +377,7 @@ const Calendar = (() => {
     // beneath them unreadable.
     const allDayBand = days.map((d) => {
       const list = (groups.get(dayKeyOf(d)) || []).filter((ev) => ev.allDay);
-      return `<div class="cal-allday-cell">${list.map((ev) => chip(ev)).join('')}</div>`;
+      return `<div class="cal-allday-cell" data-day="${dayKeyOf(d)}">${list.map((ev) => chip(ev)).join('')}</div>`;
     }).join('');
     const hasAllDay = days.some((d) => (groups.get(dayKeyOf(d)) || []).some((ev) => ev.allDay));
 
@@ -408,6 +410,7 @@ const Calendar = (() => {
       return `<div class="cal-daycol" data-day="${dayKeyOf(d)}">${blocks}</div>`;
     }).join('');
 
+    const scrolled = body().querySelector('.cal-time-scroll')?.scrollTop;
     body().innerHTML = `<div class="cal-time${view === 'day' ? ' one-day' : ''}" style="--days:${days.length}">
       <div class="cal-time-head"><div class="cal-gutter-head"></div><div class="cal-heads">${head}</div></div>
       ${hasAllDay ? `<div class="cal-allday"><div class="cal-gutter-head">${esc(I18n.t('All day'))}</div>
@@ -419,9 +422,10 @@ const Calendar = (() => {
     </div>`;
     bindCells();
     // Open on the working day, not on midnight — three hours of empty night at
-    // the top is what every calendar scrolls past on load.
+    // the top is what every calendar scrolls past on load. Drawn again (a sync,
+    // an event saved), it stays where it was.
     const scroll = body().querySelector('.cal-time-scroll');
-    if (scroll) scroll.scrollTop = (7 / 24) * scroll.scrollHeight;
+    if (scroll) scroll.scrollTop = scrolled ?? (7 / 24) * scroll.scrollHeight;
   }
 
   /** A red line at the current time, when today is on screen. */
@@ -505,6 +509,85 @@ const Calendar = (() => {
       for (const c of body().querySelectorAll('.cal-cell')) {
         c.addEventListener('click', () => { anchor = new Date(c.dataset.day + 'T12:00:00'); setView('day'); });
       }
+      return;
+    }
+    // Everywhere else an empty spot is a new event, there and then.
+    for (const c of body().querySelectorAll('.cal-cell, .cal-daycol, .cal-allday-cell')) {
+      c.addEventListener('click', (e) => { if (!e.target.closest('button')) newEventAt(c, e); });
+    }
+  }
+
+  /** The form, for the empty spot that was clicked: the half hour in the time
+   *  grid, the day in the month grid, a whole day in the all-day band. */
+  function newEventAt(cell, e) {
+    const [y, m, d] = cell.dataset.day.split('-').map(Number);
+    if (cell.classList.contains('cal-allday-cell')) {
+      const start = Date.UTC(y, m - 1, d);
+      return editEvent(null, { start, end: start + 86400000, allDay: true });
+    }
+    let start;
+    if (cell.classList.contains('cal-daycol')) {
+      const box = cell.getBoundingClientRect();
+      start = new Date(y, m - 1, d, 0, Math.min(47, Math.floor(((e.clientY - box.top) / box.height) * 48)) * 30);
+    } else {
+      // Today's next half hour, 09:00 on any other day, like the + button.
+      const now = nowHere();
+      start = cell.dataset.day === dayKeyOf(now) ? new Date(Math.ceil(now / 1800000) * 1800000) : new Date(y, m - 1, d, 9);
+    }
+    const from = fromView(start.getTime());
+    return editEvent(null, { start: from, end: from + 3600000 });
+  }
+
+  /* ---------- dragging (calendarDrag.js) ---------- */
+
+  const isEditable = (ev) => { const cal = calendars.find((c) => c.id === ev?.calendarId); return !!cal && !cal.readOnly && cal.writable !== false; };
+
+  /** What a drop writes: the new times, on the clock the view is drawn in. */
+  function timesAfter(ev, change) {
+    const to = CalendarDrag.moved(ev, change);
+    if (ev.allDay) return to;
+    const start = fromView(to.start);
+    return { start, end: start + (ev.end - ev.start) };
+  }
+
+  async function dropEvent(id, change) {
+    const ev = events.find((e) => e.id === id);
+    if (!ev) return;
+    const before = { start: ev.start, end: ev.end };
+    const times = timesAfter(ev, change);
+    const occurrence = occurrenceOf(ev);
+    let scope = 'all';
+    if (ev.recurring) {
+      // One that was moved by itself before is on its own already.
+      scope = occurrence !== ev.start ? 'one' : await askScope(I18n.t('This event repeats. Which occurrences should change?'));
+      if (!scope) return;
+    }
+    // Everybody invited gets a mail about it, and a slip of the mouse is quick.
+    const mine = !ev.organizer || isOwnAddress(ev.organizer.address);
+    if (mine && ev.attendees?.some((a) => !isOwnAddress(a.address))
+      && !await Dialog.confirm(I18n.t('Everyone invited is told the new time by email.'), { title: I18n.t('Move the event?'), okLabel: I18n.t('Move') })) return;
+
+    const write = (e, to, which, at) => API.updateCalendarEvent(e.calendarId, e.uid,
+      { ...to, allDay: !!ev.allDay, zone: API.calendarZone() }, { scope: which, occurrenceStart: at });
+    // Shown at its new place at once; what the server makes of it follows.
+    Object.assign(ev, times, ev.allDay ? { vs: times.start, ve: times.end } : { vs: toView(times.start), ve: toView(times.end) });
+    ev.day = (ev.allDay ? dayKeyUtc : dayKeyOf)(new Date(ev.vs));
+    render();
+    try {
+      const saved = await write(ev, times, scope, occurrence);
+      await load({ quiet: true });
+      // Back the same way. After "this and following" it is a series of its own
+      // by now, and goes back as a whole.
+      const now = events.find((e) => e.calendarId === ev.calendarId && e.start === times.start && e.summary === ev.summary
+        && ([saved.uid, ev.uid].includes(e.uid) || (e.recurring && !e.rrule)));
+      toast(I18n.t('Event moved'), 7000, now && (async () => {
+        try { await write(now, before, scope === 'one' ? 'one' : 'all', occurrenceOf(now)); }
+        catch (e) { toast(e.message, 8000); }
+        load({ quiet: true });
+      }), I18n.t('Undo'));
+    } catch (e) {
+      toast(e.message, 8000);
+      load({ quiet: true });
     }
   }
 
@@ -596,7 +679,7 @@ const Calendar = (() => {
     // Edit and Delete are offered only where they would actually work. A
     // read-only calendar — a colleague's shared one, or a provider Hmelj cannot
     // write to — gets the details and nothing that would be refused.
-    const editable = cal && !cal.readOnly && cal.writable !== false;
+    const editable = isEditable(ev);
     Dialog.choose('', {
       title: ev.summary || I18n.t('(no title)'),
       bodyHtml,
@@ -669,6 +752,9 @@ const Calendar = (() => {
    * day" needs no entry of its own, and neither does every other interval
    * somebody might want. */
   const CUSTOM = '__custom__';
+  /** A repeat whose rule is not known here: Microsoft and Exchange only say
+   *  that there is one. Left alone unless another is picked. */
+  const KEEP = '__keep__';
   const REPEATS = [
     ['', 'Does not repeat'],
     ['FREQ=DAILY', 'Every day'],
@@ -696,15 +782,36 @@ const Calendar = (() => {
   /** The BYDAY code for the weekday an instant falls on. */
   const dayCodeOf = (ms, allDay = false) => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][allDay ? new Date(ms).getUTCDay() : new Date(toView(ms)).getDay()];
 
+  /** A rule without its end, and the end by itself. */
+  function splitEnd(rrule) {
+    const parts = String(rrule || '').split(';').filter(Boolean);
+    const value = (name) => parts.find((p) => p.toUpperCase().startsWith(`${name}=`))?.slice(name.length + 1) || '';
+    return { base: parts.filter((p) => !/^(UNTIL|COUNT)=/i.test(p)).join(';'), until: value('UNTIL'), count: Number(value('COUNT')) || 0 };
+  }
+
+  /** The day an UNTIL names, as the date field wants it. */
+  function untilDay(until) {
+    const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/i.exec(until);
+    if (!m) return '';
+    return m[7] ? dayKeyOf(new Date(toView(Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6])))) : `${m[1]}-${m[2]}-${m[3]}`;
+  }
+
+  /** And back: a date for an all-day series, else the last second of that day
+   *  as an instant, which is what a timed one has to state (RFC 5545). */
+  function untilValue(day, allDay) {
+    if (allDay) return day.replace(/-/g, '');
+    return `${new Date(fromView(new Date(`${day}T23:59:59`).getTime())).toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+  }
+
   /**
    * A custom rule split back into the two controls that make it, or null if it
    * is not one of those — which is what decides whether opening an existing
    * event shows "Custom…" filled in or falls back to "keep what is there".
    *
    * Deliberately strict: ONLY `FREQ=<unit>` with an optional INTERVAL. A rule
-   * that also carries BYDAY, BYMONTHDAY, COUNT or UNTIL says more than these
-   * two controls can, and showing it as "every N weeks" would quietly offer to
-   * throw the rest away on the next save.
+   * that also carries BYMONTHDAY, say, says more than these two controls can, and
+   * showing it as "every N weeks" would quietly offer to throw the rest away on
+   * the next save. Its end has fields of its own and is taken off before.
    */
   function customParts(rrule) {
     const m = /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=(\d+))?(?:;BYDAY=((?:[A-Z]{2})(?:,[A-Z]{2})*))?$/
@@ -765,7 +872,20 @@ const Calendar = (() => {
    */
   function rruleFromForm() {
     const picked = document.getElementById('ce-rrule').value;
-    if (picked !== CUSTOM) return picked || null;
+    if (picked === KEEP) return undefined;
+    if (!picked) return null;
+    const rule = picked === CUSTOM ? customFromForm() : picked;
+    const ends = document.getElementById('ce-ends');
+    const day = document.getElementById('ce-until').value;
+    if (ends.value === 'count') return `${rule};COUNT=${countFromForm()}`;
+    // An end nobody touched is given back as it was written.
+    if (ends.value === 'until') return `${rule};UNTIL=${ends.dataset.until && ends.dataset.day === day ? ends.dataset.until : untilValue(day, document.getElementById('ce-allday').checked)}`;
+    return rule;
+  }
+
+  const countFromForm = () => parseInt(document.getElementById('ce-count').value, 10);
+
+  function customFromForm() {
     // One is a real answer: "every week, on Monday and Wednesday".
     const n = Math.max(1, Math.min(999, parseInt(document.getElementById('ce-interval').value, 10) || 1));
     const freq = document.getElementById('ce-unit').value;
@@ -816,6 +936,14 @@ const Calendar = (() => {
     const unit = document.getElementById('ce-unit');
     const days = document.getElementById('ce-days');
     if (sel && row) sel.addEventListener('change', () => { row.hidden = sel.value !== CUSTOM; });
+    const ends = document.getElementById('ce-ends');
+    const showEnd = () => {
+      document.getElementById('ce-end-row').hidden = !sel.value || sel.value === KEEP;
+      document.getElementById('ce-until').hidden = ends.value !== 'until';
+      document.getElementById('ce-count-row').hidden = ends.value !== 'count';
+    };
+    for (const x of [sel, ends]) x.addEventListener('change', showEnd);
+    showEnd();
     if (unit && days) unit.addEventListener('change', () => { days.hidden = unit.value !== 'WEEKLY'; });
     for (const b of document.querySelectorAll('.ce-day')) {
       b.addEventListener('click', () => { b.classList.toggle('on'); days.dataset.picked = '1'; });
@@ -878,7 +1006,10 @@ const Calendar = (() => {
     const end = existing?.end ?? prefill.end ?? start + 3600000;
     // A recurring event's rule lives on the master; the occurrence carries it
     // along so the picker can show what it actually is.
-    const rrule = existing?.rrule || '';
+    const { base: rrule, until, count } = splitEnd(existing?.rrule);
+    const unknownRule = !!existing?.recurring && !rrule;
+    const untilDate = untilDay(until);
+    const inFourWeeks = dayKeyOf(addDays(new Date(allDay ? start : toView(start)), 28));
     const custom = customParts(rrule);
     const known = REPEATS.some(([v]) => v === rrule);
     const reminder = existing?.alarms?.[0]?.minutesBefore;
@@ -897,7 +1028,8 @@ const Calendar = (() => {
       ${field(I18n.t('Calendar'), sel('ce-cal', writable.map((c) => [c.id, `${c.displayName} (${c.sourceLabel})`]),
         existing?.calendarId || writable[0].id))}
       ${field(I18n.t('Repeats'), `<select id="ce-rrule">${opt(REPEATS, custom ? CUSTOM : (known ? rrule : ''))}${
-        !known && !custom && rrule ? `<option value="${escAttr(rrule)}" selected>${esc(I18n.t('Keep the existing repeat rule'))}</option>` : ''}</select>`)}
+        !known && !custom && rrule ? `<option value="${escAttr(rrule)}" selected>${esc(I18n.t('Keep the existing repeat rule'))}</option>` : ''}${
+        unknownRule ? `<option value="${KEEP}" selected>${esc(I18n.t('Keep the existing repeat rule'))}</option>` : ''}</select>`)}
       <div id="ce-custom" class="ce-custom"${custom ? '' : ' hidden'}>
         <div class="ce-custom-row">
           <span>${esc(I18n.t('Every'))}</span>
@@ -910,6 +1042,10 @@ const Calendar = (() => {
           }" data-day="${escAttr(code)}">${esc(I18n.t(label))}</button>`).join('')}
         </div>
       </div>
+      <div id="ce-end-row">${field(I18n.t('Repeat ends'), `<span class="ce-ends">
+        <select id="ce-ends" data-until="${escAttr(until)}" data-day="${escAttr(untilDate)}">${opt([['', 'Never'], ['until', 'On a date'], ['count', 'After a number of times']], until ? 'until' : count ? 'count' : '')}</select>
+        <input type="date" id="ce-until" aria-label="${escAttr(I18n.t('Last day'))}" value="${escAttr(untilDate || inFourWeeks)}">
+        <span id="ce-count-row"><input type="number" id="ce-count" min="1" max="999" step="1" aria-label="${escAttr(I18n.t('Number of events'))}" value="${count || 10}"> ${esc(I18n.t('events'))}</span></span>`)}</div>
       ${colorPickerHtml(existing)}
       ${field(I18n.t('Remind me'), `<select id="ce-remind">${opt(reminders, reminder ?? '')}</select>`)}
       ${field(I18n.t('Where'), `<input id="ce-location" value="${escAttr(existing?.location ?? prefill.location ?? '')}">`)}
@@ -957,7 +1093,14 @@ const Calendar = (() => {
         const isAllDay = document.getElementById('ce-allday').checked;
         const [s, e] = ['ce-start', 'ce-end'].map((id) => formInstant(id, isAllDay));
         if (!Number.isFinite(s) || !Number.isFinite(e)) return I18n.t('That is not a valid date');
-        return e < s ? I18n.t('The end is before the start') : '';
+        if (e < s) return I18n.t('The end is before the start');
+        if (document.getElementById('ce-end-row').hidden) return '';
+        const ends = document.getElementById('ce-ends').value;
+        if (ends === 'count' && !(countFromForm() >= 1 && countFromForm() <= 999)) return I18n.t('An event can repeat 1 to 999 times');
+        if (ends !== 'until') return '';
+        const day = document.getElementById('ce-until').value;
+        if (!day) return I18n.t('That is not a valid date');
+        return day < document.getElementById('ce-start-date').value ? I18n.t('The repeat ends before it begins') : '';
       },
       getValue: () => {
         const isAllDay = document.getElementById('ce-allday').checked;
@@ -1014,6 +1157,12 @@ const Calendar = (() => {
     // half-done.
     if (movingTo && scope !== 'all') {
       throw new Error(I18n.t('A repeating event can only be moved to another calendar as a whole. Choose "All events", or move it after the change.'));
+    }
+
+    // Its rule is only known on their server, so a copy would be one event, and
+    // the series would be gone.
+    if (movingTo && existing.recurring && !existing.rrule) {
+      throw new Error(I18n.t('A repeating Microsoft or Exchange event cannot be moved to another calendar.'));
     }
 
     try {
@@ -1203,6 +1352,21 @@ const Calendar = (() => {
     setTimeout(() => { anchor = new Date(toView(ms)); setView('day'); }, wasOpen ? 0 : 300);
   }
 
+  /** "Show event" on an invitation: that day, with the event open. `start` as
+   *  the server has it — for an all-day one UTC midnight, whose date counts. */
+  function showEvent({ calendarId, uid, start, allDay = false }) {
+    const day = allDay ? new Date(new Date(start).toISOString().slice(0, 10) + 'T12:00:00').getTime() : toView(start);
+    const wasOpen = opened;
+    if (!opened) openFolder(CALENDAR_FOLDER);
+    setTimeout(async () => {
+      anchor = new Date(day);
+      view = 'day';
+      await load({ quiet: true });
+      const ev = events.find((e) => e.calendarId === calendarId && e.uid === uid && e.start === start);
+      if (ev && isOpen()) openEvent(ev.id);
+    }, wasOpen ? 0 : 300);
+  }
+
   const isOpen = () => opened;
 
   function open() {
@@ -1231,6 +1395,11 @@ const Calendar = (() => {
   function refresh() { if (opened) load({ quiet: true }); }
 
   function init() {
+    dragging = CalendarDrag.bind(body(), {
+      canMove: (id) => !isNarrow() && isEditable(events.find((e) => e.id === id)),
+      label: (id, change) => timeLabel(CalendarDrag.moved(events.find((e) => e.id === id), change).start),
+      drop: dropEvent,
+    });
     el('cal-today').addEventListener('click', today);
     el('cal-prev').addEventListener('click', () => step(-1));
     el('cal-next').addEventListener('click', () => step(1));
@@ -1290,6 +1459,6 @@ const Calendar = (() => {
     });
   }
 
-  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, newEvent: newEventHere,
-    __test: { layout, toView, fromView, whenText } };
+  return { init, open, close, refresh, isOpen, renderSidebar, setView, createFrom, showDay, showEvent, newEvent: newEventHere,
+    __test: { layout, toView, fromView, whenText, splitEnd, untilDay, untilValue } };
 })();

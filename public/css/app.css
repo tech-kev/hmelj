@@ -5762,3 +5762,28 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .sidebar-sheet-title { flex: 1 0 auto; }
   .sheet-link-btn { white-space: nowrap; margin-left: auto; }
 }
+
+/* ---------- calendar: invitations and moving events (js/inviteStatus.js, js/calendarDrag.js) ---------- */
+.mv-inv-cal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 12px; line-height: 1.45; }
+.mv-inv-cal .app-icon { flex: 0 0 auto; color: var(--text-dim); }
+.mv-inv-cal-text { flex: 0 1 auto; min-width: 0; }
+.mv-inv-moved { margin: 12px 0 0; font-weight: 600; }
+.mv-inv-sofar { font-weight: 400; color: var(--text-dim); }
+.mv-invite-cancelled .mv-inv-cal { opacity: 1; }
+@media (max-width: 900px) { .mv-inv-cal .link-btn, .mv-inv-cal .btn-sm { min-height: 40px; } }
+/* An empty spot is a new event; a mouse can carry an event elsewhere. */
+@media (hover: hover) {
+  .cal-month:not(.compact) .cal-cell:hover, .cal-allday-cell:hover { box-shadow: inset 0 0 0 1px var(--border); }
+}
+body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; user-select: none; }
+.cal-dragged { opacity: .35; }
+.cal-ghost { z-index: 60; pointer-events: none; box-shadow: var(--shadow); }
+.cal-cell.cal-drop, .cal-allday-cell.cal-drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.cal-daycol.cal-drop { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+/* The end of a repeat, in the event form. */
+.ce-ends { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dialog .ce-ends select { width: auto; flex: 1 1 180px; min-width: 0; }
+.dialog .ce-ends input[type="date"] { width: auto; flex: 0 1 auto; }
+.dialog .ce-ends input[type="number"] { width: 5.5em; flex: 0 0 auto; }
+#ce-count-row { display: inline-flex; align-items: center; gap: 8px; }
+.ce-ends [hidden], #ce-end-row[hidden] { display: none !important; }

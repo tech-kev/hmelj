@@ -620,6 +620,9 @@ const API = {
   respondToInvitation: (folder, uid, action, comment, sendResponse, accountId) =>
     API.post(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + '/invitation', accountId),
       { action, comment, sendResponse }),
+  /** Carry out what a calendar mail asks for, where that did not happen by itself. */
+  applyInvitation: (folder, uid, accountId) =>
+    API.post(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + '/invitation/apply', accountId), {}),
   refile: (folder, uids, box, revert, accountId) => API._write(
     'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert },
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert })),

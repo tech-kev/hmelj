@@ -2252,7 +2252,45 @@
     "Permanently delete all {n} messages in “{name}”?": "Alle {n} Nachrichten in „{name}“ endgültig löschen?",
     "1 message": "1 Nachricht",
     "{n} messages": "{n} Nachrichten",
-    "A folder name cannot contain * or %": "Ein Ordnername darf kein * und kein % enthalten"
+    "A folder name cannot contain * or %": "Ein Ordnername darf kein * und kein % enthalten",
+    "Busy": "Belegt",
+    "invitation.ics": "Einladung.ics",
+    "Not entered by itself: the mail does not come from the person who is answering.": "Nicht von selbst eingetragen: Die Mail kommt nicht von der Person, die antwortet.",
+    "Not applied by itself: the mail does not come from the organizer.": "Nicht von selbst übernommen: Die Mail kommt nicht vom Organisator.",
+    "Not applied by itself: the event in your calendar has a different organizer.": "Nicht von selbst übernommen: Der Termin in deinem Kalender hat einen anderen Organisator.",
+    "Not applied by itself: the sender of this mail could not be confirmed.": "Nicht von selbst übernommen: Der Absender dieser Mail ließ sich nicht bestätigen.",
+    "Add to the calendar": "In den Kalender eintragen",
+    "Apply the change": "Änderung übernehmen",
+    "Remove from the calendar": "Aus dem Kalender entfernen",
+    "Enter the answer": "Antwort eintragen",
+    "Added to the calendar": "Im Kalender eingetragen",
+    "Updated in the calendar": "Im Kalender aktualisiert",
+    "Answer entered in the calendar": "Antwort im Kalender eingetragen",
+    "Not in the calendar: there is none you can add events to.": "Nicht im Kalender eingetragen: Du hast keinen Kalender, in den du schreiben kannst.",
+    "This meeting has been cancelled since.": "Dieser Termin wurde inzwischen abgesagt.",
+    "Not in the calendar yet": "Noch nicht im Kalender",
+    "This mail is out of date, the calendar has a newer version.": "Diese Mail ist überholt, im Kalender steht ein neuerer Stand.",
+    "Cancelled, removed from the calendar": "Abgesagt, aus dem Kalender entfernt",
+    "Removed from the calendar": "Aus dem Kalender entfernt",
+    "In the calendar": "Im Kalender",
+    "Show event": "Termin anzeigen",
+    "The time has changed. Does it still suit you?": "Die Zeit hat sich geändert. Passt es dir noch?",
+    "Your answer so far:": "Deine bisherige Antwort:",
+    "Your calendar has another organizer’s event under this identifier, it was left alone.": "Unter dieser Kennung steht schon ein Termin eines anderen Organisators im Kalender, er bleibt unverändert.",
+    "It could not be entered in the calendar.": "Im Kalender ließ es sich nicht eintragen.",
+    "Nothing to change": "Nichts zu ändern",
+    "Event moved": "Termin verschoben",
+    "Move the event?": "Termin verschieben?",
+    "Everyone invited is told the new time by email.": "Alle Eingeladenen bekommen die neue Zeit per E-Mail.",
+    "Repeat ends": "Wiederholung endet",
+    "On a date": "An einem Datum",
+    "After a number of times": "Nach einer Anzahl Termine",
+    "Last day": "Letzter Tag",
+    "Number of events": "Anzahl der Termine",
+    "An event can repeat 1 to 999 times": "Ein Termin kann sich 1- bis 999-mal wiederholen",
+    "The repeat ends before it begins": "Die Wiederholung endet vor dem Beginn",
+    "A repeating Microsoft or Exchange event cannot be moved to another calendar.": "Ein wiederkehrender Termin von Microsoft oder Exchange lässt sich nicht in einen anderen Kalender verschieben.",
+    "This series repeats on a certain weekday of the month. To move it to another day, change its repeat as well.": "Diese Serie wiederholt sich an einem bestimmten Wochentag im Monat. Um sie auf einen anderen Tag zu legen, ändere auch die Wiederholung."
   },
   "prefixes": [
     [
@@ -2498,6 +2536,22 @@
     [
       "The mail server refused: ",
       "Der Mailserver hat abgelehnt: "
+    ],
+    [
+      "Event updated from a mail: ",
+      "Termin durch eine Mail aktualisiert: "
+    ],
+    [
+      "Cancelled event removed: ",
+      "Abgesagter Termin entfernt: "
+    ],
+    [
+      "Answer to an invitation noted: ",
+      "Antwort auf eine Einladung eingetragen: "
+    ],
+    [
+      "A calendar mail could not be applied: ",
+      "Eine Kalendermail ließ sich nicht übernehmen: "
     ]
   ],
   "regexes": [
@@ -2816,6 +2870,26 @@
     [
       "^Filter \"(.*)\": (\\w+) failed$",
       "Filter „$1“: Aktion fehlgeschlagen ($2)"
+    ],
+    [
+      "^(\\S+) did not answer within (\\d+)s\\.$",
+      "$1 hat nicht innerhalb von $2 s geantwortet."
+    ],
+    [
+      "^The certificate of (\\S+) has expired\\.$",
+      "Das Zertifikat von $1 ist abgelaufen."
+    ],
+    [
+      "^The certificate of (\\S+) belongs to another server name — check the address\\.$",
+      "Das Zertifikat von $1 gehört zu einem anderen Servernamen. Prüfe die Adresse."
+    ],
+    [
+      "^The certificate of (\\S+) is not trusted\\.$",
+      "Das Zertifikat von $1 ist nicht vertrauenswürdig."
+    ],
+    [
+      "^(\\S+) does not offer a secure connection \\(https\\) there — check the address and port\\.$",
+      "$1 bietet dort keine sichere Verbindung (https) an. Prüfe Adresse und Port."
     ]
   ]
 }
