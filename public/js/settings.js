@@ -48,8 +48,8 @@ const Settings = (() => {
     ['Organisation', [
       { id: 'folders', label: 'Folders', icon: 'folder', sub: 'Special folders and what the sidebar shows',
         keys: ['Special folders', 'Sent', 'Drafts', 'Trash', 'Junk', 'Archive', 'Show in sidebar', 'Rename'] },
-      { id: 'filters', label: 'Filters', icon: 'filter', sub: 'Rules for incoming mail',
-        keys: ['+ Add filter', 'Run filters', 'Move to folder', 'Redirect to address', 'Reply with message'] },
+      { id: 'filters', label: 'Filters', icon: 'filter', sub: 'Rules for new mail and for archiving',
+        keys: ['+ Add filter', 'Run filters', 'When I archive a message', 'Move to folder', 'Redirect to address', 'Reply with message'] },
       { id: 'subject', label: 'Subject rules', icon: 'subject-rules', sub: 'Trim annoying prefixes from subject lines',
         keys: ['Subject', 'Replace with'] },
       { id: 'saved', label: 'Saved searches', icon: 'search', sub: 'Shown in the folder sidebar' },
@@ -2175,6 +2175,9 @@ const Settings = (() => {
   const RULE_FIELDS = [['subject', 'Subject'], ['from', 'From'], ['to', 'To'], ['content', 'Content'], ['size', 'Size (KB)'], ['date', 'Date']];
   const RULE_OPS = [['contains', 'contains'], ['notContains', 'does not contain'], ['is', 'is exactly'], ['greater', 'greater than'], ['less', 'less than']];
   const ACTION_TYPES = [['move', 'Move to folder'], ['copy', 'Copy to folder'], ['redirect', 'Redirect to address'], ['reply', 'Reply with message'], ['markRead', 'Mark as read'], ['markUnread', 'Mark as unread'], ['star', 'Star'], ['delete', 'Delete']];
+  // A filter for archiving only files and marks; the server refuses the rest (store.js#ARCHIVE_ACTIONS).
+  const ARCHIVE_ACTIONS = ['move', 'markRead', 'markUnread', 'star'];
+  const FILTER_WHEN = [['arrival', 'When a message arrives'], ['archive', 'When I archive a message']];
 
   let filtersView = 'list'; // 'list' | 'edit'
   let editingFilterId = null;
@@ -2202,7 +2205,7 @@ const Settings = (() => {
 
   function filtersKey(list) {
     return JSON.stringify((list || []).map((f) => ({
-      id: f.id, name: f.name || '', enabled: !!f.enabled, match: f.match || 'all', accountId: f.accountId || null,
+      id: f.id, name: f.name || '', enabled: !!f.enabled, match: f.match || 'all', accountId: f.accountId || null, when: f.when || 'arrival',
       rules: (f.rules || []).map((r) => ({ field: r.field, op: r.op, value: r.value ?? '' })),
       actions: (f.actions || []).map((a) => ({ type: a.type, value: a.value ?? '' })),
     })));
@@ -2226,7 +2229,13 @@ const Settings = (() => {
     return (state.currentAccount !== 'all' ? state.currentAccount : allAccounts()[0]?.id) || null;
   }
 
-  function folderOptions(value, accountId) {
+  /** The Archive and the folders in it, for a filter that sorts what is archived. */
+  function archiveFolders(folders, accountId) {
+    const root = state.accounts.find((a) => a.id === accountId)?.archiveFolder;
+    return root ? folders.filter((f) => f.path === root || f.path.startsWith(root + (f.delimiter || '/'))) : [];
+  }
+
+  function folderOptions(value, accountId, when = 'arrival') {
     // `system` folders are Hmelj's own machinery (server/index.js) — today the
     // Snoozed folder. A rule that filed mail into it would move the message
     // with nothing recorded to bring it back, which is the one way to strand
@@ -2248,8 +2257,13 @@ const Settings = (() => {
     // Likewise nothing chosen yet: say so, instead of showing the first folder.
     const missing = !value ? `<option value="" selected>${esc(I18n.t('Choose a folder'))}</option>`
       : known ? '' : `<option value="${escAttr(value)}" selected>${esc(value)}</option>`;
-    return `<select class="fa-value-folder">` + missing + folders.map((f) =>
-      `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(f.path)}</option>`).join('') + '</select>';
+    const options = (list) => list.map((f) =>
+      `<option value="${escAttr(f.path)}" ${f.path === value ? 'selected' : ''}>${esc(folderPathLabel(f, folders))}</option>`).join('');
+    // Sorting inside the Archive is what archiving filters are for: those first.
+    const near = when === 'archive' ? archiveFolders(folders, accountId) : [];
+    return `<select class="fa-value-folder" data-no-i18n>` + missing + (near.length
+      ? `<optgroup label="${escAttr(I18n.t('Archive'))}">${options(near)}</optgroup><optgroup label="${escAttr(I18n.t('Other folders'))}">${options(folders.filter((f) => !near.includes(f)))}</optgroup>`
+      : options(folders)) + '</select>';
   }
 
   /** The list, grouped: "All accounts" filters first (they run for every
@@ -2301,6 +2315,7 @@ const Settings = (() => {
              one called "Delete" or "Star" would be run through the catalogue
              and come back translated (see i18n.js's SKIP_SELECTOR). -->
         <b class="grow" data-no-i18n>${esc(f.name || I18n.t('New filter'))}</b>
+        ${f.when === 'archive' ? `<span class="f-when">${iconHtml('archive')}${esc(I18n.t('on archiving'))}</span>` : ''}
         ${f.enabled ? '' : `<span class="set-hint" style="margin:0">${I18n.t('Disabled')}</span>`}
         <span class="spacer"></span>
         <button class="btn-sm f-edit">${I18n.t('Edit')}</button>
@@ -2331,6 +2346,7 @@ const Settings = (() => {
       ${groups.length ? '' : `<p class="set-hint" style="grid-column:auto">${I18n.t('No filters yet.')}</p>`}
       <p style="margin:6px 0 0"><button class="link-btn" id="f-add">+ Add filter</button></p>
       <p class="set-hint f-hint">Filters run automatically in the background as new mail arrives, and on demand via "Run filters" in the sidebar. "Run filters when opening Inbox" (General) additionally re-applies them to your whole Inbox every time you open it.</p>
+      <p class="set-hint f-hint">${esc(I18n.t('A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.'))}</p>
       <p class="set-hint f-hint">Within one account they run top to bottom in the order shown here, and the first one that moves or deletes a message stops the rest for that message. Drag ⠿ to arrange them; filters set to "All accounts" run before the account's own.</p>
       <div class="f-footer">
         <span class="set-hint f-dirty" style="margin:0">${filtersDirty() ? I18n.t('Not saved yet') : ''}</span>
@@ -2675,12 +2691,17 @@ const Settings = (() => {
     for (const a of f.actions) {
       const v = String(a.value || '').trim();
       if ((a.type === 'move' || a.type === 'copy') && !v) return 'Choose a folder for the action.';
+      if (f.when === 'archive' && a.type === 'move' && f.accountId && filterFolderCache[f.accountId]?.length && !filterFolderCache[f.accountId].some((x) => x.path === v)) return 'This folder does not exist any more. Choose another one.';
       if (a.type === 'redirect' && !v.split(/[,;]/).every((x) => /^[^\s@<>]+@[^\s@<>]+$/.test(x.trim()))) return 'Enter a valid email address to redirect to.';
       if (a.type === 'redirect' && f.accountId && redirectsTo(f, f.accountId)) return 'This filter would redirect to the same mailbox it watches. Choose another address.';
       if (a.type === 'reply' && !v) return 'Write the text of the automatic reply.';
     }
     return '';
   }
+
+  const whenHint = (when) => I18n.t(when === 'archive'
+    ? 'The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.'
+    : 'Runs by itself on new mail.');
 
   function filterEditor(f) {
     const accountId = f.accountId || defaultFilterAccountId();
@@ -2696,12 +2717,16 @@ const Settings = (() => {
         ${sel('', [['all', 'All rules must match'], ['any', 'At least one rule matches'], ['always', 'All messages']], f.match).replace('<select', '<select class="f-match"')}
         ${sel('', [['', I18n.t('All accounts')], ...allAccounts().map((a) => [a.id, a.label])], f.accountId || '').replace('<select', `<select class="f-account" title="${I18n.t('Account')}"`)}
       </div>
+      <div class="f-when-field"><label for="f-when">${esc(I18n.t('When'))}</label>
+        ${sel('f-when', FILTER_WHEN.map(([k, l]) => [k, I18n.t(l)]), f.when || 'arrival')}
+        <p class="set-hint" id="f-when-hint">${esc(whenHint(f.when))}</p>
+      </div>
       <div><label>Rules</label>
         <div class="f-rules">${(f.rules || []).map((r) => ruleRow(r)).join('')}</div>
         <button class="link-btn f-add-rule">+ rule</button>
       </div>
       <div><label>Actions</label>
-        <div class="f-actions">${(f.actions || []).map((a) => actionRow(a, accountId)).join('')}</div>
+        <div class="f-actions">${(f.actions || []).map((a) => actionRow(a, accountId, f.when)).join('')}</div>
         <button class="link-btn f-add-action">+ action</button>
       </div>
     </div>`;
@@ -2731,12 +2756,12 @@ const Settings = (() => {
     </div>`;
   }
 
-  function actionRow(a = { type: 'move', value: '' }, accountId) {
+  function actionRow(a = { type: 'move', value: '' }, accountId, when = 'arrival') {
     const needsFolder = a.type === 'move' || a.type === 'copy';
     const needsText = a.type === 'redirect' || a.type === 'reply';
     return `<div class="action-row">
-      ${sel('', ACTION_TYPES, a.type).replace('<select', '<select class="fa-type"')}
-      ${needsFolder ? folderOptions(a.value, accountId) : needsText ? `<input class="fa-value grow" value="${escAttr(a.value || '')}" placeholder="${a.type === 'redirect' ? 'address@example.com' : 'reply text'}">` : ''}
+      ${sel('', when === 'archive' ? ACTION_TYPES.filter(([k]) => ARCHIVE_ACTIONS.includes(k)) : ACTION_TYPES, a.type).replace('<select', '<select class="fa-type"')}
+      ${needsFolder ? folderOptions(a.value, accountId, when) : needsText ? `<input class="fa-value grow" value="${escAttr(a.value || '')}" placeholder="${a.type === 'redirect' ? 'address@example.com' : 'reply text'}">` : ''}
       <button class="link-btn fa-del" title="${escAttr(I18n.t('Remove'))}">${iconHtml('close')}</button>
     </div>`;
   }
@@ -2779,8 +2804,9 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.f-add-action').forEach((b) => b.addEventListener('click', () => {
       const accountId = b.closest('[data-fid]').querySelector('.f-account').value || defaultFilterAccountId();
-      b.previousElementSibling.insertAdjacentHTML('beforeend', actionRow(undefined, accountId)); bindRowDeletes(); bindActionTypeSwaps();
+      b.previousElementSibling.insertAdjacentHTML('beforeend', actionRow(undefined, accountId, editorWhen())); bindRowDeletes(); bindActionTypeSwaps();
     }));
+    document.getElementById('f-when').addEventListener('change', onWhenChange);
     // Switching a filter's account swaps its move/copy dropdowns to that
     // account's own folder list (each row's current type/value is preserved
     // where possible — the value itself may no longer exist in the new
@@ -2797,13 +2823,35 @@ const Settings = (() => {
         // exactly wrong here — moving to the OTHER account's folder is what
         // switching accounts is meant to get away from. Pick again.
         if (row.querySelector('.fa-value-folder') && !(filterFolderCache[accountId] || []).some((f) => f.path === value)) value = '';
-        row.outerHTML = actionRow({ type, value }, accountId);
+        row.outerHTML = actionRow({ type, value }, accountId, editorWhen());
       });
       bindRowDeletes(); bindActionTypeSwaps();
     }));
     bindRowDeletes();
     bindActionTypeSwaps();
   }
+  const editorWhen = () => document.getElementById('f-when')?.value || 'arrival';
+
+  /** Another moment, other actions: what a filter may not do on archiving goes,
+   *  said out loud, and the folders are offered anew. */
+  function onWhenChange() {
+    const when = editorWhen();
+    const card = body().querySelector('.card[data-fid]');
+    const accountId = card.querySelector('.f-account').value || defaultFilterAccountId();
+    // Where nothing is chosen yet, the Archive is; the folders in it are next to it.
+    const archive = (when === 'archive' && archiveFolders(filterFolderCache[accountId] || [], accountId)[0]?.path) || '';
+    document.getElementById('f-when-hint').textContent = whenHint(when);
+    let dropped = 0;
+    card.querySelectorAll('.action-row').forEach((row) => {
+      const type = row.querySelector('.fa-type').value;
+      const value = row.querySelector('.fa-value-folder')?.value ?? row.querySelector('.fa-value')?.value ?? '';
+      if (when === 'archive' && !ARCHIVE_ACTIONS.includes(type)) { row.remove(); dropped++; } else row.outerHTML = actionRow({ type, value: value || (type === 'move' ? archive : '') }, accountId, when);
+    });
+    if (!card.querySelector('.action-row')) card.querySelector('.f-actions').innerHTML = actionRow({ type: 'move', value: archive }, accountId, when);
+    if (dropped) toast(I18n.t('On archiving a filter can only move, star or mark. The other actions were removed.'), 6000);
+    bindRowDeletes(); bindActionTypeSwaps();
+  }
+
   function bindRowDeletes() {
     body().querySelectorAll('.fr-del, .fa-del').forEach((b) => (b.onclick = () => b.parentElement.remove()));
     body().querySelectorAll('.fr-field').forEach((s) => (s.onchange = () => {
@@ -2822,7 +2870,7 @@ const Settings = (() => {
     body().querySelectorAll('.fa-type').forEach((s) => (s.onchange = () => {
       const row = s.parentElement;
       const accountId = row.closest('[data-fid]').querySelector('.f-account').value || defaultFilterAccountId();
-      row.outerHTML = actionRow({ type: s.value, value: '' }, accountId);
+      row.outerHTML = actionRow({ type: s.value, value: '' }, accountId, editorWhen());
       bindRowDeletes(); bindActionTypeSwaps();
     }));
   }
@@ -2842,6 +2890,7 @@ const Settings = (() => {
       enabled: card.querySelector('.f-enabled').checked,
       match: card.querySelector('.f-match').value,
       accountId: card.querySelector('.f-account').value || null,
+      when: card.querySelector('#f-when').value,
       rules: [...card.querySelectorAll('.rule-row')].map((r) => ({
         field: r.querySelector('.fr-field').value,
         op: r.querySelector('.fr-op').value,

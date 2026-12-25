@@ -779,6 +779,11 @@ export async function refreshFlags(path, uids) {
     }));
 }
 
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  return (await emailGet(uids, EMAIL_PROPS, { bodyProperties: ['name'] })).map(toJmapEnvelope);
+}
+
 // ---------- single message ----------
 
 // Same short-TTL cache graphClient.js keeps: a message with inline images asks

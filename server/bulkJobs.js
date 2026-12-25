@@ -25,6 +25,8 @@ import * as userLog from './userLog.js';
 import * as draftLinks from './draftLinks.js';
 import * as draftFates from './draftFates.js';
 import * as uidValidity from './uidValidity.js';
+import * as archiveRules from './archiveRules.js';
+import { noteFiled } from './filters.js';
 import { anchorsIn } from './quoteCollapse.js';
 import { store } from './store.js';
 import { config } from './config.js';
@@ -355,12 +357,39 @@ async function settleFolders(ctx, sources, targets) {
   } catch (e) { blog.debug('settle after job:', e.message); }
 }
 
-function chunksOf(groups, { op, target, add, remove }) {
+/** One chunk of an archiving job: the filters may split it over several folders
+ *  (archiveRules.js), each with an undo of its own. Returns those folders. */
+async function archiveChunk(ctx, chunk, i, lost) {
+  const parts = [];
+  const move = async (uids, target) => {
+    const key = `${i}:${parts.length}`;
+    const part = { ...chunk, uids, target };
+    parts.push({ key, part });
+    const result = await applyWithRetry(ctx, part, key);
+    noteFiled(target, result.uidMap);
+    Object.assign(parts.at(-1), { result });
+    return result;
+  };
+  let error = null, moves = [];
+  try {
+    moves = await inFolder(ctx, chunk, () => archiveRules.file(chunk.folder, chunk.uids, chunk.target, move, { lost, stopped: () => ctx.cancelled }));
+  } catch (e) { error = e; }
+  for (const { key, part, result } of parts) {
+    if (!result) continue;
+    // Read before a filter marked it: unread again after an undo.
+    const unread = moves.find((m) => m.uids === part.uids)?.restore?.find((r) => r.remove.includes(SEEN))?.uids || [];
+    ctx.state.undo = (ctx.state.undo || 0) + noteUndo(ctx, key, part, { ...result, unread });
+  }
+  if (error) throw error;
+  return moves.map((m) => m.target);
+}
+
+function chunksOf(groups, { op, target, add, remove, archive }) {
   const out = [];
   for (const g of groups) {
     for (let i = 0; i < g.uids.length; i += CHUNK) {
       const uids = g.uids.slice(i, i + CHUNK);
-      out.push({ op, folder: g.folder, uidv: g.uidv || null, uids, target: g.target || target, add, remove, unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
+      out.push({ op, folder: g.folder, uidv: g.uidv || null, uids, target: g.target || target, add, remove, ...(archive ? { archive } : {}), unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
     }
   }
   return out;
@@ -370,7 +399,7 @@ function chunksOf(groups, { op, target, add, remove }) {
  * mail
  *
  * payload: { op, groups: [{ folder, uids, uidv?, target? }], target, add, remove,
- *            senders?, resolve?: { kind: 'all' | 'older', folder, before? } }
+ *            senders?, archive?, resolve?: { kind: 'all' | 'older', folder, before? } }
  * `resolve` leaves finding the messages to the job itself — "empty this folder"
  * and "archive before" name a rule, and asking the server which messages it
  * covers can take as long as a good part of the work.
@@ -437,6 +466,7 @@ jobs.register('mail', {
     state.redo ??= [];
     state.bad ??= [];
     let inARow = 0;
+    const lost = new Set(); // folders of filters that turned out not to be there
 
     try {
       await recoverAll(ctx);
@@ -446,10 +476,15 @@ jobs.register('mail', {
         const chunk = chunks[i];
         let error = null;
         try {
-          const result = await applyWithRetry(ctx, chunk, i);
-          sources.add(chunk.folder);
-          if (result.destination) targets.add(result.destination);
-          state.undo = (state.undo || 0) + noteUndo(ctx, i, chunk, result);
+          if (chunk.archive) {
+            for (const t of await archiveChunk(ctx, chunk, i, lost)) targets.add(t);
+            sources.add(chunk.folder);
+          } else {
+            const result = await applyWithRetry(ctx, chunk, i);
+            sources.add(chunk.folder);
+            if (result.destination) targets.add(result.destination);
+            state.undo = (state.undo || 0) + noteUndo(ctx, i, chunk, result);
+          }
         } catch (e) {
           if (e.fatal) throw e;
           // Stopped while this chunk was being retried: it stays undone, not failed.
@@ -779,7 +814,7 @@ export function startMail(body = {}, extra = {}) {
       op, count: total, ...(target ? { target } : {}), ...(op === 'flags' ? { add, remove } : {}),
       ...(groups.length === 1 ? { folder: groups[0].folder } : {}), ...(extra.params || {}),
     },
-    payload: { op, groups, target, add, remove, senders: extra.senders || null, resolve: extra.resolve || null },
+    payload: { op, groups, target, add, remove, senders: extra.senders || null, resolve: extra.resolve || null, ...(extra.archive ? { archive: true } : {}) },
   });
 }
 

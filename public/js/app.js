@@ -2701,7 +2701,7 @@ async function renameFolderPath(accountId, path, target, d) {
 function isArchivableFrom(path, accountId = state.currentAccount) {
   const a = acctById(accountId);
   if (!a || !path || path.startsWith('__')) return false;
-  return ![a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
+  return !isInArchive(path, accountId) && ![a.sentFolder, a.draftsFolder, a.trashFolder, a.junkFolder, a.archiveFolder, a.snoozeFolder]
     .filter(Boolean).includes(path);
 }
 
@@ -3197,8 +3197,26 @@ function refileFor(m, box) {
   const target = box === 'junk' ? acc.junkFolder : acc.archiveFolder;
   if (!target || !(box === 'junk' ? acc.hasJunk : acc.hasArchive)) return null;
   // `here` — the message is already in that folder, so the action is the way
-  // back rather than the way in. It is the same route either way.
-  return { box, target, folder, accountId, here: folder === target };
+  // back rather than the way in. It is the same route either way. A folder inside
+  // the Archive is the Archive too: a filter may have put it there.
+  return { box, target, folder, accountId, here: folder === target || (box === 'archive' && isInArchive(folder, acc.id)) };
+}
+
+/** Is this folder the account's Archive or one inside it? As scope.js#isInArchive
+ *  on the server. */
+function isInArchive(path, accountId = state.currentAccount) {
+  const a = acctById(accountId);
+  if (!a?.archiveFolder || a.archiveFolder.toUpperCase() === 'INBOX') return false;
+  return path === a.archiveFolder || String(path).startsWith(a.archiveFolder + (a.delimiter || '/'));
+}
+
+/** "Archived", or where to if a filter chose the folder (one for all of it). */
+function archivedText(accountId, moves) {
+  const targets = [...new Set(moves.map((mv) => mv.target))];
+  if (targets.length !== 1 || targets[0] === acctById(accountId || state.currentAccount)?.archiveFolder) return I18n.t(REFILE_TEXT.archive.doneTo);
+  const list = foldersOf(accountId || state.currentAccount) || [];
+  const f = list.find((x) => x.path === targets[0]);
+  return I18n.t('Archived in {folder}').replace('{folder}', () => (f ? folderPathLabel(f, list) : targets[0]));
 }
 
 const REFILE_TEXT = {
@@ -3271,14 +3289,24 @@ async function quickRefile(m, box) {
  */
 function offerUndoRefile(r, res) {
   const text = REFILE_TEXT[r.box];
-  const done = I18n.t(r.here ? text.doneBack : text.doneTo);
+  const done = r.box === 'archive' && !r.here ? archivedText(r.accountId, res?.moves || []) : I18n.t(r.here ? text.doneBack : text.doneTo);
   const moves = (res?.moves || []).filter((mv) => mv.uidMap);
   if (!moves.length) { toast(done); return; }
   toast(done, UNDO_MS, async () => {
     try {
       for (const mv of moves) {
         const landed = mv.uids.map((u) => mv.uidMap[u]).filter((u) => u !== undefined);
-        if (landed.length) await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
+        if (!landed.length) continue;
+        // Taken out of a folder inside the Archive: back into that one.
+        if (r.here && r.folder !== r.target) { await trackMutation(API.move(mv.target, landed, r.folder, r.accountId, mv.validity)); continue; }
+        const back = await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
+        // The flags a filter set on the way are taken back as well.
+        for (const f of mv.restore || []) {
+          for (const to of back?.moves || []) {
+            const uids = f.uids.map((u) => to.uidMap?.[mv.uidMap[u]]).filter((u) => u !== undefined);
+            if (uids.length) await trackMutation(API.flags(to.target, uids, f.add, f.remove, r.accountId, to.validity));
+          }
+        }
       }
       scheduleReconcile();
       refreshOtherTree(r.accountId);
@@ -10287,6 +10315,9 @@ async function moveMenuPage(m, { title = 'Move' } = {}) {
 async function moveRowTo(m, target) {
   const { folder, accountId } = rowCtx(m);
   if (target === folder) return;
+  // Picking the Archive from the list is archiving like any other.
+  const archive = refileFor(m, 'archive');
+  if (archive && !archive.here && archive.target === target) return quickRefile(m, 'archive');
   const uids = rowUids(m);
   let res;
   try {
@@ -10314,7 +10345,17 @@ async function showMoveDialog(msg, listEntry, point = null) {
 
 /** Select mode's Move: every selected message to one folder of the current
  *  account. The batch logic is the one the old <select> ran on `change`. */
-function moveSelectionTo(target) { return actOnSelection({ op: 'move', target }); }
+function moveSelectionTo(target) {
+  const account = acct();
+  return account?.hasArchive && target === account.archiveFolder && !isInArchive(state.currentFolder)
+    ? archiveSelection(target) : actOnSelection({ op: 'move', target });
+}
+
+/** What is ticked into the Archive, leaving out what is in there already. */
+function archiveSelection(target) {
+  const only = (k) => { const { account, folder } = keyMailbox(k); return !isInArchive(folder, account || state.currentAccount); };
+  return actOnSelection({ op: 'refile', box: 'archive', target, only });
+}
 
 function showSelectionMoveMenu(btn) {
   // In "All inboxes" the selection can span accounts with different trees, so
@@ -10639,7 +10680,8 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
  * list changes, and only then does the work start.
  *
  * `refile` is Archive/Junk (`box`, and `target` for its folder): one request
- * keeps the way back per message, a large one is an ordinary move there.
+ * keeps the way back per message, a large one is an ordinary move there. Either
+ * way the server asks the filters for archiving (archiveRules.js).
  * `confirm: false` and `only` are for a drop on a folder (dragMove.js), which
  * has its own say on asking and leaves out what is in the target already.
  */
@@ -10683,7 +10725,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
 }
 
 /** One task per mail account — a task works in exactly one. */
-async function startSelectionTasks(keys, { op, target, add, remove }) {
+async function startSelectionTasks(keys, { op, box, target, add, remove }) {
   const byAccount = new Map();
   for (const key of keys) {
     const { account, folder } = keyMailbox(key);
@@ -10695,7 +10737,7 @@ async function startSelectionTasks(keys, { op, target, add, remove }) {
   for (const [account, boxes] of byAccount) {
     const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target)
       .map(([folder, uids]) => ({ folder, uids, uidv: API.uidvOf(folder, account) }));
-    if (groups.length) Tasks.add(await API.startJob(account, { op, groups, target, add, remove }));
+    if (groups.length) Tasks.add(await API.startJob(account, { op, box, groups, target, add, remove }));
   }
 }
 

@@ -1721,6 +1721,23 @@ export async function refreshFlags(path, uids) {
   return rows;
 }
 
+/** imapClient.js#getEnvelopes' contract. */
+export async function getEnvelopes(path, uids) {
+  if (!uids.length) return [];
+  const acc = currentAccount();
+  const fields = ['item:Subject', 'message:From', 'message:ToRecipients', 'item:DateTimeReceived', 'item:Size', 'message:IsRead', 'item:Flag'];
+  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
+    <m:ItemShape>
+      <t:BaseShape>IdOnly</t:BaseShape>
+      <t:AdditionalProperties>${fields.map((f) => `<t:FieldURI FieldURI="${f}"/>`).join('')}</t:AdditionalProperties>
+    </m:ItemShape>
+    <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
+  </m:GetItem>`);
+  const parsed = xmlParser.parse(xml);
+  return asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage)
+    .flatMap((m) => (m.ResponseCode === 'NoError' ? itemsOf(m.Items) : [])).map((it) => toEwsEnvelope(it, acc, path));
+}
+
 /** Neither Move nor Copy nor Delete need a ChangeKey — that's only for
  * UpdateItem's "which version am I editing" optimistic-concurrency check;
  * relocating or removing an object has no equivalent ambiguity. */

@@ -93,6 +93,7 @@
     "Marked as spam": "Marked as spam",
     "Moved out of Junk": "Moved out of Junk",
     "Archived": "Archived",
+    "Archived in {folder}": "Archived in {folder}",
     "Moved out of Archive": "Moved out of Archive",
     "No Junk folder is set for this account": "No Junk folder is set for this account",
     "No Archive folder is set for this account": "No Archive folder is set for this account",
@@ -291,6 +292,15 @@
     "{cached} messages are cached locally for fast browsing. {total} total on the mail server.": "{cached} messages are cached locally for fast browsing. {total} total on the mail server.",
     "Run filters when opening Inbox": "Run filters when opening Inbox",
     "Filters run automatically in the background as new mail arrives, and on demand via \"Run filters\" in the sidebar. \"Run filters when opening Inbox\" (General) additionally re-applies them to your whole Inbox every time you open it.": "Filters run automatically in the background as new mail arrives, and on demand via \"Run filters\" in the sidebar. \"Run filters when opening Inbox\" (General) additionally re-applies them to your whole Inbox every time you open it.",
+    "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.": "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.",
+    "When a message arrives": "When a message arrives",
+    "When I archive a message": "When I archive a message",
+    "Runs by itself on new mail.": "Runs by itself on new mail.",
+    "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.": "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.",
+    "on archiving": "on archiving",
+    "Other folders": "Other folders",
+    "On archiving a filter can only move, star or mark. The other actions were removed.": "On archiving a filter can only move, star or mark. The other actions were removed.",
+    "A filter that runs on archiving can only move, star or mark messages": "A filter that runs on archiving can only move, star or mark messages",
     "Reading pane": "Reading pane",
     "Right side": "Right side",
     "Bottom": "Bottom",
@@ -1804,7 +1814,7 @@
     "Senders and their signatures": "Senders and their signatures",
     "Text snippets for the editor": "Text snippets for the editor",
     "Special folders and what the sidebar shows": "Special folders and what the sidebar shows",
-    "Rules for incoming mail": "Rules for incoming mail",
+    "Rules for new mail and for archiving": "Rules for new mail and for archiving",
     "Trim annoying prefixes from subject lines": "Trim annoying prefixes from subject lines",
     "Shown in the folder sidebar": "Shown in the folder sidebar",
     "Connect, arrange and share mailboxes": "Connect, arrange and share mailboxes",
@@ -2147,6 +2157,7 @@
     "Fill in at least one rule, or choose “All messages”.": "Fill in at least one rule, or choose “All messages”.",
     "Add at least one action.": "Add at least one action.",
     "Choose a folder for the action.": "Choose a folder for the action.",
+    "This folder does not exist any more. Choose another one.": "This folder does not exist any more. Choose another one.",
     "Enter a valid email address to redirect to.": "Enter a valid email address to redirect to.",
     "Write the text of the automatic reply.": "Write the text of the automatic reply.",
     "Not a valid regular expression": "Not a valid regular expression",
@@ -2726,6 +2737,10 @@
     [
       "^Exchange request timed out after (\\d+)s \\((.*)\\)$",
       "Exchange request timed out after $1s ($2)"
+    ],
+    [
+      "^Filter \"(.*)\": could not archive into \"(.*)\"$",
+      "Filter \"$1\": could not archive into \"$2\""
     ],
     [
       "^Archived (\\d+) message\\(s\\) older than (\\d+) days$",

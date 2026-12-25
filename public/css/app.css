@@ -2328,6 +2328,11 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   color: var(--text-dim); padding: 2px 4px; line-height: 1; letter-spacing: -2px;
 }
 .f-drag:hover { color: var(--text); }
+/* "on archiving" in the list, and the choice of it in the editor. */
+.f-when { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: calc(12.5px * var(--ui-scale)); color: var(--text-dim); }
+.f-when svg { width: 15px; height: 15px; }
+.f-when-field select { margin-top: 6px; }
+.f-when-field .set-hint { margin: 6px 0 0; }
 .f-row.dragging { opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.35); position: relative; z-index: 2; cursor: grabbing; }
 .f-row.dragging .f-drag { cursor: grabbing; }
 /* The Filters tab renders straight into .modal-body, not into a .card — and

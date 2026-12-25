@@ -93,6 +93,7 @@
     "Marked as spam": "Marqué comme indésirable",
     "Moved out of Junk": "Sorti des indésirables",
     "Archived": "Archivé",
+    "Archived in {folder}": "Archivé dans {folder}",
     "Moved out of Archive": "Sorti des Archives",
     "No Junk folder is set for this account": "Aucun dossier Indésirables n'est défini pour ce compte",
     "No Archive folder is set for this account": "Aucun dossier Archives n'est défini pour ce compte",
@@ -291,6 +292,15 @@
     "{cached} messages are cached locally for fast browsing. {total} total on the mail server.": "{cached} messages sont en cache local pour une navigation rapide. {total} au total sur le serveur de messagerie.",
     "Run filters when opening Inbox": "Appliquer les filtres à l'ouverture de la Boîte de réception",
     "Filters run automatically in the background as new mail arrives, and on demand via \"Run filters\" in the sidebar. \"Run filters when opening Inbox\" (General) additionally re-applies them to your whole Inbox every time you open it.": "Les filtres s'appliquent automatiquement en arrière-plan à l'arrivée des nouveaux messages, et à la demande via « Appliquer les filtres » dans le panneau latéral. « Appliquer les filtres à l'ouverture de la Boîte de réception » (Général) les réapplique en plus à toute la Boîte de réception à chaque ouverture.",
+    "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.": "Un filtre peut aussi attendre que vous archiviez un message, puis le ranger dans le bon dossier. Exemple : les factures restent dans la Boîte de réception jusqu’à ce que vous en ayez fini, puis l’archivage les place dans Archives/Factures. Choisissez pour cela « Quand j’archive un message » dans le filtre.",
+    "When a message arrives": "Quand un message arrive",
+    "When I archive a message": "Quand j’archive un message",
+    "Runs by itself on new mail.": "S’applique tout seul aux nouveaux messages.",
+    "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.": "Le message reste où il est jusqu’à ce que vous l’archiviez. Ce filtre choisit alors le dossier ; si aucun filtre ne correspond, il va dans les archives comme d’habitude.",
+    "on archiving": "à l’archivage",
+    "Other folders": "Autres dossiers",
+    "On archiving a filter can only move, star or mark. The other actions were removed.": "À l’archivage, un filtre peut seulement déplacer ou marquer. Les autres actions ont été retirées.",
+    "A filter that runs on archiving can only move, star or mark messages": "Un filtre qui s’applique à l’archivage peut seulement déplacer ou marquer les messages",
     "Reading pane": "Volet de lecture",
     "Right side": "À droite",
     "Bottom": "En bas",
@@ -1804,7 +1814,7 @@
     "Senders and their signatures": "Expéditeurs et leurs signatures",
     "Text snippets for the editor": "Modèles de texte pour l’éditeur",
     "Special folders and what the sidebar shows": "Dossiers spéciaux et contenu du panneau latéral",
-    "Rules for incoming mail": "Règles pour le courrier entrant",
+    "Rules for new mail and for archiving": "Règles pour les nouveaux messages et pour l’archivage",
     "Trim annoying prefixes from subject lines": "Retirer les préfixes gênants des objets",
     "Shown in the folder sidebar": "Affichées dans le panneau des dossiers",
     "Connect, arrange and share mailboxes": "Connecter, ordonner et partager les boîtes",
@@ -2147,6 +2157,7 @@
     "Fill in at least one rule, or choose “All messages”.": "Remplissez au moins une règle ou choisissez « Tous les messages ».",
     "Add at least one action.": "Ajoutez au moins une action.",
     "Choose a folder for the action.": "Choisissez un dossier pour l’action.",
+    "This folder does not exist any more. Choose another one.": "Ce dossier n’existe plus. Choisissez-en un autre.",
     "Enter a valid email address to redirect to.": "Saisissez une adresse e-mail valide pour la redirection.",
     "Write the text of the automatic reply.": "Rédigez le texte de la réponse automatique.",
     "Not a valid regular expression": "Expression régulière non valide",
@@ -2726,6 +2737,10 @@
     [
       "^Exchange request timed out after (\\d+)s \\((.*)\\)$",
       "Exchange n'a pas répondu après $1 s ($2)"
+    ],
+    [
+      "^Filter \"(.*)\": could not archive into \"(.*)\"$",
+      "Filtre « $1 » : impossible d’archiver dans « $2 », le message est dans les archives normales"
     ],
     [
       "^Archived (\\d+) message\\(s\\) older than (\\d+) days$",

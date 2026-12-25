@@ -93,6 +93,7 @@
     "Marked as spam": "Označeno kot neželeno",
     "Moved out of Junk": "Premaknjeno iz neželene pošte",
     "Archived": "Arhivirano",
+    "Archived in {folder}": "Arhivirano v {folder}",
     "Moved out of Archive": "Premaknjeno iz arhiva",
     "No Junk folder is set for this account": "Za ta račun ni nastavljene mape za neželeno pošto",
     "No Archive folder is set for this account": "Za ta račun ni nastavljene mape za arhiv",
@@ -291,6 +292,15 @@
     "{cached} messages are cached locally for fast browsing. {total} total on the mail server.": "{cached} sporočil je predpomnjenih lokalno za hitro brskanje. Skupno {total} na poštnem strežniku.",
     "Run filters when opening Inbox": "Zaženi filtre ob odprtju mape Prejeto",
     "Filters run automatically in the background as new mail arrives, and on demand via \"Run filters\" in the sidebar. \"Run filters when opening Inbox\" (General) additionally re-applies them to your whole Inbox every time you open it.": "Filtri se samodejno zaženejo v ozadju, ko prispe nova pošta, ali na zahtevo prek »Zaženi filtre« v stranski vrstici. Nastavitev »Zaženi filtre ob odprtju mape Prejeto« (Splošno) jih dodatno ponovno uporabi za celo mapo Prejeto vsakič, ko jo odprete.",
+    "A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.": "Filter lahko tudi počaka, da sporočilo arhivirate, in ga nato da v pravo mapo. Primer: računi ostanejo v mapi Prejeto, dokler jih ne uredite, ob arhiviranju pa gredo v Arhiv/Računi. V filtru izberite »Ko arhiviram sporočilo«.",
+    "When a message arrives": "Ko prispe sporočilo",
+    "When I archive a message": "Ko arhiviram sporočilo",
+    "Runs by itself on new mail.": "Pri novi pošti se zažene sam.",
+    "The message stays where it is until you archive it. Then this filter chooses the folder; without a matching filter it goes to the Archive as usual.": "Sporočilo ostane, kjer je, dokler ga ne arhivirate. Takrat ta filter izbere mapo; če noben filter ne ustreza, gre kot običajno v arhiv.",
+    "on archiving": "ob arhiviranju",
+    "Other folders": "Druge mape",
+    "On archiving a filter can only move, star or mark. The other actions were removed.": "Ob arhiviranju lahko filter samo premika ali označuje. Druga dejanja so bila odstranjena.",
+    "A filter that runs on archiving can only move, star or mark messages": "Filter, ki se zažene ob arhiviranju, lahko sporočila samo premika ali označuje",
     "Reading pane": "Podokno za branje",
     "Right side": "Desno",
     "Bottom": "Spodaj",
@@ -1804,7 +1814,7 @@
     "Senders and their signatures": "Pošiljatelji in njihovi podpisi",
     "Text snippets for the editor": "Besedilni gradniki za urejevalnik",
     "Special folders and what the sidebar shows": "Posebne mape in kaj kaže stranski meni",
-    "Rules for incoming mail": "Pravila za dohodno pošto",
+    "Rules for new mail and for archiving": "Pravila za novo pošto in za arhiviranje",
     "Trim annoying prefixes from subject lines": "Odstrani nadležne predpone iz zadev",
     "Shown in the folder sidebar": "Prikazano v stranskem meniju map",
     "Connect, arrange and share mailboxes": "Poveži, razvrsti in deli nabiralnike",
@@ -2147,6 +2157,7 @@
     "Fill in at least one rule, or choose “All messages”.": "Izpolnite vsaj eno pravilo ali izberite »Vsa sporočila«.",
     "Add at least one action.": "Dodajte vsaj eno dejanje.",
     "Choose a folder for the action.": "Izberite mapo za dejanje.",
+    "This folder does not exist any more. Choose another one.": "Te mape ni več. Izberite drugo.",
     "Enter a valid email address to redirect to.": "Vnesite veljaven e-poštni naslov za preusmeritev.",
     "Write the text of the automatic reply.": "Napišite besedilo samodejnega odgovora.",
     "Not a valid regular expression": "Neveljaven regularni izraz",
@@ -2726,6 +2737,10 @@
     [
       "^Exchange request timed out after (\\d+)s \\((.*)\\)$",
       "Exchange se ni odzval v $1 s ($2)"
+    ],
+    [
+      "^Filter \"(.*)\": could not archive into \"(.*)\"$",
+      "Filter »$1«: arhiviranje v »$2« ni uspelo, sporočilo je v običajnem arhivu"
     ],
     [
       "^Archived (\\d+) message\\(s\\) older than (\\d+) days$",
