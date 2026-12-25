@@ -219,7 +219,7 @@ const Analytics = (() => {
     giveFocusBack ||= Dialog.keepFocus('#btn-user-menu');
     modal().hidden = false;
     const sel = document.getElementById('an-account');
-    const accounts = (state.accounts || []).filter((a) => !a.disabled);
+    const accounts = activeAccounts();
     sel.innerHTML = accounts.map((a) => `<option value="${escAttr(a.id)}">${esc(a.label)}</option>`).join('');
     // Defaults to whichever account is on screen, so opening this from a
     // specific mailbox analyses that one rather than always the first.

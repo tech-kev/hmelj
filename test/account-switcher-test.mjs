@@ -160,5 +160,41 @@ console.log('the "All inboxes" row of the folder column');
   ok(await go([A], 'a') === 'remember:a open:INBOX', 'one account: its Inbox');
 }
 
+console.log('the order of the accounts');
+{
+  // Out of app.js as they are: what the sidebar, the switcher, the pickers
+  // (activeAccounts / allAccounts) and Settings' drag handle share.
+  const app = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const grab = (name) => new RegExp(`(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`).exec(app)[0];
+  const fns = ['orderedAccounts', 'activeAccounts', 'allAccounts', 'mergedAccountOrder', 'saveAccountOrder', 'moveAccount'].map(grab).join('\n');
+  const setup = ({ order = [], save = async () => {} } = {}) => {
+    const log = [], state = { accounts: [A, { ...B, disabled: true }, C], settings: { accountOrder: order } };
+    const ctx = vm.createContext({ state, renderAccounts: () => log.push(ctx.F.active()), toast: (t) => log.push(t),
+      saveServerSettings: async (p) => { log.push('PUT ' + p.accountOrder.join('')); await save(p); } });
+    vm.runInContext(fns + `\nthis.F = { active: () => activeAccounts().map((a) => a.id).join(''), all: () => allAccounts().map((a) => a.id).join(''), save: saveAccountOrder, move: moveAccount };`, ctx);
+    return { F: ctx.F, state, log };
+  };
+  const t = setup();
+  ok(t.F.all() === 'abc' && t.F.active() === 'ac', 'nothing saved: as they were added, a disabled one only in the full list');
+  ok(await t.F.save(['c', 'b', 'a']) === true, 'dragging in Settings saves the order as given');
+  ok(t.F.all() === 'cba' && t.F.active() === 'ca', 'and both lists follow it', t.F.all());
+  ok(t.log.join(' ') === 'ca PUT cba', 'the sidebar moves before the server has answered', t.log.join(' '));
+  await t.F.move('a', -1);
+  ok(t.F.all() === 'abc', 'a step in the sidebar menu leaves the disabled account in its place', t.F.all());
+  t.state.accounts.push({ id: 'd' });
+  ok(t.F.all() === 'abcd', 'a new account goes last');
+
+  const bad = setup({ order: ['c', 'a', 'b'], save: async () => { throw new Error('no'); } });
+  ok(await bad.F.save(['a', 'b', 'c']) === false && bad.F.all() === 'cab', 'refused by the server: back to the order before');
+  ok(bad.log.includes('Could not save order: no') && bad.log.at(-2) === 'ca', 'with a message, and the sidebar redrawn', bad.log.join(' '));
+
+  let refuse;
+  const late = setup({ order: ['a', 'b', 'c'], save: (p) => (p.accountOrder[0] === 'c' ? new Promise((_, no) => { refuse = no; }) : Promise.resolve()) });
+  const first = late.F.save(['c', 'b', 'a']);
+  await late.F.save(['b', 'a', 'c']);
+  refuse(new Error('late')); await first;
+  ok(late.F.all() === 'bac', 'a late refusal does not undo a newer order', late.F.all());
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
