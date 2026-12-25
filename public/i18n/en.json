@@ -734,7 +734,6 @@
     "warn": "warn",
     "info": "info",
     "Check spelling as I type": "Check spelling as I type",
-    "Slovenian and English, detected automatically. Spelling only — no grammar. Off uses your browser's own spellchecker instead.": "Slovenian and English, detected automatically. Spelling only — no grammar. Off uses your browser's own spellchecker instead.",
     "Spell-check language": "Spell-check language",
     "Detect automatically": "Detect automatically",
     "No suggestions": "No suggestions",
@@ -1524,7 +1523,6 @@
     "When you press Reply on a message that had other people on it, offer to reply to all of them instead. A message addressed only to you never asks.": "When you press Reply on a message that had other people on it, offer to reply to all of them instead. A message addressed only to you never asks.",
     "Messages flagged \\\\Deleted appear struck through.": "Messages flagged \\\\Deleted appear struck through.",
     "Only mark as \\\\Deleted (keep in place)": "Only mark as \\\\Deleted (keep in place)",
-    "Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote 'v prilogi' does not ask.": "Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote 'v prilogi' does not ask.",
     "Could not answer the invitation: ": "Could not answer the invitation: ",
     "Which shared collections?": "Which shared collections?",
     "Everything I share, including anything I share later": "Everything I share, including anything I share later",
@@ -2356,7 +2354,10 @@
     "\"Messages\" counts all mail, Archive and Trash included, and \"Delete all their mail\" removes all of it. \"Per month\" covers the last 90 days. As of the last scan.": "\"Messages\" counts all mail, Archive and Trash included, and \"Delete all their mail\" removes all of it. \"Per month\" covers the last 90 days. As of the last scan.",
     "Show done ({n})": "Show done ({n})",
     "{n} of them archived": "{n} of them archived",
-    "Archiving the mail…": "Archiving the mail…"
+    "Archiving the mail…": "Archiving the mail…",
+    "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.": "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.",
+    "Looking for suggestions…": "Looking for suggestions…",
+    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored."
   },
   "prefixes": [
     [

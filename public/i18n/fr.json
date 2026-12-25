@@ -734,7 +734,6 @@
     "warn": "avert.",
     "info": "info",
     "Check spelling as I type": "Vérifier l'orthographe pendant la saisie",
-    "Slovenian and English, detected automatically. Spelling only — no grammar. Off uses your browser's own spellchecker instead.": "Slovène et anglais, détectés automatiquement. Orthographe uniquement — pas la grammaire. Si désactivé, le correcteur de votre navigateur est utilisé.",
     "Spell-check language": "Langue de vérification",
     "Detect automatically": "Détecter automatiquement",
     "No suggestions": "Aucune suggestion",
@@ -1524,7 +1523,6 @@
     "When you press Reply on a message that had other people on it, offer to reply to all of them instead. A message addressed only to you never asks.": "Quand vous appuyez sur Répondre à un message qui avait d'autres destinataires, propose de répondre à tous. Un message adressé à vous seul ne pose jamais la question.",
     "Messages flagged \\\\Deleted appear struck through.": "Les messages marqués \\\\Deleted apparaissent barrés.",
     "Only mark as \\\\Deleted (keep in place)": "Marquer seulement comme \\\\Deleted (laisser en place)",
-    "Before sending, checks whether what you wrote mentions an attachment while nothing is attached — in English and Slovenian, including forms written without šumniki. Only your own text is read: the quoted original and your signature are ignored, so replying to someone who wrote 'v prilogi' does not ask.": "Avant l'envoi, vérifie si votre texte mentionne une pièce jointe alors que rien n'est joint — en français, anglais, allemand et slovène. Seul votre propre texte est lu : l'original cité et votre signature sont ignorés, donc répondre à quelqu'un qui a écrit « ci-joint » ne déclenche pas la question.",
     "Could not answer the invitation: ": "Impossible de répondre à l'invitation : ",
     "Which shared collections?": "Quelles collections partagées ?",
     "Everything I share, including anything I share later": "Tout ce que je partage, y compris ce que je partagerai plus tard",
@@ -2356,7 +2354,10 @@
     "\"Messages\" counts all mail, Archive and Trash included, and \"Delete all their mail\" removes all of it. \"Per month\" covers the last 90 days. As of the last scan.": "« Messages » compte tous les e-mails, archive et corbeille comprises, et « Supprimer tous leurs e-mails » les efface tous. « Par mois » porte sur les 90 derniers jours. État : dernière analyse.",
     "Show done ({n})": "Afficher les expéditeurs traités ({n})",
     "{n} of them archived": "dont {n} archivés",
-    "Archiving the mail…": "Archivage des e-mails…"
+    "Archiving the mail…": "Archivage des e-mails…",
+    "Works in German, English and Slovenian; the language is detected automatically. For other languages, or when this is off, your browser's own spellchecker is used. Spelling only, no grammar.": "Fonctionne en allemand, anglais et slovène ; la langue est détectée automatiquement. Pour les autres langues, ou si l'option est désactivée, le correcteur de votre navigateur est utilisé. Orthographe uniquement, pas la grammaire.",
+    "Looking for suggestions…": "Recherche de suggestions…",
+    "Asks before sending if your text mentions an attachment but nothing is attached. Works in German, English, French and Slovenian. Quoted messages and your signature are ignored.": "Demande confirmation avant l'envoi si votre texte mentionne une pièce jointe alors que rien n'est joint. Fonctionne en allemand, anglais, français et slovène. Les messages cités et votre signature sont ignorés."
   },
   "prefixes": [
     [
