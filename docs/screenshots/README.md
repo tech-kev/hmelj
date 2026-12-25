@@ -32,6 +32,7 @@ Nothing depends on the exact size; the documentation site scales them.
 | `shortcuts.png` | The `?` keyboard-shortcut overlay, over the message list |
 | `sender-auth.png` | A message with the Verified sender chip, and one with the failed-checks banner |
 | `snooze.png` | The snooze time picker open on a message, or the Snoozed view with due times |
+| `returned.png` | "All inboxes" with messages back from a snooze in their section at the top |
 | `scheduler.png` | Settings › Scheduler — quiet hours and per-folder overrides |
 | `account-wizard.png` | The add-account wizard, on the provider/preset step |
 | `settings-general.png` | Settings › General |
