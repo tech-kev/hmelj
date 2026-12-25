@@ -274,7 +274,11 @@ const API = {
     API.post(API._acct(`/api/messages/${encodeURIComponent(folder)}/snooze`, accountId),
       { uids, wakeAt, addCalendar, calendarId, envelope, uidv }),
   snoozed: () => API.get('/api/snoozed'),
-  wakeSnoozed: (id) => API.post(`/api/snoozed/${encodeURIComponent(id)}/wake`, {}),
+  // `undo`: it was only just snoozed, and goes back to exactly where it was.
+  wakeSnoozed: (id, { undo = false } = {}) => API.post(`/api/snoozed/${encodeURIComponent(id)}/wake`, { undo }),
+  // Messages back from a snooze (js/returned.js): ticked off, and its undo.
+  returnedDone: (ids) => API._write('returned', '', { ids, done: true }, () => API.post('/api/returned/done', { ids })),
+  returnedRestore: (ids) => API._write('returned', '', { ids, done: false }, () => API.post('/api/returned/restore', { ids })),
   resnooze: (id, wakeAt) => API._req('PATCH', `/api/snoozed/${encodeURIComponent(id)}`, { wakeAt }),
   // Temporary per-folder Mute (sidebar folder right-click → Mute). `until` is epoch ms
   // — absolute, so the phone's and the server's clocks agree on when it lapses without

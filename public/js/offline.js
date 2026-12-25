@@ -247,7 +247,9 @@ const Offline = (() => {
         user: u, account, folder, uid: msg.uid,
         date: dateMs(msg.date),
         search: searchTextOf(msg),
-        msg,
+        // Without the mark of a message back from a snooze: once it is ticked
+        // off, nothing would come by to take it away again here.
+        msg: msg.returned ? { ...msg, returned: undefined } : msg,
       });
     }
     if (!records.length) return;

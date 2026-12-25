@@ -135,7 +135,7 @@ export function overlayList(body, scope = {}) {
     for (const folders of pending.values()) for (const m of folders.values()) for (const h of m.values()) if (h.gone) all++;
   }
   const before = (Number(body.page || 1) - 1) * Number(body.pageSize || 0);
-  return { ...body, messages, total: Math.max(before + messages.length, (body.total || 0) - all), pending: gone };
+  return { ...body, messages, total: Math.max(before + messages.filter((m) => !m.returned?.top).length, (body.total || 0) - all), pending: gone };
 }
 
 /* ---------------------------------------------------------------------------

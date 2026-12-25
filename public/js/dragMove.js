@@ -126,7 +126,7 @@ const DragMove = (() => {
     press = null;
     const allInList = !!state.selectAllList && state.selectAllList === listSignature();
     const what = dragged({ keys: rowKeys(m) },
-      { selectMode: state.selectMode, selected: state.selected, allInList, total: Number(state.total) || 0 });
+      { selectMode: state.selectMode, selected: state.selected, allInList, total: listTotal() });
     drag = {
       ...what, m, key, id, x: e.clientX, y: e.clientY,
       boxes: mailboxes(what.keys, keyMailbox),

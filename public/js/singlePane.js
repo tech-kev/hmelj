@@ -136,11 +136,13 @@ const SinglePane = (() => {
   const followList = () => { if (showing()) viewKey = messageViewKey(); };
 
   /** Where a row stands in the whole list: { i, n }, or null when it cannot be
-   *  told. `index` counts from 0 within the page on screen. */
-  function position(index, { page = 1, pageSize = 0, total = 0 } = {}) {
-    if (!(index >= 0) || !(total > 0)) return null;
-    const i = (Math.max(1, page) - 1) * (pageSize || 0) + index + 1;
-    return i > total ? null : { i, n: total };
+   *  told. `index` counts from 0 within the page on screen; `above` are the rows
+   *  over the first page that `total` leaves out (js/returned.js). */
+  function position(index, { page = 1, pageSize = 0, total = 0, above = 0 } = {}) {
+    const n = total + above;
+    if (!(index >= 0) || !(n > 0)) return null;
+    const i = (Math.max(1, page) - 1) * (pageSize || 0) + (page > 1 ? above : 0) + index + 1;
+    return i > n ? null : { i, n };
   }
 
   /** What stepping by `delta` from `index` leads to: a row of this page, a

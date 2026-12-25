@@ -9,6 +9,7 @@
 // cannot find its way home.
 import * as accounts from './accounts.js';
 import * as snooze from './snooze.js';
+import * as returned from './returned.js';
 import { store } from './store.js';
 import { currentUser } from './session.js';
 
@@ -96,6 +97,7 @@ export function followRename(accountId, from, to, delimiter) {
   const move = (p) => movedPath(p, from, to, delimiter);
   const viewerKey = currentUser().viewerKey || currentUser().userKey;
   snooze.folderMoved(accountId, move);
+  returned.folderMoved(accountId, move);
   // The rest belongs to the account's owner, who is also the only one the app
   // lets rename a folder.
   if (!accounts.isOwnAccount(viewerKey, accountId)) return {};
