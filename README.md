@@ -182,7 +182,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Storage page** — what the server's own cache holds, by category and per account, with safe prunes for cached bodies and analytics
 - **Instant cross-device sync** over Server-Sent Events
 - **Export everything** — settings, identities, filters, saved searches, templates, contacts, contact groups and local calendars as one zip; mail as streamed mbox, one folder at a time, in the format Thunderbird imports
-- **Works offline** — the mail you have read stays readable with no connection, and anything you do to it queues in an Outbox and goes out when the connection is back
+- **Works offline** — the mail you have read stays readable with no connection, and anything you do to it queues in an Outbox and goes out when the connection is back. Settings › Offline can save **all messages of an account** on the device
 - **PWA** install on desktop and mobile, plus a native Android APK
 - **English and Slovenščina**
 

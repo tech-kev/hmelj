@@ -7,7 +7,7 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
-## 1.7.0 — 2026-12-25
+## 1.7.0 — 2026-12-26
 
 ### The open view is part of the address: account, folder, page, search, message, calendar day or settings page come back after a reload, and can be bookmarked
 
@@ -16,6 +16,8 @@ set when the release is tagged — entries are never given one in advance.
 ### Filters can wait until you archive a message and then file it straight into the right folder inside the Archive
 
 ### Run filters can go through all messages of a folder, not only the newest 200, as a background task that can be stopped, continued and undone
+
+### Offline: save all messages of a mail account on the device with one button, with progress, stop and continue. They stay until you switch it off, new mail joins them, and searching and browsing work without a connection
 
 ### Spell checking and the missing-attachment warning understand German
 
