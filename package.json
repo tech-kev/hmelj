@@ -41,6 +41,7 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",
+    "dictionary-de": "^3.0.0",
     "dictionary-en": "^4.0.0",
     "dictionary-sl": "^3.0.0",
     "dom-serializer": "^2.0.0",
@@ -51,6 +52,7 @@
     "firebase-admin": "^14.2.0",
     "htmlparser2": "^10.1.0",
     "httpntlm": "^1.4.1",
+    "hunspell-asm": "^4.0.2",
     "imapflow": "^1.6.5",
     "mailparser": "^3.9.14",
     "multer": "^2.2.0",

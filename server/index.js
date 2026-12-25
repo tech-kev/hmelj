@@ -2107,14 +2107,17 @@ app.put('/api/settings', (req, res) => {
 //
 // Spelling only — no grammar. See the header of server/proofread.js.
 
-// One dictionary lookup is microseconds, but nspell's suggest() is an
-// edit-distance search per word, so a client stuck in a loop could pin a core.
+// One dictionary lookup is microseconds, but suggesting corrections is a search
+// per word, so a client stuck in a loop could pin a core. That is also why
+// suggestions are a request of their own ({suggest: word, language}), made for
+// the one word somebody opened the menu on.
 // Same in-memory-Map shape as session.js's login lockout — the only rate
 // limiting precedent in this codebase — keyed per user rather than per IP so
 // one busy tab can't lock out a housemate on the same connection.
 const PROOFREAD_WINDOW_MS = 10e3;
 const PROOFREAD_MAX_WORDS = 2000;      // per request
 const PROOFREAD_BUDGET = 20000;        // words per window, per user
+const PROOFREAD_SUGGEST_COST = 1000;   // what one suggestion request takes out of that
 const proofreadUse = new Map();        // userKey -> {until, used}
 
 function proofreadAllowed(uKey, words) {
@@ -2129,22 +2132,24 @@ function proofreadAllowed(uKey, words) {
 }
 
 app.post('/api/proofread', wrap(async (req, res) => {
-  const { words, language = 'auto', warm } = req.body || {};
+  const { words, language = 'auto', warm, suggest } = req.body || {};
   // The composer pings this with {warm:true} the moment it opens, so the
   // synchronous dictionary indexing pass (~1.6s for Slovenian) happens while
   // the user is still filling in recipients instead of mid-sentence.
   if (warm) { proofread.warm(language); return res.json({ ok: true }); }
 
-  if (!Array.isArray(words)) { const e = new Error('words must be an array'); e.status = 400; throw e; }
+  const asksSuggestions = typeof suggest === 'string' && suggest;
+  if (!asksSuggestions && !Array.isArray(words)) { const e = new Error('words must be an array'); e.status = 400; throw e; }
   if (!proofread.available()) {
     // Degraded, not broken: the client disables itself and falls back to the
     // browser's own spellchecker rather than showing an error nobody can act on.
     return res.status(503).json({ error: 'No dictionaries available', unavailable: true });
   }
   const uKey = currentUser().viewerKey;
-  if (!proofreadAllowed(uKey, words.length)) {
+  if (!proofreadAllowed(uKey, asksSuggestions ? PROOFREAD_SUGGEST_COST : words.length)) {
     const e = new Error('Too many words checked — slow down'); e.status = 429; throw e;
   }
+  if (asksSuggestions) return res.json({ suggestions: await proofread.suggest(suggest, language) });
   // express.json's limit is 50mb, which is nowhere near a sane bound for this.
   const list = words.slice(0, PROOFREAD_MAX_WORDS).filter((w) => typeof w === 'string' && w);
   const custom = new Set((store.getSettings().customDictionary || []).map((w) => String(w).toLowerCase()));
