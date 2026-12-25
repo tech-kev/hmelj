@@ -1180,9 +1180,26 @@ async function openSmartInbox() {
   state.starredOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
-  AccountSwitcher.remember(target);
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
   else await openFolder('INBOX');
+}
+
+/** All inboxes was switched on or off, here or on another device: the ways in
+ *  come or go, and whoever is standing in it is taken to the first account. */
+async function applyUnifiedInbox(on) {
+  state.settings.unifiedInbox = on !== false;
+  renderSmartRows();
+  paintListTitle();
+  leaveUnifiedInbox();
+}
+
+/** Goes to the first account when the list is All inboxes and that is switched
+ *  off. A search over all accounts stays: it is not that view, only its result
+ *  is drawn in it. Returns whether it left. */
+function leaveUnifiedInbox() {
+  if (AccountSwitcher.allOn() || hasNoAccounts() || state.currentAccount !== 'all' || state.currentFolder !== 'INBOX' || state.query) return false;
+  switchAccount(AccountSwitcher.home());
+  return true;
 }
 
 async function openUnifiedSent() {
@@ -1197,8 +1214,9 @@ function renderSmartRows() {
   ul.innerHTML = '';
   // The calendar is on the rail, reachable with no mailbox at all.
   if (hasNoAccounts()) return;
-  // With one account its Inbox is the first folder of its tree already.
-  if (!singleAccount()) {
+  // With one account its Inbox is the first folder of its tree already; with
+  // several, All inboxes can be switched off (Settings › Mail accounts).
+  if (AccountSwitcher.allOn()) {
     const inbox = smartRow('inbox', 'all-inboxes', 'All inboxes', () => openSmartInbox(), { count: unreadTotal() });
     // "Mark all as read" for every account.
     const inboxMenu = (x, y) => showAccountMenu('all', x, y);
@@ -1233,7 +1251,7 @@ function paintViewsSection() {
 
 /** Folded, its header carries what "All inboxes" would show. */
 function paintViewsCount() {
-  setCount($('#btn-views-toggle'), $('#folder-list').hidden && !singleAccount() ? unreadTotal() : 0, { roll: true });
+  setCount($('#btn-views-toggle'), $('#folder-list').hidden && AccountSwitcher.allOn() ? unreadTotal() : 0, { roll: true });
 }
 
 /** Everything that decides what the account stacks LOOK like, apart from the
@@ -1398,7 +1416,6 @@ async function openAccountFolder(accountId, path) {
   // The starred filter stays behind with the folder it was set in — the next
   // one would look all but empty.
   if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
-  AccountSwitcher.visited(accountId);
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
 }
@@ -1510,7 +1527,7 @@ function listTitleInfo() {
   if (fixed[f]) return { title: I18n.t(fixed[f]) };
   if (cur === 'all') {
     if (f === '__SENT__') return { title: I18n.t('All sent') };
-    return { title: I18n.t(singleAccount() ? 'Inbox' : 'All inboxes'), unread: unreadTotal() };
+    return { title: I18n.t(singleAccount() ? 'Inbox' : AccountSwitcher.allOn() ? 'All inboxes' : 'All accounts'), unread: unreadTotal() };
   }
   const folder = (state.folders || []).find((x) => x.path === f);
   return {
@@ -1976,7 +1993,8 @@ function drawFaviconBadge(showBadge) {
   link.href = faviconCanvas.toDataURL('image/png');
 }
 
-async function switchAccount(id, target = 'INBOX') {
+/** `page` and `at` as in openFolder. */
+async function switchAccount(id, target = 'INBOX', page = 1, at = {}) {
   // Only when actually leaving "All inboxes" for a specific account — not
   // on every switch between two specific accounts, which should stay at
   // the same single "folder" depth for the hardware-back trap (see
@@ -1997,7 +2015,7 @@ async function switchAccount(id, target = 'INBOX') {
   // Something else was opened while the folders loaded: `target` is a path of
   // THIS account and must not be opened in that one.
   if (state.currentAccount !== id || state.currentFolder !== target) return;
-  await openFolder(target);
+  await openFolder(target, page, at);
 }
 
 const acctById = (id) => state.accounts.find((a) => a.id === id);
@@ -4493,19 +4511,22 @@ function paintSavedSearchCounts() {
   paintSavedSectionCount();
 }
 
-async function openFolder(path, page = 1) {
+/** `query`: a search to open the folder with. */
+async function openFolder(path, page = 1, { query = '' } = {}) {
+  // Not a place to go while All inboxes is switched off, only to search in.
+  if (path === 'INBOX' && !query && state.currentAccount === 'all' && !hasNoAccounts() && !AccountSwitcher.allOn()) return switchAccount(AccountSwitcher.home());
   // A search stayed active across folder/account switches otherwise — every
   // subsequent folder got silently filtered by whatever was last searched
   // for, showing "no messages" anywhere that search term doesn't happen to
   // match. Navigating to a folder (this function, always) is exactly the
   // "I'm done with those search results" signal, so drop it here rather
   // than relying on every call site to remember to.
-  state.query = '';
+  state.query = query;
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.savedSearchId = null;
   const searchInput = $('#search-input');
-  if (searchInput) searchInput.value = '';
+  if (searchInput) searchInput.value = query;
   updateSearchClearBtn();
   state.currentFolder = path;
   state.page = page;
@@ -4627,8 +4648,8 @@ async function openSavedSearch(s) {
     toast(I18n.t('That account is no longer available — edit this saved search in Settings.'), 6000);
     return;
   }
-  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX');
-  else await openFolder(s.folder || 'INBOX');
+  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX', 1, { query: s.query });
+  else await openFolder(s.folder || 'INBOX', 1, { query: s.query });
   state.savedSearchId = s.id;
   state.query = s.query;
   state.searchScope = 'folder';
@@ -6219,6 +6240,7 @@ function connectEvents() {
       state.settings.showMuted = !!s.showMuted;
       applyShowMuted();
       renderAccounts();
+      if ((s.unifiedInbox !== false) !== (state.settings.unifiedInbox !== false)) applyUnifiedInbox(s.unifiedInbox);
       // Both what the list may show and what the badges count just changed.
       if (mutedChanged) { state.page = 1; loadMessages(); refreshUnread(); }
     } catch { /* offline or logged out — next boot picks it up */ }
@@ -7875,8 +7897,8 @@ function navCollapseOneLevel() {
   if (state.selectMode) { setSelectMode(false); return true; }
   if (state.query) { endSearch(); return true; }
   if (inCalendar()) { openFolder('INBOX'); return true; }
-  //     The last stop is the view the app starts with: All inboxes, or the
-  //     account chosen in the switcher, whose own Inbox comes first.
+  //     The last stop is the view the app starts with: the first account's
+  //     Inbox.
   if (activeAccounts().length > 1) {
     const home = AccountSwitcher.home();
     if (state.currentAccount !== home) { switchAccount(home); return true; }
@@ -7966,7 +7988,7 @@ function endSearch() {
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
   state.page = 1;
-  loadMessages();
+  if (!leaveUnifiedInbox()) loadMessages();
 }
 
 /** The folder column on a phone: a sheet from the bottom edge (mobil-02),

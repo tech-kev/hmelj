@@ -2087,13 +2087,14 @@ app.get('/api/events', (req, res) => {
 app.get('/api/settings', (req, res) => res.json(store.getSettings()));
 app.put('/api/settings', (req, res) => {
   const next = store.saveSettings(req.body || {});
-  // Two "same everywhere" settings that other open devices should pick up
-  // without waiting for a reload: the sidebar's account order, and the muted
-  // toggle (which changes what every badge counts, not just this tab's list).
+  // The "same everywhere" settings that other open devices should pick up
+  // without waiting for a reload: the sidebar's account order, whether All
+  // inboxes is offered, and the muted toggle (which changes what every badge
+  // counts, not just this tab's list).
   // Every other setting here is either device-local anyway or fine to pick up
   // on next boot.
   const body = req.body || {};
-  if ('accountOrder' in body || 'showMuted' in body) events.broadcastSettings(currentUser().viewerKey);
+  if ('accountOrder' in body || 'showMuted' in body || 'unifiedInbox' in body) events.broadcastSettings(currentUser().viewerKey);
   res.json(next);
 });
 

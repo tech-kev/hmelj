@@ -56,7 +56,7 @@ const Settings = (() => {
     ]],
     ['Accounts and data', [
       { id: 'accounts', label: 'Mail accounts', icon: 'mail', sub: 'Connect, arrange and share mailboxes',
-        keys: ['Add mail account', 'Drag the ⠿ handle to change the order.', 'Disable', 'Search the text of mails too', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
+        keys: ['Add mail account', 'Drag the ⠿ handle to change the order.', 'Show “All inboxes”', 'Disable', 'Search the text of mails too', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
       { id: 'contacts', label: 'Contacts', icon: 'contacts', sub: 'Addresses and groups',
         keys: ['+ Add contact', 'Import', 'vCard', 'CSV', 'Groups', 'CardDAV', 'Add people I send to', 'Learn names from incoming mail', 'Quick delete'] },
       { id: 'calendars', label: 'Calendars', icon: 'calendar', sub: 'Connected and local calendars',
@@ -1086,13 +1086,25 @@ const Settings = (() => {
     if (!searchIndexInfo) searchIndexInfo = await API.searchIndex().catch(() => null);
     const accounts = allAccounts();
     const sortable = accounts.length > 1;
-    body().innerHTML = `${sortable ? `<p class="set-hint" style="margin:0 0 10px">${esc(I18n.t('Drag the ⠿ handle to change the order.'))}</p>` : ''}
+    body().innerHTML = `${activeAccounts().length > 1 ? field('Show “All inboxes”', chk('ac-unified', state.settings.unifiedInbox !== false), '', { sub: 'The Inboxes of all accounts in one list. Hmelj always opens with the first account.' }) : ''}
+      ${sortable ? `<p class="set-hint" style="margin:12px 0 10px">${esc(I18n.t('Drag the ⠿ handle to change the order.'))}</p>` : ''}
       <div class="card-list">
       ${accounts.map((a) => accountCard(a, sortable)).join('')}
       </div>
       <p><button class="link-btn" id="ac-add">+ Add mail account</button></p>
       <p class="set-hint">${esc(I18n.t('Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately.'))}</p>`;
     body().querySelectorAll('.ac-card').forEach(bindAccountDrag);
+    document.getElementById('ac-unified')?.addEventListener('change', async (e) => {
+      const box = e.target, on = box.checked;
+      box.disabled = true;
+      try {
+        await saveServerSettings({ unifiedInbox: on });
+        applyUnifiedInbox(on);
+      } catch (err) {
+        box.checked = !on;
+        toast('Save failed: ' + err.message, 5000);
+      } finally { box.disabled = false; }
+    });
     document.getElementById('ac-add').addEventListener('click', () => {
       wizardTarget = null;
       // Record it here too, not just on .ac-edit below: without this, going

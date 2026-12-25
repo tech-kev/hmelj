@@ -1,9 +1,8 @@
 // The phone's account switcher (public/js/accountSwitcher.js): which view the
-// app opens with, the order a swipe goes through, and what counts as a choice.
+// app opens with, and the order a swipe goes through.
 //
-// The rule worth pinning down: All inboxes stays the start for everybody who
-// never chose anything, or chose exactly that. Looking into one folder of an
-// account must not quietly move somebody's start view there.
+// The rules worth pinning down: the app always opens with the first account,
+// and with All inboxes switched off no way leads into it.
 //
 //   node test/account-switcher-test.mjs
 import fs from 'node:fs';
@@ -32,9 +31,7 @@ class Host {
   querySelectorAll() { return this.btns; }
 }
 
-function make(accounts, { stored = null, mobile = true, storageThrows = false } = {}) {
-  const store = new Map(stored ? [['hmelj-start-account', stored]] : []);
-  const guard = () => { if (storageThrows) throw new Error('private mode'); };
+function make(accounts, { mobile = true, unified } = {}) {
   const cls = new Set();
   const nodes = {
     '#acct-switch': new Host(),
@@ -42,11 +39,10 @@ function make(accounts, { stored = null, mobile = true, storageThrows = false } 
     '#btn-acct-switch': {},
   };
   const calls = [];
-  const state = { currentAccount: 'all', currentFolder: 'INBOX', starredOnly: false, query: '' };
+  const state = { currentAccount: 'all', currentFolder: 'INBOX', starredOnly: false, query: '', settings: { unifiedInbox: unified } };
   let sheet = null;
   const ctx = vm.createContext({
     state, $: (s, root) => (root instanceof Btn ? root.dot : s === '.as-name' ? root.name : nodes[s] ?? null),
-    localStorage: { getItem: (k) => { guard(); return store.get(k) ?? null; }, setItem: (k, v) => { guard(); store.set(k, v); } },
     esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), escAttr: (s) => String(s).replace(/</g, '&lt;').replace(/"/g, '&quot;'),
     iconHtml: (n) => `<i ${n}></i>`, activeAccounts: () => accounts, unreadTotal: () => 4, isMobileViewport: () => mobile,
     switchAccount: async (id, f) => { calls.push([id, f]); state.currentAccount = id; state.currentFolder = f; },
@@ -54,32 +50,43 @@ function make(accounts, { stored = null, mobile = true, storageThrows = false } 
     Settings: { open: (t) => calls.push('settings:' + t) }, I18n: { t: (s) => s, lang: () => 'en' }, matchMedia: () => ({ addEventListener() {} }),
   });
   vm.runInContext(src + '\nthis.S = AccountSwitcher;', ctx);
-  return { S: ctx.S, state, store, nodes, calls, cls, sheet: () => sheet };
+  return { S: ctx.S, state, nodes, calls, cls, sheet: () => sheet };
 }
 
 console.log('the start view');
 {
-  ok(make([A, B]).S.home() === 'all', 'nothing chosen yet: All inboxes, as it always was');
-  ok(make([A, B], { stored: 'b' }).S.home() === 'b', 'the account chosen last');
-  ok(make([A, B], { stored: 'all' }).S.home() === 'all', 'All inboxes, when that was the choice');
-  ok(make([A, B], { stored: 'gone' }).S.home() === 'all', 'an account that no longer exists (or is another login\'s) falls back');
-  ok(make([A], { stored: 'all' }).S.home() === 'a', 'one account is always itself');
+  ok(make([A, B]).S.home() === 'a', 'the first account');
+  ok(make([B, A]).S.home() === 'b', 'in the order set in Settings');
+  ok(make([A, B], { unified: false }).S.home() === 'a', 'with All inboxes off as well');
   ok(make([]).S.home() === 'all', 'no account at all does not throw');
-  ok(make([A, B], { storageThrows: true }).S.home() === 'all', 'nor does storage that is switched off');
+  const m = make([A, B, C]);
+  await m.S.choose('c'); await m.S.choose('all');
+  ok(m.S.home() === 'a' && m.calls.length === 2, 'whatever was looked at last');
 }
 
-console.log('what counts as a choice');
+console.log('All inboxes switched off');
 {
-  const m = make([A, B, C]);
-  m.S.visited('b');
-  ok(m.S.home() === 'all', 'opening a folder does not move a start view of All inboxes');
-  await m.S.choose('a');
-  ok(m.S.home() === 'a' && m.calls.at(-1)[0] === 'a' && m.calls.at(-1)[1] === 'INBOX', 'choosing goes to that Inbox and is remembered');
-  m.S.visited('c');
-  ok(m.S.home() === 'c', 'between accounts, an opened folder takes the start view along');
-  await m.S.choose('all');
-  ok(m.S.home() === 'all', 'and All inboxes can be chosen back');
+  ok(make([A, B]).S.allOn() && !make([A]).S.allOn() && !make([A, B], { unified: false }).S.allOn(), 'offered with several accounts, unless switched off');
+  const m = make([A, B, C], { unified: false });
+  m.S.render(); m.S.openSheet();
+  const rows = m.sheet().items.filter((i) => i.label);
+  ok(rows.length === 4 && !rows.some((r) => r.label.includes('All inboxes')), 'not in the sheet');
+  ok(m.S.neighbour([A, B], 'b', 1) === 'a' && m.S.neighbour([A, B], 'a', -1) === 'b', 'not in the swipe order');
+  ok(m.S.neighbour([A, B], 'all', 1) === 'a' && m.S.neighbour([A, B], 'all', -1) === 'b', 'and a swipe out of "All sent" lands on an account');
+  // leaveUnifiedInbox, out of app.js.
+  const app = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const fn = /function leaveUnifiedInbox\(\) \{[\s\S]*?\n\}/.exec(app)[0];
+  const leave = (over, on = false) => {
+    const calls = [];
+    const ctx = vm.createContext({ state: { currentAccount: 'all', currentFolder: 'INBOX', query: '', ...over }, hasNoAccounts: () => false,
+      AccountSwitcher: { allOn: () => on, home: () => 'a' }, switchAccount: (id) => calls.push(id) });
+    return vm.runInContext(fn + '\nleaveUnifiedInbox()', ctx) === (calls.length === 1) ? calls.join() : 'mismatch';
+  };
+  ok(leave({}) === 'a', 'whoever stands in it is taken to the first account');
+  ok(leave({}, true) === '' && leave({ query: 'x' }) === '' && leave({ currentFolder: '__SENT__' }) === '' && leave({ currentAccount: 'b' }) === '', 'but not out of a search, "All sent" or an account');
 }
+
+console.log('what choosing does');
 {
   const m = make([A, B]);
   m.state.starredOnly = true;
@@ -150,14 +157,14 @@ console.log('the "All inboxes" row of the folder column');
   const go = async (accounts, current) => {
     const state = { currentAccount: current, starredOnly: true }, calls = [];
     const ctx = vm.createContext({ state, requireAccount: () => true, syncFilterButtons() {}, activeAccounts: () => accounts,
-      singleAccount: () => accounts.length === 1, AccountSwitcher: { remember: (id) => calls.push('remember:' + id) },
+      singleAccount: () => accounts.length === 1,
       switchAccount: async (id) => calls.push('switch:' + id), openFolder: async (f) => calls.push('open:' + f) });
     await vm.runInContext(fn + '\nopenSmartInbox()', ctx);
     return state.starredOnly ? 'starred filter left on' : calls.join(' ');
   };
-  ok(await go([A, B], 'a') === 'remember:all switch:all', 'from an account to all of them, remembered as the start view');
-  ok(await go([A, B], 'all') === 'remember:all open:INBOX', 'from another view of all accounts');
-  ok(await go([A], 'a') === 'remember:a open:INBOX', 'one account: its Inbox');
+  ok(await go([A, B], 'a') === 'switch:all', 'from an account to all of them');
+  ok(await go([A, B], 'all') === 'open:INBOX', 'from another view of all accounts');
+  ok(await go([A], 'a') === 'open:INBOX', 'one account: its Inbox');
 }
 
 console.log('the order of the accounts');
