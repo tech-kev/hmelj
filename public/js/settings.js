@@ -39,7 +39,7 @@ const Settings = (() => {
     ]],
     ['Reading and writing', [
       { id: 'reading', label: 'Reading', icon: 'reading', sub: 'Reading pane, images and fonts',
-        keys: ['Senders whose name is never questioned'] },
+        keys: ['No name warning for these senders'] },
       { id: 'compose', label: 'Writing', icon: 'compose', sub: 'Format, safety nets and sending' },
       { id: 'identities', label: 'Identities', icon: 'signature', sub: 'Senders and their signatures',
         keys: ['Signature', 'Reply-To', 'Organization', '+ Add alias', '+ Add identity'] },
@@ -56,7 +56,7 @@ const Settings = (() => {
     ]],
     ['Accounts and data', [
       { id: 'accounts', label: 'Mail accounts', icon: 'mail', sub: 'Connect, arrange and share mailboxes',
-        keys: ['Add mail account', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
+        keys: ['Add mail account', 'Drag the ⠿ handle to change the order.', 'Disable', 'Search the text of mails too', 'Out of office', 'Share', 'IMAP', 'SMTP', 'Exchange', 'JMAP', 'Gmail', 'Microsoft'] },
       { id: 'contacts', label: 'Contacts', icon: 'contacts', sub: 'Addresses and groups',
         keys: ['+ Add contact', 'Import', 'vCard', 'CSV', 'Groups', 'CardDAV', 'Add people I send to', 'Learn names from incoming mail', 'Quick delete'] },
       { id: 'calendars', label: 'Calendars', icon: 'calendar', sub: 'Connected and local calendars',
@@ -479,14 +479,15 @@ const Settings = (() => {
       trustedSenders = (await API.trustedSenders().catch(() => null))?.senders || [];
       if (!document.getElementById('s-trusted-senders')) return; // tab changed while loading
     }
-    host.innerHTML = `<div class="set-section" style="margin-top:0">${esc(I18n.t('Senders whose name is never questioned'))}</div>
-      <div class="set-hint" style="margin:0 0 8px">${esc(I18n.t('A ticketing system sends as the person who touched the ticket, over its own address — which looks exactly like an impersonation and is not one. Added from the warning on a message, or from an address\'s right-click menu. Only the name check is skipped; a failed SPF/DKIM/DMARC check still warns.'))}</div>
+    host.innerHTML = `<div class="set-section" style="margin-top:0">${esc(I18n.t('No name warning for these senders'))}</div>
+      <div class="set-hint" style="margin:0 0 8px">${esc(I18n.t('Hmelj warns you when a mail carries the name of one of your contacts but comes from a different address. That can be a forgery. Some services are allowed to do it, though: a ticketing system, for example, writes in a colleague\'s name.'))}</div>
+      <div class="set-hint" style="margin:0 0 8px">${esc(I18n.t('For the senders listed here that warning is off. To add one, press "This sender is fine" in the warning on the mail, or right-click the address there (on a phone, press and hold it). If a mail fails the check for forged senders (SPF, DKIM, DMARC), you are still warned.'))}</div>
       ${trustedSenders.length
         ? trustedSenders.map((a) => `<div class="row" style="gap:8px;align-items:center">
             <span class="grow">${esc(a)}</span>
             <button class="link-btn ts-del" data-addr="${escAttr(a)}" title="${escAttr(I18n.t('Warn about this sender’s name again'))}">${iconHtml('close')}</button>
           </div>`).join('')
-        : `<div class="set-hint" style="margin:0">${esc(I18n.t('None yet.'))}</div>`}`;
+        : `<div class="set-hint" style="margin:0">${esc(I18n.t('None yet, there is nothing you need to do here.'))}</div>`}`;
     host.querySelectorAll('.ts-del').forEach((b) => b.addEventListener('click', async () => {
       try {
         trustedSenders = (await API.untrustSender(b.dataset.addr)).senders || [];
@@ -750,7 +751,7 @@ const Settings = (() => {
     }
   }
 
-  function accountCard(a) {
+  function accountCard(a, sortable) {
     const serverLabel = a.type === 'graph' ? 'Microsoft Graph' : (a.type === 'ews' ? a.ews.url : (a.type === 'jmap' ? `JMAP · ${a.jmap.url}` : a.imap.host));
     // Microsoft keeps its sign-in in `graph`, a Gmail/XOAUTH2 IMAP account in
     // `oauth` (see server/accounts.js) — everything below is identical for both.
@@ -794,16 +795,25 @@ const Settings = (() => {
       ? `<div class="row"><span class="set-hint" style="margin:0">${iconHtml('key')} ${I18n.t('Signs in with a stored app password.')}</span>
            <span class="spacer"></span><button class="btn-sm ac-switch-oauth" data-provider="${escAttr(switchable.id)}">${I18n.t('Switch to signing in')}</button></div>`
       : '';
-    return `<div class="card${a.disabled ? ' ac-disabled' : ''}" data-acct="${a.id}">
+    const dragHint = `${a.label}: ${I18n.t('Drag to reorder (or Alt with the arrow keys)')}`;
+    // Only its owner can switch a shared account back on.
+    const disabledRow = !a.disabled ? '' : `<div class="row">
+        <span class="set-hint grow" style="margin:0">${esc((isOwner ? I18n.t('Disabled: no mail is fetched, and the account is hidden from the sidebar, All inboxes and search. Nothing was deleted.')
+    : I18n.t('{name} has disabled this account: no mail is fetched, and it is hidden from the sidebar, All inboxes and search.').replace('{name}', () => a.ownerUsername)))}</span>
+        ${isOwner ? `<button class="btn-sm ac-toggle">${I18n.t('Enable')}</button>` : ''}
+      </div>`;
+    return `<div class="card ac-card${a.disabled ? ' ac-disabled' : ''}" data-acct="${a.id}">
       <div class="row">
+        ${sortable ? `<span class="f-drag" role="button" tabindex="0" data-no-i18n title="${escAttr(dragHint)}" aria-label="${escAttr(dragHint)}">⠿</span>` : ''}
         <span class="acct-dot" style="background:${escAttr(a.color)}"></span>
         <b>${esc(a.label)}</b>
         <span class="set-hint" style="margin:0">${esc(a.email)} · ${esc(serverLabel)}</span>
         <span class="spacer"></span>
         ${sharedBadge}
-        ${a.disabled ? '<span class="set-hint" style="margin:0;color:var(--danger)">disabled</span>'
+        ${a.disabled ? `<span class="set-hint" style="margin:0;color:var(--danger)">${I18n.t('Disabled')}</span>`
           : `<span class="ac-status" data-status-for="${a.id}">${accountStatusHtml(a.id)}</span>`}
       </div>
+      ${disabledRow}
       <div class="row">
         ${isOwner ? `<button class="btn-sm ac-edit">${I18n.t('Edit')}</button>` : ''}
         <button class="btn-sm ac-identities">${I18n.t('Identities')}</button>
@@ -811,7 +821,7 @@ const Settings = (() => {
         ${isOwner && !a.disabled ? `<button class="btn-sm ac-ooo">${I18n.t('Out of office')}</button>` : ''}
         <span class="spacer"></span>
         ${isOwner ? `<button class="btn-sm ac-share">${I18n.t('Share')}</button>` : ''}
-        ${isOwner ? `<button class="btn-sm ac-toggle">${a.disabled ? I18n.t('Enable') : I18n.t('Disable')}</button>` : ''}
+        ${isOwner && !a.disabled ? `<button class="btn-sm ac-toggle">${I18n.t('Disable')}</button>` : ''}
         <button class="btn-sm danger ${isOwner ? 'ac-del' : 'ac-leave'}">${isOwner ? I18n.t('Remove') : I18n.t('Leave')}</button>
       </div>
       ${isOwner ? oauthBadge : ''}
@@ -923,7 +933,7 @@ const Settings = (() => {
   }
 
   /**
-   * "Search inside messages" — the per-account full-text index
+   * "Search the text of mails too" — the per-account full-text index
    * (server/cache.js#message_fts). Owner-only, and its own row rather than a
    * line in the wizard, because it is the one account setting whose cost a
    * person needs to SEE while deciding: the numbers next to it are the answer
@@ -937,6 +947,9 @@ const Settings = (() => {
     if (searchIndexInfo && !searchIndexInfo.enabled) return '';
     const info = searchIndexInfo?.accounts?.[a.id];
     const on = info ? info.on : !!a.searchIndex;
+    // Nothing of a disabled account is searched or indexed; what there is of an
+    // index can still be dropped.
+    if (a.disabled && !on) return '';
     let detail = '';
     if (info && on) {
       const parts = [I18n.t('{n} messages indexed').replace('{n}', info.messages)];
@@ -948,11 +961,14 @@ const Settings = (() => {
     }
     const full = searchIndexInfo && searchIndexInfo.maxMb > 0 && searchIndexInfo.bytes > searchIndexInfo.maxMb * 1024 * 1024;
     return `<div class="row">
-      <span class="set-hint" style="margin:0">${iconHtml('search')} ${I18n.t('Search inside messages')}${esc(detail)}</span>
+      <span class="set-hint" style="margin:0">${iconHtml('search')} ${I18n.t(on ? 'Search the text of mails too: on' : 'Search the text of mails too: off')}${esc(detail)}</span>
       ${full && on ? `<span class="set-hint wiz-status err" style="margin:0">${I18n.t('Size limit reached — pausing until older mail ages out')}</span>` : ''}
       <span class="spacer"></span>
       <button class="btn-sm ac-index">${on ? I18n.t('Turn off') : I18n.t('Turn on')}</button>
-    </div>`;
+    </div>
+    <div class="set-hint" style="margin:0">${esc(on
+    ? I18n.t('Search also finds words in the text of the newest mails of each folder.')
+    : I18n.t('Turned on, search also finds words in the text of the newest mails of each folder, not only in subject, sender and recipients. This takes some space on the server.'))}</div>`;
   }
 
   function renderAccountsTab() {
@@ -1016,6 +1032,37 @@ const Settings = (() => {
     }
   }
 
+  /** What disabling does and does not do. Mail already scheduled still goes out:
+   *  scheduledSend.js does not ask whether the account is enabled. */
+  function confirmDisable(a) {
+    const shared = (a.sharedWith || []).map((s) => s.username);
+    return Dialog.confirm([
+      I18n.t('Hmelj then fetches no new mail for this account and sends no notifications about it. The account disappears from the sidebar, All inboxes and search.'),
+      I18n.t('Nothing is deleted, and you can enable it again here at any time. Mail you have already scheduled is still sent.'),
+      shared.length ? I18n.t('It also disappears for the people it is shared with: {names}').replace('{names}', () => shared.join(', ')) : '',
+    ].filter(Boolean).join('\n\n'), { title: I18n.t('Disable "{name}"?').replace('{name}', () => a.label), okLabel: I18n.t('Disable') });
+  }
+
+  /** Reordering the cards, with the filter list's handle (bindRowDrag). Every
+   *  account has a card, disabled ones too, so what is on screen is the whole
+   *  order. */
+  function bindAccountDrag(card) {
+    const handle = card.querySelector('.f-drag');
+    if (!handle) return;
+    const save = async () => {
+      const order = [...body().querySelectorAll('.ac-card')].map((el) => el.dataset.acct);
+      if (!await saveAccountOrder(order)) accountsUpdated();
+    };
+    bindRowDrag(card, save);
+    handle.addEventListener('keydown', (e) => {
+      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      if (!moveRow(card, e.key === 'ArrowUp' ? -1 : 1)) return;
+      handle.focus();
+      save();
+    });
+  }
+
   async function renderAccountsList() {
     // Needed by accountCard() to decide whether a password account could sign in
     // instead. Fetched once per Settings session and cached in the module — the
@@ -1026,11 +1073,15 @@ const Settings = (() => {
     // failure is equally non-fatal: searchIndexRow() falls back to a bare
     // toggle. Re-read after a toggle so the figures move without a reload.
     if (!searchIndexInfo) searchIndexInfo = await API.searchIndex().catch(() => null);
-    body().innerHTML = `<div class="card-list">
-      ${allAccounts().map(accountCard).join('')}
+    const accounts = allAccounts();
+    const sortable = accounts.length > 1;
+    body().innerHTML = `${sortable ? `<p class="set-hint" style="margin:0 0 10px">${esc(I18n.t('Drag the ⠿ handle to change the order.'))}</p>` : ''}
+      <div class="card-list">
+      ${accounts.map((a) => accountCard(a, sortable)).join('')}
       </div>
       <p><button class="link-btn" id="ac-add">+ Add mail account</button></p>
-      <p class="set-hint">Passwords are stored encrypted on the server (AES-256-GCM). Disabling an account keeps it configured but pauses background sync and hides it from the sidebar and All inboxes — handy if a provider is temporarily misbehaving, without losing the setup. Account changes here (add, edit, enable/disable, remove) save immediately.</p>`;
+      <p class="set-hint">${esc(I18n.t('Passwords are stored encrypted on the server (AES-256-GCM). Changes on this page are saved immediately.'))}</p>`;
+    body().querySelectorAll('.ac-card').forEach(bindAccountDrag);
     document.getElementById('ac-add').addEventListener('click', () => {
       wizardTarget = null;
       // Record it here too, not just on .ac-edit below: without this, going
@@ -1108,8 +1159,15 @@ const Settings = (() => {
     body().querySelectorAll('.ac-toggle').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-acct]').dataset.acct;
       const a = state.accounts.find((x) => x.id === id);
-      await API.patchAccount(id, { disabled: !a.disabled });
-      await reloadAccounts();
+      if (!a.disabled && !await confirmDisable(a)) return;
+      b.disabled = true;
+      try {
+        await API.patchAccount(id, { disabled: !a.disabled });
+        await reloadAccounts();
+      } catch (e) {
+        toast(I18n.t('Could not change that') + ': ' + e.message, 6000);
+        b.disabled = false;
+      }
     }));
     body().querySelectorAll('.ac-index').forEach((b) => b.addEventListener('click', async () => {
       const id = b.closest('[data-acct]').dataset.acct;
@@ -1117,8 +1175,8 @@ const Settings = (() => {
       // Turning it OFF throws away work and disk, so it asks first; turning it
       // on costs nothing that isn't already on disk and is silently reversible.
       if (on && !await Dialog.confirm(
-        I18n.t('Stop searching inside this account\'s messages? The index is deleted; your mail and its cached content are untouched.'),
-        { title: I18n.t('Search inside messages'), okLabel: I18n.t('Turn off') },
+        I18n.t('Stop searching the text of the mails in this account? Only the word list kept for it on the server is deleted; your mails stay.'),
+        { title: I18n.t('Search the text of mails too'), okLabel: I18n.t('Turn off') },
       )) return;
       b.disabled = true;
       try {
@@ -2403,14 +2461,19 @@ const Settings = (() => {
     }
   }
 
-  /** Moves a row one place within its own account group and keeps the focus
-   * on it. Groups are never crossed: a filter's account is a property of the
-   * filter, changed in its editor, not something a drag should silently
-   * rewrite. */
-  function moveFilterRow(row, dir) {
+  /** Moves a row one place within its own list. */
+  function moveRow(row, dir) {
     const sibling = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
     if (!sibling) return false;
     row.parentElement.insertBefore(dir < 0 ? row : sibling, dir < 0 ? sibling : row);
+    return true;
+  }
+
+  /** …within its own account group, keeping the focus on it. Groups are never
+   * crossed: a filter's account is a property of the filter, changed in its
+   * editor, not something a drag should silently rewrite. */
+  function moveFilterRow(row, dir) {
+    if (!moveRow(row, dir)) return false;
     readFilterOrderFromDom();
     row.focus();
     return true;
@@ -2419,20 +2482,22 @@ const Settings = (() => {
   /* Drag-to-reorder, on a handle rather than the whole row: the row itself is
      a button that opens the filter, and on a phone a draggable row would eat
      the scroll. Pointer events (not the HTML5 drag-and-drop API, which touch
-     browsers don't fire at all) so mouse, pen and finger all work the same. */
-  let filterDrag = null; // {row, id, startY, y, moved, raf} while one is in progress
+     browsers don't fire at all) so mouse, pen and finger all work the same.
+     Shared by the filter list and the account cards. */
+  let rowDrag = null; // {row, onDrop, id, startY, y, moved, raf} while one is in progress
   const DRAG_EDGE = 56;  // px from the list's edge where it starts scrolling itself
   const DRAG_SPEED = 16; // px per frame at the very edge, tapering to 0 at DRAG_EDGE
 
-  function bindFilterDrag(row) {
+  /** `onDrop` runs once the row was let go of somewhere, with the DOM in the new order. */
+  function bindRowDrag(row, onDrop) {
     const handle = row.querySelector('.f-drag');
     if (!handle) return;
     handle.addEventListener('pointerdown', (e) => {
-      if (filterDrag || (e.button != null && e.button !== 0)) return;
+      if (rowDrag || (e.button != null && e.button !== 0)) return;
       // Stops the text selection a mouse drag would otherwise start, and the
       // long-press callout on touch.
       e.preventDefault();
-      filterDrag = { row, id: e.pointerId, startY: e.clientY, y: e.clientY, moved: false, raf: 0 };
+      rowDrag = { row, onDrop, id: e.pointerId, startY: e.clientY, y: e.clientY, moved: false, raf: 0 };
       row.classList.add('dragging');
       /* Bound to `document`, NOT to the handle: the swap below MOVES the row
          in the DOM, and moving an element releases the pointer capture it
@@ -2440,30 +2505,30 @@ const Settings = (() => {
          stops hearing about the drag the moment the first swap happens, which
          is exactly why a drag used to manage one place and then die. From
          `document` the events arrive whether capture survived or not. */
-      document.addEventListener('pointermove', onFilterDragMove);
-      document.addEventListener('pointerup', endFilterDrag);
-      document.addEventListener('pointercancel', endFilterDrag);
+      document.addEventListener('pointermove', onRowDragMove);
+      document.addEventListener('pointerup', endRowDrag);
+      document.addEventListener('pointercancel', endRowDrag);
       // Alt-tabbing mid-drag can swallow the pointerup, which would leave the
       // auto-scroll's animation loop running for the life of the page.
-      window.addEventListener('blur', endFilterDrag);
-      filterDrag.raf = requestAnimationFrame(filterDragScroll);
+      window.addEventListener('blur', endRowDrag);
+      rowDrag.raf = requestAnimationFrame(rowDragScroll);
     });
   }
 
-  function onFilterDragMove(e) {
-    if (!filterDrag || e.pointerId !== filterDrag.id) return;
+  function onRowDragMove(e) {
+    if (!rowDrag || e.pointerId !== rowDrag.id) return;
     e.preventDefault();
-    if (Math.abs(e.clientY - filterDrag.startY) > 3) filterDrag.moved = true;
-    filterDrag.y = e.clientY;
-    dragFilterTo(e.clientY);
+    if (Math.abs(e.clientY - rowDrag.startY) > 3) rowDrag.moved = true;
+    rowDrag.y = e.clientY;
+    dragRowTo(e.clientY);
   }
 
   /** Draws the row at the pointer and swaps it with whichever neighbour it has
    * moved past. Also driven by the auto-scroll below, where the list moves
    * under a finger that is holding still. */
-  function dragFilterTo(clientY) {
-    const { row } = filterDrag;
-    row.style.transform = `translateY(${clientY - filterDrag.startY}px)`;
+  function dragRowTo(clientY) {
+    const { row } = rowDrag;
+    row.style.transform = `translateY(${clientY - rowDrag.startY}px)`;
     const mid = row.getBoundingClientRect().top + row.offsetHeight / 2;
     for (const other of [...row.parentElement.children]) {
       if (other === row) continue;
@@ -2482,20 +2547,20 @@ const Settings = (() => {
       row.style.transform = '';
       const was = row.getBoundingClientRect().top;
       row.parentElement.insertBefore(row, below ? other.nextElementSibling : other);
-      filterDrag.startY += row.getBoundingClientRect().top - was;
-      row.style.transform = `translateY(${clientY - filterDrag.startY}px)`;
+      rowDrag.startY += row.getBoundingClientRect().top - was;
+      row.style.transform = `translateY(${clientY - rowDrag.startY}px)`;
       break;
     }
   }
 
   /** Scrolls the list when the pointer is held near its top or bottom edge, so
-   * a filter can be dragged somewhere that isn't on screen when the drag
+   * a row can be dragged somewhere that isn't on screen when the drag
    * starts — on a phone that is most of the list. */
-  function filterDragScroll() {
-    if (!filterDrag) return;
+  function rowDragScroll() {
+    if (!rowDrag) return;
     const el = body();
     const box = el.getBoundingClientRect();
-    const y = filterDrag.y;
+    const y = rowDrag.y;
     let step = 0;
     if (y < box.top + DRAG_EDGE) step = -DRAG_SPEED * Math.min(1, (box.top + DRAG_EDGE - y) / DRAG_EDGE);
     else if (y > box.bottom - DRAG_EDGE) step = DRAG_SPEED * Math.min(1, (y - box.bottom + DRAG_EDGE) / DRAG_EDGE);
@@ -2507,30 +2572,30 @@ const Settings = (() => {
         // The list moved under a stationary finger: the row's resting place
         // shifted by exactly that much, so re-base or it slides away from the
         // finger — and re-run the crossing test, since no pointermove will.
-        filterDrag.startY -= scrolled;
-        filterDrag.moved = true;
-        dragFilterTo(filterDrag.y);
+        rowDrag.startY -= scrolled;
+        rowDrag.moved = true;
+        dragRowTo(rowDrag.y);
       }
     }
-    filterDrag.raf = requestAnimationFrame(filterDragScroll);
+    rowDrag.raf = requestAnimationFrame(rowDragScroll);
   }
 
-  function endFilterDrag(e) {
+  function endRowDrag(e) {
     // `blur` has no pointerId at all and always ends the drag; a pointer event
     // only ends the drag it belongs to (a second finger elsewhere does not).
-    if (!filterDrag || (e && 'pointerId' in e && e.pointerId !== filterDrag.id)) return;
-    const { row, moved, raf } = filterDrag;
+    if (!rowDrag || (e && 'pointerId' in e && e.pointerId !== rowDrag.id)) return;
+    const { row, onDrop, moved, raf } = rowDrag;
     cancelAnimationFrame(raf);
-    filterDrag = null;
-    document.removeEventListener('pointermove', onFilterDragMove);
-    document.removeEventListener('pointerup', endFilterDrag);
-    document.removeEventListener('pointercancel', endFilterDrag);
-    window.removeEventListener('blur', endFilterDrag);
+    rowDrag = null;
+    document.removeEventListener('pointermove', onRowDragMove);
+    document.removeEventListener('pointerup', endRowDrag);
+    document.removeEventListener('pointercancel', endRowDrag);
+    window.removeEventListener('blur', endRowDrag);
     row.classList.remove('dragging');
     row.style.transform = '';
     // The list was re-rendered underneath the drag — nothing to read back.
     if (!moved || !row.isConnected) return;
-    readFilterOrderFromDom();
+    onDrop();
     // A mouse-up over the row it started on still produces a click, on the
     // row rather than the handle — which would open the filter that was
     // just dragged. Swallow that one click.
@@ -2559,7 +2624,7 @@ const Settings = (() => {
         }
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEditor(row.dataset.fid); }
       });
-      bindFilterDrag(row);
+      bindRowDrag(row, readFilterOrderFromDom);
     });
     body().querySelectorAll('.f-del').forEach((b) => b.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -2872,9 +2937,9 @@ const Settings = (() => {
    * Deliberately one flat view with no separate editor page, unlike Filters: a
    * rule is six fields, and a round trip through an editor to change "U-" to
    * "N-" would cost more than it explains. Order is moved with buttons rather
-   * than the Filters tab's drag handle — that is ~120 lines of tuned pointer
-   * handling wired to .f-drag, and generalising it to earn a second user would
-   * put a working interaction at risk for a list that holds a handful of rows.
+   * than the Filters tab's drag handle (bindRowDrag): the list can be filtered
+   * by the search box, and a drag between rows that hides others says nothing
+   * about where among those the rule should go.
    */
 
   let subjectRules = [];

@@ -2328,8 +2328,13 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   color: var(--text-dim); padding: 2px 4px; line-height: 1; letter-spacing: -2px;
 }
 .f-drag:hover { color: var(--text); }
-.f-row.dragging { opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.35); position: relative; z-index: 2; cursor: grabbing; }
-.f-row.dragging .f-drag { cursor: grabbing; }
+.f-row.dragging, .ac-card.dragging { opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.35); position: relative; z-index: 2; cursor: grabbing; }
+.f-row.dragging .f-drag, .ac-card.dragging .f-drag { cursor: grabbing; }
+/* Tall and full of text: see-through, it would mix with the card below it. */
+.ac-card.dragging { opacity: 1; background: var(--surface); }
+.f-drag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+/* A finger needs more than the glyph; the margin keeps the row as it was. */
+@media (pointer: coarse) { .ac-card .f-drag { padding: 12px 14px; margin: -12px -8px -12px -14px; } }
 /* The Filters tab renders straight into .modal-body, not into a .card — and
    the flex that lays a `.row` out is scoped to `.card .row`, so these two bars
    need their own. Save sits bottom-right under the whole list (and everything

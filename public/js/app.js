@@ -768,12 +768,13 @@ function allAccounts() {
  * "Move up" / "Move down" in each account's menu (showAccountMenu). This used
  * to be a separate edit mode behind a ↕ button next to Compose; with the
  * accounts drawn as stacks that each carry their own menu button, one step per
- * choice is easier to find than a mode, and it saves at once. */
+ * choice is easier to find than a mode, and it saves at once. Settings › Mail
+ * accounts has the same order to drag (settings.js#bindAccountDrag). */
 
 /** The full order to save, given `activeIds` — the ids of the rows actually on
  * screen, in the order they're now shown.
  *
- * Reorder mode only ever shows ACTIVE accounts, so a disabled one has no row to
+ * The sidebar only ever shows ACTIVE accounts, so a disabled one has no row to
  * drag and no say in the new sequence. Rather than sweeping those to the end
  * (which silently threw away a position the user had deliberately set, so
  * re-enabling the account left it stranded at the bottom), each keeps the exact
@@ -798,9 +799,26 @@ function mergedAccountOrder(activeIds) {
   return out;
 }
 
-/** Moves one account a step up (-1) or down (+1) among the visible ones and
- *  saves the new order straight away. Optimistic: the sidebar moves first, and
- *  goes back if the server refuses. */
+/** Saves a complete account order straight away. Optimistic: everything that
+ *  lists accounts follows at once, and goes back if the server refuses.
+ *  Resolves to whether it was saved. */
+async function saveAccountOrder(next) {
+  const before = state.settings.accountOrder;
+  state.settings.accountOrder = next;
+  renderAccounts();
+  try {
+    await saveServerSettings({ accountOrder: next });
+    return true;
+  } catch (e) {
+    // Unless a newer order has replaced this one meanwhile.
+    if (state.settings.accountOrder === next) state.settings.accountOrder = before;
+    renderAccounts();
+    toast('Could not save order: ' + e.message, 5000);
+    return false;
+  }
+}
+
+/** Moves one account a step up (-1) or down (+1) among the visible ones. */
 async function moveAccount(id, delta) {
   // Works purely on the visible rows; mergedAccountOrder folds the result back
   // into the full order, disabled accounts included.
@@ -809,17 +827,7 @@ async function moveAccount(id, delta) {
   const j = i + delta;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  const before = state.settings.accountOrder;
-  const next = mergedAccountOrder(ids);
-  state.settings.accountOrder = next;
-  renderAccounts();
-  try {
-    await saveServerSettings({ accountOrder: next });
-  } catch (e) {
-    state.settings.accountOrder = before;
-    renderAccounts();
-    toast('Could not save order: ' + e.message, 5000);
-  }
+  await saveAccountOrder(mergedAccountOrder(ids));
 }
 
 /** The two reorder entries for an account's menu, in the shared menu format

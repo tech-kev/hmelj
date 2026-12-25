@@ -400,7 +400,7 @@ const Compose = (() => {
   function openFromPicker() {
     FromPicker.open({
       anchor: document.getElementById('c-from'),
-      identities, accounts: state.accounts || [],
+      identities, accounts: allAccounts(),
       current: { identityId: currentIdentity().id, fromAddress: fromAliasAddress() || '', fromName: fromAliasName() || '' },
       onPick: setFrom,
     });
