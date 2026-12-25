@@ -6642,9 +6642,28 @@ function setSelectMode(on) {
   renderList();
 }
 
+/** The keys of the rows on this page that `pick` accepts (all, with no test).
+ *  Never `flatMap(rowKeys)`: that hands rowKeys the row's index as its mailbox,
+ *  and in the folder of a single account no row would match its own key. */
+function pageRowKeys(pick = null) {
+  return state.messages.filter((m) => !pick || pick(m)).flatMap((m) => rowKeys(m));
+}
+
+/** The selection follows the list: a search, another page or mail that has
+ *  left the folder takes its rows out of it, so nothing is acted on that is
+ *  not on screen. With the whole list chosen, whatever comes in is ticked. */
+function syncSelectionToList() {
+  if (!state.selectMode) return;
+  const keys = pageRowKeys();
+  if (state.selectAllList && state.selectAllList === listSignature()) { state.selected = new Set(keys); return; }
+  state.selectAllList = null;
+  const here = new Set(keys);
+  for (const k of [...state.selected]) if (!here.has(k)) state.selected.delete(k);
+}
+
 /** Keeps the "X selected" count current — called on every selection change. */
 function updateSelectToolbar() {
-  const pageKeys = state.messages.flatMap(rowKeys);
+  const pageKeys = pageRowKeys();
   const pageAll = pageKeys.length > 0 && pageKeys.every((k) => state.selected.has(k));
   // Unticking a single row means it is no longer "everything in the list".
   if (state.selectAllList && (!pageAll || state.selectAllList !== listSignature())) state.selectAllList = null;
@@ -6694,7 +6713,7 @@ function paintSelectAllBanner(pageAll, all) {
  *  selection, not an addition to the last one, the way Gmail's are. */
 function selectWhere(pick) {
   state.selectAllList = null;
-  state.selected = new Set(state.messages.filter((m) => !pick || pick(m)).flatMap(rowKeys));
+  state.selected = new Set(pageRowKeys(pick));
   updateSelectToolbar(); renderList();
 }
 
@@ -7430,6 +7449,7 @@ function renderList() {
   if (state.currentFolder === TODAY_FOLDER || state.currentFolder === ATTACH_FOLDER) return;
   // The calendar draws itself into its own pane; renderList has nothing to do.
   if (inCalendar()) return;
+  syncSelectionToList();
   const ul = $('#msg-list');
   Returned.columnsHome();
   ul.innerHTML = '';
@@ -7601,6 +7621,7 @@ function patchList() {
   Returned.unframe(ul);
   const sorted = sortMessages(state.messages);
   if (!sorted.length || !listPainted) { renderList(); return; }
+  syncSelectionToList();
   const existing = new Map($$('#msg-list > li[data-key]').map((li) => [li.dataset.key, li]));
   // Day headings are keyed by their group, so a heading that stays on screen
   // is the same element and is moved rather than rebuilt.
