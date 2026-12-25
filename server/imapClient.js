@@ -882,7 +882,7 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
 
     const messages = [];
     if (pageUids.length) {
-      for await (const msg of c.fetch(pageUids, { uid: true, envelope: true, flags: true, size: true, bodyStructure: true, internalDate: true, headers: ['from', 'to', 'subject', 'date', 'references'] }, { uid: true })) {
+      for await (const msg of c.fetch(pageUids, ENVELOPE_FETCH, { uid: true })) {
         messages.push(await toEnvelope(msg));
       }
     }
@@ -944,6 +944,22 @@ async function toEnvelope(msg) {
   };
 }
 
+// What toEnvelope() reads.
+const ENVELOPE_FETCH = { uid: true, envelope: true, flags: true, size: true, bodyStructure: true, internalDate: true, headers: ['from', 'to', 'subject', 'date', 'references'] };
+
+/** listMessages' rows for exactly these uids. One that has left the folder is
+ *  simply missing. */
+export async function getEnvelopes(path, uids) {
+  if (!uids.length) return [];
+  return withMailbox(path, async (c) => {
+    const messages = [];
+    await changing(c, async () => {
+      for await (const msg of c.fetch(uids, ENVELOPE_FETCH, { uid: true })) messages.push(await toEnvelope(msg));
+    });
+    return messages;
+  }, true, GIVEN);
+}
+
 /**
  * Cheap incremental check for mail newer than the highest UID already
  * cached — used by the background poller on every tick after a folder's
@@ -966,7 +982,7 @@ export async function listNewMessages(path, sinceUid) {
     const uids = (found || []).filter((u) => u > sinceUid); // some servers include sinceUid itself when it's the last UID in the mailbox
     if (!uids.length) return [];
     const messages = [];
-    for await (const msg of c.fetch(uids, { uid: true, envelope: true, flags: true, size: true, bodyStructure: true, internalDate: true, headers: ['from', 'to', 'subject', 'date', 'references'] }, { uid: true })) {
+    for await (const msg of c.fetch(uids, ENVELOPE_FETCH, { uid: true })) {
       messages.push(await toEnvelope(msg));
     }
     ilog.debug(`listNewMessages ${path}: sinceUid=${sinceUid} found=${messages.length} (${Date.now() - t0}ms)`);

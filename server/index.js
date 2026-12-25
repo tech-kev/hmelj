@@ -3148,12 +3148,14 @@ app.delete('/api/trusted-senders/:address', (req, res) => {
 app.get('/api/filters', (req, res) => res.json(store.getFilters()));
 app.put('/api/filters', (req, res) => res.json(store.saveFilters(req.body || [])));
 app.post('/api/filters/run', wrap(async (req, res) => {
-  const { folder = 'INBOX', filterIds } = req.body || {};
+  const { folder = 'INBOX', filterIds, all = false } = req.body || {};
   // Anything but a list must not turn into "all of them": somebody who unticked
   // filters would have them run after all.
   if (filterIds != null && !(Array.isArray(filterIds) && filterIds.every((id) => typeof id === 'string'))) {
     return res.status(400).json({ error: 'filterIds must be a list' });
   }
+  // Not the newest 200 but every message there: a task of its own.
+  if (all) return res.status(202).json(bulkJobs.startFilters({ folder: String(folder), filterIds: filterIds ?? null }));
   const result = await runFilters(folder, { only: filterIds ?? null });
   // Same cache maintenance the interactive move route does, for the same
   // reason: filters.js moves messages on the mail server but owns no cache, so

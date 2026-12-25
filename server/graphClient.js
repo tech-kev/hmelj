@@ -437,9 +437,9 @@ async function idsIn(folderId, { filter = '', cap = 5000 } = {}) {
  * midnight of the chosen day, which makes the two agree: everything delivered
  * before that day starts.
  */
-export async function findOlderThan(path, before) {
+export async function findOlderThan(path, before, { cap } = {}) {
   const id = await resolveFolderId(path);
-  return idsIn(id, { filter: `receivedDateTime lt ${new Date(before).toISOString()}` });
+  return idsIn(id, { filter: `receivedDateTime lt ${new Date(before).toISOString()}`, cap });
 }
 
 export async function emptyFolder(path) {
@@ -657,6 +657,13 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
   glog.debug(`listMessages ${path} page ${page}: ${messages.length}/${total} (${Date.now() - t0}ms)`);
   // `more`: a search page filtered down to nothing is not the end of the results.
   return { total, page, pageSize, messages, ...(more ? { more } : {}) };
+}
+
+/** imapClient.js#getEnvelopes' contract. A move gives a message a new id, so
+ *  one that has left the folder answers 404. */
+export async function getEnvelopes(path, uids) {
+  const bodies = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
+  return bodies.filter(Boolean).map(toGraphEnvelope);
 }
 
 // How many of the newest messages listNewMessages re-reads. Same size and same

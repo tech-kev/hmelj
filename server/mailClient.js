@@ -71,6 +71,7 @@ export async function listMessages(path, opts = {}) {
   };
 }
 
+export const getEnvelopes = (...a) => client().getEnvelopes(...a);
 export const listNewMessages = (...a) => client().listNewMessages(...a);
 // Only an IMAP or JMAP scan ever finds a List-Unsubscribe header in the first
 // place (see the scanMessages of the other two), so only those have this one.

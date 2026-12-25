@@ -35,6 +35,12 @@ const Tasks = (() => {
   /* ---------- words ---------- */
 
   const box = (path) => (/^inbox$/i.test(path || '') ? I18n.t('Inbox') : path || '');
+  /** As the folder list calls it ("Archiv"), once that is loaded. */
+  const nameIn = (accountId, path) => {
+    const list = folderCache.get(accountId) || [];
+    const f = list.find((x) => x.path === path);
+    return f ? folderPathLabel(f, list) : box(path);
+  };
   const isUnread = (p) => (p.remove || []).includes('\\Seen');
   function title(job) {
     const p = job.params || {};
@@ -44,6 +50,7 @@ const Tasks = (() => {
       if (p.senders === 1 && p.name) return tr(del ? 'Unsubscribe from {name} and delete the mail' : 'Unsubscribe from {name}', { name: p.name });
       return tr(del ? 'Unsubscribe from {n} newsletters and delete their mail' : 'Unsubscribe from {n} newsletters', { n: num(p.senders || job.total) });
     }
+    if (job.type === 'filters') return tr('Run filters over “{folder}”', { folder: nameIn(job.accountId, p.folder) });
     if (p.undo) return tr('Put {n} messages back', { n });
     if (p.whole) return tr('Empty the folder “{folder}”', { folder: box(p.folder) });
     if (p.senders === 1 && p.name) return tr(p.op === 'move' ? 'Archive the mail of {name}' : 'Delete the mail of {name}', { name: p.name });
@@ -67,20 +74,34 @@ const Tasks = (() => {
     ].filter(Boolean).join(' · ');
   }
 
+  /** What the filters did: "312 moved · 4 deleted". Whatever else they changed
+   *  (stars, read marks, copies) is only in the first number. */
+  function filtered(job) {
+    const only = (job.moved || 0) + (job.deleted || 0) === job.matched;
+    return [
+      job.matched && !only ? tr('{n} affected', { n: num(job.matched) }) : '',
+      job.moved ? tr('{n} moved', { n: num(job.moved) }) : '',
+      job.deleted ? tr('{n} deleted', { n: num(job.deleted) }) : '',
+      job.failed ? tr('{n} failed', { n: num(job.failed) }) : '',
+    ].filter(Boolean).join(' · ');
+  }
+
   const progressOf = (j) => (j.total ? Math.min(100, Math.round((((j.done || 0) + (j.failed || 0)) / j.total) * 100)) : null);
 
   function subline(job) {
-    const count = tr('{n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) });
+    const filters = job.type === 'filters';
+    const count = tr(filters ? '{n} of {total} checked' : '{n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) });
     if (job.status === 'queued') return I18n.t('Waiting for the task before it');
     if (job.status === 'running') {
       const head = job.cancelling ? I18n.t('Stopping…') : (job.total ? count : I18n.t('Preparing…'));
-      const rest = job.type === 'unsubscribe' ? outcome(job) : (job.failed ? tr('{n} failed', { n: num(job.failed) }) : '');
+      const rest = job.type === 'unsubscribe' ? outcome(job) : filters ? filtered(job) : (job.failed ? tr('{n} failed', { n: num(job.failed) }) : '');
       return [head, rest].filter(Boolean).join(' · ');
     }
     const result = job.type === 'unsubscribe' ? outcome(job)
+      : filters ? (job.total ? [tr('{n} checked', { n: num((job.done || 0) + (job.failed || 0)) }), filtered(job) || I18n.t('no message matched')].join(' · ') : '')
       : [job.done ? tr('{n} done', { n: num(job.done) }) : '', job.failed ? tr('{n} failed', { n: num(job.failed) }) : ''].filter(Boolean).join(' · ');
     const undone = job.undone ? I18n.t('Undone') : '';
-    if (job.status === 'cancelled') return [tr('Stopped after {n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) }), job.type === 'unsubscribe' ? result : '', undone].filter(Boolean).join(' · ');
+    if (job.status === 'cancelled') return [tr('Stopped after {n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) }), job.type === 'unsubscribe' ? result : filters ? filtered(job) : '', undone].filter(Boolean).join(' · ');
     if (job.status === 'interrupted') return [I18n.t('Interrupted by a server restart'), count, undone].filter(Boolean).join(' · ');
     if (job.status === 'failed') return [I18n.t('Failed'), job.error ? I18n.t(job.error) : '', result, undone].filter(Boolean).join(' · ');
     return [result || I18n.t('Nothing to do'), undone].filter(Boolean).join(' · ');
@@ -107,6 +128,7 @@ const Tasks = (() => {
     if (panelOpen) return;
     const tail = needsYou(job) || job.type === 'unsubscribe';
     if (job.status === 'cancelled') return toast(I18n.t('Task stopped'), 5000, () => open(job.id), I18n.t('Show'));
+    if (job.type === 'filters' && !tail) return toast(`${title(job)} — ${subline(job)}`, 9000, ...(job.undoable ? [() => undo(job.id), I18n.t('Undo')] : []));
     if (job.undoable && !tail) return toast(`${title(job)} — ${I18n.t('Done')}`, 9000, () => undo(job.id), I18n.t('Undo'));
     if (job.type === 'unsubscribe') return toast(subline(job), 9000, () => open(job.id), I18n.t('Show'));
     if (tail) return toast(`${title(job)} — ${subline(job)}`, 9000, () => open(job.id), I18n.t('Show'));
