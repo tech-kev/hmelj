@@ -99,6 +99,7 @@ import * as holidays from './holidays.js';
 import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as mailIndex from './mailIndex.js';
+import * as archiveSuggestions from './archiveSuggestions.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
 import {
@@ -3317,6 +3318,56 @@ app.post('/api/filters/run', wrap(async (req, res) => {
     }
   }
   res.json(result);
+}));
+
+// ---------- folders for the Archive, suggested from who writes here ----------
+app.get('/api/archive-suggestions', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  res.set('Cache-Control', 'no-store');
+  if (!config.cacheEnabled) return res.json({ archive: null, groups: [], people: 0 });
+  res.json(archiveSuggestions.suggestions(currentUser().userKey, acc, {
+    filters: store.getFilters(), ownAddresses: [acc.email, ...store.getIdentities().map((i) => i.email)],
+  }));
+}));
+
+/** Makes the chosen folders (where they are missing) and a filter for each. With
+ *  `sort` the new filters then go through what lies in the Archive already. */
+app.post('/api/archive-suggestions', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  const archive = acc.archiveFolder;
+  if (!archive || archive.toUpperCase() === 'INBOX') return res.status(400).json({ error: 'This account has no Archive folder' });
+  const folders = config.cacheEnabled ? cache.getFolders(currentUser().userKey, acc.id) : await imap.listFolders();
+  const delimiter = folders.find((f) => f.delimiter)?.delimiter || '/';
+  const choices = archiveSuggestions.readChoices(req.body?.items, { archive, delimiter, folders });
+  const there = new Set(folders.map((f) => f.path));
+  const made = [];
+  const failed = [];
+  const fresh = [];
+  for (const c of choices) {
+    try {
+      if (!there.has(c.folder)) {
+        await assertNewFolderPath(c.folder);
+        await imap.createFolder(c.folder);
+        there.add(c.folder);
+        made.push(c.folder);
+      }
+      fresh.push(archiveSuggestions.filterOf(c, { id: crypto.randomUUID(), accountId: acc.id }));
+    } catch (e) {
+      // One folder the server will not have must not cost the others.
+      log.warn(`Could not create the suggested folder "${c.folder}":`, e.message);
+      failed.push({ name: c.name, error: e.message });
+    }
+  }
+  if (made.length) await refreshFolderCache();
+  // Read now, not before the folders were made: that can take a while, and a filter
+  // saved meanwhile must not be lost.
+  const filters = fresh.length ? store.saveFilters([...store.getFilters(), ...fresh]) : store.getFilters();
+  let job = null;
+  if (req.body?.sort && fresh.length) {
+    try { job = bulkJobs.startFilters({ folder: archive, filterIds: fresh.map((f) => f.id) }); } catch (e) { failed.push({ name: '', error: e.message }); }
+  }
+  if (made.length) events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
+  res.json({ filters, made, added: fresh.length, failed, job });
 }));
 
 // ---------- notification scheduler: holiday calendar ----------

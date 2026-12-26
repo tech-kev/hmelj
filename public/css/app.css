@@ -2361,6 +2361,38 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    the left and Save on the right, above the filter being edited. */
 .f-footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 16px; }
 .f-editor-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+/* Folders for the Archive, by sender (settings.js#renderSuggest). */
+#f-suggest { display: inline-flex; align-items: center; gap: 6px; margin-left: 14px; }
+#f-suggest svg { width: 16px; height: 16px; }
+.sf-title { margin: 0 0 6px; font-size: calc(16px * var(--ui-scale)); }
+.sf-account { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+.sf-note { margin: 12px 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+.sf-list { margin-top: 12px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.sf-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; cursor: pointer; }
+.sf-row + .sf-row { border-top: 1px solid var(--border); }
+.sf-row:hover, .sf-row.picked { background: var(--hover); }
+.sf-pick { flex: none; width: 18px; height: 18px; }
+.sf-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+#settings-body .sf-name { flex: 0 1 220px; width: auto; min-width: 0; }
+.sf-from { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+.sf-side { flex: none; text-align: right; font-size: calc(12.5px * var(--ui-scale)); }
+.sf-side b { display: block; font-weight: 600; }
+.sf-state { color: var(--text-dim); }
+.sf-done { margin-top: 14px; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+.sf-done summary { cursor: pointer; }
+.sf-done p { margin: 6px 0 0 16px; }
+.sf-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 16px; margin-top: 14px; padding: 12px 0; background: var(--surface); box-shadow: 0 24px 0 0 var(--surface); }
+.f-suggest { margin: 8px 0 0; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); }
+.f-suggest[hidden], .sf-foot [hidden] { display: none; }
+@media (max-width: 900px) {
+  #f-suggest { margin: 8px 0 0; min-height: 44px; }
+  .sf-main { flex-direction: column; align-items: stretch; gap: 4px; }
+  #settings-body .sf-name { flex: none; width: 100%; }
+  .sf-row { padding: 10px 12px; }
+  .sf-foot .send-btn { width: 100%; min-height: 44px; }
+  .sf-foot { background: var(--bg); box-shadow: 0 calc(24px + var(--sab, 0px)) 0 0 var(--bg); }
+  .sf-list { background: var(--surface); }
+}
 
 /* Settings > Subject (settings.js#renderSubject). Almost everything there
    reuses .card / .card .row / .mini-toggle / .f-footer; only these two are its
