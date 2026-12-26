@@ -23,6 +23,7 @@
 import * as imap from './mailClient.js';
 import * as cache from './cache.js';
 import * as sync from './sync.js';
+import * as mailIndex from './mailIndex.js';
 import * as uidValidity from './uidValidity.js';
 import * as archiveRules from './archiveRules.js';
 import { noteFiled } from './filters.js';
@@ -118,6 +119,7 @@ export async function sweepFolder({ uKey, acctId, folder, target, before }) {
       sync.noteLocalWrite(uKey, acctId, folder);
       sync.noteLocalWrite(uKey, acctId, to);
       cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, part));
+      mailIndex.soon(acctId, to);
     }
     return res;
   };

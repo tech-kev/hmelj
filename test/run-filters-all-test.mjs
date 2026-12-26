@@ -21,7 +21,10 @@ const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m, `expected
 
 const USER = 'me@test.local', PASS = 'geheim', DAY = 86400e3;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-filterall-'));
-const imap = await startImap({ user: USER, pass: PASS });
+// A server that announces WITHIN, as Dovecot does: ImapFlow then turns "before next
+// year" into "OLDER 0", which Dovecot refuses and this one does not know either.
+const within = (server) => server.registerCapability('WITHIN');
+const imap = await startImap({ user: USER, pass: PASS, plugins: [within] });
 const smtp = await startSmtp();
 const graph = await startMockGraph(await freePort());
 const oauth = await startMockOAuth(await freePort());

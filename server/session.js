@@ -597,10 +597,11 @@ export function currentUser() {
  * imapClient.js's connection pool pick a per-account second connection when
  * the account has opted into one (see accounts.js#allowSecondConnection) —
  * omitted/anything else keeps whatever purpose was already in the ambient
- * context (undefined for a normal interactive request). */
-export function runWithAccount(accountId, fn, { purpose } = {}) {
+ * context (undefined for a normal interactive request). A 'search' also brings
+ * its `lane` and `signal`, see imapClient.js#searchLane. */
+export function runWithAccount(accountId, fn, { purpose, ...more } = {}) {
   const u = currentUser();
-  return als.run({ ...u, accountId, ...(purpose ? { purpose } : {}) }, fn);
+  return als.run({ ...u, accountId, ...(purpose ? { purpose } : {}), ...more }, fn);
 }
 
 /**

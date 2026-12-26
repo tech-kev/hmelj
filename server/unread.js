@@ -20,6 +20,7 @@
 // One function, server-side, fixes all four. It reads the SQLite folder
 // cache only (no IMAP round trip), so it's cheap enough to call on every
 // mutation and to embed in every SSE broadcast.
+import * as mailIndex from './mailIndex.js';
 import * as cache from './cache.js';
 import * as accounts from './accounts.js';
 import * as accountOverrides from './accountOverrides.js';
@@ -180,12 +181,13 @@ export function savedSearchUnreadFor(viewerKey, accountList) {
         for (const acc of wanted) {
           const oKey = ownerKeyFor(acc, viewerKey);
           for (const path of resolveFolders(inTerms, cache.getFolders(oKey, acc.id), acc).paths) {
-            // Archive, Drafts, Spam and Trash are never cached; opening the search
-            // asks the server for them, a badge doesn't. With none of its folders
+            // Archive, Drafts, Spam and Trash are only in the search index; until it
+            // has them, opening the search asks the server and a badge doesn't. With none of its folders
             // cached there is no number to show, as for a body: term above.
-            if (!cache.hasSyncedBefore(oKey, acc.id, path)) continue;
+            const fromIndex = mailIndex.answers(oKey, acc.id, path, q);
+            if (!fromIndex && !cache.hasSyncedBefore(oKey, acc.id, path)) continue;
             counted++;
-            total += cache.queryFolder(oKey, acc.id, path, { q, unreadOnly: true, flaggedOnly, indexed: !!acc.searchIndex, countOnly: true }).total;
+            total += cache.queryFolder(oKey, acc.id, path, { fromIndex, q, unreadOnly: true, flaggedOnly, indexed: !!acc.searchIndex, countOnly: true }).total;
           }
         }
         if (counted) out[s.id] = total;
@@ -199,16 +201,19 @@ export function savedSearchUnreadFor(viewerKey, accountList) {
         const acc = active.find((a) => a.id === s.accountId);
         if (!acc) continue;
         if (q && !cache.bodySearchServable(q, [acc])) continue;
-        out[s.id] = cache.queryFolder(ownerKeyFor(acc, viewerKey), acc.id, s.folder || 'INBOX', {
-          q, unreadOnly: true, flaggedOnly, indexed: !!acc.searchIndex, countOnly: true,
+        const oKey = ownerKeyFor(acc, viewerKey);
+        const path = s.folder || 'INBOX';
+        out[s.id] = cache.queryFolder(oKey, acc.id, path, {
+          fromIndex: mailIndex.answers(oKey, acc.id, path, q), q, unreadOnly: true, flaggedOnly, indexed: !!acc.searchIndex, countOnly: true,
         }).total;
         continue;
       }
       if (q && !cache.bodySearchServable(q, active)) continue;
       let total = 0;
+      const fromIndex = mailIndex.answersAll(groups, q);
       for (const [groupKey, groupAccounts] of groups) {
         total += cache.queryUnified(groupKey, groupAccounts, {
-          box: 'inbox', q, unreadOnly: true, flaggedOnly, mutedPairs, countOnly: true,
+          box: 'inbox', q, unreadOnly: true, flaggedOnly, mutedPairs, countOnly: true, fromIndex,
         }).total;
       }
       out[s.id] = total;

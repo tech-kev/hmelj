@@ -141,7 +141,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Select mode** (click the avatar, Ctrl+click a row, Shift+click for a whole run, or select by read/unread/star, a page or the whole list), swipe gestures, right-click menus, undo on destructive actions — including deleting or moving a whole selection
 - **Attachments** — preview overlay for images/PDF/audio/video and Word/Excel documents, or *Download all* as one zip
 - **Search options** — a form behind the slider icon in the search box, with sender, subject, size, date and folder, that writes the query for you
-- **Search** with Gmail-style syntax — `from:`, `-word`, `"phrase"`, `is:starred`, `has:attachment` and `filetype:pdf` — cached-first with a one-click *Search everywhere*
+- **Search** with Gmail-style syntax — `from:`, `-word`, `"phrase"`, `is:starred`, `has:attachment` and `filetype:pdf` — subject, sender and recipients of your whole mailbox at once, from an index Hmelj keeps itself, with a one-click *Search everywhere* for the text of the mails
 - **Search the text of mails too** — an optional local full-text index, per account, that answers `body:` in milliseconds; accented and unaccented spellings match each other
 - **Saved searches** — pin a question to the sidebar with its own unread count; opening one re-runs it, so it is never stale
 - **Snooze** — the message really moves into a `Snoozed` folder and comes back when you asked, marked unread, optionally with a calendar reminder for the same moment. There it stands in a section of its own above the list, on every device, until you tick it off, star it or file it away. A missed wake-up still fires when the server is back

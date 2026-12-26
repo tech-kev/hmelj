@@ -73,6 +73,9 @@ const state = {
   // genuinely differ: a body: term is answered live even at 'folder' scope. Only
   // this one is safe to describe to the user (searchScopeRow).
   searchScopeUsed: null,
+  // {done, of} (folders) while a search is running, else null. state.messages then
+  // holds what has been found so far.
+  searching: null,
   unreadOnly: false,
   // Toolbar's ★ (#btn-starred-only). Per-tab like unreadOnly, not a stored setting:
   // it narrows the list only, so unlike showMuted below there's nothing computed
@@ -5370,6 +5373,10 @@ function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
 // time it resolves and must never overwrite what that newer call already painted, or
 // display briefly "corrects itself" backwards to older results a moment later.
 let loadMessagesSeq = 0;
+// The search under way. Asking for anything else calls it off, so the mail server is
+// not kept busy with a question nobody is waiting for.
+let runningSearch = null;
+let searchedView = null; // what the rows of the last search answered
 
 /** The page on screen is gone — its last message was deleted, here or on
  *  another device — while the list still has earlier ones: turns state.page to
@@ -5383,6 +5390,9 @@ function stepBackToLastPage(data) {
 }
 
 async function loadMessages() {
+  runningSearch?.abort();
+  runningSearch = null;
+  state.searching = null;
   ViewUrl.sync(); // a page, a filter or a search: they all end up here
   // The calendar owns the whole content area and fetches its own data. Checked
   // before the no-mailbox guard below, deliberately: a calendar does not need a
@@ -5404,13 +5414,23 @@ async function loadMessages() {
   const seq = ++loadMessagesSeq;
   const view = listView();
   const ul = $('#msg-list');
+  const searchView = state.query ? `${view}\u0000${state.searchScope}` : null;
+  if (searchView) {
+    runningSearch = new AbortController();
+    state.searching = { done: 0, of: 0 };
+    // Another question: whatever repaints the list meanwhile must not bring back the
+    // rows from before, they would pass for results.
+    if (searchView !== searchedView) { state.messages = []; state.total = 0; state.returnedTotal = 0; state.covered = null; }
+  }
+  searchedView = searchView;
+  const live = searchView ? { signal: runningSearch.signal, onPartial: (part) => { if (seq === loadMessagesSeq) { clearTimeout(loadingTimer); paintPartial(part, view); } } } : undefined;
   // Don't clear+repaint "Loading…" immediately — instantly wiping the previous
   // folder's rows on every switch produced a jarring white blink even for
   // responses that came back in well under a second. Only show it once the
   // request has actually been in flight for a bit, and only if nothing newer
   // has superseded this call by then.
   const loadingTimer = setTimeout(() => {
-    if (seq === loadMessagesSeq) ul.innerHTML = listLoadingHtml();
+    if (seq === loadMessagesSeq) ul.innerHTML = state.searching ? searchingHtml() : listLoadingHtml();
   }, 150);
   // The views below paint themselves and return, so they get here what the mail
   // list gets further down: a new view starts at its top.
@@ -5436,9 +5456,9 @@ async function loadMessages() {
   try {
     if (state.currentAccount === 'all') {
       const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam(), sort: listSort() });
+      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam(), sort: listSort(), live });
     } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort() });
+      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort(), live });
     }
   } catch (e) {
     // api.js has already tried the offline cache for this exact request; an
@@ -5458,6 +5478,15 @@ async function loadMessages() {
     if (!data) {
       clearTimeout(loadingTimer);
       if (seq !== loadMessagesSeq) return; // superseded — a newer call already owns the view
+      const found = !!state.searching && state.messages.length > 0;
+      state.searching = null;
+      if (found) { // what came in before it broke off is still worth having
+        state.searchGaps = { cutOff: e.message };
+        const top = ul.scrollTop;
+        renderList();
+        ul.scrollTop = top;
+        return;
+      }
       ul.innerHTML = listErrorHtml(e.message);
       return;
     }
@@ -5465,6 +5494,8 @@ async function loadMessages() {
   clearTimeout(loadingTimer);
   if (seq !== loadMessagesSeq) return; // superseded while this fetch was in flight — discard, don't paint stale data over newer
   if (stepBackToLastPage(data)) return loadMessages();
+  const painted = !!state.searching && state.messages.length > 0;
+  state.searching = null;
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   state.total = data.total;
@@ -5478,20 +5509,51 @@ async function loadMessages() {
   // server/index.js. Empty on every ordinary search.
   state.searchGaps = {
     filenames: data.notSearched, sizes: data.notSearchedSize, folders: data.unknownFolders, incomplete: data.incomplete,
+    notAnswered: data.notAnswered, indexing: data.indexing,
   };
   // Before the first paint, so a row's ✎ is there from the start rather than
   // appearing a moment later — it is one small request against a table with one
   // entry per open draft.
   await refreshDraftState();
   if (seq !== loadMessagesSeq) return;
+  const top = ul.scrollTop;
   renderList();
   renderPager(data);
+  if (painted) ul.scrollTop = top; // someone is reading the results already
   scrollListToTopOnNavigation();
   if (state.settings.runFiltersOnLoad && state.currentAccount !== 'all' && state.currentFolder === 'INBOX' && state.page === 1) {
     API.runFilters('INBOX').then((r) => { if (r.matched) { toast(`Filters applied to ${r.matched} message(s)`); loadMessages(); loadFolders(); } }).catch(() => {});
   }
 }
 
+
+/** The line that says how far a running search has got. */
+function searchingText() {
+  const { done, of } = state.searching || {};
+  return of > 1 ? I18n.t('Searching… {done} of {of} folders').replace('{done}', done).replace('{of}', of) : I18n.t('Searching…');
+}
+const searchingHtml = () => listLoadingHtml(searchingText());
+
+/** What a search has found so far. In place, so that rows can be opened and scrolled
+ *  while more of them come in. */
+function paintPartial(part, view) {
+  const ul = $('#msg-list');
+  const first = !state.messages.length;
+  const same = !first && messagesSignature(part.messages) === messagesSignature(state.messages);
+  state.searching = part.progress || { done: 0, of: 0 };
+  state.messages = keepOpenRow(part.messages, view);
+  messagesView = view;
+  state.total = part.total;
+  state.returnedTotal = 0;
+  state.listPending = 0;
+  state.listLocal = false;
+  if (!state.messages.length) ul.innerHTML = searchingHtml();
+  else if (first || !$('.search-progress', ul)) { renderList(); scrollListToTopOnNavigation(); }
+  else {
+    $('.search-progress > span:last-child', ul).textContent = searchingText();
+    if (!same) patchList();
+  }
+}
 
 /* ---------- background sync status ----------
  * The server polls IMAP on its own now (server/sync.js); this just asks it
@@ -5641,6 +5703,7 @@ async function reconcileMessages() {
     await refreshFollowUps();
     return paintFollowUps();
   }
+  if (state.searching) return; // the answer is on its way
   if (pendingMutations) { reconcileWants |= 1; return; }
   // Silent refreshes sit a live sweep out. Everything explicit — the refresh button,
   // re-running the search, navigating anywhere — still goes through loadMessages().
@@ -7210,7 +7273,10 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
   // the subject for preview-compact (which hides that line) or a row without
   // any preview. app.css shows exactly one, so switching between the two
   // preview layouts needs no repaint.
-  li.querySelector('.mr-av').addEventListener('click', (e) => { e.stopPropagation(); toggleRowPicked(li, m); });
+  li.querySelector('.mr-av').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.shiftKey && !isMobileViewport()) pickRangeTo(m); else toggleRowPicked(li, m);
+  });
   li.querySelector('.mr-acts').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -7247,18 +7313,7 @@ function bindRowCommon(li, m) {
     // the whole point of it, extending a selection you have started rather than
     // ticking twenty rows one at a time.
     if (e.shiftKey && !isMobileViewport()) {
-      // No anchor in this list (first click after a folder switch, or one left
-      // behind on another page) — nothing to draw a range from, so fall back to
-      // exactly what Ctrl+click would have done with this row.
-      if (!selectRangeTo(m)) {
-        for (const k of rowKeys(m)) state.selected.add(k);
-        state.selectAnchorKey = rowKey(m);
-      }
-      // setSelectMode re-renders (and never clears the set on the way IN), so
-      // the newly-picked rows come back already ticked; once it is already on,
-      // a plain renderList does the same job. Either way the "X selected" count
-      // follows, since renderList ends by updating it.
-      if (state.selectMode) renderList(); else setSelectMode(true);
+      pickRangeTo(m);
       return;
     }
     // Any click WITHOUT Shift is where the next range will start from — whether
@@ -7335,6 +7390,22 @@ function selectRangeTo(m) {
   return true;
 }
 
+/** Shift+click on a row or on its avatar: the range from the anchor to `m`. */
+function pickRangeTo(m) {
+  // No anchor in this list (first click after a folder switch, or one left
+  // behind on another page) — nothing to draw a range from, so fall back to
+  // exactly what Ctrl+click would have done with this row.
+  if (!selectRangeTo(m)) {
+    for (const k of rowKeys(m)) state.selected.add(k);
+    state.selectAnchorKey = rowKey(m);
+  }
+  // setSelectMode re-renders (and never clears the set on the way IN), so
+  // the newly-picked rows come back already ticked; once it is already on,
+  // a plain renderList does the same job. Either way the "X selected" count
+  // follows, since renderList ends by updating it.
+  if (state.selectMode) renderList(); else setSelectMode(true);
+}
+
 /**
  * Is this click the "add to a selection" gesture?
  *
@@ -7392,7 +7463,7 @@ function widenSearch(scope) {
   // The sweep is a live SEARCH per folder and can genuinely take seconds, so
   // say so where the results are rather than leaving the old ones sitting
   // there looking current.
-  $('#msg-list').innerHTML = listLoadingHtml('Searching the server…');
+  $('#msg-list').innerHTML = listLoadingHtml(I18n.t('Searching the server…'));
   loadMessages();
 }
 
@@ -7405,7 +7476,7 @@ function widenSearch(scope) {
  */
 function coverageNote() {
   const c = state.covered;
-  if (!c || state.listLocal || !state.messages.length) return null;
+  if (!c || state.listLocal || state.searching || !state.messages.length) return null;
   const fill = (text) => esc(I18n.t(text).replace('{held}', c.held.toLocaleString(I18n.lang())).replace('{total}', c.total.toLocaleString(I18n.lang())));
   const cached = ['cache', 'index'].includes(state.searchScopeUsed);
   const searched = !!state.query && cached;
@@ -7468,20 +7539,50 @@ const SEARCH_SCOPE_TEXT = {
   // the escalation link for the mail that sits behind that window.
   index: 'Searched inside recently cached messages, including their text.',
   offline: 'Searched the mail saved on this device, including its text.',
+  // The search index (server/mailIndex.js): every message there is, but only the
+  // lines of the list, never the text.
+  headers: 'Searched all mail, by subject, sender and recipients.',
+  'folder-headers': 'Searched this whole folder, by subject, sender and recipients.',
 };
 
+/** The query without its limit to the subject line, or null if it has none. That
+ *  limit is easily set without meaning it: "Subject" is just one of the fields of the
+ *  search panel, and the results then look as if nothing else was ever searched. */
+function withoutSubjectLimit(query) {
+  let limited = false;
+  const q = SearchSyntax.rewrite(query, (t) => {
+    if (t.field !== 'subject' || t.sign === '-') return undefined;
+    limited = true;
+    return t.sign + (t.quoted ? `"${t.text}"` : t.text);
+  });
+  return limited ? q : null;
+}
+function searchWholeMail(query) {
+  $('#search-input').value = query;
+  updateSearchClearBtn();
+  state.query = query;
+  if (state.savedSearchId) { state.savedSearchId = null; paintSidebarActive(); }
+  widenSearch('account');
+}
+
 function searchScopeRow() {
-  if (!state.query) return null;
+  if (!state.query || state.searching) return null;
   const li = document.createElement('li');
   li.className = 'search-scope-row';
-  const { filenames = [], sizes = [], folders = [], incomplete = false } = state.searchGaps || {};
+  const { filenames = [], sizes = [], folders = [], incomplete = false, notAnswered = [], indexing = null, cutOff = '' } = state.searchGaps || {};
   const gap = (text, names = [], tip = '') => `<span class="search-scope-gap"${tip ? ` title="${escAttr(I18n.t(tip))}"` : ''}>${
     esc(I18n.t(text))}${names.length ? ` <span data-no-i18n>${esc(names.join(', '))}</span>` : ''}</span>`;
   // A filetype: search cannot reach a Microsoft or Exchange account — those
   // backends report only whether a message HAS attachments, never their names
   // (server/searchQuery.js#ATTACHMENT_FIELDS). Saying which ones were left out
   // is the difference between an incomplete answer and a misleading one.
+  const unlimited = state.listLocal ? null : withoutSubjectLimit(state.query);
   const gaps = [
+    cutOff ? gap(cutOff) : '',
+    unlimited ? gap('Only the subject line was searched.') : '',
+    notAnswered.length ? gap('No answer from:', notAnswered) : '',
+    indexing ? gap(I18n.t('The search index is still being built ({done} of {of} folders); until then a search takes longer.')
+      .replace('{done}', indexing.done).replace('{of}', indexing.of)) : '',
     folders.length ? gap('No such folder:', folders) : '',
     filenames.length ? gap('Not searched by filename:', filenames, state.listLocal ? '' : 'These accounts report only that a message has attachments, never their filenames.') : '',
     sizes.length ? gap('Not searched by size:', sizes, state.listLocal ? '' : 'These accounts do not report the size of a message in the list. Searching on the server covers them.') : '',
@@ -7490,17 +7591,24 @@ function searchScopeRow() {
   // 'account' and 'starred' already span every folder there is to span — there
   // is nothing left to escalate to, so they get the line without the button.
   const used = state.searchScopeUsed || 'cache';
+  const whole = unlimited ? `<button type="button" class="link-btn" id="search-whole">${esc(I18n.t('Search the whole message'))}</button>` : '';
+  const wire = () => {
+    $('#search-save', li).addEventListener('click', saveCurrentSearch);
+    $('#search-whole', li)?.addEventListener('click', () => searchWholeMail(unlimited));
+  };
   if (used === 'account' || used === 'starred' || used === 'folders-live') {
     li.innerHTML = `<span>${esc(I18n.t(SEARCH_SCOPE_TEXT[used]))}</span>${gaps}
-      <button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
-    $('#search-save', li).addEventListener('click', saveCurrentSearch);
+      ${whole}<button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
+    wire();
     return li;
   }
+  // Limited to the subject line, there is no text to look at in addition.
+  const inAllMail = !!unlimited && ['headers', 'folders'].includes(used);
   li.innerHTML = `<span>${esc(I18n.t(SEARCH_SCOPE_TEXT[used] || SEARCH_SCOPE_TEXT.cache))}</span>${gaps}
-    <button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>
+    ${whole}${inAllMail ? '' : `<button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(used === 'headers' || queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>`}
     <button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
-  $('#search-save', li).addEventListener('click', saveCurrentSearch);
-  $('#search-everywhere', li).addEventListener('click', () => widenSearch('account'));
+  wire();
+  $('#search-everywhere', li)?.addEventListener('click', () => widenSearch('account'));
   return li;
 }
 
@@ -7534,6 +7642,15 @@ function renderList() {
     const note = document.createElement('li');
     note.className = 'msg-list-note';
     note.innerHTML = `${iconHtml('offline')}<span>${esc(I18n.t('Offline — showing only mail saved on this device.'))}</span>`;
+    ul.appendChild(note);
+  }
+  if (state.searching) {
+    pagerEl().dataset.show = ''; // no pages before the count is known
+    if (!state.messages.length) { ul.innerHTML = searchingHtml(); return; }
+    const note = document.createElement('li');
+    note.className = 'msg-list-note search-progress';
+    note.setAttribute('role', 'status');
+    note.innerHTML = `<span class="list-spinner" aria-hidden="true"></span><span>${esc(searchingText())}</span>`;
     ul.appendChild(note);
   }
   if (!state.messages.length) {
@@ -10984,9 +11101,7 @@ function bindToolbar() {
   };
   $('#btn-search').addEventListener('click', () => { if (requireAccount()) doSearch(); });
   AdvancedSearch.init({
-    // Unlike an impatient second Enter, this is a different question: it waits
-    // its turn instead of being dropped.
-    search: async () => { while (searchInFlight) await new Promise((r) => { setTimeout(r, 100); }); await doSearch(); },
+    search: doSearch,
   });
   $('#search-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { if (requireAccount()) doSearch(); }

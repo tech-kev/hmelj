@@ -36,6 +36,7 @@ import * as schedule from './schedule.js';
 import * as pushI18n from './pushI18n.js';
 import * as subjectRules from './subjectRules.js';
 import * as idle from './idle.js';
+import * as mailIndex from './mailIndex.js';
 import sanitizeHtml from 'sanitize-html';
 import { previewText } from './notifyText.js';
 import { log } from './log.js';
@@ -979,6 +980,7 @@ export async function syncAccountNow(uKey, account, { limit = ON_DEMAND_SYNC_LIM
     for (const f of inScope) {
       await pollFolder(uKey, account, f, { force: true, limit, statusAt });
     }
+    mailIndex.kickHere(account);
   });
 }
 
@@ -1019,6 +1021,7 @@ export async function pollAccount(user, account) {
       await announceInterrupted(uKey, account, folders);
     }, { purpose: 'sync' });
     recordSuccess(account.id);
+    mailIndex.kick(user, account);
     slog.debug(`${account.label}: sync cycle done (${Date.now() - t0}ms)`);
   } catch (e) {
     recordFailure(account.id);
@@ -1126,6 +1129,7 @@ function stopAccount(accountId) {
   clearTimeout(timers.get(accountId));
   timers.delete(accountId);
   supervised.delete(accountId);
+  mailIndex.stop(accountId);
   idle.stopWatching(accountId);
 }
 
