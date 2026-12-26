@@ -2842,18 +2842,18 @@ const Settings = (() => {
   let suggestData = null;
   let suggestTimer = null;
 
-  /** Accounts with an Archive there can be folders in. */
-  function suggestAccounts() {
-    return allAccounts().filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX');
-  }
+  const suggestAccounts = () => allAccounts().filter((a) => !a.disabled);
+  const hasArchiveFolder = (a) => !!a?.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX';
 
   async function openSuggest(accountId = null) {
     // Making the filters saves the whole list, so nothing half-done may be in it.
     collectFilters();
     if (filtersDirty() && !await saveFiltersNow()) return;
     filtersListScrollTop = body().scrollTop;
+    // Several mailboxes: which one is asked, never guessed. Only the Archive's own menu
+    // has said it already.
     const list = suggestAccounts();
-    suggestFor = (list.find((a) => a.id === accountId) || list.find((a) => a.id === defaultFilterAccountId()) || list[0])?.id || null;
+    suggestFor = (list.find((a) => a.id === accountId) || (list.length === 1 ? list[0] : null))?.id || null;
     filtersView = 'suggest';
     suggestData = null;
     await renderSuggest();
@@ -2869,6 +2869,37 @@ const Settings = (() => {
     renderFilters();
   }
 
+  /** A mailbox without an Archive folder (Gmail has none of its own): there is nowhere
+   *  to make folders in yet, so that comes first. */
+  async function renderArchiveNeeded(account, head, bindHead) {
+    const still = () => filtersView === 'suggest' && suggestFor === account.id && !!document.getElementById('sf-back');
+    body().innerHTML = `${head}<p class="set-hint" style="grid-column:auto">${esc(I18n.t('Loading…'))}</p>`;
+    bindHead();
+    await loadFilterFolders();
+    if (!still()) return;
+    const NAMES = { de: 'Archiv', fr: 'Archives', sl: 'Arhiv' };
+    const there = (filterFolderCache[account.id] || []).find((f) => /^(archives?|archiv|arhiv)$/i.test(f.path) && !f.specialUse);
+    const name = there?.path || NAMES[I18n.lang()] || 'Archive';
+    const fill = (text) => esc(I18n.t(text).replace('{name}', () => name).replace('{account}', () => account.label || account.email));
+    body().innerHTML = `${head}<div class="sf-note"><p>${fill('“{account}” has no Archive folder yet. It needs one before folders can be made in it.')}</p>
+      ${account.shared ? `<p>${esc(I18n.t("Only this account's owner can do that"))}</p>`
+    : `<button type="button" class="send-btn" id="sf-archive">${fill(there ? 'Use the folder “{name}” as the Archive' : 'Make a folder “{name}” and use it as the Archive')}</button>`}</div>`;
+    bindHead();
+    document.getElementById('sf-archive')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        if (!there) await API.createFolder(name, account.id);
+        await API.patchAccount(account.id, { archiveFolder: name });
+        account.archiveFolder = name;
+        account.hasArchive = true;
+        filterFoldersLoaded = false;
+        renderAccounts();
+        loadFolders();
+      } catch (err) { toast(I18n.t(err.message), 6000); }
+      if (still()) renderSuggest();
+    });
+  }
+
   async function renderSuggest() {
     clearTimeout(suggestTimer);
     const forAccount = suggestFor;
@@ -2876,11 +2907,16 @@ const Settings = (() => {
     const head = `<div class="f-editor-bar"><button class="link-btn" id="sf-back">← ${esc(I18n.t('Back to filters'))}</button></div>
       <h4 class="sf-title">${esc(I18n.t('Folders for the Archive'))}</h4>
       <p class="set-hint f-hint" style="margin-top:0">${esc(I18n.t('These senders write to you most. Tick what should get a folder of its own: Hmelj makes the folder and a filter that takes their mail there when you archive it.'))}</p>
-      ${accts.length > 1 ? `<div class="sf-account"><label for="sf-account">${esc(I18n.t('Account'))}</label>${sel('sf-account', accts.map((a) => [a.id, a.label]), forAccount).replace('<select', '<select data-no-i18n')}</div>` : ''}`;
+      ${accts.length > 1 ? `<p class="sf-ask" id="sf-ask">${esc(I18n.t('Which mailbox should be looked through? Folders and filters are made in that one only.'))}</p>
+      <div class="sf-accounts" role="group" aria-labelledby="sf-ask" data-no-i18n>${accts.map((a) => `
+        <button type="button" class="list-chip${a.id === forAccount ? ' active' : ''}" data-id="${escAttr(a.id)}" aria-pressed="${a.id === forAccount}" title="${escAttr(a.email || '')}"><span class="sf-dot" style="background:${escAttr(a.color || 'var(--accent)')}"></span>${esc(a.label || a.email)}</button>`).join('')}</div>` : ''}`;
     const bindHead = () => {
       document.getElementById('sf-back').addEventListener('click', closeSuggest);
-      document.getElementById('sf-account')?.addEventListener('change', (e) => { suggestFor = e.target.value; suggestData = null; renderSuggest(); });
+      body().querySelectorAll('.sf-accounts button').forEach((b) => b.addEventListener('click', () => { suggestFor = b.dataset.id; suggestData = null; renderSuggest(); }));
     };
+    const account = accts.find((a) => a.id === forAccount);
+    if (!account) { body().innerHTML = head; bindHead(); return; }
+    if (!hasArchiveFolder(account)) { await renderArchiveNeeded(account, head, bindHead); return; }
     if (!suggestData) {
       body().innerHTML = `${head}<p class="set-hint" style="grid-column:auto">${esc(I18n.t('Loading…'))}</p>`;
       bindHead();
@@ -2938,7 +2974,7 @@ const Settings = (() => {
       const loose = list.reduce((s, c) => s + c.g.loose, 0);
       const make = document.getElementById('sf-make');
       make.disabled = !list.length || list.some((c) => !c.name);
-      make.textContent = I18n.t(list.length === 1 ? 'Set up 1 folder' : 'Set up {n} folders').replace('{n}', list.length || '');
+      make.textContent = I18n.t(list.length === 1 ? 'Set up 1 folder in “{account}”' : 'Set up {n} folders in “{account}”').replace('{n}', list.length).replace('{account}', () => account.label || account.email);
       document.getElementById('sf-sort').parentElement.hidden = !loose;
       document.getElementById('sf-sort-text').textContent = I18n.t('Also sort what is in the Archive already ({n} messages)').replace('{n}', n(loose));
     };
