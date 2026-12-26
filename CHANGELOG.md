@@ -7,6 +7,20 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.7.1 — 2026-12-26
+
+### Searching by subject, sender and recipients is immediate, in every folder including the Archive and over the whole history: Hmelj keeps its own index of the lines of the list. It is built once in the background after the update; until then a search takes longer and says so
+
+### Searching the text of mails shows what it has found while it goes on looking, says how many folders are done, no longer blocks opening mail meanwhile, and stops at the mail server when you search for something else
+
+### Results limited to the subject line say so, with a button that searches the whole message instead. Folders that gave no answer are named
+
+### Fixed: while a slow search was running the previous list stayed on screen, and a search that took too long was reported as "offline"
+
+### Fixed: "Run filters" on all messages of a folder, and actions on a whole folder, failed on Dovecot servers with "Invalid search interval parameter"
+
+### Shift+click on a tick box selects everything in between, as on the row itself
+
 ## 1.7.0 — 2026-12-26
 
 ### The open view is part of the address: account, folder, page, search, message, calendar day or settings page come back after a reload, and can be bookmarked
