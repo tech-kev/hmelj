@@ -1786,6 +1786,40 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
   };
 }
 
+/**
+ * What the search box means by default (scope=mailbox): every folder of the account
+ * but Trash and Spam, not just the one on screen. A message that a filter filed or that
+ * was archived is the ordinary case for a search, and "nothing found" from an inbox
+ * reads as "you don't have it".
+ *
+ * Only from the search index, where it costs no more than one folder does. null when
+ * that cannot answer: still being built, the text of the messages is asked about, or
+ * `folder` is Trash or Spam, where a search means exactly that folder.
+ */
+async function searchMailbox(targets, { folder = null, q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs = null }) {
+  if (!q || queryNeedsBodySearch(q) || !config.cacheEnabled) return null;
+  if (!targets.length || !targets.every(({ account, ownerKey }) => mailIndex.accountReady(ownerKey, account))) return null;
+  const full = [];
+  for (const t of targets) {
+    const folders = await foldersFor(t.account, t.ownerKey, t.run);
+    if (folder) {
+      const bin = resolveFolders([{ text: 'trash' }, { text: 'spam' }], folders, t.account).paths;
+      if (bin.includes(folder)) return null;
+    }
+    const paths = resolveFolders([{ text: 'all' }], folders, t.account).paths;
+    // A folder that cannot be read at all is not in the index, and no reason to wait.
+    full.push({ ...t, folders: paths.filter((p) => mailIndex.answers(t.ownerKey, t.account.id, p, q) && !mutedPairs?.has(schedule.pairKey(t.account.id, p))) });
+  }
+  const swept = await sweepLive(full, {
+    page, pageSize, q, unreadOnly, flaggedOnly, order, label: 'mailbox',
+    cached: ({ account, ownerKey }, path, need) => cache.queryFolder(ownerKey, account.id, path, {
+      page: 1, pageSize: need, q, unreadOnly, flaggedOnly,
+      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
+    }),
+  });
+  return { ...swept, page, pageSize, scope: 'mailbox', ...searchGaps(q, targets.map((t) => t.account)) };
+}
+
 /** What "Search everywhere" shows at once, before the server has looked at the text:
  *  the messages that match by subject, sender or recipient. */
 const indexPreview = ({ q, unreadOnly }) => ({ account, ownerKey }, path, need) => (mailIndex.answers(ownerKey, account.id, path, q)
@@ -2074,6 +2108,12 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
       scope: 'account', foldersSwept: targets.reduce((n, t) => n + t.folders.length, 0),
       ...searchGaps(q, list, { live: true }),
     });
+  }
+
+  // The Sent box keeps its own scope, as above.
+  if (req.query.scope === 'mailbox' && box !== 'sent') {
+    const r = await searchMailbox(list.map(asTarget), { q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs });
+    if (r) return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
   }
 
   // Cached search covers subject/from/to (see cache.js's buildCacheSearchClause) — the
@@ -4340,6 +4380,12 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     return res.json({ ...swept, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length, ...searchGaps(q, [acc], { live: true }) });
   }
 
+  if (req.query.scope === 'mailbox') {
+    const acc = accounts.currentAccount();
+    const r = await searchMailbox([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], { folder, q, page, pageSize, unreadOnly, flaggedOnly, order });
+    if (r) return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+  }
+
   // See /api/unified/:box above: only an explicit body:/-body: term needs a live
   // fetch — everything else (subject/from/to, including the new +/-/"phrase"/field:
   // syntax) is servable from the cache once this folder has synced at least once.
@@ -5543,7 +5589,7 @@ async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
     sync.noteLocalWrite(uKey, acctId, target);
     analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);
     mailIndex.soon(acctId, target);
-    await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids));
+    await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids, { target }));
     // The destination doesn't self-heal until the next background sync tick
     // otherwise — a moved message gets a new UID there, which the poller's
     // incremental "anything newer?" pass would eventually pick up, but

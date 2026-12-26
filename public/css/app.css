@@ -3361,6 +3361,17 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    that says a reply was actually SENT. Accent-coloured because unlike those two
    it is not a record of something finished, it is something still waiting. */
 .m-draftmark { color: var(--accent); margin-right: 4px; font-weight: 600; }
+/* app.js#sizeLongList. Only where the browser holds the scroll position itself: rows
+   that turn out taller than announced would push the list about otherwise. */
+@supports (overflow-anchor: auto) {
+  #msg-list.long > .msg-row { content-visibility: auto; contain-intrinsic-size: auto var(--row-tall, 44px); }
+}
+/* where a search result lies, when that is not the folder on screen */
+.m-folder {
+  display: inline-block; max-width: 14em; margin-right: 6px; padding: 0 6px; border-radius: 5px;
+  background: var(--hover); color: var(--text-dim); font-size: .82em; font-weight: 500; line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; position: relative; top: -1px;
+}
 
 /* Contacts list pager, above and below the rows. */
 .ct-pager { gap: 8px; align-items: center; margin-bottom: 10px; }
@@ -4363,7 +4374,8 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips { display: none !
   .list-head .list-search-bar > .icon-btn, .list-head .search #btn-search, .list-title-row #btn-view,
   .list-head .select-toolbar .icon-btn { width: 44px; height: 44px; }
   .list-title-row .conn { width: 44px; height: 44px; }
-  .list-head .select-toolbar { min-height: 0; flex-wrap: wrap; }
+  /* one line: six buttons and the bare number, see updateSelectToolbar */
+  .list-head .select-toolbar { min-height: 0; flex-wrap: nowrap; }
 }
 
 /* ===== Redesign: phone shell (Etappe 9) =====

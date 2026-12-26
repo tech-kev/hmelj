@@ -140,15 +140,14 @@ console.log('\nopening and coming back');
 console.log('\n"x of N" and stepping');
 {
   const { SP } = makeCtx();
-  const paging = { count: 50, page: 2, pageSize: 50, total: 120 };
-  eq(SP.position(0, paging), { i: 51, n: 120 }, 'the first row of page 2 of 120 is 51');
-  eq(SP.position(-1, paging), null, 'unknown row: no number');
+  const list = { count: 50, total: 120 };
+  eq(SP.position(0, list), { i: 1, n: 120 }, 'the first row of 120 is 1');
+  eq(SP.position(-1, list), null, 'unknown row: no number');
   eq(SP.position(0, { count: 0, total: 0 }), null, 'empty list: no number');
-  eq(SP.stepTarget(3, 1, paging), { index: 4 }, 'within the page');
-  eq(SP.stepTarget(49, 1, paging), { page: 3, end: 'first' }, 'over the end: next page, first row');
-  eq(SP.stepTarget(0, -1, paging), { page: 1, end: 'last' }, 'over the start: previous page, last row');
-  eq(SP.stepTarget(19, 1, { count: 20, page: 3, pageSize: 50, total: 120 }), null, 'nothing after the last');
-  eq(SP.stepTarget(0, -1, { ...paging, page: 1 }), null, 'nothing before the first');
+  eq(SP.stepTarget(3, 1, list), { index: 4 }, 'to a row that is loaded');
+  eq(SP.stepTarget(49, 1, list), { more: true }, 'over the end of what is loaded: more of the list');
+  eq(SP.stepTarget(119, 1, { count: 120, total: 120 }), null, 'nothing after the last');
+  eq(SP.stepTarget(0, -1, list), null, 'nothing before the first');
 }
 
 console.log('\ndefault and one-off switch');

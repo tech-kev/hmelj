@@ -2877,9 +2877,7 @@ const Settings = (() => {
     bindHead();
     await loadFilterFolders();
     if (!still()) return;
-    const NAMES = { de: 'Archiv', fr: 'Archives', sl: 'Arhiv' };
-    const there = (filterFolderCache[account.id] || []).find((f) => /^(archives?|archiv|arhiv)$/i.test(f.path) && !f.specialUse);
-    const name = there?.path || NAMES[I18n.lang()] || 'Archive';
+    const { name, there } = archiveNameFor(filterFolderCache[account.id]);
     const fill = (text) => esc(I18n.t(text).replace('{name}', () => name).replace('{account}', () => account.label || account.email));
     body().innerHTML = `${head}<div class="sf-note"><p>${fill('“{account}” has no Archive folder yet. It needs one before folders can be made in it.')}</p>
       ${account.shared ? `<p>${esc(I18n.t("Only this account's owner can do that"))}</p>`
@@ -2888,13 +2886,8 @@ const Settings = (() => {
     document.getElementById('sf-archive')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       try {
-        if (!there) await API.createFolder(name, account.id);
-        await API.patchAccount(account.id, { archiveFolder: name });
-        account.archiveFolder = name;
-        account.hasArchive = true;
+        await makeArchive(account, name, there);
         filterFoldersLoaded = false;
-        renderAccounts();
-        loadFolders();
       } catch (err) { toast(I18n.t(err.message), 6000); }
       if (still()) renderSuggest();
     });

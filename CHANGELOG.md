@@ -7,6 +7,16 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.9.0 — 2026-12-26
+
+### The mail list has no pages any more: scrolling down loads more, back to the oldest message of the folder. This goes for every folder, All inboxes, search results and attachments, on the desktop and on the phone. With conversation view on, the list still ends with the newest messages kept here, and says so
+
+### A search covers every folder of the account, not just the one on screen. Trash and Spam stay out unless you are in them. A label shows where a result lies, and one click keeps the search to the folder you are in
+
+### Several selected messages can be archived at once, also across accounts. An account without an Archive folder is offered one on the spot
+
+### Fixed: on Gmail, mail archived from All Mail disappeared from searches with in:all until the next comparison with the server, up to half an hour later
+
 ## 1.8.1 — 2026-12-26
 
 ### Suggested folders for the Archive: with several mail accounts you choose which one is looked through, and nothing starts before that. An account without an Archive folder (Gmail, for one) was left out and another one shown in its place; now it is listed and the folder can be made with one click

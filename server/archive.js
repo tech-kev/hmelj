@@ -118,7 +118,7 @@ export async function sweepFolder({ uKey, acctId, folder, target, before }) {
       // what noteLocalWrite exists to prevent.
       sync.noteLocalWrite(uKey, acctId, folder);
       sync.noteLocalWrite(uKey, acctId, to);
-      cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, part));
+      cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, part, { target: to }));
       mailIndex.soon(acctId, to);
     }
     return res;

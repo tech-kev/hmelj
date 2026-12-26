@@ -2144,11 +2144,21 @@ function pinClause(pins, { threaded, only }) {
     : { sql: ` AND (account_id, folder, uid) ${not}IN ${values(3)}`, params: pins.flatMap((p) => [p.accountId, p.folder, uidKey(p.uid)]) };
 }
 
+function staysInAllMail(userKey, accountId, folder, target) {
+  const use = db.prepare('SELECT special_use FROM folders WHERE user_key=? AND account_id=? AND path=?').pluck();
+  return use.get(userKey, accountId, folder) === '\\All' && !['\\Trash', '\\Junk'].includes(use.get(userKey, accountId, target));
+}
+
 /** Drop cached rows for messages that moved away or were expunged through
  * Hmelj (move/delete routes). Returns the same {unseenDelta, totalDelta}
  * shape applyFlags does, for the same reason — how much of this folder's
- * badge just went away, measured before the rows are gone. */
-export function removeMessages(userKey, accountId, folder, uids) {
+ * badge just went away, measured before the rows are gone.
+ *
+ * `target` is where a move took them. Gmail's All Mail does not lose a message by it:
+ * filing one only adds a label, and just Trash and Spam really take it out. The search
+ * index keeps it then, or in:all would miss everything archived from its own results
+ * until the next comparison with the server. */
+export function removeMessages(userKey, accountId, folder, uids, { target = null } = {}) {
   if (!uids.length) return { unseenDelta: 0, totalDelta: 0 };
   const keys = uids.map(uidKey);
   const placeholders = keys.map(() => '?').join(',');
@@ -2159,8 +2169,10 @@ export function removeMessages(userKey, accountId, folder, uids) {
   db.prepare(
     `DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${placeholders})`
   ).run(userKey, accountId, folder, ...keys);
-  indexRemove(userKey, accountId, folder, keys);
-  noteRemoved(userKey, accountId, folder, keys);
+  if (!target || !staysInAllMail(userKey, accountId, folder, target)) {
+    indexRemove(userKey, accountId, folder, keys);
+    noteRemoved(userKey, accountId, folder, keys);
+  }
   return { unseenDelta: -(row?.unseen || 0), totalDelta: -(row?.total || 0) };
 }
 

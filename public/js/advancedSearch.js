@@ -369,7 +369,10 @@ const AdvancedSearch = (() => {
     const query = box().value.trim();
     // Nothing typed yet: the whole mailbox, which is what a search with options
     // is usually after. Otherwise what is there, including no folder at all.
-    writeForm(!query ? { ...EMPTY, where: 'in:all' } : query === written.query ? written.form : parseToForm(query));
+    const form = !query ? { ...EMPTY, where: 'in:all' } : query === written.query ? written.form : parseToForm(query);
+    // Typed without a folder, a search goes through all of them.
+    const wide = query && !form.where && state.searchScope !== 'here' && state.currentFolder !== '__SENT__' && [null, 'mailbox'].includes(state.searchScopeUsed);
+    writeForm(wide ? { ...form, where: 'in:all' } : form);
 
     Compose.attachRecipients($p('#as-from'), { search: true });
     Compose.attachRecipients($p('#as-to'), { search: true });
@@ -436,7 +439,7 @@ const AdvancedSearch = (() => {
     else if (String(state.currentFolder).startsWith('__') && state.currentFolder !== '__SENT__') await openFolder('INBOX', { query });
     box().value = query;
     updateSearchClearBtn();
-    await runSearch();
+    await runSearch(f.where ? 'folder' : 'here');
   }
 
   async function createFilter() {

@@ -96,6 +96,34 @@ try {
   ok(await until(async () => (await find('subject:hochkalter in:all')).total === 0), 'woanders gelöscht: weg');
   ok(tap.searches === 0, 'immer noch ohne Suche beim Mailserver', String(tap.searches));
 
+  console.log('Im ganzen Postfach, wie das Suchfeld fragt');
+  const wide = await find('zugspitze', '&scope=mailbox');
+  ok(wide.total === 1 && wide.scope === 'mailbox' && wide.messages[0].folder === 'Archive', 'vom Posteingang aus: die Mail im Archiv', JSON.stringify([wide.scope, subjects(wide)]));
+  ok((await find('zugspitze')).total === 0, 'auf den Ordner begrenzt: nicht');
+  const over = await call('GET', `/api/unified/inbox?scope=mailbox&q=zugspitze`);
+  ok(over.total === 1 && over.scope === 'mailbox' && over.unified === true, 'auch über alle Konten', `${over.total} ${over.scope}`);
+  await put('Trash', 'Kehlstein weggeworfen'); await sync();
+  ok(await until(async () => (await find('subject:kehlstein in:trash')).total === 1), 'eine Mail im Papierkorb');
+  ok((await find('kehlstein', '&scope=mailbox')).total === 0, 'die findet die Suche von woanders nicht');
+  const bin = await call('GET', `/api/messages/Trash?${A}&q=kehlstein&scope=mailbox`);
+  ok(bin.total === 1 && bin.scope === 'folder-headers', 'vom Papierkorb aus schon', `${bin.total} ${bin.scope}`);
+  ok(tap.searches === 0, 'alles ohne Suche beim Mailserver', String(tap.searches));
+
+  console.log('Eine Liste reicht bis zur ältesten Mail');
+  await call('PUT', '/api/settings', { syncBackfillLimit: 50 });
+  await direct.mailboxCreate('Vereine');
+  for (let i = 0; i < 70; i++) await put('Vereine', `Rundbrief ${i}`, { date: new Date(Date.now() - (i + 1) * 864e5) });
+  await sync();
+  const list = (extra = '') => call('GET', `/api/messages/Vereine?${A}&pageSize=30${extra}`);
+  ok(await until(async () => (await list()).total === 70), 'auch über den Zwischenspeicher hinaus', String((await list()).total));
+  const parts70 = await Promise.all([1, 2, 3].map((n) => list(`&page=${n}`)));
+  const seen = parts70.flatMap((r) => r.messages.map((m) => m.subject));
+  ok(seen.length === 70 && new Set(seen).size === 70 && seen[0] === 'Rundbrief 0' && seen[69] === 'Rundbrief 69', 'Stück für Stück, jede genau einmal', `${seen.length} ${seen[0]} ${seen[69]}`);
+  const inbox70 = async () => (await call('GET', '/api/unified/inbox?pageSize=200')).messages.filter((m) => /Rundbrief/.test(m.subject)).length;
+  ok(await inbox70() === 70, 'und in „Alle Posteingänge“', String(await inbox70()));
+  await direct.mailboxOpen('Vereine'); await direct.messageDelete({ subject: 'Rundbrief 69' }); await direct.mailboxClose(); await sync();
+  ok(await until(async () => (await list()).total === 69), 'eine alte, woanders gelöschte Mail verschwindet', String((await list()).total));
+
   console.log('Im Text der Mails, in Teilen');
   const stream = async (q, extra = '', signal) => {
     const res = await fetch(app.base + url(q, `${extra}&stream=1`), { headers: { cookie: call.cookie?.() || call.jar || '' }, signal });

@@ -32,7 +32,7 @@ const ViewUrl = (() => {
   const FIXED_NAME = Object.fromEntries(Object.entries(FIXED).map(([name, path]) => [path, name]));
   const isFixed = (folder) => Object.hasOwn(FIXED_NAME, folder);
   const FILTERS = ['unread', 'starred', 'attachment'];
-  const SCOPES = ['folder-live', 'account'];
+  const SCOPES = ['here', 'folder-live', 'account'];
   const CAL_VIEWS = ['month', 'week', 'day', 'agenda'];
   const NAME = /^[a-z]{1,30}$/;
 
