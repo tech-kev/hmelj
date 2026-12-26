@@ -318,6 +318,9 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_content_unindexed ON message_content (us
  * rows only, no bodies — so that a search by subject, sender or recipient is one
  * local query instead of a SEARCH per folder at the mail server.
  *
+ * The ordinary lists come from here too, or scrolling would end where the cached part
+ * does (index.js, `whole`).
+ *
  * A folder answers from here once its mail_index_state row says `complete`. The
  * triggers carry over what the sync writes to `messages` (new mail, flags read on
  * another device). Deletes are NOT carried over: a row also leaves `messages` when
@@ -339,6 +342,9 @@ CREATE TABLE IF NOT EXISTS mail_index (
 );
 -- total/unseen are the server's counts at the last comparison: a different number
 -- now is what says that the folder has to be looked at again.
+-- Everything a plain listing picks and counts its rows by, so that scrolling through
+-- tens of thousands of messages never reads the wide rows that are not shown.
+CREATE INDEX IF NOT EXISTS idx_mail_index_list ON mail_index (user_key, account_id, folder, date, uid, deleted, special_use, seen);
 CREATE TABLE IF NOT EXISTS mail_index_state (
   user_key TEXT NOT NULL, account_id TEXT NOT NULL, folder TEXT NOT NULL,
   complete INTEGER, checked_at INTEGER, flags_at INTEGER, total INTEGER, unseen INTEGER,
@@ -1905,6 +1911,15 @@ export function indexReady(userKey, accountId, folder) {
   return !!indexStateStmt.get(userKey, accountId, folder)?.complete;
 }
 
+/** Is every folder this account's cache lists indexed as a whole? Then a list over
+ *  several of them can come from the index without missing one. */
+export function indexCoversCache(userKey, accountId) {
+  return !db.prepare(`SELECT 1 FROM sync_state s JOIN folders f ON f.user_key=s.user_key AND f.account_id=s.account_id AND f.path=s.folder
+    WHERE s.user_key=? AND s.account_id=? AND s.last_synced_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM mail_index_state x WHERE x.user_key=s.user_key AND x.account_id=s.account_id AND x.folder=s.folder AND x.complete=1)
+    LIMIT 1`).get(userKey, accountId);
+}
+
 /** Starts a folder's index with the rows the cache has anyway. */
 export const indexBegin = db.transaction((userKey, accountId, folder) => {
   if (indexState(userKey, accountId, folder)) return;
@@ -2765,6 +2780,12 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     const sentClauses = accounts.filter((a) => a.sentFolder).map((a) => { params.push(a.id, a.sentFolder); return '(account_id=? AND folder=?)'; });
     if (sentClauses.length) where += ` AND NOT (${sentClauses.join(' OR ')})`;
   }
+  // A plain list shows what the cache would, only further back: no folder more.
+  if (fromIndex && !q) {
+    const synced = db.prepare(`SELECT account_id, folder FROM sync_state WHERE user_key=? AND account_id IN (${placeholders})`).all(userKey, ...ids);
+    where += synced.length ? ` AND (account_id, folder) IN (VALUES ${synced.map(() => '(?,?)').join(',')})` : ' AND 0';
+    params.push(...synced.flatMap((s) => [s.account_id, s.folder]));
+  }
   // The index also has the folders the cache never holds. The Archive is welcome in
   // a search; the virtual ones would list every message twice, and what the account
   // uses as Trash, Spam and Drafts stays out even where the server does not mark it.
@@ -2903,8 +2924,8 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
  * on its own schedule, instead of blocking whoever's waiting on a click.
  */
 export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false } = {}) {
-  // `fromIndex`: a search over the whole folder (mail_index) instead of its cached
-  // part. The caller has asked indexReady(); never together with `threaded`.
+  // `fromIndex`: the whole folder (mail_index) instead of its cached part. The caller
+  // has asked indexReady(); never together with `threaded`.
   const table = fromIndex ? 'mail_index' : 'messages';
   // `subtreeDelimiter` widens the read to this folder AND everything nested under
   // it — what the starred view (flaggedOnly, from /api/messages/:folder's
@@ -2973,13 +2994,15 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
   // pairing it with the server's message count would render as "1-50 of 1038"
   // over a list where 50 rows are not 50 messages.
   let realTotal = null;
-  if (!q && !unreadOnly && !flaggedOnly && !subtreeDelimiter && !threaded) {
+  if (!q && !unreadOnly && !flaggedOnly && !subtreeDelimiter && !threaded && !fromIndex) {
     const row = db.prepare('SELECT total FROM folders WHERE user_key=? AND account_id=? AND path=?').get(userKey, accountId, folder);
     // Without the ones pinned to the top, which `total` does not count either.
     if (row && row.total != null) realTotal = row.total - (pins?.length || 0);
   }
   const covered = !fromIndex && !subtreeDelimiter && (q || !ListSort.isDefault(sort)) ? coverage(userKey, [{ account_id: accountId, folder }]) : null;
-  return { total, realTotal, page, pageSize, messages, ...(covered ? { covered } : {}) };
+  // Conversations are put together from the cached part only; the end of the list says so.
+  const kept = threaded ? coverage(userKey, [{ account_id: accountId, folder }]) : null;
+  return { total, realTotal, page, pageSize, messages, ...(covered ? { covered } : {}), ...(kept ? { kept } : {}) };
 }
 
 /**

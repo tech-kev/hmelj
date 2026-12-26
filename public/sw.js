@@ -24,6 +24,7 @@ const SHELL = [
   // single cached message, which is precisely the situation they exist for.
   '/js/searchSyntax.js',
   '/js/senderFolders.js',
+  '/js/listMore.js',
   '/js/listSort.js',
   '/js/settingLimits.js',
   '/js/offlineDb.js',

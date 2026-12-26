@@ -17,7 +17,7 @@
 // ── Why this is not a modal ──────────────────────────────────────────────────
 // It replaces the message list and reading pane rather than covering them. A
 // month grid wants the whole content area, and none of the list's chrome — sort
-// columns, pager, select toolbar — means anything over it. The sidebar stays,
+// columns, select toolbar — means anything over it. The sidebar stays,
 // so switching accounts and toggling calendars work as they do everywhere else.
 const Calendar = (() => {
   const VIEWS = ['month', 'week', 'day', 'agenda'];

@@ -2107,13 +2107,16 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // mail?" hunt looking at the cache when the actual limit was folder scope.
   // Every message of every folder this view spans, not just the cached ones.
   const fromIndex = mailIndex.answersAll(groups, q);
+  // And a plain list goes back to the oldest message, not just as far as the cache.
+  // Conversations are put together from the cache alone.
+  const whole = !q && !flaggedOnly && cacheEligible && !conversationsOn({ q, unreadOnly, flaggedOnly }) && mailIndex.listsAll(groups);
   let scopeUsed = fromIndex ? 'headers' : indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
   // What came back from a snooze stands above the list. A search and the starred
   // list are asked for something else, and there it keeps its place by date.
   const pins = returned.pinsFor(currentUser().viewerKey, list.map((a) => ({ id: a.id, ownerKey: asTarget(a).ownerKey })));
   const onTop = !q && !flaggedOnly;
   let result = cacheEligible
-    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null, fromIndex })
+    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null, fromIndex: fromIndex || whole })
     : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, signal: res.gone });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
@@ -4385,8 +4388,11 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
       // starred view's subtree read) and this folder's server STATUS unread count
       // (for the completeness check further down).
       const folderRow = cache.getFolders(uKey, acc.id).find((f) => f.path === folder);
+      // A plain list goes back to the oldest message where the index has them all, not
+      // just as far as the cache. Conversations are put together from the cache alone.
+      const whole = !q && !flaggedOnly && !conversationsOn({ q, unreadOnly, flaggedOnly }) && cache.indexReady(uKey, acc.id, folder);
       const cached = place(listed({
-        page, pageSize, q, subtreeDelimiter: flaggedOnly ? (folderRow?.delimiter || '/') : null,
+        page, pageSize, q, fromIndex: whole, subtreeDelimiter: flaggedOnly ? (folderRow?.delimiter || '/') : null,
         indexed: !!acc.searchIndex, pins: onTop ? pins : null,
       }));
       // The cache only ever holds this folder's newest syncBackfillLimit messages (see

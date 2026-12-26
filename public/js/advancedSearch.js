@@ -432,8 +432,8 @@ const AdvancedSearch = (() => {
     close();
     // Leaving a view clears its search, so the query goes in afterwards. The
     // calendar, Today, Scheduled and so on are no mailbox to search in.
-    if (account !== state.currentAccount) await switchAccount(account, 'INBOX', 1, { query });
-    else if (String(state.currentFolder).startsWith('__') && state.currentFolder !== '__SENT__') await openFolder('INBOX', 1, { query });
+    if (account !== state.currentAccount) await switchAccount(account, 'INBOX', { query });
+    else if (String(state.currentFolder).startsWith('__') && state.currentFolder !== '__SENT__') await openFolder('INBOX', { query });
     box().value = query;
     updateSearchClearBtn();
     await runSearch();

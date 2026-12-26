@@ -140,28 +140,20 @@ const SinglePane = (() => {
   const returning = () => ownBacks > 0;
 
   const resetScroll = () => { listScroll = 0; };
-  /** Stepping onto another page of the same list is not leaving it. */
-  const followList = () => { if (showing()) viewKey = messageViewKey(); };
 
   /** Where a row stands in the whole list: { i, n }, or null when it cannot be
-   *  told. `index` counts from 0 within the page on screen; `above` are the rows
-   *  over the first page that `total` leaves out (js/returned.js). */
-  function position(index, { page = 1, pageSize = 0, total = 0, above = 0 } = {}) {
-    const n = total + above;
-    if (!(index >= 0) || !(n > 0)) return null;
-    const i = (Math.max(1, page) - 1) * (pageSize || 0) + (page > 1 ? above : 0) + index + 1;
-    return i > n ? null : { i, n };
+   *  told. `index` counts from 0. */
+  function position(index, { total = 0 } = {}) {
+    return index >= 0 && index < total ? { i: index + 1, n: total } : null;
   }
 
-  /** What stepping by `delta` from `index` leads to: a row of this page, a
-   *  neighbouring page, or nothing. */
-  function stepTarget(index, delta, { count = 0, page = 1, pageSize = 0, total = 0 } = {}) {
+  /** What stepping by `delta` from `index` leads to: a row that is loaded, more of
+   *  the list, or nothing. */
+  function stepTarget(index, delta, { count = 0, total = 0 } = {}) {
     const at = index + delta;
     if (at >= 0 && at < count) return { index: at };
-    if (pageSize && at < 0 && page > 1) return { page: page - 1, end: 'last' };
-    if (pageSize && at >= count && page * pageSize < total) return { page: page + 1, end: 'first' };
-    return null;
+    return at >= count && count < total ? { more: true } : null;
   }
 
-  return { active, showing, enter, leave, restoreList, sync, leaveIfListChanged, onPopState, adoptEntry, forgetStaleEntry, returning, resetScroll, followList, position, stepTarget };
+  return { active, showing, enter, leave, restoreList, sync, leaveIfListChanged, onPopState, adoptEntry, forgetStaleEntry, returning, resetScroll, position, stepTarget };
 })();
