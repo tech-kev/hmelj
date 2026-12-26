@@ -7210,7 +7210,10 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
   // the subject for preview-compact (which hides that line) or a row without
   // any preview. app.css shows exactly one, so switching between the two
   // preview layouts needs no repaint.
-  li.querySelector('.mr-av').addEventListener('click', (e) => { e.stopPropagation(); toggleRowPicked(li, m); });
+  li.querySelector('.mr-av').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.shiftKey && !isMobileViewport()) pickRangeTo(m); else toggleRowPicked(li, m);
+  });
   li.querySelector('.mr-acts').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -7247,18 +7250,7 @@ function bindRowCommon(li, m) {
     // the whole point of it, extending a selection you have started rather than
     // ticking twenty rows one at a time.
     if (e.shiftKey && !isMobileViewport()) {
-      // No anchor in this list (first click after a folder switch, or one left
-      // behind on another page) — nothing to draw a range from, so fall back to
-      // exactly what Ctrl+click would have done with this row.
-      if (!selectRangeTo(m)) {
-        for (const k of rowKeys(m)) state.selected.add(k);
-        state.selectAnchorKey = rowKey(m);
-      }
-      // setSelectMode re-renders (and never clears the set on the way IN), so
-      // the newly-picked rows come back already ticked; once it is already on,
-      // a plain renderList does the same job. Either way the "X selected" count
-      // follows, since renderList ends by updating it.
-      if (state.selectMode) renderList(); else setSelectMode(true);
+      pickRangeTo(m);
       return;
     }
     // Any click WITHOUT Shift is where the next range will start from — whether
@@ -7333,6 +7325,22 @@ function selectRangeTo(m) {
   const [a, b] = from <= to ? [from, to] : [to, from];
   for (let i = a; i <= b; i++) for (const k of rowKeys(rows[i])) state.selected.add(k);
   return true;
+}
+
+/** Shift+click on a row or on its avatar: the range from the anchor to `m`. */
+function pickRangeTo(m) {
+  // No anchor in this list (first click after a folder switch, or one left
+  // behind on another page) — nothing to draw a range from, so fall back to
+  // exactly what Ctrl+click would have done with this row.
+  if (!selectRangeTo(m)) {
+    for (const k of rowKeys(m)) state.selected.add(k);
+    state.selectAnchorKey = rowKey(m);
+  }
+  // setSelectMode re-renders (and never clears the set on the way IN), so
+  // the newly-picked rows come back already ticked; once it is already on,
+  // a plain renderList does the same job. Either way the "X selected" count
+  // follows, since renderList ends by updating it.
+  if (state.selectMode) renderList(); else setSelectMode(true);
 }
 
 /**
