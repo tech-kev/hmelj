@@ -1786,6 +1786,40 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
   };
 }
 
+/**
+ * What the search box means by default (scope=mailbox): every folder of the account
+ * but Trash and Spam, not just the one on screen. A message that a filter filed or that
+ * was archived is the ordinary case for a search, and "nothing found" from an inbox
+ * reads as "you don't have it".
+ *
+ * Only from the search index, where it costs no more than one folder does. null when
+ * that cannot answer: still being built, the text of the messages is asked about, or
+ * `folder` is Trash or Spam, where a search means exactly that folder.
+ */
+async function searchMailbox(targets, { folder = null, q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs = null }) {
+  if (!q || queryNeedsBodySearch(q) || !config.cacheEnabled) return null;
+  if (!targets.length || !targets.every(({ account, ownerKey }) => mailIndex.accountReady(ownerKey, account))) return null;
+  const full = [];
+  for (const t of targets) {
+    const folders = await foldersFor(t.account, t.ownerKey, t.run);
+    if (folder) {
+      const bin = resolveFolders([{ text: 'trash' }, { text: 'spam' }], folders, t.account).paths;
+      if (bin.includes(folder)) return null;
+    }
+    const paths = resolveFolders([{ text: 'all' }], folders, t.account).paths;
+    // A folder that cannot be read at all is not in the index, and no reason to wait.
+    full.push({ ...t, folders: paths.filter((p) => mailIndex.answers(t.ownerKey, t.account.id, p, q) && !mutedPairs?.has(schedule.pairKey(t.account.id, p))) });
+  }
+  const swept = await sweepLive(full, {
+    page, pageSize, q, unreadOnly, flaggedOnly, order, label: 'mailbox',
+    cached: ({ account, ownerKey }, path, need) => cache.queryFolder(ownerKey, account.id, path, {
+      page: 1, pageSize: need, q, unreadOnly, flaggedOnly,
+      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
+    }),
+  });
+  return { ...swept, page, pageSize, scope: 'mailbox', ...searchGaps(q, targets.map((t) => t.account)) };
+}
+
 /** What "Search everywhere" shows at once, before the server has looked at the text:
  *  the messages that match by subject, sender or recipient. */
 const indexPreview = ({ q, unreadOnly }) => ({ account, ownerKey }, path, need) => (mailIndex.answers(ownerKey, account.id, path, q)
@@ -2076,6 +2110,12 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
     });
   }
 
+  // The Sent box keeps its own scope, as above.
+  if (req.query.scope === 'mailbox' && box !== 'sent') {
+    const r = await searchMailbox(list.map(asTarget), { q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs });
+    if (r) return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
+  }
+
   // Cached search covers subject/from/to (see cache.js's buildCacheSearchClause) — the
   // same scope an unscoped live-search term uses (server/searchQuery.js). Only an
   // explicit body:/-body: term needs live IMAP/EWS, since message bodies are never
@@ -2107,13 +2147,16 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // mail?" hunt looking at the cache when the actual limit was folder scope.
   // Every message of every folder this view spans, not just the cached ones.
   const fromIndex = mailIndex.answersAll(groups, q);
+  // And a plain list goes back to the oldest message, not just as far as the cache.
+  // Conversations are put together from the cache alone.
+  const whole = !q && !flaggedOnly && cacheEligible && !conversationsOn({ q, unreadOnly, flaggedOnly }) && mailIndex.listsAll(groups);
   let scopeUsed = fromIndex ? 'headers' : indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
   // What came back from a snooze stands above the list. A search and the starred
   // list are asked for something else, and there it keeps its place by date.
   const pins = returned.pinsFor(currentUser().viewerKey, list.map((a) => ({ id: a.id, ownerKey: asTarget(a).ownerKey })));
   const onTop = !q && !flaggedOnly;
   let result = cacheEligible
-    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null, fromIndex })
+    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null, fromIndex: fromIndex || whole })
     : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, signal: res.gone });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
@@ -4337,6 +4380,12 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     return res.json({ ...swept, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length, ...searchGaps(q, [acc], { live: true }) });
   }
 
+  if (req.query.scope === 'mailbox') {
+    const acc = accounts.currentAccount();
+    const r = await searchMailbox([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], { folder, q, page, pageSize, unreadOnly, flaggedOnly, order });
+    if (r) return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+  }
+
   // See /api/unified/:box above: only an explicit body:/-body: term needs a live
   // fetch — everything else (subject/from/to, including the new +/-/"phrase"/field:
   // syntax) is servable from the cache once this folder has synced at least once.
@@ -4385,8 +4434,11 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
       // starred view's subtree read) and this folder's server STATUS unread count
       // (for the completeness check further down).
       const folderRow = cache.getFolders(uKey, acc.id).find((f) => f.path === folder);
+      // A plain list goes back to the oldest message where the index has them all, not
+      // just as far as the cache. Conversations are put together from the cache alone.
+      const whole = !q && !flaggedOnly && !conversationsOn({ q, unreadOnly, flaggedOnly }) && cache.indexReady(uKey, acc.id, folder);
       const cached = place(listed({
-        page, pageSize, q, subtreeDelimiter: flaggedOnly ? (folderRow?.delimiter || '/') : null,
+        page, pageSize, q, fromIndex: whole, subtreeDelimiter: flaggedOnly ? (folderRow?.delimiter || '/') : null,
         indexed: !!acc.searchIndex, pins: onTop ? pins : null,
       }));
       // The cache only ever holds this folder's newest syncBackfillLimit messages (see
@@ -5537,7 +5589,7 @@ async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
     sync.noteLocalWrite(uKey, acctId, target);
     analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);
     mailIndex.soon(acctId, target);
-    await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids));
+    await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids, { target }));
     // The destination doesn't self-heal until the next background sync tick
     // otherwise — a moved message gets a new UID there, which the poller's
     // incremental "anything newer?" pass would eventually pick up, but

@@ -15,11 +15,15 @@
 //   - Markierungen der übrigen Mails werden nachgelesen, wenn sich die Zahl der
 //     ungelesenen geändert hat, sonst alle FLAGS_MS.
 //
+// Auch die gewöhnlichen Listen kommen von hier, damit man bis zur ältesten Mail
+// scrollen kann (index.js, `whole`).
+//
 // Alles läuft als `purpose: 'sync'`, je Paket mit einer eigenen Sperre auf der
 // Verbindung: Wer gerade eine Mail öffnet, kommt dazwischen (imapClient.js).
 import * as cache from './cache.js';
 import * as imap from './mailClient.js';
 import { config } from './config.js';
+import * as events from './events.js';
 import { log } from './log.js';
 import { currentUser, runAsAccount, runWithAccount, userKey } from './session.js';
 import { isSyncScope } from './scope.js';
@@ -82,6 +86,12 @@ export function answersAll(groups, q) {
     && [...groups].every(([uKey, list]) => list.every((a) => accountReady(uKey, a)));
 }
 
+/** Dürfen die gewöhnlichen Listen dieser Konten von hier kommen? */
+export function listsAll(groups) {
+  return config.cacheEnabled && [...groups].every(([uKey, list]) => list.every((a) => cache.indexCoversCache(uKey, a.id)));
+}
+
+/** Gibt zurück, ob in einem schon vollständigen Ordner etwas dazukam oder wegfiel. */
 async function indexFolder(uKey, account, f, { force = false } = {}) {
   const { id } = account;
   const now = Date.now();
@@ -89,7 +99,8 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
   const listDue = force || !state?.complete || f.total !== state.total || now - (state.checked_at || 0) > RECHECK_MS;
   const flagsAge = now - (state?.flags_at || 0);
   const flagsDue = !!state?.complete && (flagsAge > FLAGS_MS || (f.unseen !== state.unseen && flagsAge > FLAGS_MIN_MS));
-  if (!listDue && !flagsDue) return;
+  if (!listDue && !flagsDue) return false;
+  let moved = false;
 
   if (listDue) {
     cache.indexBegin(uKey, id, f.path);
@@ -104,9 +115,10 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
     for (let i = 0; i < missing.length; i += BATCH) {
       const at = Date.now();
       const rows = await imap.getEnvelopes(f.path, missing.slice(i, i + BATCH), { whole: true });
-      if (!cache.indexAdd(uKey, id, f.path, f.specialUse, rows, at)) return; // Konto oder Ordner ist weg
+      if (!cache.indexAdd(uKey, id, f.path, f.specialUse, rows, at)) return false; // Konto oder Ordner ist weg
     }
     cache.indexSetState(uKey, id, f.path, { complete: 1, checked_at: Date.now(), total: f.total, ...(state?.complete ? {} : { flags_at: Date.now(), unseen: f.unseen }) });
+    moved = !!state?.complete && !!(missing.length || gone.length);
     if (missing.length || gone.length) xlog.debug(`${account.label}/${f.path}: +${missing.length} −${gone.length} (${Date.now() - now}ms)`);
     if (!state?.complete) xlog.info(`${account.label}/${f.path}: ${ids.length} message(s) in the search index (${Math.round((Date.now() - now) / 1000)}s)`);
   }
@@ -120,6 +132,7 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
     }
     cache.indexSetState(uKey, id, f.path, { flags_at: Date.now(), unseen: f.unseen });
   }
+  return moved;
 }
 
 /** Vergleicht das Verzeichnis eines Kontos mit dem Server; `only` sind Ordner, die
@@ -128,13 +141,14 @@ async function run(uKey, account, enter, only = null) {
   const again = running.get(account.id);
   if (again) { for (const p of only || []) again.add(p); return; }
   running.set(account.id, new Set());
+  let moved = false;
   try {
     await enter(async () => {
       const scope = indexScope(account, cache.getFolders(uKey, account.id)).sort((a, b) => rank(a) - rank(b));
       for (const f of scope) {
         if (only && !only.includes(f.path)) continue;
         try {
-          await indexFolder(uKey, account, f, { force: !!only });
+          if (await indexFolder(uKey, account, f, { force: !!only })) moved = true;
           failures.delete(failKey(uKey, account.id, f.path));
         } catch (e) {
           // Ein Ordner, der sich nicht lesen lässt, hält die übrigen nicht auf. Die
@@ -150,6 +164,9 @@ async function run(uKey, account, enter, only = null) {
   } finally {
     const rest = [...running.get(account.id)];
     running.delete(account.id);
+    // Eine offene Liste zeigt sonst weiter, was es nicht mehr gibt: Der Abgleich hat
+    // sich schon gemeldet, bevor hier verglichen wurde.
+    if (moved) events.broadcastForAccount(uKey, account.id);
     if (rest.length) soon(account.id, rest);
   }
 }

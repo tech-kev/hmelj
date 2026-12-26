@@ -421,7 +421,7 @@ const Settings = (() => {
       ${field('Unread first', chk('s-unreadfirst', !!draft.unreadFirst), 'Lists unread mail at the top, then everything already read, each in date order. A message you open stays where it is until you close it or open another. Not applied to search results. Also on the button above the message list.')}
       ${field('Conversation view', chk('s-convview', draft.conversationView), 'Groups a message and its replies into one row, opened as the whole conversation with the newest message at the end. Needs the local cache; a search or an unread/starred filter always lists messages one by one.', { sub: 'A message and its replies as one row' })}
       ${field('Expand every message in a conversation', chk('s-convexpand', draft.conversationExpandAll), 'Otherwise only the newest is opened and the rest are one-line headers you click. Each expanded message is its own fetch, so a long thread is slower to open.')}
-      ${field('Messages per page', num('s-perpage', 'messagesPerPage'))}
+      ${field('Messages loaded at a time', num('s-perpage', 'messagesPerPage'), 'The list has no pages: it loads more as you scroll. This is how much comes with each step.')}
       ${field('Messages kept per folder', num('s-backfill', 'syncBackfillLimit'), 'How many of each folder\'s newest messages are cached locally for fast browsing. Lower is faster to sync; the rest is always still on the server and reachable via search.')}
       ${field('Messages kept ready to open instantly', num('s-contentcache', 'contentCacheLimit'), 'How many of each folder\'s newest messages have their full content pre-fetched in the background, so opening them is instant instead of a live fetch. 0 turns this off — a message still gets cached the first time you open it, just not before. Cannot exceed "Messages kept per folder" above.')}
       ${field('Search box autocomplete', chk('s-searchauto', draft.searchAutocomplete), 'Finishes words as you type in the search box, suggested from your own mail history (sender names/addresses, subjects) — shown as selected text you can just keep typing over to ignore.')}
@@ -2877,9 +2877,7 @@ const Settings = (() => {
     bindHead();
     await loadFilterFolders();
     if (!still()) return;
-    const NAMES = { de: 'Archiv', fr: 'Archives', sl: 'Arhiv' };
-    const there = (filterFolderCache[account.id] || []).find((f) => /^(archives?|archiv|arhiv)$/i.test(f.path) && !f.specialUse);
-    const name = there?.path || NAMES[I18n.lang()] || 'Archive';
+    const { name, there } = archiveNameFor(filterFolderCache[account.id]);
     const fill = (text) => esc(I18n.t(text).replace('{name}', () => name).replace('{account}', () => account.label || account.email));
     body().innerHTML = `${head}<div class="sf-note"><p>${fill('“{account}” has no Archive folder yet. It needs one before folders can be made in it.')}</p>
       ${account.shared ? `<p>${esc(I18n.t("Only this account's owner can do that"))}</p>`
@@ -2888,13 +2886,8 @@ const Settings = (() => {
     document.getElementById('sf-archive')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       try {
-        if (!there) await API.createFolder(name, account.id);
-        await API.patchAccount(account.id, { archiveFolder: name });
-        account.archiveFolder = name;
-        account.hasArchive = true;
+        await makeArchive(account, name, there);
         filterFoldersLoaded = false;
-        renderAccounts();
-        loadFolders();
       } catch (err) { toast(I18n.t(err.message), 6000); }
       if (still()) renderSuggest();
     });

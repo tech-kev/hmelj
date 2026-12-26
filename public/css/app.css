@@ -568,11 +568,6 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
   padding-top: calc(8px + var(--sat));
 }
 .mini-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); cursor: pointer; }
-.pager { font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); display: inline-flex; gap: 4px; align-items: center; }
-.pager button { padding: 2px 8px; border-radius: 4px; }
-.pager button:hover { background: var(--hover); }
-.pager-total { padding: 0 2px; border-radius: 3px; text-decoration: underline dotted; text-underline-offset: 2px; }
-.pager-total:hover { background: var(--hover); color: var(--text); }
 
 /* Shown in place of the list's title and filter chips while selecting —
    see app.js#setSelectMode and "Redesign: frame". */
@@ -875,7 +870,7 @@ body.is-offline .icon-btn[disabled] { opacity: .45; }
    The "preview" and "preview-compact" rows (app.js#fillPreviewRow), the special
    views that borrow their shape (specialRowHtml: Today, Attachments, Snoozed,
    Follow up, Scheduled, Outbox; class .mr-x), day headings, the list's empty /
-   loading / error rows and the pager row at its end. The five classic layouts
+   loading / error rows and the last line at its end. The five classic layouts
    keep their rules above; only their star and attachment marks changed to
    icons. */
 
@@ -1044,17 +1039,13 @@ button.mr-av:hover { filter: brightness(1.08); }
 #msg-list .list-error .app-icon { font-size: calc(18px * var(--ui-scale)); }
 #msg-list .msg-list-note { display: flex; align-items: center; gap: 8px; }
 
-/* The pager, as a quiet row at the end of the list (decision 7). */
-#msg-list .list-pager-row { list-style: none; display: flex; justify-content: center; padding: 14px 10px 6px; }
-#msg-list .list-pager-row[hidden] { display: none; }
-.list-pager-row .pager { gap: 6px; font-size: calc(13px * var(--ui-scale)); }
-.list-pager-row .pager-range { padding: 0 6px; font-variant-numeric: tabular-nums; }
-.list-pager-row .pager .pager-btn {
-  width: 32px; height: 32px; padding: 0; border-radius: 10px; display: grid; place-items: center;
-  font-size: calc(17px * var(--ui-scale)); color: var(--text-dim);
+/* The end of the list: more on its way, or how many there were (app.js#paintListEnd). */
+#msg-list .list-end-row {
+  list-style: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px;
+  min-height: 48px; padding: 10px 16px; text-align: center; color: var(--text-dim); font-size: calc(13px * var(--ui-scale));
 }
-.list-pager-row .pager .pager-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.list-pager-row .pager .pager-btn:disabled { opacity: .35; cursor: default; }
+#msg-list .list-end-row[hidden] { display: none; }
+#msg-list .list-end-row .list-spinner { flex: none; }
 
 /* Swipe (bindSwipe): the row slides as a card over a rounded coloured bed. */
 .swipe-action-bg { border-radius: 14px; }
@@ -1092,7 +1083,7 @@ button.mr-av:hover { filter: brightness(1.08); }
   #msg-list-pane[data-layout^="preview"] #msg-list .msg-group-head { padding: 14px 12px 6px; font-size: calc(14px * var(--ui-scale)); }
   .swipe-action-bg, #msg-list .msg-row.swiping { border-radius: 16px; }
   #msg-list-pane[data-layout="preview-compact"] .msg-row.mr:not(.mr-x) .mr-dot { top: 25px; }
-  .list-pager-row .pager .pager-btn { width: 44px; height: 44px; }
+  #msg-list .list-end-row .link-btn { min-height: 44px; }
 }
 
 /* ---------- find in message (Ctrl+F — js/messageFind.js) ---------- */
@@ -3197,7 +3188,6 @@ label:has(> .set-help) .set-help { margin-left: auto; }
      which is position:absolute inside this row) */
   .select-toolbar { padding: 4px 8px; flex-wrap: wrap; row-gap: 2px; }
   .select-toolbar select#sel-move-target { max-width: 92px; font-size: calc(12px * var(--ui-scale)); }
-  .pager { font-size: calc(11px * var(--ui-scale)); white-space: nowrap; }
 
   /* View-headers dialog: the desktop two-column table (th forced to its
      content width via width:1%, td taking the rest) leaves too little room
@@ -3371,6 +3361,17 @@ label:has(> .set-help) .set-help { margin-left: auto; }
    that says a reply was actually SENT. Accent-coloured because unlike those two
    it is not a record of something finished, it is something still waiting. */
 .m-draftmark { color: var(--accent); margin-right: 4px; font-weight: 600; }
+/* app.js#sizeLongList. Only where the browser holds the scroll position itself: rows
+   that turn out taller than announced would push the list about otherwise. */
+@supports (overflow-anchor: auto) {
+  #msg-list.long > .msg-row { content-visibility: auto; contain-intrinsic-size: auto var(--row-tall, 44px); }
+}
+/* where a search result lies, when that is not the folder on screen */
+.m-folder {
+  display: inline-block; max-width: 14em; margin-right: 6px; padding: 0 6px; border-radius: 5px;
+  background: var(--hover); color: var(--text-dim); font-size: .82em; font-weight: 500; line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; position: relative; top: -1px;
+}
 
 /* Contacts list pager, above and below the rows. */
 .ct-pager { gap: 8px; align-items: center; margin-bottom: 10px; }
@@ -4361,11 +4362,7 @@ body.calendar-mode #account-list, body.calendar-mode .saved-section { display: n
 .list-head .select-count { font-size: calc(16px * var(--ui-scale)); font-weight: 700; padding: 6px 8px; border-radius: 10px; }
 .list-head .select-toolbar .icon-btn { width: 36px; height: 36px; border-radius: 10px; font-size: calc(18px * var(--ui-scale)); }
 
-/* Paging, quietly under the list; gone when there is only one page to show. */
-.list-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 4px 12px 8px; }
-.list-foot:has(#pager:empty) { display: none; }
-
-body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts #list-foot { display: none !important; }
+body.no-accounts #list-title-row, body.no-accounts #list-chips { display: none !important; }
 
 @media (max-width: 900px) {
   /* The rail is gone on a phone; its areas are the bottom bar ("Redesign:
@@ -4377,7 +4374,8 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
   .list-head .list-search-bar > .icon-btn, .list-head .search #btn-search, .list-title-row #btn-view,
   .list-head .select-toolbar .icon-btn { width: 44px; height: 44px; }
   .list-title-row .conn { width: 44px; height: 44px; }
-  .list-head .select-toolbar { min-height: 0; flex-wrap: wrap; }
+  /* one line: six buttons and the bare number, see updateSelectToolbar */
+  .list-head .select-toolbar { min-height: 0; flex-wrap: nowrap; }
 }
 
 /* ===== Redesign: phone shell (Etappe 9) =====
@@ -4390,9 +4388,6 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips, body.no-accounts
    sheets 26px, the compose button 60px/20px at 88px from the bottom. */
 .bottom-nav, .sidebar-sheet-head, .list-title-chev, .more-search, .more-settings, .more-empty { display: none; }
 #user-menu-sheet .sheet-item.more-only { display: none; }
-/* The pager lives inside the list (app.js#placePagerRow), which leaves its old
-   foot row empty — and its padding was still a strip under the list. */
-.list-foot:empty { display: none; }
 
 @media (max-width: 900px) {
   /* The bar's own height, safe area included — what the page leaves free
@@ -5410,8 +5405,8 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 :where(input, textarea)::placeholder { color: var(--text-dim); opacity: 1; }
 /* On the accent tint of a chosen row the star's own colour is too close. */
 #msg-list-pane #msg-list .msg-row:is(.picked, .selected) .m-star.on { color: color-mix(in srgb, var(--star) 72%, var(--text)); }
-.list-pager-slot { display: flex; }
-.list-pager-slot[hidden] { display: none; }
+.list-count { padding: 0 6px; white-space: nowrap; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); font-variant-numeric: tabular-nums; }
+.list-count[hidden] { display: none; }
 .reading-pane:focus { outline: none; } /* focused by singlePane.js, for the arrow keys */
 
 @media (min-width: 901px) {
@@ -5438,7 +5433,7 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   }
   .content:is(.pane-off, .pane-window) #msg-list { border-radius: 0 0 18px 18px; border-top: 1px solid var(--border); }
 
-  /* Title, unread count, filters, pager and View in one line. */
+  /* Title, unread count, filters, number and View in one line. */
   .content:is(.pane-off, .pane-window) .msg-list-pane:not(.select-mode) .list-title-row { display: contents; }
   .content:is(.pane-off, .pane-window) .list-head > :not(.list-search-bar),
   .content:is(.pane-off, .pane-window) .list-title-row > * { order: 3; }
@@ -5458,15 +5453,6 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
   .list-check:hover { border-color: var(--text); }
   .list-check:hover::after { background: var(--hover); }
   .list-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-
-  .list-pager-slot .pager { display: flex; align-items: center; gap: 2px; font-size: calc(13px * var(--ui-scale)); color: var(--text-dim); font-variant-numeric: tabular-nums; }
-  .list-pager-slot .pager-range { padding: 0 6px; white-space: nowrap; }
-  .list-pager-slot .pager .pager-btn {
-    width: 34px; height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center;
-    font-size: calc(18px * var(--ui-scale)); color: var(--text-dim);
-  }
-  .list-pager-slot .pager .pager-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-  .list-pager-slot .pager .pager-btn:disabled { opacity: .35; cursor: default; }
 
   /* The open message. The search field stays where it was. */
   .content:is(.pane-off, .pane-window):not(.mobile-show-message) .reading-pane { display: none; }

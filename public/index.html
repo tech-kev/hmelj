@@ -285,8 +285,8 @@
             <button type="button" id="conn-status" class="conn" title="Connection status" aria-label="Connection status"></button>
             <button type="button" class="icon-btn list-spin" id="btn-refresh" title="Refresh" aria-label="Refresh"><span class="app-icon" style="--icon:url(/images/refresh.svg)" aria-hidden="true"></span></button>
             <span class="spacer"></span>
-            <!-- The pager moves in here while the list has the whole width. -->
-            <span class="list-pager-slot" id="list-pager-slot"></span>
+            <!-- How many there are, while the list has the whole width. -->
+            <span class="list-count" id="list-count" data-no-i18n hidden></span>
             <button type="button" class="icon-btn" id="btn-view" title="View" aria-label="View" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/view.svg)" aria-hidden="true"></span></button>
           </div>
           <div class="list-chips" id="list-chips" role="group" aria-label="Filter">
@@ -301,6 +301,7 @@
             <button class="icon-btn" id="sel-read" title="Mark read" aria-label="Mark read"><span class="app-icon" style="--icon:url(/images/read.svg)" aria-hidden="true"></span></button>
             <button class="icon-btn" id="sel-unread" title="Mark unread" aria-label="Mark unread"><span class="app-icon" style="--icon:url(/images/unread.svg)" aria-hidden="true"></span></button>
             <button class="icon-btn" id="sel-delete" title="Delete" aria-label="Delete"><span class="app-icon" style="--icon:url(/images/delete.svg)" aria-hidden="true"></span></button>
+            <button class="icon-btn" id="sel-archive" title="Move to Archive" aria-label="Move to Archive"><span class="app-icon" style="--icon:url(/images/archive.svg)" aria-hidden="true"></span></button>
             <button class="icon-btn" id="sel-move-target" title="Move selected to…" aria-label="Move selected to…" aria-haspopup="menu"><span class="app-icon" style="--icon:url(/images/move.svg)" aria-hidden="true"></span></button>
             <button class="icon-btn" id="sel-exit" title="Exit selection" aria-label="Exit selection"><span class="app-icon" style="--icon:url(/images/close.svg)" aria-hidden="true"></span></button>
           </div>
@@ -323,13 +324,11 @@
           </button>
         </div>
         <ul class="msg-list" id="msg-list"></ul>
-        <!-- Paging, quietly under the list rather than in the header. -->
-        <div class="list-foot" id="list-foot"><span id="pager" class="pager"></span></div>
       </section>
 
       <!-- Calendar (see js/calendar.js). A peer of the mailbox rather than a
            modal: a month grid needs the full content area, and none of the
-           message list's chrome — sort columns, pager, select toolbar — means
+           message list's chrome — sort columns, select toolbar — means
            anything over it. Opening it hides the two panes beside it and shows
            this one; the sidebar stays, so switching accounts and calendars
            works the same way it does everywhere else. -->
@@ -665,6 +664,7 @@
 <script src="/js/connection.js"></script>
 <script src="/js/searchSyntax.js"></script>
 <script src="/js/senderFolders.js"></script>
+<script src="/js/listMore.js"></script>
 <script src="/js/listSort.js"></script>
 <!-- What a numeric setting may be. Before offline.js, which reads two of them. -->
 <script src="/js/settingLimits.js"></script>

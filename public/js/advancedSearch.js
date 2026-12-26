@@ -369,7 +369,10 @@ const AdvancedSearch = (() => {
     const query = box().value.trim();
     // Nothing typed yet: the whole mailbox, which is what a search with options
     // is usually after. Otherwise what is there, including no folder at all.
-    writeForm(!query ? { ...EMPTY, where: 'in:all' } : query === written.query ? written.form : parseToForm(query));
+    const form = !query ? { ...EMPTY, where: 'in:all' } : query === written.query ? written.form : parseToForm(query);
+    // Typed without a folder, a search goes through all of them.
+    const wide = query && !form.where && state.searchScope !== 'here' && state.currentFolder !== '__SENT__' && [null, 'mailbox'].includes(state.searchScopeUsed);
+    writeForm(wide ? { ...form, where: 'in:all' } : form);
 
     Compose.attachRecipients($p('#as-from'), { search: true });
     Compose.attachRecipients($p('#as-to'), { search: true });
@@ -432,11 +435,11 @@ const AdvancedSearch = (() => {
     close();
     // Leaving a view clears its search, so the query goes in afterwards. The
     // calendar, Today, Scheduled and so on are no mailbox to search in.
-    if (account !== state.currentAccount) await switchAccount(account, 'INBOX', 1, { query });
-    else if (String(state.currentFolder).startsWith('__') && state.currentFolder !== '__SENT__') await openFolder('INBOX', 1, { query });
+    if (account !== state.currentAccount) await switchAccount(account, 'INBOX', { query });
+    else if (String(state.currentFolder).startsWith('__') && state.currentFolder !== '__SENT__') await openFolder('INBOX', { query });
     box().value = query;
     updateSearchClearBtn();
-    await runSearch();
+    await runSearch(f.where ? 'folder' : 'here');
   }
 
   async function createFilter() {

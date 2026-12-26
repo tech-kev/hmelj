@@ -201,7 +201,7 @@ function mirrorChunk({ op, folder, uids, target, add = [], remove = [], index = 
     if (result?.destination) sync.noteLocalWrite(uKey, acctId, result.destination);
     if (op === 'flags') cache.adjustFolderCounts(uKey, acctId, folder, cache.applyFlags(uKey, acctId, folder, uids, { add, remove }));
     else if (stays) cache.applyFlags(uKey, acctId, folder, uids, { add: ['\\Deleted'] });
-    else cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, uids));
+    else cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, uids, { target: op === 'move' ? target : null }));
     if (!stays) mailIndex.soon(acctId, op === 'move' ? target : result?.destination);
   }
   if (!stays) {

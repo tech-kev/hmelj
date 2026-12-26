@@ -40,14 +40,13 @@ const state = {
   cursorKey: null,
   folders: [],
   currentFolder: 'INBOX',
-  page: 1,
   total: 0,
   messages: [],
   selected: new Set(),
   selectMode: false,
   // "Select all N in this list" (the banner under the select toolbar): set to
-  // the listSignature() it was chosen for, so a folder switch, a new search or
-  // another page quietly turns it off instead of acting on a list the user is
+  // the listSignature() it was chosen for, so a folder switch or a new search
+  // quietly turns it off instead of acting on a list the user is
   // no longer looking at. The keys themselves are collected only when an action
   // is run (collectAllListKeys) — selecting costs nothing.
   selectAllList: null,
@@ -1597,7 +1596,6 @@ async function toggleUnreadFirst() {
     toast('Save failed: ' + err.message);
     return;
   }
-  state.page = 1;
   loadMessages();
 }
 
@@ -1607,7 +1605,6 @@ async function toggleUnreadFirst() {
  *  a device with no page open, so refreshUnread() repaints them afterwards. */
 async function toggleShowMuted() {
   state.showMuted = !state.showMuted;
-  state.page = 1;
   loadMessages();
   try { await saveServerSettings({ showMuted: state.showMuted }); } catch { /* offline — the list still filtered locally */ }
   refreshUnread();
@@ -1996,8 +1993,8 @@ function drawFaviconBadge(showBadge) {
   link.href = faviconCanvas.toDataURL('image/png');
 }
 
-/** `page` and `at` as in openFolder. */
-async function switchAccount(id, target = 'INBOX', page = 1, at = {}) {
+/** `at` as in openFolder. */
+async function switchAccount(id, target = 'INBOX', at = {}) {
   // Only when actually leaving "All inboxes" for a specific account — not
   // on every switch between two specific accounts, which should stay at
   // the same single "folder" depth for the hardware-back trap (see
@@ -2012,13 +2009,12 @@ async function switchAccount(id, target = 'INBOX', page = 1, at = {}) {
   // Where to land: the Inbox, unless the sidebar asked for a folder of another
   // account's tree, which it can now show without switching first.
   state.currentFolder = target;
-  state.page = 1;
   renderAccounts();
   await loadFolders();
   // Something else was opened while the folders loaded: `target` is a path of
   // THIS account and must not be opened in that one.
   if (state.currentAccount !== id || state.currentFolder !== target) return;
-  await openFolder(target, page, at);
+  await openFolder(target, at);
 }
 
 const acctById = (id) => state.accounts.find((a) => a.id === id);
@@ -2599,7 +2595,7 @@ async function setFolderMute(accountId, path, until) {
   // loadFolders() refreshes the badges itself (it calls refreshUnread) — only the
   // other-account case has to ask for them separately.
   if (state.currentAccount === accountId) loadFolders(); else refreshUnread();
-  if (state.currentAccount === 'all' && !state.showMuted) { state.page = 1; loadMessages(); }
+  if (state.currentAccount === 'all' && !state.showMuted) loadMessages();
 }
 
 /** Second level: how long. A page of the folder menu now (with Back), so on a
@@ -3047,7 +3043,7 @@ async function quickToggleRead(m) {
   m.seen = seen;
   if (m.threadUids) m.threadUnseen = seen ? 0 : m.threadCount;
   adjustUnreadCounts(m, (seen ? -1 : 1) * changing);
-  renderList();
+  repaintRows();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
   try {
     await op;
@@ -3060,7 +3056,7 @@ async function quickToggleRead(m) {
     m.seen = prev;
     if (m.threadUids) m.threadUnseen = prevUnseen;
     adjustUnreadCounts(m, (seen ? 1 : -1) * changing);
-    renderList();
+    repaintRows();
     syncReadingChrome();
     toast('Could not update message: ' + e.message);
   }
@@ -3093,7 +3089,7 @@ async function quickDelete(m, { confirm = true } = {}) {
   // out and leave the rest of the stack alone. Otherwise the pane was showing
   // exactly what was just deleted.
   if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
-  renderList();
+  repaintRows();
   let res;
   try {
     res = await op;
@@ -3105,7 +3101,7 @@ async function quickDelete(m, { confirm = true } = {}) {
   } catch (e) {
     if (idx !== -1) state.messages.splice(idx, 0, m);
     if (unread) adjustUnreadCounts(m, unread);
-    renderList();
+    repaintRows();
     toast('Delete failed: ' + e.message);
     return;
   }
@@ -3113,7 +3109,7 @@ async function quickDelete(m, { confirm = true } = {}) {
   // anything that goes wrong while OFFERING the undo must not be reported as
   // the delete having failed — which would put a row back that is genuinely
   // gone from the server.
-  scheduleReconcile(); // picks up the real total/pager now that the delete is confirmed, without flashing "Loading…"
+  scheduleReconcile(); // picks up the real total now that the delete is confirmed, without flashing "Loading…"
   offerUndoDelete(m, folder, accountId, res, uids);
 }
 
@@ -3293,14 +3289,14 @@ async function quickRefile(m, box) {
   const unread = m.threadUids ? (m.threadUnseen || 0) : (m.seen ? 0 : 1);
   if (unread) adjustUnreadCounts(m, -unread);
   if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
-  renderList();
+  repaintRows();
   let res;
   try {
     res = await op;
   } catch (e) {
     if (idx !== -1) state.messages.splice(idx, 0, m);
     if (unread) adjustUnreadCounts(m, unread);
-    renderList();
+    repaintRows();
     // 'Move failed: ' is an existing translated PREFIX (i18n.js#prefixes), so
     // the server's own sentence — "No Junk folder is set for this account" —
     // still reads as itself after it.
@@ -3560,7 +3556,7 @@ async function quickToggleStar(m) {
   }
   m.flagged = on;
   if (m.threadUids) m.threadFlagged = on;
-  renderList();
+  repaintRows();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
   if (on && m.returned) Returned.tickOff(m); // starred is dealt with: to its place in the list
 }
@@ -3675,7 +3671,7 @@ function paintFollowUps() {
   const list = state.followUps?.due || [];
   const upcoming = state.followUps?.upcoming || [];
   state.total = list.length;
-  renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
+  paintListEnd();
   if (!list.length && !upcoming.length) {
     ul.innerHTML = '';
     ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing to follow up. Choose a reminder when you send a message, and it appears here if nobody replies in time.', icon: 'bell' }));
@@ -3789,7 +3785,7 @@ async function paintToday({ quiet = false } = {}) {
   const ul = $('#msg-list');
   const seq = ++todaySeq;
   state.total = 0;
-  renderPager({ total: 0, page: 1, pageSize: 1 });
+  paintListEnd();
   if (!quiet) ul.innerHTML = listLoadingHtml();
   const scroller = ul; // .msg-list is its own scroll container
   const keepScroll = quiet ? scroller?.scrollTop || 0 : 0;
@@ -3874,7 +3870,7 @@ async function paintToday({ quiet = false } = {}) {
 const ATTACH_FOLDER = '__ATTACH__';
 const ATTACH_TYPES = [['', 'All'], ['pdf', 'PDF'], ['documents', 'Documents'], ['spreadsheets', 'Spreadsheets'],
   ['presentations', 'Presentations'], ['images', 'Images'], ['archives', 'Archives'], ['other', 'Other']];
-const attachView = { type: '', sort: 'date', q: '' };
+const attachView = { type: '', sort: 'date', q: '', items: [], total: 0 };
 
 function appendAttachmentsRow(ul) {
   placeSmartRow(ul, smartRow('attachments', 'attachment', 'Attachments', () => openFolder(ATTACH_FOLDER), { path: ATTACH_FOLDER }));
@@ -3898,22 +3894,35 @@ function attachIcon(name = '') {
 }
 
 let attachSeq = 0;
-async function paintAttachments({ quiet = false } = {}) {
+/** `quiet` repaints what is there, as far as it was loaded; `more` adds the next part. */
+async function paintAttachments({ quiet = false, more = false } = {}) {
   const ul = $('#msg-list');
   const seq = ++attachSeq;
   const scroller = ul; // .msg-list is its own scroll container
-  const keepScroll = quiet ? scroller?.scrollTop || 0 : 0;
   const who = state.currentAccount === 'all' ? 'all' : state.currentAccount;
-  let data;
+  const ask = (page) => API.attachments(who, { type: attachView.type, sort: attachView.sort, q: attachView.q, page });
+  const PART = 50;
+  const from = more ? Math.floor(attachView.items.length / PART) + 1 : 1;
+  const upTo = quiet ? Math.max(1, Math.ceil(attachView.items.length / PART)) : from;
+  const items = more ? [...attachView.items] : [];
+  const known = new Set(items.map(attachKey));
+  let total = 0;
   try {
-    data = await API.attachments(who, { type: attachView.type, sort: attachView.sort, q: attachView.q, page: state.page });
+    for (let page = from; page <= upTo; page++) {
+      const data = await ask(page);
+      if (seq !== attachSeq || state.currentFolder !== ATTACH_FOLDER) return;
+      total = data.total;
+      for (const it of data.items) if (!known.has(attachKey(it))) { known.add(attachKey(it)); items.push(it); }
+      if (page * PART >= total) break;
+    }
   } catch (e) {
-    if (seq === attachSeq) ul.innerHTML = listErrorHtml(e.message);
+    if (seq === attachSeq && !more) ul.innerHTML = listErrorHtml(e.message);
     return;
   }
-  if (seq !== attachSeq || state.currentFolder !== ATTACH_FOLDER) return;
-  state.total = data.total;
-  renderPager({ total: data.total, page: state.page, pageSize: 50 });
+  // Nothing new although there should be: the count and the rows disagree.
+  attachView.total = more && items.length === attachView.items.length ? items.length : total;
+  attachView.items = items;
+  state.total = total;
   // The bar is built once and then left alone, only the rows under it are
   // replaced: rebuilding it on every keystroke would take the search box (and,
   // on a phone, the keyboard) away from the person typing in it.
@@ -3934,31 +3943,40 @@ async function paintAttachments({ quiet = false } = {}) {
     bar = ul.firstElementChild;
     $('.att-types', bar).addEventListener('click', (e) => {
       const b = e.target.closest('[data-type]'); if (!b) return;
-      attachView.type = b.dataset.type; state.page = 1; paintAttachments();
+      attachView.type = b.dataset.type; paintAttachments();
     });
-    $('.att-sort', bar).addEventListener('change', (e) => { attachView.sort = e.target.value; state.page = 1; paintAttachments(); });
+    $('.att-sort', bar).addEventListener('change', (e) => { attachView.sort = e.target.value; paintAttachments(); });
     let t = null;
     $('.att-search', bar).addEventListener('input', (e) => {
       clearTimeout(t);
-      t = setTimeout(() => { attachView.q = e.target.value.trim(); state.page = 1; paintAttachments(); }, 250);
+      t = setTimeout(() => { attachView.q = e.target.value.trim(); paintAttachments(); }, 250);
     });
     $('.att-search', bar).value = attachView.q;
   }
   bar.querySelectorAll('.att-type').forEach((b) => b.classList.toggle('active', b.dataset.type === attachView.type));
   $('.att-sort', bar).value = attachView.sort;
+  const keepScroll = scroller.scrollTop; // read now: somebody may have scrolled while it loaded
   while (bar.nextSibling) bar.nextSibling.remove();
-  if (!data.items.length) {
+  if (!items.length) {
     ul.appendChild(listEmptyRow(attachView.q || attachView.type
       ? { title: 'Nothing found', text: 'No attachments match.', icon: 'search' }
       : { title: 'No attachments yet', icon: 'attachment',
         text: 'They appear here as Hmelj downloads your mail: the newest messages of every synced folder, and anything you open.' }));
-    placePagerRow();
+    paintListEnd();
     return;
   }
-  for (const it of data.items) ul.appendChild(attachmentRow(it));
+  for (const it of items) ul.appendChild(attachmentRow(it));
   ul.insertAdjacentHTML('beforeend', `<li class="today-empty">${esc(I18n.t('Covers the mail Hmelj has downloaded: the newest messages of every synced folder, and anything you have opened.'))}</li>`);
-  placePagerRow();
-  if (quiet && scroller) scroller.scrollTop = keepScroll;
+  paintListEnd();
+  if ((quiet || more) && scroller) scroller.scrollTop = keepScroll;
+}
+const attachKey = (it) => [it.accountId, it.account?.id, it.folder, it.uid, it.idx, it.index, it.filename].join('\u0000');
+/** The end of the attachments comes into view (listMore.js). */
+function attachMore() {
+  if (attachView.items.length < attachView.total && $('#msg-list .att-bar') && !attachView.busy) {
+    attachView.busy = true;
+    paintAttachments({ more: true }).finally(() => { attachView.busy = false; });
+  }
 }
 
 function attachmentRow(it) {
@@ -4198,7 +4216,7 @@ function paintSnoozed() {
   const ul = $('#msg-list');
   const list = state.snoozed || [];
   state.total = list.length;
-  renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
+  paintListEnd();
   if (!list.length) {
     ul.innerHTML = '';
     ul.appendChild(listEmptyRow({ title: 'All done', text: isMobileViewport() ? 'Nothing snoozed. Press and hold a message to snooze it.' : 'Nothing snoozed. Right-click a message to snooze it.', icon: 'snooze' }));
@@ -4548,7 +4566,7 @@ function paintSavedSearchCounts() {
 /** The last argument opens the folder with something already in it: a search
  *  (`query`, its `scope`, the id of the `saved` one), or the calendar's view and
  *  day (viewUrl.js). */
-async function openFolder(path, page = 1, { query = '', scope = 'folder', saved = null, calendar = null } = {}) {
+async function openFolder(path, { query = '', scope = 'folder', saved = null, calendar = null } = {}) {
   // Not a place to go while All inboxes is switched off, only to search in. With
   // every account disabled there is no other one to go to.
   const start = AccountSwitcher.home();
@@ -4567,7 +4585,7 @@ async function openFolder(path, page = 1, { query = '', scope = 'folder', saved 
   if (searchInput) searchInput.value = query;
   updateSearchClearBtn();
   state.currentFolder = path;
-  state.page = page;
+  lastMessageViewKey = null; // gone to, even if it is the one on screen: from its top
   if (state.selectMode) setSelectMode(false); else state.selected.clear();
   state.selectAnchorKey = null;
   state.openKey = null;
@@ -4687,17 +4705,16 @@ async function openSavedSearch(s) {
     toast(I18n.t('That account is no longer available — edit this saved search in Settings.'), 6000);
     return;
   }
-  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX', 1, { query: s.query });
-  else await openFolder(s.folder || 'INBOX', 1, { query: s.query });
+  if (state.currentAccount !== wantAccount) await switchAccount(wantAccount, s.folder || 'INBOX', { query: s.query, scope: 'here' });
+  else await openFolder(s.folder || 'INBOX', { query: s.query, scope: 'here' });
   state.savedSearchId = s.id;
   state.query = s.query;
-  state.searchScope = 'folder';
+  state.searchScope = 'here'; // the folder it was saved for, or the ones it names
   state.searchScopeUsed = null;
   state.unreadOnly = !!s.unreadOnly;
   state.starredOnly = !!s.flaggedOnly;
   state.attachOnly = false; // part of the query when it was saved (listQuery)
   syncFilterButtons();
-  state.page = 1;
   const input = $('#search-input');
   if (input) input.value = s.query;
   updateSearchClearBtn();
@@ -4735,7 +4752,9 @@ async function saveCurrentSearch() {
   const entry = {
     id: String(Date.now()),
     name: name.trim(),
-    query: listQuery(),
+    // Every folder was searched: the entry says so in words of its own, so its badge
+    // counts the same mail.
+    query: state.searchScopeUsed === 'mailbox' ? `${listQuery()} in:all` : listQuery(),
     // Where it is being asked right now, so reopening it asks the same
     // question rather than a differently-scoped one that happens to share text.
     accountId: state.currentAccount === 'all' ? null : state.currentAccount,
@@ -4884,7 +4903,7 @@ function renderOutbox() {
   const ops = Outbox.list();
   state.messages = []; // nothing here is a mail row; see paintScheduled's own note
   state.total = ops.length;
-  renderPager({ total: ops.length, page: 1, pageSize: Math.max(ops.length, 1) });
+  paintListEnd();
   if (!ops.length) {
     ul.innerHTML = '';
     ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing is waiting to be sent.', icon: 'send' }));
@@ -5048,7 +5067,7 @@ function paintScheduled() {
   const ul = $('#msg-list');
   const list = state.scheduled;
   state.total = list.length;
-  renderPager({ total: list.length, page: 1, pageSize: Math.max(list.length, 1) });
+  paintListEnd();
   if (!list.length) {
     ul.innerHTML = '';
     ul.appendChild(listEmptyRow({ title: 'All done', text: 'Nothing scheduled yet.', icon: 'send' }));
@@ -5311,7 +5330,7 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, sortKey()]
+  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, sortKey()]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
@@ -5343,14 +5362,11 @@ function offlineScopes() {
     .filter((s) => s.folder);
 }
 
-/** The list container is reused across loads, so its scroll position survives
- * a page change: tapping "›" after scrolling down left the reader parked
- * halfway down a page they had never seen, which on a phone (where the pager
- * is at the bottom of a full-screen list) looks like the tap did nothing.
- * Navigating starts at the top; a plain refresh of the same view deliberately
- * does NOT move, so nothing yanks the list out from under someone reading it.
- * SinglePane's position goes with it — it's the one closeMessage() restores,
- * and it belongs to the page that just went away. */
+/** The list container is reused across loads, so its scroll position survives a
+ * change of folder. Navigating starts at the top; a plain refresh of the same view
+ * deliberately does NOT move, so nothing yanks the list out from under someone
+ * reading it. SinglePane's position goes with it — it's the one closeMessage()
+ * restores, and it belongs to the list that just went away. */
 function scrollListToTopOnNavigation() {
   const key = messageViewKey();
   if (key === lastMessageViewKey) return;
@@ -5381,22 +5397,18 @@ let loadMessagesSeq = 0;
 let runningSearch = null;
 let searchedView = null; // what the rows of the last search answered
 
-/** The page on screen is gone — its last message was deleted, here or on
- *  another device — while the list still has earlier ones: turns state.page to
- *  the last page there is, and says that it has to be fetched. Otherwise the
- *  list read "All done" over a pager saying "61–60 of 60". */
-function stepBackToLastPage(data) {
-  const last = Math.max(1, Math.ceil((data.total || 0) / (data.pageSize || 50)));
-  if (data.messages.length || state.page <= last) return false;
-  state.page = last;
-  return true;
-}
+/** A part of the list on screen out of what this device has saved, or null. */
+const localList = (page, pageSize) => Offline.buildList({
+  scopes: offlineScopes(), page, pageSize,
+  q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort(), outgoing: listIsOutgoing(),
+  everywhere: ['account', 'mailbox'].includes(searchScopeParam()) && state.currentFolder !== '__SENT__',
+});
 
 async function loadMessages() {
   runningSearch?.abort();
   runningSearch = null;
   state.searching = null;
-  ViewUrl.sync(); // a page, a filter or a search: they all end up here
+  ViewUrl.sync(); // a filter or a search: they all end up here
   // The calendar owns the whole content area and fetches its own data. Checked
   // before the no-mailbox guard below, deliberately: a calendar does not need a
   // mail account, and returning early there would leave the grid blank for
@@ -5418,6 +5430,10 @@ async function loadMessages() {
   const view = listView();
   const ul = $('#msg-list');
   const searchView = state.query ? `${view}\u0000${state.searchScope}` : null;
+  // The list that is on screen, once more (the refresh button, a filter run): as far
+  // as it was loaded, and without taking it away meanwhile.
+  const again = view === messagesView && searchView === searchedView && messageViewKey() === lastMessageViewKey && !!$('li[data-key]', ul);
+  const want = again ? Math.min(ListMore.wanted(), searchView ? 500 : Infinity) : ListMore.size();
   if (searchView) {
     runningSearch = new AbortController();
     state.searching = { done: 0, of: 0 };
@@ -5433,7 +5449,7 @@ async function loadMessages() {
   // request has actually been in flight for a bit, and only if nothing newer
   // has superseded this call by then.
   const loadingTimer = setTimeout(() => {
-    if (seq === loadMessagesSeq) ul.innerHTML = state.searching ? searchingHtml() : listLoadingHtml();
+    if (seq === loadMessagesSeq && (searchView || !again)) ul.innerHTML = state.searching ? searchingHtml() : listLoadingHtml();
   }, 150);
   // The views below paint themselves and return, so they get here what the mail
   // list gets further down: a new view starts at its top.
@@ -5442,7 +5458,7 @@ async function loadMessages() {
     clearTimeout(loadingTimer);
     return renderScheduled();
   }
-  // The pager, the search box and the refresh button all land here.
+  // The search box and the refresh button all land here.
   if (state.currentFolder === TODAY_FOLDER || state.currentFolder === ATTACH_FOLDER) {
     clearTimeout(loadingTimer);
     applyScheduledChrome(true);
@@ -5457,25 +5473,16 @@ async function loadMessages() {
   applyScheduledChrome(false); // leaving the queue view — restore the real toolbar
   let data;
   try {
-    if (state.currentAccount === 'all') {
-      const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, scope: searchScopeParam(), sort: listSort(), live });
-    } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort(), live });
-    }
+    data = await ListMore.head(listRequest(live), want);
   } catch (e) {
     // api.js has already tried the offline cache for this exact request; an
-    // `.offline` error here means it had never seen this particular view — page
-    // four of a folder, or a search typed with no connection. Rather than an
+    // `.offline` error here means it had never seen this particular view —
+    // another folder, or a search typed with no connection. Rather than an
     // error where a list should be, build one out of the message headers this
     // device HAS saved, and label it (renderList's local-results note) so it is
     // never mistaken for the server's answer.
     if (e?.offline) {
-      const local = await Offline.buildList({
-        scopes: offlineScopes(), page: state.page, pageSize: state.settings.messagesPerPage || 50,
-        q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort(), outgoing: listIsOutgoing(),
-        everywhere: searchScopeParam() === 'account',
-      });
+      const local = await localList(1, want);
       if (local && seq === loadMessagesSeq) { clearTimeout(loadingTimer); data = local; }
     }
     if (!data) {
@@ -5496,15 +5503,15 @@ async function loadMessages() {
   }
   clearTimeout(loadingTimer);
   if (seq !== loadMessagesSeq) return; // superseded while this fetch was in flight — discard, don't paint stale data over newer
-  if (stepBackToLastPage(data)) return loadMessages();
-  const painted = !!state.searching && state.messages.length > 0;
+  const painted = again || (!!state.searching && state.messages.length > 0);
   state.searching = null;
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
+  ListMore.loaded(want);
   state.total = data.total;
   state.returnedTotal = data.returnedTotal || 0;
   state.listPending = data.pending || 0;
-  state.pageSize = data.pageSize || 0;
+  state.listCut = listCutOf(data);
   state.listLocal = !!data._local;
   state.searchScopeUsed = data.scope || null;
   state.covered = data.covered || null;
@@ -5521,10 +5528,9 @@ async function loadMessages() {
   if (seq !== loadMessagesSeq) return;
   const top = ul.scrollTop;
   renderList();
-  renderPager(data);
   if (painted) ul.scrollTop = top; // someone is reading the results already
   scrollListToTopOnNavigation();
-  if (state.settings.runFiltersOnLoad && state.currentAccount !== 'all' && state.currentFolder === 'INBOX' && state.page === 1) {
+  if (state.settings.runFiltersOnLoad && state.currentAccount !== 'all' && state.currentFolder === 'INBOX') {
     API.runFilters('INBOX').then((r) => { if (r.matched) { toast(`Filters applied to ${r.matched} message(s)`); loadMessages(); loadFolders(); } }).catch(() => {});
   }
 }
@@ -5711,39 +5717,36 @@ async function reconcileMessages() {
   // Silent refreshes sit a live sweep out. Everything explicit — the refresh button,
   // re-running the search, navigating anywhere — still goes through loadMessages().
   // An escalated search ("Search everywhere") is the same case for a second reason:
-  // this call deliberately omits searchScopeParam(), so re-running it would answer
-  // the NARROW question and quietly patch the whole-account results back down to
-  // the cached folder ones — under a footer still saying the account was searched.
-  if (queryIsLiveSweep(state.query) || state.searchScope !== 'folder') return;
+  // it asks the mail server about every folder, which is nothing to repeat in the
+  // background.
+  if (queryIsLiveSweep(state.query) || !['folder', 'here'].includes(state.searchScope)) return;
   const seq = ++reconcileMessagesSeq;
   const load = loadMessagesSeq; // a full (re)load owns the view outright; never paint over one
+  const want = ListMore.wanted();
+  const rev = ListMore.rev();
   let data;
   try {
-    if (state.currentAccount === 'all') {
-      const box = state.currentFolder === '__SENT__' ? 'sent' : 'inbox';
-      data = await API.unified(box, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, hideMuted: !state.showMuted, sort: listSort() });
-    } else {
-      data = await API.messages(state.currentFolder, { page: state.page, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort() });
-    }
+    data = await ListMore.head(listRequest(), want);
   } catch {
     return; // offline / logged out — next poll retries
   }
   if (seq !== reconcileMessagesSeq || load !== loadMessagesSeq) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 1; return; } // a write started while we were fetching — this answer predates it
-  if (stepBackToLastPage(data)) return loadMessages();
+  if (rev !== ListMore.rev()) { scheduleReconcile(1); return; } // more rows came in meanwhile: this answer is too short
+  ListMore.loaded(want);
   data.messages = keepOpenRow(data.messages, listView()); // the message being read must not vanish — see keepOpenRow
   const wasPending = state.listPending;
+  state.listCut = listCutOf(data);
   state.listPending = data.pending || 0;
   state.covered = data.covered || null;
   paintCoverageNote();
-  if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return renderPager(data); }
-  if (data.total === state.total && (data.returnedTotal || 0) === (state.returnedTotal || 0) && messagesSignature(data.messages) === messagesSignature(state.messages)) return;
+  if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return; }
+  if (data.total === state.total && (data.returnedTotal || 0) === (state.returnedTotal || 0) && messagesSignature(data.messages) === messagesSignature(state.messages)) { paintListEnd(); return; }
   state.returnedTotal = data.returnedTotal || 0;
-  state.messages = data.messages;
+  state.messages = sameObjects(data.messages);
   state.total = data.total;
   followOpenThread();
   patchList();
-  renderPager(data);
 }
 
 /**
@@ -6345,7 +6348,7 @@ function connectEvents() {
       renderAccounts();
       if ((s.unifiedInbox !== false) !== (state.settings.unifiedInbox !== false)) applyUnifiedInbox(s.unifiedInbox);
       // Both what the list may show and what the badges count just changed.
-      if (mutedChanged) { state.page = 1; loadMessages(); refreshUnread(); }
+      if (mutedChanged) { loadMessages(); refreshUnread(); }
     } catch { /* offline or logged out — next boot picks it up */ }
   });
   // Somebody shared an account with this user, or took one back.
@@ -6690,7 +6693,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.page, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, sortKey()].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, sortKey()].join('\u0000');
 }
 
 /**
@@ -6736,6 +6739,7 @@ function sortKey() { const { by, dir } = listSort(); return `${by} ${dir}`; }
 
 /** A list of mail you wrote: its rows name the recipients. */
 function listIsOutgoing() {
+  if (state.query && state.searchScopeUsed === 'mailbox') return false; // mail of all kinds
   const a = acct();
   return state.currentFolder === '__SENT__' || !!(a && [a.sentFolder, a.draftsFolder].includes(state.currentFolder));
 }
@@ -6769,26 +6773,26 @@ function updateSortHeader() {
  * controls to act on it are hidden again. */
 function setSelectMode(on) {
   state.selectMode = on;
-  if (!on) { state.selected.clear(); state.selectAllList = null; }
+  if (!on) { state.selected.clear(); state.selectAllList = null; allChosen = null; }
   $('#msg-list-pane').classList.toggle('select-mode', on);
   $('#select-toolbar').hidden = !on;
   updateSelectToolbar();
-  renderList();
+  repaintRows();
 }
 
-/** The keys of the rows on this page that `pick` accepts (all, with no test).
+/** The keys of the loaded rows that `pick` accepts (all, with no test).
  *  Never `flatMap(rowKeys)`: that hands rowKeys the row's index as its mailbox,
  *  and in the folder of a single account no row would match its own key. */
-function pageRowKeys(pick = null) {
+function loadedRowKeys(pick = null) {
   return state.messages.filter((m) => !pick || pick(m)).flatMap((m) => rowKeys(m));
 }
 
-/** The selection follows the list: a search, another page or mail that has
+/** The selection follows the list: a search, another folder or mail that has
  *  left the folder takes its rows out of it, so nothing is acted on that is
  *  not on screen. With the whole list chosen, whatever comes in is ticked. */
 function syncSelectionToList() {
   if (!state.selectMode) return;
-  const keys = pageRowKeys();
+  const keys = loadedRowKeys();
   if (state.selectAllList && state.selectAllList === listSignature()) { state.selected = new Set(keys); return; }
   state.selectAllList = null;
   const here = new Set(keys);
@@ -6797,58 +6801,71 @@ function syncSelectionToList() {
 
 /** Keeps the "X selected" count current — called on every selection change. */
 function updateSelectToolbar() {
-  const pageKeys = pageRowKeys();
-  const pageAll = pageKeys.length > 0 && pageKeys.every((k) => state.selected.has(k));
+  const keys = loadedRowKeys();
+  const loadedAll = keys.length > 0 && keys.every((k) => state.selected.has(k));
   // Unticking a single row means it is no longer "everything in the list".
-  if (state.selectAllList && (!pageAll || state.selectAllList !== listSignature())) state.selectAllList = null;
+  if (state.selectAllList && (!loadedAll || state.selectAllList !== listSignature())) state.selectAllList = null;
   const all = !!state.selectAllList;
-  $('#select-count').textContent = `${all ? listTotal() : state.selected.size} selected`;
-  paintSelectAllBanner(pageAll, all);
+  const n = all ? listTotal() : state.selected.size;
+  // On a phone the number alone, or the buttons beside it need a second line.
+  $('#select-count').textContent = isMobileViewport() ? n.toLocaleString(I18n.lang()) : `${n} selected`;
+  paintSelectAllBanner(loadedAll || choseAll(), all);
 }
 
-/** What "this list" is: the same view, filters and search. Page is left out
- *  on purpose — the list-wide selection spans every page. */
+/** "All" was chosen, and nothing has been unticked since. Rows that scrolling brought
+ *  in afterwards are not ticked, and must not take the offer of the whole list away. */
+let allChosen = null; // { list, keys }
+function choseAll() {
+  if (!allChosen || allChosen.list !== listSignature()) return false;
+  const here = new Set(loadedRowKeys());
+  const left = allChosen.keys.filter((k) => here.has(k));
+  return left.length > 0 && left.every((k) => state.selected.has(k));
+}
+
+/** What "this list" is: the same view, filters and search. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
     !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted, sortKey()]);
 }
 
-/** Is there more of this list than the page on screen? */
-function listHasMorePages() {
+/** Is there more of this list than what is loaded? */
+function listGoesOn() {
   return state.selectMode && listTotal() > state.messages.length;
 }
 
-/** Every row of the list: `total` counts the pages, and what stands above the
- *  first one (js/returned.js) comes on top. */
+/** Every row of the list: `total` counts the list itself, and what stands above it
+ *  (js/returned.js) comes on top. */
 function listTotal() {
   return (Number(state.total) || 0) + (state.returnedTotal || 0);
 }
 
 /**
- * Gmail's banner: once every row on the page is ticked and the list goes on
- * past it, offer the whole list; once the whole list is chosen, say so and
- * offer to go back to just this page.
+ * Gmail's banner: once every loaded row is ticked and the list goes on past
+ * them, offer the whole list; once the whole list is chosen, say so and offer
+ * to go back to just the loaded ones.
  */
-function paintSelectAllBanner(pageAll, all) {
+function paintSelectAllBanner(loadedAll, all) {
   const el = $('#select-all-banner');
   if (!el) return;
-  if (!state.selectMode || !pageAll || !listHasMorePages()) { el.hidden = true; el.innerHTML = ''; return; }
+  if (!state.selectMode || !loadedAll || !listGoesOn()) { el.hidden = true; el.innerHTML = ''; return; }
   const total = listTotal().toLocaleString(I18n.lang());
   el.innerHTML = all
     ? `<span>${esc(I18n.t('All {n} in this list are selected.').replace('{n}', total))}</span>
-       <button class="link-btn" data-act="page">${esc(I18n.t('Select only this page'))}</button>`
-    : `<span>${esc(I18n.t('All {n} on this page are selected.').replace('{n}', state.messages.length.toLocaleString(I18n.lang())))}</span>
+       <button class="link-btn" data-act="loaded">${esc(I18n.t('Select only the loaded ones'))}</button>`
+    : `<span>${esc(I18n.t('The {n} loaded messages are selected.').replace('{n}', state.messages.filter(rowPicked).length.toLocaleString(I18n.lang())))}</span>
        <button class="link-btn" data-act="list">${esc(I18n.t('Select all {n} in this list').replace('{n}', total))}</button>`;
   el.hidden = false;
 }
 
-/** Tick the rows on this page that `pick` accepts (all of them, with no
+/** Tick the loaded rows that `pick` accepts (all of them, with no
  *  test), and nothing else — the selection menu's choices are each a fresh
  *  selection, not an addition to the last one, the way Gmail's are. */
 function selectWhere(pick) {
   state.selectAllList = null;
-  state.selected = new Set(pageRowKeys(pick));
-  updateSelectToolbar(); renderList();
+  const keys = loadedRowKeys(pick);
+  state.selected = new Set(keys);
+  allChosen = pick ? null : { list: listSignature(), keys };
+  updateSelectToolbar(); repaintRows();
 }
 
 /** The "0 selected" button's menu. */
@@ -6867,16 +6884,16 @@ function showSelectMenu(btn) {
   ], r.left, r.bottom + 2, { anchor: btn, title: 'Select' });
 }
 
-/** What the list on screen was asked for, written down: "select the whole
- *  list" is worked off page by page while the person may already have moved on
- *  to another folder. */
-function listRequest() {
+/** What the list on screen is asked for, written down: "select the whole list" is
+ *  worked off part by part while the person may already have moved on to another
+ *  folder. The answer takes { page, pageSize }; `live` is for a search (api.js). */
+function listRequest(live = undefined) {
   const account = state.currentAccount, folder = state.currentFolder;
-  const opts = { pageSize: 200, q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort() };
+  const opts = { q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort(), live };
   const hideMuted = !state.showMuted;
-  return (page) => (account === 'all'
-    ? API.unified(folder === '__SENT__' ? 'sent' : 'inbox', { ...opts, page, hideMuted })
-    : API.messages(folder, { ...opts, page }, account));
+  return (part) => (account === 'all'
+    ? API.unified(folder === '__SENT__' ? 'sent' : 'inbox', { ...opts, ...part, hideMuted })
+    : API.messages(folder, { ...opts, ...part }, account));
 }
 
 /**
@@ -6890,7 +6907,7 @@ async function collectListKeys(request, total, { onPage = null, stopped = () => 
   const fallback = rowFallback();
   for (let page = 1; page <= Math.ceil(total / 200); page++) {
     onPage?.(Math.min((page - 1) * 200, total), total);
-    const data = await request(page);
+    const data = await request({ page, pageSize: 200 });
     if (stopped()) return null;
     if (data._local) throw new Error(I18n.t('Not available offline'));
     for (const m of data.messages || []) {
@@ -7102,9 +7119,24 @@ function dayHeadRow(group) {
  *  signature moved instead of patching individual bits of markup, which is
  *  what kept going stale one forgotten field at a time. */
 function rowSig(m) {
-  return [m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
+  return [rowFolderName(m), m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
     m.threadCount || 1, m.threadUnseen || 0, m.threadFlagged ? 1 : 0, m.subject || '', m.preview || '',
     draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : '', Returned.sig(m)].join('|');
+}
+
+/** The folder a search result lies in, when that is not the one on screen. Nothing for
+ *  Gmail's All Mail: that is where every message is. */
+function rowFolderName(m) {
+  if (!m.folder || !resultsSpanFolders()) return '';
+  const { accountId } = rowCtx(m);
+  if (m.folder === state.currentFolder && (!m.account || accountId === state.currentAccount || m.folder === 'INBOX')) return '';
+  const f = (foldersOf(accountId) || []).find((x) => x.path === m.folder);
+  if (f?.specialUse === '\\All') return '';
+  return f ? folderLabel(f) : m.folder.toUpperCase() === 'INBOX' ? I18n.t('Inbox') : m.folder.split(acctById(accountId)?.delimiter || '/').pop();
+}
+function rowFolderHtml(m) {
+  const name = rowFolderName(m);
+  return name ? `<span class="m-folder" title="${escAttr(m.folder)}">${esc(name)}</span>` : '';
 }
 
 /** One icon button on a row's hover strip. */
@@ -7159,7 +7191,7 @@ function buildRow(m) {
          subject was rewritten by a Settings > Subject rule
          (server/subjectRules.js), so hovering a shortened row still shows what
          the sender actually wrote. -->
-    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
+    <span class="m-subject" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${rowFolderHtml(m)}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${threadMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
     ${m.hasAttachment ? `<span class="m-attach" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
     <span class="m-date" title="${escAttr(fmtDate(m.date, { long: true }))}">${esc(fmtDate(m.date))}</span>`;
   // One tap on the account badge toggles read/unread — the fastest way to do
@@ -7196,7 +7228,7 @@ async function toggleRowStar(m) {
   }
   m.flagged = on;
   if (m.threadUids) m.threadFlagged = on;
-  renderList();
+  repaintRows();
   syncReadingChrome(); // renderList skips it in Today, Snoozed and the like
   if (on && m.returned) Returned.tickOff(m); // starred is dealt with: to its place in the list
 }
@@ -7234,7 +7266,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
   if (chipAccount?.color) li.style.setProperty('--acct', chipAccount.color);
   // A view over several accounts says which one each row is from (decision 4);
   // inside one account that is what the folder column already says.
-  const multi = state.currentAccount === 'all' || !!m.account?.id;
+  const multi = state.currentAccount === 'all' || (!!m.account?.id && m.account.id !== state.currentAccount);
   const acctStyle = state.settings?.accountColorStyle || 'chip';
   const acctLabel = chipAccount ? `<span class="m-acct-label" data-no-i18n>${esc(chipAccount.label)}</span>` : '';
   const tag = chipAccount && multi && acctStyle !== 'label'
@@ -7264,7 +7296,7 @@ function fillPreviewRow(li, m, { isOutgoing, fromLabel, fromTitle }) {
         <span class="mr-acts">${acts}</span>
       </div>
       <div class="mr-l2">
-        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
+        <span class="m-subject mr-sub" data-no-i18n title="${escAttr(m.subjectOriginal || shownSubject(m.subject))}">${acctLabel}${rowFolderHtml(m)}${Returned.markHtml(m)}${draftMarkHtml(m)}${answerMarkHtml(m)}${esc(shownSubject(m.subject))}</span>
         ${isThreadRow(m) ? `<span class="m-thread mr-stack" title="${escAttr(I18n.t('Messages in this conversation'))}">${m.threadCount}</span>` : ''}
         ${m.hasAttachment ? `<span class="mr-clip" title="${escAttr(I18n.t('Has attachment'))}">${iconHtml('attachment')}</span>` : ''}
         ${starBtnHtml(m)}
@@ -7406,7 +7438,7 @@ function pickRangeTo(m) {
   // the newly-picked rows come back already ticked; once it is already on,
   // a plain renderList does the same job. Either way the "X selected" count
   // follows, since renderList ends by updating it.
-  if (state.selectMode) renderList(); else setSelectMode(true);
+  if (state.selectMode) repaintRows(); else setSelectMode(true);
 }
 
 /**
@@ -7453,20 +7485,27 @@ function listedFolderFor(m) {
 
 /** The `scope` an /api/messages or /api/unified call should carry, or undefined
  *  for the ordinary cached read. Only ever set while a search is active — a
- *  scoped sweep of nothing is just a slow way to list a folder. */
+ *  scoped sweep of nothing is just a slow way to list a folder. A search as it is
+ *  typed is after the whole mailbox; 'here' keeps it to the folder on screen. */
 function searchScopeParam() {
-  return state.query && state.searchScope !== 'folder' ? state.searchScope : undefined;
+  if (!state.query || state.searchScope === 'here') return undefined;
+  return state.searchScope === 'folder' ? 'mailbox' : state.searchScope;
 }
 
-/** Runs the search on screen again, further: 'folder-live' is this folder as the
- *  mail server has it, 'account' every folder. */
+/** Do the results come from more folders than the one on screen? */
+function resultsSpanFolders() {
+  return !!state.query && ['mailbox', 'folders', 'folders-live', 'account', 'starred', 'headers', 'offline'].includes(state.searchScopeUsed);
+}
+
+/** Runs the search on screen again: 'folder-live' is this folder as the mail server
+ *  has it, 'account' every folder there with the text of the messages, 'here' only
+ *  this folder, 'folder' the mailbox again. */
 function widenSearch(scope) {
   state.searchScope = scope;
-  state.page = 1;
   // The sweep is a live SEARCH per folder and can genuinely take seconds, so
   // say so where the results are rather than leaving the old ones sitting
   // there looking current.
-  $('#msg-list').innerHTML = listLoadingHtml(I18n.t('Searching the server…'));
+  if (scope !== 'here' && scope !== 'folder') $('#msg-list').innerHTML = listLoadingHtml(I18n.t('Searching the server…'));
   loadMessages();
 }
 
@@ -7542,6 +7581,7 @@ const SEARCH_SCOPE_TEXT = {
   // the escalation link for the mail that sits behind that window.
   index: 'Searched inside recently cached messages, including their text.',
   offline: 'Searched the mail saved on this device, including its text.',
+  mailbox: 'Searched all folders except Trash and Spam, by subject, sender and recipients.',
   // The search index (server/mailIndex.js): every message there is, but only the
   // lines of the list, never the text.
   headers: 'Searched all mail, by subject, sender and recipients.',
@@ -7606,12 +7646,19 @@ function searchScopeRow() {
     return li;
   }
   // Limited to the subject line, there is no text to look at in addition.
-  const inAllMail = !!unlimited && ['headers', 'folders'].includes(used);
+  const inAllMail = !!unlimited && ['headers', 'folders', 'mailbox'].includes(used);
+  const everywhere = inAllMail ? '' : `<button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(['headers', 'mailbox'].includes(used) || queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>`;
+  // All mail or just this folder: one step back and forth, both from the search index.
+  const single = state.currentAccount !== 'all' && !String(state.currentFolder).startsWith('__');
+  const narrow = used === 'mailbox' && single ? 'here' : used === 'folder-headers' && state.searchScope === 'here' ? 'folder' : '';
+  const step = narrow ? `<button type="button" class="link-btn" id="search-narrow">${esc(narrow === 'here'
+    ? I18n.t('Only in “{folder}”').replace('{folder}', () => listTitleInfo().title) : I18n.t('Search all folders'))}</button>` : '';
   li.innerHTML = `<span>${esc(I18n.t(SEARCH_SCOPE_TEXT[used] || SEARCH_SCOPE_TEXT.cache))}</span>${gaps}
-    ${whole}${inAllMail ? '' : `<button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(used === 'headers' || queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>`}
+    ${whole}${step}${narrow === 'folder' ? '' : everywhere}
     <button type="button" class="link-btn" id="search-save">${esc(I18n.t('Save this search'))}</button>`;
   wire();
   $('#search-everywhere', li)?.addEventListener('click', () => widenSearch('account'));
+  $('#search-narrow', li)?.addEventListener('click', () => widenSearch(narrow));
   return li;
 }
 
@@ -7648,7 +7695,6 @@ function renderList() {
     ul.appendChild(note);
   }
   if (state.searching) {
-    pagerEl().dataset.show = ''; // no pages before the count is known
     if (!state.messages.length) { ul.innerHTML = searchingHtml(); return; }
     const note = document.createElement('li');
     note.className = 'msg-list-note search-progress';
@@ -7658,6 +7704,8 @@ function renderList() {
   }
   if (!state.messages.length) {
     if (hasNoAccounts()) { renderNoAccountState(); return; }
+    // What was loaded is gone (all of it filed away), but the list goes on.
+    if (ListMore.hasMore()) { paintListEnd(); updateSelectToolbar(); return; }
     // Appended, not assigned: the offline note above it is part of the answer
     // — "nothing here" and "nothing here among what was saved" are different
     // sentences, and overwriting the list would leave only the first.
@@ -7667,33 +7715,65 @@ function renderList() {
       ? { title: 'Working on it', text: 'What was here is being handled in the background.', icon: 'check' } : {}));
     const emptyScopeRow = searchScopeRow();
     if (emptyScopeRow) ul.appendChild(emptyScopeRow); // "nothing found" is exactly when the wider search is worth offering
-    placePagerRow();
+    paintListEnd();
     updateSelectToolbar();
     return;
   }
   paintCoverageNote();
-  let group = null;
-  const byDay = dayGroupsActive();
-  for (const m of sortMessages(state.messages)) {
-    if (Returned.isPinned(m)) { /* above every group, see Returned.frame */ }
-    else if (unreadFirstActive()) {
-      const g = inUnreadGroup(m) ? 'unread' : 'read';
-      if (g !== group) { ul.appendChild(groupHeadRow(g)); group = g; }
-    } else if (byDay) {
-      const g = dayGroupOf(m.date);
-      if (g !== group) { ul.appendChild(dayHeadRow(g)); group = g; }
-    }
-    ul.appendChild(buildRow(m));
-  }
+  ul.appendChild(rowsWithHeads(sortMessages(state.messages)));
   Returned.frame(ul);
   const scopeRow = searchScopeRow();
   if (scopeRow) ul.appendChild(scopeRow);
-  placePagerRow();
+  paintListEnd();
   updateSelectToolbar();
   listPainted = true;
   // The keyboard cursor is a class on a row and the list is rebuilt often —
   // shortcuts.js listens for this rather than renderList knowing about it.
   document.dispatchEvent(new CustomEvent('hmelj:list-rendered'));
+  syncReadingChrome();
+}
+
+/** The heading a row stands under: { of: 'read' | 'day', g }, or null for none. */
+function rowGroup(m) {
+  if (Returned.isPinned(m)) return null; // above every group, see Returned.frame
+  if (unreadFirstActive()) return inUnreadGroup(m) ? 'unread' : 'read';
+  return dayGroupsActive() ? dayGroupOf(m.date) : null;
+}
+
+/** Rows with their headings in between; `after` is the row they follow on. */
+function rowsWithHeads(list, after = null) {
+  const out = document.createDocumentFragment();
+  const head = unreadFirstActive() ? groupHeadRow : dayHeadRow;
+  let group = after && rowGroup(after);
+  for (const m of list) {
+    const g = rowGroup(m);
+    if (g !== null && g !== group) { out.appendChild(head(g)); group = g; }
+    out.appendChild(buildRow(m));
+  }
+  return out;
+}
+
+/** The next part of the list has come in (listMore.js) and is in state.messages
+ *  already. Only its rows are built, so that the thousandth one costs no more than
+ *  the first. */
+function appendRows(more) {
+  const ul = $('#msg-list');
+  const sorted = sortMessages(state.messages);
+  const at = sorted.length - more.length;
+  const added = new Set(more);
+  if (!listPainted || !at || !$('li[data-key]', ul) || !sorted.slice(at).every((m) => added.has(m))) {
+    // They do not simply go below what is there (a row held in its place).
+    const top = ul.scrollTop;
+    renderList();
+    ul.scrollTop = top;
+    return;
+  }
+  syncSelectionToList();
+  const end = $$('#msg-list > :is(.search-scope-row, .list-end-row)')[0] || null;
+  ul.insertBefore(rowsWithHeads(sorted.slice(at), sorted[at - 1]), end);
+  if (unreadFirstActive()) $('.msg-group-head[data-group="unread"]', ul)?.replaceWith(groupHeadRow('unread'));
+  paintListEnd();
+  updateSelectToolbar();
   syncReadingChrome();
 }
 
@@ -7745,11 +7825,11 @@ function applyListLayout() {
   if (before && listPainted && (family(before) !== family(effective) || (before !== effective && state.returnedTotal))) renderList();
   // To or from the Table layout with a column chosen: another order, other rows.
   if (before && listPainted && before !== effective && [before, effective].includes('table')
-    && !ListSort.isDefault(ListSort.parse(state.settings.sortBy, state.settings.sortDir))) { state.page = 1; loadMessages(); }
+    && !ListSort.isDefault(ListSort.parse(state.settings.sortBy, state.settings.sortDir))) loadMessages();
 }
 /** Set once a list has been drawn at all — see applyListLayout. */
 let listPainted = false;
-matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) { applyListLayout(); SinglePane.sync(); if (listPainted) placePagerRow(); } });
+matchMedia('(max-width: 900px)').addEventListener('change', () => { if (state.settings) { applyListLayout(); SinglePane.sync(); if (listPainted) paintListEnd(); } });
 
 /** Settings › accountColorStyle, as a data attribute app.css keys off. The
  *  colour itself rides on each row as --acct (see buildRow). */
@@ -7761,6 +7841,7 @@ function applyAccountColorStyle() {
 function groupHeadRow(group) {
   const li = document.createElement('li');
   li.className = 'msg-group-head';
+  li.dataset.group = group;
   const n = group === 'unread' ? Returned.rest(state.messages).filter(rowUnread).length : 0;
   li.textContent = group === 'unread' ? `${I18n.t('Unread messages')} · ${n}` : I18n.t('Read messages');
   return li;
@@ -7793,8 +7874,45 @@ function messagesSignature(list) {
   return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${Returned.sig(m)}`).join(',');
 }
 
-/** In-place keyed diff against the currently-rendered list — used only for
- * silent background refreshes (see pollSyncStatus). Unlike renderList(),
+/** Far down in the list, a message that arrives at its top must not push what is being
+ *  read out of place. Browsers see to that themselves, except for Safari. */
+function holdListPlace(ul) {
+  if (ul.scrollTop < 5 || !ul.clientHeight || CSS.supports('overflow-anchor', 'auto')) return () => {};
+  const edge = ul.getBoundingClientRect().top;
+  const first = $$('#msg-list > li[data-key]').find((li) => li.getBoundingClientRect().bottom > edge);
+  if (!first) return () => {};
+  const { key } = first.dataset;
+  const y = first.getBoundingClientRect().top;
+  return () => {
+    const li = $$('#msg-list > li[data-key]').find((x) => x.dataset.key === key);
+    if (li) ul.scrollTop += li.getBoundingClientRect().top - y;
+  };
+}
+
+/** A fresh answer, in the objects the rows on screen are bound to: a row that stays goes
+ *  on acting on the message in state.messages, not on a copy from before. */
+function sameObjects(messages) {
+  const held = new Map(state.messages.map((m) => [rowKey(m), m]));
+  return messages.map((m) => {
+    const old = held.get(rowKey(m));
+    if (!old || old === m) return m;
+    for (const k of Object.keys(old)) if (!(k in m)) delete old[k];
+    return Object.assign(old, m);
+  });
+}
+
+/** After one or some of the rows changed (read, ticked, opened, deleted): the list on
+ *  screen is brought in line instead of being built anew, which takes seconds once
+ *  thousands of rows have been scrolled in. */
+function repaintRows() {
+  const own = String(state.currentFolder).startsWith('__') && state.currentFolder !== '__SENT__';
+  if (own || state.searching || inCalendar()) { renderList(); return; }
+  patchList();
+  document.dispatchEvent(new CustomEvent('hmelj:list-rendered'));
+}
+
+/** In-place keyed diff against the currently-rendered list — for silent
+ * background refreshes (see pollSyncStatus) and repaintRows. Unlike renderList(),
  * this never wipes #msg-list: existing rows for keys still present get
  * patched (read/flag/deleted state, position), rows for keys no longer
  * present are removed, and only genuinely new rows get freshly built.
@@ -7811,6 +7929,7 @@ function patchList() {
   const sorted = sortMessages(state.messages);
   if (!sorted.length || !listPainted) { renderList(); return; }
   syncSelectionToList();
+  const hold = holdListPlace(ul);
   const existing = new Map($$('#msg-list > li[data-key]').map((li) => [li.dataset.key, li]));
   // Day headings are keyed by their group, so a heading that stays on screen
   // is the same element and is moved rather than rebuilt.
@@ -7845,6 +7964,7 @@ function patchList() {
       // class (open, picked, keyboard cursor) can have moved.
       li.className = rowClassName(m);
       const cb = li.querySelector('.cb input'); if (cb) cb.checked = rowPicked(m);
+      li.querySelector('.mr-av')?.setAttribute('aria-pressed', String(rowPicked(m)));
     } else {
       // New, or something it draws changed (read, star, a reply, the count of
       // a conversation that just grew): rebuild just this row, in place.
@@ -7857,86 +7977,77 @@ function patchList() {
   for (const [key, li] of existing) if (!kept.has(key)) li.remove();
   for (const [g, li] of heads) if (!keptHeads.has(g)) li.remove();
   Returned.frame(ul);
-  // The search footer and the pager aren't keyed rows, so the diff above
+  // The search footer and the end of the list aren't keyed rows, so the diff above
   // leaves them alone — but they have to stay LAST once rows have moved.
   const scopeRow = $('.search-scope-row', ul);
   if (scopeRow) ul.appendChild(scopeRow);
   $('.list-empty', ul)?.remove();
   $('.msg-list-loading', ul)?.remove();
-  placePagerRow();
+  hold();
+  paintListEnd();
   updateSelectToolbar();
   syncReadingChrome();
 }
 
-/* ---------- the pager, as a quiet line at the end of the list ----------
- * Decision 7 of the redesign: paging stays, but out of the header. The #pager
- * element itself is kept (and kept alive across the list's innerHTML resets by
- * holding on to it here) and moved into a row of its own after the last
- * message, so everything that fills it — renderPager — is unchanged. */
-let pagerNode = null;
-function pagerEl() {
-  if (!pagerNode) {
-    pagerNode = $('#pager') || Object.assign(document.createElement('div'), { id: 'pager', className: 'pager' });
-  }
-  return pagerNode;
+/* ---------- the end of the list ----------
+ * There are no pages: scrolling loads more (listMore.js). The last line says that more
+ * is on its way, or how many there were. A list with the whole width to itself also
+ * has its number in the header, where it can be read without scrolling to the end. */
+let listEndRow = null;
+
+/** How much of a folder a list can reach at all, as {held, total, threads}, or null when
+ *  that is everything: only until the index has read the folder (server/mailIndex.js),
+ *  and with conversations on, which are put together from the newest messages. */
+function listCutOf(data) {
+  if (data.kept) return { ...data.kept, threads: true };
+  return data.realTotal != null && data.realTotal > data.total ? { held: data.total, total: data.realTotal } : null;
 }
 
-/** Puts the pager row at the end of #msg-list (once), if there is anything to
- *  page — a list that fits on one page needs no "1–12 of 12". A list with the
- *  whole width to itself has room for it in the header, where it can be
- *  reached without scrolling to the end first. */
-function placePagerRow() {
+const LONG_LIST = 300;
+/** With many rows the browser leaves out what is far off screen (.long in app.css): laying
+ *  out thousands of them again each time the list comes back would take seconds. How tall
+ *  such a row is it is told from the ones on screen. */
+function sizeLongList(ul) {
+  const rows = ul.querySelectorAll(':scope > li.msg-row');
+  const long = rows.length > LONG_LIST;
+  if (long && !ul.classList.contains('long')) {
+    const tall = [...rows].slice(0, 25).map((li) => li.offsetHeight).sort((a, b) => a - b)[12];
+    if (!tall) return; // hidden just now, nothing to measure
+    ul.style.setProperty('--row-tall', `${tall}px`);
+  }
+  ul.classList.toggle('long', long);
+}
+
+function paintListEnd() {
   const ul = $('#msg-list');
-  const pager = pagerEl();
   if (!ul) return;
-  const slot = $('#list-pager-slot');
-  if (slot && SinglePane.active() && !isMobileViewport()) {
-    const old = pager.closest('.list-pager-row');
-    if (pager.parentElement !== slot) slot.appendChild(pager);
-    old?.remove();
-    slot.hidden = !pager.dataset.show;
-    return;
-  }
-  if (slot) slot.hidden = true;
-  let row = pager.parentElement?.classList.contains('list-pager-row') ? pager.parentElement : null;
-  if (!row) {
-    row = document.createElement('li');
-    row.className = 'list-pager-row';
-    row.appendChild(pager);
-  }
-  row.hidden = !pager.dataset.show;
-  if (ul.lastElementChild !== row) ul.appendChild(row);
-}
+  sizeLongList(ul);
+  const attachments = state.currentFolder === ATTACH_FOLDER && !!$('.att-bar', ul);
+  const mail = ListMore.ready() && !!$('li[data-key]', ul);
+  const total = attachments ? attachView.total : mail ? listTotal() : 0;
+  const unit = attachments ? '{n} attachments' : state.settings?.conversationView && !state.query && !state.unreadOnly && !state.starredOnly && !state.attachOnly ? '{n} conversations' : '{n} messages';
+  const text = total > (attachments ? 50 : ListMore.size()) ? I18n.t(unit).replace('{n}', total.toLocaleString(I18n.lang())) : '';
+  const slot = $('#list-count');
+  if (slot) { slot.textContent = SinglePane.active() && !isMobileViewport() ? text : ''; slot.hidden = !slot.textContent; }
 
-function renderPager(data) {
-  const pager = pagerEl();
-  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
-  const from = data.total ? (data.page - 1) * data.pageSize + 1 : 0;
-  const to = Math.min(data.total, data.page * data.pageSize);
-  // data.total is how many rows are actually cached and pageable — for a
-  // folder bigger than the sync backfill setting that's not your real
-  // mailbox size. realTotal (server-reported, only present for an
-  // unfiltered single-folder view) carries the real count, but showing both
-  // inline ate too much space above the list — the total is a plain tap
-  // target instead, popping the detail up on demand rather than always.
-  const showInfo = data.realTotal != null && data.realTotal > data.total;
-  const totalHtml = showInfo
-    ? `<button type="button" class="pager-total" id="pager-total" title="${escAttr(I18n.t('Cached messages'))}">${data.total}</button>`
-    : `${data.total}`;
-  pager.innerHTML = `<span class="pager-range">${from}–${to} ${esc(I18n.t('of'))} ${totalHtml}</span>
-    <button type="button" class="pager-btn" ${data.page <= 1 ? 'disabled' : ''} id="pg-prev" title="${escAttr(I18n.t('Previous page'))}" aria-label="${escAttr(I18n.t('Previous page'))}">${iconHtml('chevron-left')}</button>
-    <button type="button" class="pager-btn" ${data.page >= pages ? 'disabled' : ''} id="pg-next" title="${escAttr(I18n.t('Next page'))}" aria-label="${escAttr(I18n.t('Next page'))}">${iconHtml('chevron-right')}</button>`;
-  // Shown only when there is a second page to go to, or the real total behind
-  // the cached one to explain — otherwise the line would only repeat the count.
-  pager.dataset.show = pages > 1 || showInfo ? '1' : '';
-  $('#pg-prev', pager)?.addEventListener('click', () => { state.page--; loadMessages(); });
-  $('#pg-next', pager)?.addEventListener('click', () => { state.page++; loadMessages(); });
-  $('#pager-total', pager)?.addEventListener('click', () => {
-    const msg = I18n.t('{cached} messages are cached locally for fast browsing. {total} total on the mail server.')
-      .replace('{cached}', data.total.toLocaleString(I18n.lang())).replace('{total}', data.realTotal.toLocaleString(I18n.lang()));
-    Dialog.alert(msg, { title: I18n.t('Cached messages') });
-  });
-  placePagerRow();
+  const row = listEndRow ||= Object.assign(document.createElement('li'), { className: 'list-end-row' });
+  const more = attachments ? attachView.items.length < attachView.total : ListMore.hasMore();
+  const cut = mail && !more ? state.listCut : null;
+  const kind = more ? (ListMore.failed() && !attachments ? 'failed' : 'more') : cut ? 'cut' : text ? 'end' : '';
+  const sig = `${kind}|${text}|${cut ? cut.held + '/' + cut.total : ''}|${I18n.lang()}`;
+  if (row.dataset.sig !== sig) {
+    row.dataset.sig = sig;
+    row.setAttribute('role', 'status');
+    const n = (x) => x.toLocaleString(I18n.lang());
+    row.innerHTML = kind === 'more' ? `<span class="list-spinner" aria-hidden="true"></span><span>${esc(I18n.t('Loading more…'))}</span>`
+      : kind === 'failed' ? `<span>${esc(I18n.t('The rest of the list could not be loaded.'))}</span> <button type="button" class="link-btn">${esc(I18n.t('Try again'))}</button>`
+        : kind === 'cut' ? `<span>${esc(I18n.t(cut.threads ? 'Conversations cover the newest {held} of {total} messages. The list goes back further without conversation view.' : 'The newest {held} of {total} messages. Hmelj is still reading the older ones.').replace('{held}', n(cut.held)).replace('{total}', n(cut.total)))}</span>`
+          : `<span>${esc(text)}</span>`;
+    $('button', row)?.addEventListener('click', () => ListMore.load().then(() => ListMore.check()));
+  }
+  row.hidden = !kind;
+  if (ul.lastElementChild !== row) ul.appendChild(row);
+  ListMore.check();
 }
 
 /* ---------- installed PWA: hardware/gesture back button ----------
@@ -8150,7 +8261,6 @@ function endSearch() {
   paintSidebarActive(); // a pinned search no longer names the list
   state.searchScope = 'folder';
   state.searchScopeUsed = null;
-  state.page = 1;
   if (!leaveUnifiedInbox()) loadMessages();
 }
 
@@ -8462,7 +8572,7 @@ function closeMessage() {
   // mobile back button returns to the list, well past the point it means
   // anything. Callers that immediately reload the list anyway (loadMessages/
   // reconcileMessages) will just render again on top of this harmlessly.
-  if (hadOpen) renderList();
+  if (hadOpen) repaintRows();
   // Exactly where it was scrolled to — after the repaint, which empties it.
   if (covered) SinglePane.restoreList(lastKey);
 }
@@ -8486,12 +8596,12 @@ function stepRows() {
   return renderedRows().map((m) => ({ key: rowKey(m), open: () => openMessage(m, { stepped: true }) }));
 }
 const listPaging = (count) => {
-  const paged = !$('#msg-list .msg-row[data-open-key]');
-  return { count, page: paged ? state.page : 1, pageSize: paged ? state.pageSize || 0 : 0, total: paged ? state.total : count, above: paged ? state.returnedTotal || 0 : 0 };
+  const mail = !$('#msg-list .msg-row[data-open-key]');
+  return { count, total: mail ? listTotal() : count };
 };
 
 /** Open the row `delta` places from the one being read (+1 below, -1 above),
- *  going on to the next page of the list where this one ends. */
+ *  loading more of the list where what is loaded ends. */
 function stepMessage(delta) {
   const rows = stepRows();
   let at = rows.findIndex((x) => x.key === state.openKey);
@@ -8505,19 +8615,19 @@ function stepMessage(delta) {
     toast(I18n.t(delta > 0 ? 'This is the last message' : 'This is the first message'));
     return false;
   }
-  if (to.page) stepToPage(to); else rows[to.index].open();
+  if (to.more) stepIntoMore(); else rows[to.index].open();
   return true;
 }
 
-async function stepToPage({ page, end }) {
+async function stepIntoMore() {
   const from = state.openKey;
-  state.page = page;
-  SinglePane.followList();
-  await loadMessages();
-  // Closed, or something else opened, while the page was on its way.
-  if (state.openKey !== from || state.page !== page) return;
+  await ListMore.load();
+  // Closed, or something else opened, while it was on its way.
+  if (state.openKey !== from) return;
   const rows = stepRows();
-  (end === 'last' ? rows[rows.length - 1] : rows[0])?.open();
+  const at = rows.findIndex((x) => x.key === from);
+  const next = at < 0 ? rows[state.openRowIndex] : rows[at + 1];
+  if (next) next.open(); else toast(I18n.t(ListMore.failed() ? 'The rest of the list could not be loaded.' : 'This is the last message'));
 }
 
 /** "3 of 120" and the two arrows beside it, in the toolbar of an open message
@@ -8632,7 +8742,7 @@ async function openMessage(m, { stepped = false } = {}) {
   // — which is why this comes before the list is painted again.
   SinglePane.enter(m);
   ViewUrl.sync();
-  renderList();
+  repaintRows();
   // Where it sits in the list, for stepMessage: with "unread only" on, the row
   // being read can drop out of the list once it is marked read, and the swipe
   // has to carry on from where it was rather than from nowhere.
@@ -8789,7 +8899,7 @@ function scheduleMarkRead(m) {
       m.seen = seen;
       noteMemberRead(m, seen); // if this message is part of a conversation row, that row's count moves too
       adjustUnreadCounts(m, seen ? -1 : 1);
-      renderList();
+      repaintRows();
     };
     flip(true);
     try {
@@ -8911,7 +9021,7 @@ function dropMessageRow(entry) {
     const unread = m.threadUids ? (m.threadUnseen || 0) : (m.seen ? 0 : 1);
     if (unread) adjustUnreadCounts(m, -unread);
     state.messages.splice(idx, 1);
-    renderList();
+    repaintRows();
   }
   if (!dropOpenCard(entry) && entry && state.openKey === rowKey(entry)) closeMessage();
 }
@@ -9798,7 +9908,7 @@ async function cardToggleStar(card) {
   // one of its messages has to be reflected there too.
   const row = state.messages.find((r) => r.threadUids?.includes(listEntry.uid));
   if (row && on) row.threadFlagged = true;
-  renderList();
+  repaintRows();
   // Starred is dealt with: it goes to its place in the list (js/returned.js).
   const back = listEntry.returned ? listEntry : row;
   if (on && back?.returned) Returned.tickOff(back);
@@ -9812,7 +9922,7 @@ async function cardToggleRead(card) {
   } catch (err) { toast('Could not update message: ' + err.message); return; }
   listEntry.seen = seen;
   noteMemberRead(listEntry, seen);
-  renderList(); loadFolders();
+  repaintRows(); loadFolders();
 }
 
 /**
@@ -10496,7 +10606,7 @@ async function moveRowTo(m, target) {
   const idx = state.messages.indexOf(m);
   if (idx !== -1) state.messages.splice(idx, 1);
   if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
-  renderList();
+  repaintRows();
   loadMessages(); loadFolders();
   refreshOtherTree(accountId);
   offerUndoSelection([{ folder, account: accountId, uids, res: res && { ...res, destination: res.destination || target } }],
@@ -10525,6 +10635,57 @@ function moveSelectionTo(target) {
 function archiveSelection(target) {
   const only = (k) => { const { account, folder } = keyMailbox(k); return !isInArchive(folder, account || state.currentAccount); };
   return actOnSelection({ op: 'refile', box: 'archive', target, only });
+}
+
+/**
+ * The Archive button of the select toolbar. Works across accounts: each message goes to
+ * the Archive of its own. An account that has none (Gmail comes without) is offered one
+ * first — the button is how somebody finds out that there is something to set up.
+ */
+async function archiveSelected() {
+  const whole = !!state.selectAllList && state.selectAllList === listSignature();
+  const archived = (k) => { const { account, folder } = keyMailbox(k); return isInArchive(folder, account || state.currentAccount); };
+  const keys = [...state.selected].filter((k) => !archived(k));
+  if (!keys.length && !whole) return toast(state.selected.size ? 'Nothing to archive here' : 'Nothing selected');
+  const ids = whole && state.currentAccount === 'all' ? state.accounts.filter((a) => !a.disabled).map((a) => a.id)
+    : [...new Set(keys.map((k) => keyMailbox(k).account || state.currentAccount))];
+  const without = new Set();
+  for (const id of ids) if (!acctById(id)?.hasArchive && !await setUpArchive(acctById(id))) without.add(id);
+  if (without.size === ids.length) return;
+  return actOnSelection({ op: 'refile', box: 'archive', only: (k) => !archived(k) && !without.has(keyMailbox(k).account || state.currentAccount) });
+}
+
+/** Asks for and sets up an Archive folder: an existing one by that name, or a new one.
+ *  True when the account has one afterwards. */
+async function setUpArchive(account) {
+  if (!account) return false;
+  const label = account.label || account.email;
+  if (account.shared) {
+    toast(I18n.t('“{account}” has no Archive folder.').replace('{account}', () => label) + ' ' + I18n.t("Only this account's owner can do that"), 6000);
+    return false;
+  }
+  try {
+    const { name, there } = archiveNameFor(await API.folders(account.id));
+    const text = I18n.t(there ? '“{account}” has no Archive folder yet. Use the folder “{name}” as the Archive?' : '“{account}” has no Archive folder yet. Make a folder “{name}” and use it as the Archive?');
+    if (!await Dialog.confirm(text.replace(/\{(account|name)\}/g, (_, k) => (k === 'name' ? name : label)), { title: I18n.t('Archive'), okLabel: I18n.t(there ? 'Use this folder' : 'Create the folder') })) return false;
+    await makeArchive(account, name, there);
+    return true;
+  } catch (e) { toast(I18n.t(e.message), 6000); return false; }
+}
+
+/** What the Archive of an account without one would be: { name, there }. */
+function archiveNameFor(folders) {
+  const there = (folders || []).find((f) => /^(archives?|archiv|arhiv)$/i.test(f.path) && !f.specialUse);
+  return { name: there?.path || { de: 'Archiv', fr: 'Archives', sl: 'Arhiv' }[I18n.lang()] || 'Archive', there: !!there };
+}
+
+async function makeArchive(account, name, there) {
+  if (!there) await API.createFolder(name, account.id);
+  await API.patchAccount(account.id, { archiveFolder: name });
+  account.archiveFolder = name;
+  account.hasArchive = true;
+  renderAccounts();
+  loadFolders();
 }
 
 function showSelectionMoveMenu(btn) {
@@ -10749,7 +10910,7 @@ function applyReadingPane() {
   c.classList.remove('pane-right', 'pane-bottom', 'pane-window', 'pane-off');
   c.classList.add('pane-' + (state.settings.readingPane || 'off'));
   SinglePane.sync();
-  if (listPainted) placePagerRow();
+  if (listPainted) paintListEnd();
 }
 
 /* ---------- toolbar actions ---------- */
@@ -10840,7 +11001,6 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
     state.listPending = out.size;
   }
   setSelectMode(false);
-  if (gone && all) renderPager({ total: 0, page: 1, pageSize: 50 });
   if (openGone) closeMessage();
 }
 
@@ -10905,9 +11065,11 @@ async function startSelectionTasks(keys, { op, box, target, add, remove }) {
     boxes.get(folder).push(keyUid(key));
   }
   for (const [account, boxes] of byAccount) {
-    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== target)
+    // Archiving names no folder: every account has its own.
+    const to = target || (box === 'archive' ? acctById(account)?.archiveFolder : null);
+    const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== to)
       .map(([folder, uids]) => ({ folder, uids, uidv: API.uidvOf(folder, account) }));
-    if (groups.length) Tasks.add(await API.startJob(account, { op, box, groups, target, add, remove }));
+    if (groups.length) Tasks.add(await API.startJob(account, { op, box, groups, target: to, add, remove }));
   }
 }
 
@@ -10976,6 +11138,7 @@ function offerUndoSelection(results, doneText, unread = new Set()) {
 }
 
 function bindToolbar() {
+  ListMore.bind();
   bindMessageSwipe();
   $('#btn-view').addEventListener('click', (e) => showViewMenu(e.currentTarget));
   $('#sel-exit').addEventListener('click', () => setSelectMode(false));
@@ -10989,6 +11152,7 @@ function bindToolbar() {
   $('#sel-delete').addEventListener('click', () => actOnSelection({ op: 'delete' }));
   $('#sel-read').addEventListener('click', () => actOnSelection({ op: 'flags', add: ['\\Seen'] }));
   $('#sel-unread').addEventListener('click', () => actOnSelection({ op: 'flags', remove: ['\\Seen'] }));
+  $('#sel-archive').addEventListener('click', archiveSelected);
   $('#sel-move-target').addEventListener('click', (e) => showSelectionMoveMenu(e.currentTarget));
   // The filter chips: one at a time, as in the design — "All" is none of
   // them, and pressing the chip that is on goes back to All. Per tab, not
@@ -11000,7 +11164,6 @@ function bindToolbar() {
     state.starredOnly = which === 'starred' && !was;
     state.attachOnly = which === 'attach' && !was;
     syncFilterButtons();
-    state.page = 1;
     loadMessages();
   };
   $('#btn-filter-all').addEventListener('click', () => setFilter(null));
@@ -11075,8 +11238,8 @@ function bindToolbar() {
   // an empty field above the old results.
   let searchInFlight = false;
   let searchSeq = 0;
-  const doSearch = async () => {
-    if (searchInFlight && $('#search-input').value.trim() === state.query) return;
+  const doSearch = async (scope = 'folder') => {
+    if (searchInFlight && $('#search-input').value.trim() === state.query && scope === state.searchScope) return;
     searchInFlight = true;
     const seq = ++searchSeq;
     const btn = $('#btn-search');
@@ -11085,9 +11248,8 @@ function bindToolbar() {
       state.query = $('#search-input').value.trim();
       // typed over: this is a new question, not the pinned one
       if (state.savedSearchId) { state.savedSearchId = null; paintSidebarActive(); }
-      state.searchScope = 'folder'; // a new search always starts cheap; the footer offers the rest
+      state.searchScope = scope; // a new search always starts cheap; the footer offers the rest
       state.searchScopeUsed = null;   // unknown until this search's own answer lands
-      state.page = 1;
       await loadMessages();
     } finally {
       if (seq === searchSeq) {
@@ -11508,7 +11670,7 @@ async function boot() {
     connectEvents();
     // The calendar does without a mailbox, and so do most pages of Settings.
     const view = ViewUrl.start();
-    if (view?.folder === CALENDAR_FOLDER) openFolder(CALENDAR_FOLDER, 1, view);
+    if (view?.folder === CALENDAR_FOLDER) openFolder(CALENDAR_FOLDER, view);
     else if (!view?.settings || view.settings === 'accounts') { if (view) view.settings = null; addFirstAccount(); }
     await ViewUrl.settle(view, false);
     bootDone();
@@ -11705,7 +11867,6 @@ function initListHeader() {
       state.settings = await saveServerSettings({ sortBy: field, sortDir: dir });
       // Another order of the whole folder, not of the rows on screen.
       updateSortHeader();
-      state.page = 1;
       loadMessages();
     });
   }

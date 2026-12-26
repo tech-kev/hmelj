@@ -1,7 +1,7 @@
 // Hmelj — what is on screen, kept in the address.
 //
 //   #/all/INBOX                                  All inboxes
-//   #/<account>/Projekte%2F2026?page=2&filter=unread
+//   #/<account>/Projekte%2F2026?filter=unread
 //   #/<account>/INBOX?q=invoice&mail=4711        a search, with a message open
 //   #/all/~calendar?view=week&date=2026-12-25
 //   #/all/INBOX?settings=accounts                Settings on top of the list
@@ -32,12 +32,12 @@ const ViewUrl = (() => {
   const FIXED_NAME = Object.fromEntries(Object.entries(FIXED).map(([name, path]) => [path, name]));
   const isFixed = (folder) => Object.hasOwn(FIXED_NAME, folder);
   const FILTERS = ['unread', 'starred', 'attachment'];
-  const SCOPES = ['folder-live', 'account'];
+  const SCOPES = ['here', 'folder-live', 'account'];
   const CAL_VIEWS = ['month', 'week', 'day', 'agenda'];
   const NAME = /^[a-z]{1,30}$/;
 
   const EMPTY = {
-    account: 'all', folder: 'INBOX', page: 1, filter: null, q: '', scope: 'folder', saved: null,
+    account: 'all', folder: 'INBOX', filter: null, q: '', scope: 'folder', saved: null,
     calendar: null, mail: null, more: false, tasks: false, analytics: null, settings: null,
   };
 
@@ -51,7 +51,6 @@ const ViewUrl = (() => {
 
   function format(v) {
     const p = new URLSearchParams();
-    if (v.page > 1) p.set('page', v.page);
     if (v.filter) p.set('filter', v.filter);
     if (v.q) {
       p.set('q', v.q);
@@ -104,7 +103,6 @@ const ViewUrl = (() => {
     const oneOf = (list, s) => (list.includes(s) ? s : null);
     if (!clean(account) || !clean(folder)) return null;
     const v = { ...EMPTY, account, folder };
-    if (/^[1-9]\d{0,6}$/.test(p.get('page') || '')) v.page = Number(p.get('page'));
     v.filter = oneOf(FILTERS, p.get('filter'));
     v.q = p.get('q') || '';
     if (v.q) { v.scope = oneOf(SCOPES, p.get('scope')) || 'folder'; v.saved = clean(p.get('saved')); }
@@ -128,11 +126,11 @@ const ViewUrl = (() => {
    *  inboxes is a place to go. Whether a folder exists is asked later, once the
    *  account's folders are known (showList). */
   function fit(v, { accounts, start, allOn = true }) {
-    const list = (account, folder) => ({ ...v, account, folder, page: 1, filter: null, q: '', scope: 'folder', saved: null, mail: null });
+    const list = (account, folder) => ({ ...v, account, folder, filter: null, q: '', scope: 'folder', saved: null, mail: null });
     let out = v;
     const all = v.account === 'all';
     if (!all && !accounts.includes(v.account)) {
-      // Search and page were about mail that is not here.
+      // Search and filter were about mail that is not here.
       out = list(start, isFixed(v.folder) ? v.folder : 'INBOX');
     } else if (all && start !== 'all' && accounts.length < 2) out = { ...v, account: start };
     if (out.account === 'all' ? !isFixed(out.folder) && out.folder !== 'INBOX' : out.folder === FIXED.sent) out = list(out.account, 'INBOX');
@@ -160,7 +158,6 @@ const ViewUrl = (() => {
   function read() {
     return {
       account: state.currentAccount, folder: state.currentFolder,
-      page: inCalendar() ? 1 : state.page,
       filter: inCalendar() || (isFixed(state.currentFolder) && state.currentFolder !== FIXED.sent) ? null
         : state.unreadOnly ? 'unread' : state.starredOnly ? 'starred' : state.attachOnly ? 'attachment' : null,
       q: state.query, scope: state.searchScope, saved: state.savedSearchId,
@@ -201,8 +198,8 @@ const ViewUrl = (() => {
     syncFilterButtons();
     const saved = (state.savedSearches || []).find((s) => String(s.id) === to.saved && s.query === to.q);
     const at = { query: to.q, scope: to.scope, saved: saved?.id ?? null, calendar: to.calendar };
-    if (state.currentAccount !== to.account) await switchAccount(to.account, to.folder, to.page, at);
-    else await openFolder(to.folder, to.page, at);
+    if (state.currentAccount !== to.account) await switchAccount(to.account, to.folder, at);
+    else await openFolder(to.folder, at);
     // Something else was opened meanwhile: that is what stays.
     return state.currentAccount === to.account && state.currentFolder === to.folder && to.folder === v.folder;
   }
@@ -220,7 +217,7 @@ const ViewUrl = (() => {
     const row = renderedRows().find((m) => rowKey(m) === key);
     if (row) { openMessage(row); return; }
     if (!mail.folder) return;
-    // Not on this page of the list (any more). Asked for first, so that one that
+    // Not in what is loaded of the list (any more). Asked for first, so that one that
     // is gone leaves the list on screen instead of an error.
     const was = state.openKey, account = state.currentAccount, folder = state.currentFolder;
     const uid = keyUid(key);
@@ -334,7 +331,7 @@ const ViewUrl = (() => {
     if (!v.tasks) Tasks.closePanel();
     if (!v.more) closeUserMenu();
     let there = true;
-    if (hasNoAccounts()) { if (v.folder === FIXED.calendar || inCalendar()) await openFolder(v.folder, 1, { calendar: v.calendar }); }
+    if (hasNoAccounts()) { if (v.folder === FIXED.calendar || inCalendar()) await openFolder(v.folder, { calendar: v.calendar }); }
     else if (listOf(v) !== listOf(read())) there = await showList(v);
     else if (state.openKey != null && (!v.mail || keyOf(v.mail) !== String(state.openKey))) closeMessage();
     await settle(v, there);

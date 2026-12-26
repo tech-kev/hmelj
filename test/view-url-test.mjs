@@ -20,7 +20,7 @@ function tab({ hash = '', user = null, stored = {}, accounts = ['a', 'b'], home 
   const session = new Map(Object.entries(stored));
   const calls = [];
   const state = {
-    accounts: accounts.map((id) => ({ id, draftsFolder: 'Drafts' })), currentAccount: 'all', currentFolder: 'INBOX', page: 1, query: '', searchScope: 'folder',
+    accounts: accounts.map((id) => ({ id, draftsFolder: 'Drafts' })), currentAccount: 'all', currentFolder: 'INBOX', query: '', searchScope: 'folder',
     savedSearchId: null, savedSearches: [{ id: '7', query: 'rechnung' }], openKey: null, settings: { readingPane: pane },
   };
   const layer = (name, value = null) => ({
@@ -44,8 +44,8 @@ function tab({ hash = '', user = null, stored = {}, accounts = ['a', 'b'], home 
     keyMailbox: (k) => ({ account: k.split(SEP)[0], folder: k.split(SEP)[1] }), keyUid: (k) => { const s = k.split(SEP).pop(); return /^\d+$/.test(s) ? Number(s) : s; },
     renderedRows: () => rows, ensureFolders: async () => folders.map((path) => ({ path })), syncFilterButtons() {},
     API: { message: async () => { calls.push('asked'); if (missing) throw new Error('gone'); return {}; } },
-    switchAccount: async (id, f, page, x) => { state.currentAccount = id; await ctx.openFolder(f, page, x); },
-    openFolder: async (f, page = 1, x = {}) => { Object.assign(state, { currentFolder: f, page, query: x.query || '', searchScope: x.scope || 'folder', savedSearchId: x.saved ?? null, openKey: null }); calls.push(['list', state.currentAccount, f]); },
+    switchAccount: async (id, f, x) => { state.currentAccount = id; await ctx.openFolder(f, x); },
+    openFolder: async (f, x = {}) => { Object.assign(state, { currentFolder: f, query: x.query || '', searchScope: x.scope || 'folder', savedSearchId: x.saved ?? null, openKey: null }); calls.push(['list', state.currentAccount, f]); },
     openMessage: (m) => { state.openKey = [m.account.id, m.folder, m.uid].join(SEP); calls.push(['mail', m.uid, m.seen]); }, closeMessage: () => { state.openKey = null; },
     closeCtxMenu() {}, isUserMenuOpen: () => false, openUserMenu() {}, closeUserMenu() {}, inCalendar: () => state.currentFolder === '__CALENDAR__',
   });
@@ -72,8 +72,9 @@ const view = (o = {}) => ({ ...V.parse('#/all/INBOX'), ...o });
 console.log('there and back');
 for (const [name, v, want] of [
   ['the inbox of all accounts', view(), '#/all/INBOX'],
-  ['a folder with a slash, page 3, unread', view({ account: 'a', folder: 'Projekte/2026', page: 3, filter: 'unread' }), '#/a/Projekte%2F2026?page=3&filter=unread'],
+  ['a folder with a slash, unread', view({ account: 'a', folder: 'Projekte/2026', filter: 'unread' }), '#/a/Projekte%2F2026?filter=unread'],
   ['a search over everything', view({ q: 'from:"Eva Ä" 50% #1&2', scope: 'account' })],
+  ['a search in the folder alone', view({ account: 'a', q: 'x', scope: 'here' }), '#/a/INBOX?q=x&scope=here'],
   ['a saved search', view({ account: 'a', q: 'rechnung', saved: '7' })],
   ['a fixed view', view({ folder: '__TODAY__' }), '#/all/~today'],
   ['a real folder that looks like one', view({ account: 'a', folder: '~today' }), '#/a/%7Etoday'],
@@ -120,9 +121,9 @@ console.log('\nopening it');
 {
   const t = tab({ hash: '#/a/Projekte%2F2026?page=2&filter=unread&q=rechnung&saved=7&settings=general' });
   await t.boot();
-  eq([t.state.currentAccount, t.state.currentFolder, t.state.page, t.state.unreadOnly, t.state.query, t.state.savedSearchId], ['a', 'Projekte/2026', 2, true, 'rechnung', '7'], 'folder, page, filter and saved search');
+  eq([t.state.currentAccount, t.state.currentFolder, t.state.unreadOnly, t.state.query, t.state.savedSearchId], ['a', 'Projekte/2026', true, 'rechnung', '7'], 'folder, filter and saved search');
   eq(t.calls, [['list', 'a', 'Projekte/2026'], ['settings', 'general']], 'one list, then Settings');
-  eq(t.hash(), '#/a/Projekte%2F2026?page=2&filter=unread&q=rechnung&saved=7&settings=general', 'and the address is the same afterwards');
+  eq(t.hash(), '#/a/Projekte%2F2026?filter=unread&q=rechnung&saved=7&settings=general', 'and the address is the same afterwards, but for the page it once named');
   ok(t.entry().state !== null, 'the entry is known as ours');
 }
 {
@@ -159,10 +160,10 @@ console.log('\nopening it');
 
 console.log('\nlogging in and out');
 {
-  const link = tab({ hash: '#/a/INBOX?page=2' });
+  const link = tab({ hash: '#/a/INBOX?filter=unread' });
   link.V.keep();
   const login = (t, as) => { const n = tab({ stored: Object.fromEntries(t.session) }); return n.boot(as).then(() => n); };
-  eq((await login(link, 'eva')).hash(), '#/a/INBOX?page=2', 'a link opened logged out is there after logging in');
+  eq((await login(link, 'eva')).hash(), '#/a/INBOX?filter=unread', 'a link opened logged out is there after logging in');
   ok(!(await login(link, 'eva')).session.has('hmelj-view'), 'once');
 
   const t = tab({ hash: '#/a/INBOX?q=geheim' });
@@ -175,8 +176,8 @@ console.log('\nlogging in and out');
   eq(back.hash(), '#/all/INBOX', 'nor by reloading a tab the other one left open');
   t.V.forget();
   t.V.keep();
-  t.state.page = 4; t.V.sync();
-  ok(!t.session.has('hmelj-view') && !t.hash().includes('page=4'), 'logging out keeps nothing');
+  t.state.currentFolder = 'Geheim'; t.V.sync();
+  ok(!t.session.has('hmelj-view') && !t.hash().includes('Geheim'), 'logging out keeps nothing');
   const evil = tab({ stored: { 'hmelj-view': JSON.stringify({ hash: 'https://evil.example/' }) } });
   await evil.boot();
   eq(evil.hash(), '#/all/INBOX', 'only an address of ours is taken from there');
@@ -190,14 +191,14 @@ console.log('\nanother address in the open app');
   const t = tab();
   await t.boot();
   ok(!t.arrive(0), 'Back is not touched');
-  ok(t.type('#/b/INBOX?page=2'), 'a typed address is');
+  ok(t.type('#/b/INBOX?q=x'), 'a typed address is');
   eq([t.backs(), t.state.currentAccount], [1, 'all'], 'the entry the browser added is given back first');
   ok(t.arrive(-1), 'then'); await tick(); await tick();
-  eq([t.state.currentAccount, t.state.page, t.hash(), t.backs()], ['b', 2, '#/b/INBOX?page=2', 1], 'the view is opened, once');
+  eq([t.state.currentAccount, t.state.query, t.hash(), t.backs()], ['b', 'x', '#/b/INBOX?q=x', 1], 'the view is opened, once');
   t.type('#unsinn'); t.arrive(-1); await tick();
-  eq([t.state.currentAccount, t.hash()], ['b', '#/b/INBOX?page=2'], 'nonsense changes nothing');
+  eq([t.state.currentAccount, t.hash()], ['b', '#/b/INBOX?q=x'], 'nonsense changes nothing');
   const n = t.calls.length;
-  t.type('#/b/INBOX?page=2&settings=general'); t.arrive(-1); await tick(); await tick();
+  t.type('#/b/INBOX?q=x&settings=general'); t.arrive(-1); await tick(); await tick();
   eq(t.calls.slice(n), [['settings', 'general']], 'the same list is not loaded again');
 }
 

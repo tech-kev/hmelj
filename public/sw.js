@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-20261226181';
+const VERSION = 'hmelj-20261226190';
 const SHELL = [
   '/',
   '/index.html',
@@ -24,6 +24,7 @@ const SHELL = [
   // single cached message, which is precisely the situation they exist for.
   '/js/searchSyntax.js',
   '/js/senderFolders.js',
+  '/js/listMore.js',
   '/js/listSort.js',
   '/js/settingLimits.js',
   '/js/offlineDb.js',

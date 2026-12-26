@@ -350,7 +350,7 @@ const API = {
   unified: (box, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
-    // Only "select all in this list" asks for bigger pages (app.js#collectListKeys).
+    // For more than the first part of a list (listMore.js, app.js#collectListKeys).
     // `live` is for a search: {onPartial, signal}, see _req.
     if (opts.pageSize) q.set('pageSize', opts.pageSize);
     if (opts.q) q.set('q', opts.q);
