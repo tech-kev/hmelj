@@ -2356,7 +2356,12 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 #f-suggest { display: inline-flex; align-items: center; gap: 6px; margin-left: 14px; }
 #f-suggest svg { width: 16px; height: 16px; }
 .sf-title { margin: 0 0 6px; font-size: calc(16px * var(--ui-scale)); }
-.sf-account { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+.sf-ask { margin: 14px 0 8px; font-weight: 600; }
+.sf-accounts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.sf-accounts .list-chip { display: inline-flex; align-items: center; gap: 8px; }
+.sf-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.sf-note p { margin: 0 0 10px; }
+.sf-note p:last-child { margin: 0; }
 .sf-note { margin: 12px 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
 .sf-list { margin-top: 12px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .sf-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; cursor: pointer; }

@@ -7,6 +7,10 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.8.1 — 2026-12-26
+
+### Suggested folders for the Archive: with several mail accounts you choose which one is looked through, and nothing starts before that. An account without an Archive folder (Gmail, for one) was left out and another one shown in its place; now it is listed and the folder can be made with one click
+
 ## 1.8.0 — 2026-12-26
 
 ### Hmelj suggests folders for the Archive from who writes to you: Settings › Filters › "Suggest folders for the Archive", or the menu of the Archive folder. Tick the senders, change a name where you like, and the folders and their filters for archiving are made in one go. What is in the Archive already can be sorted at the same time, with an undo
