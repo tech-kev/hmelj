@@ -21,7 +21,7 @@ import * as cache from './cache.js';
 import * as imap from './mailClient.js';
 import { config } from './config.js';
 import { log } from './log.js';
-import { runAsAccount, userKey } from './session.js';
+import { currentUser, runAsAccount, runWithAccount, userKey } from './session.js';
 import { isSyncScope } from './scope.js';
 import { queryNeedsBodySearch } from './searchQuery.js';
 
@@ -124,13 +124,12 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
 
 /** Vergleicht das Verzeichnis eines Kontos mit dem Server; `only` sind Ordner, die
  *  sicher geprüft werden sollen. Läuft je Konto höchstens einmal zugleich. */
-async function run(user, account, only = null) {
-  const uKey = userKey(user.username);
+async function run(uKey, account, enter, only = null) {
   const again = running.get(account.id);
   if (again) { for (const p of only || []) again.add(p); return; }
   running.set(account.id, new Set());
   try {
-    await runAsAccount(user, account.id, async () => {
+    await enter(async () => {
       const scope = indexScope(account, cache.getFolders(uKey, account.id)).sort((a, b) => rank(a) - rank(b));
       for (const f of scope) {
         if (only && !only.includes(f.path)) continue;
@@ -145,7 +144,7 @@ async function run(user, account, only = null) {
           xlog.warn(`${account.label}/${f.path}: could not be indexed:`, e.message);
         }
       }
-    }, { purpose: 'sync' });
+    });
   } catch (e) {
     xlog.warn(`${account.label}: indexing stopped:`, e.message);
   } finally {
@@ -155,11 +154,20 @@ async function run(user, account, only = null) {
   }
 }
 
+const asSync = (user, account) => (fn) => runAsAccount(user, account.id, fn, { purpose: 'sync' });
+
 /** Nach jedem Abgleich eines Kontos (sync.js). Wartet nicht. */
 export function kick(user, account) {
   if (!config.cacheEnabled) return;
   last.set(account.id, { user, account });
-  run(user, account);
+  run(userKey(user.username), account, asSync(user, account));
+}
+
+/** Dasselbe nach einem Abgleich, den jemand von Hand angestoßen hat: Der läuft schon
+ *  im Namen des Kontos, und der planmäßige kann noch Minuten hin sein. */
+export function kickHere(account) {
+  if (!config.cacheEnabled) return;
+  run(currentUser().userKey, account, (fn) => runWithAccount(account.id, fn, { purpose: 'sync' }));
 }
 
 /** In diese Ordner ist gerade etwas verschoben worden: gleich nachsehen, statt
@@ -168,7 +176,7 @@ export function soon(accountId, folders) {
   const known = last.get(accountId);
   const paths = [folders].flat().filter(Boolean);
   if (!known || !paths.length) return;
-  setTimeout(() => run(known.user, known.account, paths), SOON_MS).unref?.();
+  setTimeout(() => run(userKey(known.user.username), known.account, asSync(known.user, known.account), paths), SOON_MS).unref?.();
 }
 
 /** Das Konto wird nicht mehr abgeglichen (gelöscht, abgeschaltet). */
