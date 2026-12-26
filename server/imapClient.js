@@ -13,6 +13,7 @@ import { threadKeyFrom, firstReference, normalizeId } from './threading.js';
 import { sortFolderTree } from './folderTree.js';
 import { splitBySupport, dateWindow, parseSize } from './searchQuery.js';
 import * as uidValidity from './uidValidity.js';
+import { isLabelOverlapProne } from './scope.js';
 
 const ilog = log.scope('imap');
 
@@ -48,6 +49,14 @@ function imapSupport({ field }) {
 }
 
 /**
+ * A calendar day for SINCE/BEFORE, as text on purpose. Given a Date, ImapFlow asks a
+ * server with the WITHIN extension (Dovecot) for an AGE in seconds instead: a day that
+ * is not over yet becomes "OLDER 0", which Dovecot refuses ("Invalid search interval
+ * parameter"), and any other one stops being about whole days.
+ */
+const searchDay = (d) => d.toISOString();
+
+/**
  * A date window as IMAP can express it: too wide on purpose.
  *
  * The server compares whole days, in whatever zone it wrote each date in, so the
@@ -60,10 +69,10 @@ function dateSearchObject(w) {
   const day = 86400e3;
   if ('from' in w) {
     const d = new Date(Math.max(0, (Math.floor(w.from / day) - 1) * day));
-    return { or: [{ sentSince: d }, { since: d }] };
+    return { or: [{ sentSince: d }, { since: searchDay(d) }] };
   }
   const d = new Date((Math.floor(w.to / day) + 2) * day);
-  return { or: [{ sentBefore: d }, { before: d }] };
+  return { or: [{ sentBefore: d }, { before: searchDay(d) }] };
 }
 
 /** The terms still to be checked on what listMessages returns — see mailClient.js. */
@@ -148,6 +157,8 @@ export function keepWarm(uKey, accountId, on) {
 }
 
 const IDLE_CLOSE_MS = 10 * 60e3;
+const SEARCH_IDLE_CLOSE_MS = 60e3;
+const SEARCH_TIMEOUT_MS = 120e3;
 const SOCKET_TIMEOUT_MS = 30000;
 // Keepalive interval for pooled connections, comfortably under
 // SOCKET_TIMEOUT_MS so a NOOP always lands before the socket's inactivity
@@ -259,6 +270,29 @@ async function changing(c, fn) {
   return result;
 }
 
+/* ---------- a search has its own connections ----------
+ * A live search (server/index.js#sweepLive) can keep a connection busy for minutes.
+ * On the shared one nobody could open a message meanwhile, and the search itself
+ * waited for every sync. So it dials its own, `search1` and `search2`, closed again
+ * a minute after use — and at once when nobody is waiting for the answer any more
+ * (`signal`), the only way to stop a SEARCH that is under way.
+ *
+ * Gmail throttles accounts with several busy sessions (see the pool comment above),
+ * so there it takes the same opt-in as the second connection for the sync. */
+const noSearchLanes = new Map(); // shared key -> when the server last refused one
+const NO_LANE_MS = 10 * 60e3;
+
+function searchLane() {
+  const { userKey, accountId, purpose, lane } = currentUser();
+  if (purpose !== 'search') return null;
+  const acc = currentAccount();
+  if (isLabelOverlapProne(acc) && !acc.allowSecondConnection) return null;
+  if (Date.now() - (noSearchLanes.get(`${userKey}:${accountId}`) ?? -Infinity) < NO_LANE_MS) return null;
+  return `search${lane || 1}`;
+}
+
+const abandoned = () => Object.assign(new Error('Nobody is waiting for this search any more'), { abandoned: true });
+
 async function getClient() {
   const { userKey, accountId, purpose } = currentUser();
   const acc = currentAccount();
@@ -271,7 +305,8 @@ async function getClient() {
   // opened message no longer queues behind an in-flight sync on accounts
   // that turn this on. Off (default) is byte-for-byte the old behavior.
   const useSecondConnection = purpose === 'sync' && acc.allowSecondConnection;
-  const key = useSecondConnection ? `${userKey}:${accountId}:sync` : `${userKey}:${accountId}`;
+  const lane = searchLane();
+  const key = lane ? `${userKey}:${accountId}:${lane}` : useSecondConnection ? `${userKey}:${accountId}:sync` : `${userKey}:${accountId}`;
   let entry = pool.get(key);
   if (!entry) { entry = { client: null, connecting: null, lastUsed: Date.now() }; pool.set(key, entry); }
   entry.lastUsed = Date.now();
@@ -293,6 +328,11 @@ async function getClient() {
   } catch (e) {
     entry.connecting = null;
     ilog.warn(`Connect failed ${key}:`, e.message);
+    if (lane) { // most likely one connection too many for this server: search on the shared one
+      pool.delete(key);
+      noSearchLanes.set(`${userKey}:${accountId}`, Date.now());
+      return getClient();
+    }
     throw e;
   }
 }
@@ -304,7 +344,7 @@ setInterval(() => {
     // it to be killed by a timeout. Unless this account is being watched live,
     // in which case it is kept and the keepalive below holds it open — see
     // warmKeys.
-    if (now - entry.lastUsed > IDLE_CLOSE_MS && !warmKeys.has(key)) {
+    if (now - entry.lastUsed > (/:search\d$/.test(key) ? SEARCH_IDLE_CLOSE_MS : IDLE_CLOSE_MS) && !warmKeys.has(key) && !entry.client?.currentRequest) {
       ilog.debug(`Closing idle connection ${key}`);
       try { entry.client?.logout().catch(() => {}); } catch { /* noop */ }
       pool.delete(key);
@@ -395,7 +435,7 @@ function dropPooled(client) {
  */
 export function dropAccountConnections(uKey, accountId) {
   for (const [key, entry] of [...pool]) {
-    if (key !== `${uKey}:${accountId}` && key !== `${uKey}:${accountId}:sync`) continue;
+    if (key !== `${uKey}:${accountId}` && !key.startsWith(`${uKey}:${accountId}:`)) continue;
     ilog.debug(`Dropping pooled connection ${key} (credential changed)`);
     try { entry.client?.logout().catch(() => {}); } catch { /* already gone */ }
     pool.delete(key);
@@ -466,7 +506,7 @@ async function withMailbox(path, fn, readOnly = false, { given = false } = {}) {
   // screen. An account on its own sync connection registers nothing and waits
   // for nobody — the two are not sharing a lock in the first place.
   const { purpose, accountId } = currentUser();
-  const contended = !!accountId && !(purpose === 'sync' && currentAccount().allowSecondConnection);
+  const contended = !!accountId && !searchLane() && !(purpose === 'sync' && currentAccount().allowSecondConnection);
   const key = contended ? sharedKey() : null;
   // As it stands NOW, before queueing for the connection: these uids belong to it.
   const { userKey } = currentUser();
@@ -502,16 +542,24 @@ async function withMailboxLocked(path, fn, readOnly = false) {
   // mutating command that lost its connection must NOT be blind-retried —
   // there is no way to tell from here whether the server applied it before the
   // socket died, and "delete/move it twice" is worse than one honest error.
+  const { signal } = currentUser();
   for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw abandoned();
+    const own = !!searchLane();
     const c = await getClient();
     try {
       const lock = await c.getMailboxLock(path, { readOnly });
+      const cut = () => { dropPooled(c); c.close(); };
       try {
+        if (signal?.aborted) throw abandoned();
+        if (own) signal?.addEventListener('abort', cut, { once: true });
         return await fn(c);
       } finally {
+        signal?.removeEventListener('abort', cut);
         lock.release();
       }
     } catch (e) {
+      if (signal?.aborted) throw abandoned();
       if (attempt === 0 && readOnly && isConnectionGone(e)) {
         ilog.debug(`${path}: connection went away (${e.message}) — retrying on a fresh one`);
         dropPooled(c);
@@ -650,7 +698,7 @@ export async function findOlderThan(path, before) {
   const d = new Date(before);
   const day = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   return withMailbox(path, async (c) => {
-    const uids = await changing(c, () => c.search({ before: day }, { uid: true }));
+    const uids = await changing(c, () => c.search({ before: searchDay(day) }, { uid: true }));
     return uids || [];
   }, true); // read-only: this only ever reads, and the caller does the moving
 }
@@ -787,9 +835,15 @@ const SINCE_WINDOW_DAYS = [30, 180, 730];
 // fetch at a time. 4x keeps ordinary overshoot alone.
 const OVERSHOOT_FACTOR = 4;
 
-async function candidatesBySinceWindow(c, baseSearch, needed, allUidsDesc) {
-  const searchSince = async (days) =>
-    (await c.search({ ...baseSearch, since: new Date(Date.now() - days * 86400e3) }, { uid: true })) || [];
+async function candidatesBySinceWindow(c, baseSearch, needed, allUidsDesc, { hits = null } = {}) {
+  // `hits`: the uids a search has found already. Then only the DATE is asked of the
+  // server and the two are intersected here: repeating the text with every window
+  // made it read through the whole folder again each time.
+  const searchSince = async (days) => {
+    const since = new Date(Date.now() - days * 86400e3);
+    const found = (await c.search(hits ? { since } : { ...baseSearch, since }, { uid: true })) || [];
+    return hits ? found.filter((u) => hits.has(u)) : found;
+  };
 
   for (const days of SINCE_WINDOW_DAYS) {
     const found = await searchSince(days);
@@ -835,7 +889,10 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     // would let one win. Wrapped, both are asked (and nothing matches, correctly).
     if (criteria && Object.keys(criteria).some((k) => k in search)) criteria = { not: { not: criteria } };
     if (criteria) Object.assign(search, criteria);
-    const found = await c.search(Object.keys(search).length ? search : { all: true }, { uid: true });
+    const ask = () => c.search(Object.keys(search).length ? search : { all: true }, { uid: true });
+    // A search may read every mail of the folder before it says anything. And one the
+    // server refuses is not one without results.
+    const found = query ? await withLongTimeout(c, SEARCH_TIMEOUT_MS, () => changing(c, ask)) : await ask();
     const tSearch = Date.now();
     const uids = found || [];
     const total = uids.length;
@@ -861,7 +918,7 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     const skipWindowing = total <= needed || (!query && total <= DATE_SORT_FULL_SCAN_LIMIT);
     const candidates = skipWindowing
       ? uids
-      : await candidatesBySinceWindow(c, search, needed, uids);
+      : await candidatesBySinceWindow(c, search, needed, uids, query ? { hits: new Set(uids) } : {});
     const tWindow = Date.now();
     const dated = [];
     for await (const msg of c.fetch(candidates, { uid: true, envelope: true, internalDate: true }, { uid: true })) {

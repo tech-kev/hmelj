@@ -19,6 +19,7 @@ import * as cache from './cache.js';
 import * as sync from './sync.js';
 import * as events from './events.js';
 import * as analytics from './analytics.js';
+import * as mailIndex from './mailIndex.js';
 import * as contentCache from './contentCache.js';
 import * as accounts from './accounts.js';
 import * as jobs from './jobs.js';
@@ -201,6 +202,7 @@ function mirrorChunk({ op, folder, uids, target, add = [], remove = [], index = 
     if (op === 'flags') cache.adjustFolderCounts(uKey, acctId, folder, cache.applyFlags(uKey, acctId, folder, uids, { add, remove }));
     else if (stays) cache.applyFlags(uKey, acctId, folder, uids, { add: ['\\Deleted'] });
     else cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, uids));
+    if (!stays) mailIndex.soon(acctId, op === 'move' ? target : result?.destination);
   }
   if (!stays) {
     if (op === 'move') analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);

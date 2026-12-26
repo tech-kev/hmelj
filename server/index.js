@@ -98,6 +98,7 @@ import * as unread from './unread.js';
 import * as holidays from './holidays.js';
 import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
+import * as mailIndex from './mailIndex.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
 import {
@@ -363,6 +364,7 @@ app.use((req, res, next) => {
 });
 
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
+  if (e.abandoned) return; // a search whose browser has hung up: no failure, and nobody to tell
   if (!e.status || e.status >= 500) {
     log.error(`${req.method} ${req.originalUrl}:`, e.stack || e.message);
     // Also into the user's own log (Settings → Log). Only real failures, never
@@ -1437,7 +1439,13 @@ function livePage(sources, { page, pageSize, order, outgoing = false, accountId 
   };
 }
 
-async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, flaggedOnly = false, mutedPairs = null, order = NEWEST_FIRST }) {
+/** One folder listed by the mail server. A search takes a connection of its own and
+ *  ends when nobody waits for it any more (see imapClient.js#searchLane). */
+const liveList = (accountId, folder, opts, signal = null) => (opts.query
+  ? runWithAccount(accountId, () => imap.listMessages(folder, opts), { purpose: 'search', signal })
+  : imap.listMessages(folder, opts));
+
+async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, flaggedOnly = false, mutedPairs = null, order = NEWEST_FIRST, signal = null }) {
   const need = liveNeed(order, page, pageSize);
   const perAccount = await Promise.all(list.map(async (a) => {
     const folder = box === 'sent' ? (a.sentFolder || 'Sent') : 'INBOX';
@@ -1454,7 +1462,7 @@ async function unifiedLive(user, list, { box, page, pageSize, q, unreadOnly, fla
     // resolve credentials from at all.
     const runUser = a.shared ? { id: a.ownerId, username: a.ownerUsername } : user;
     try {
-      const r = await runAsAccount(runUser, a.id, () => imap.listMessages(folder, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly }));
+      const r = await runAsAccount(runUser, a.id, () => liveList(a.id, folder, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly }, signal));
       return { total: r.total, incomplete: r.incomplete, messages: r.messages.map((m) => ({ ...m, folder, account: { id: a.id, label: a.label, color: a.color } })) };
     } catch (e) {
       log.scope('unified').warn(`Live fetch failed for ${a.label}/${folder}:`, e.message);
@@ -1498,14 +1506,14 @@ function unreadFirstOn({ q } = {}) {
 // unifiedMerge.js, mirroring unifiedLive's own merge-multiple-sources shape
 // above. With one group (the common no-shared-accounts case) this issues
 // exactly the one query the old code always issued — no behavior change.
-function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order = NEWEST_FIRST, pins = null, pinsOnly = false }) {
+function queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order = NEWEST_FIRST, pins = null, pinsOnly = false, fromIndex = false }) {
   const need = page * pageSize;
   const threaded = conversationsOn({ q, unreadOnly, flaggedOnly });
   const unreadFirst = unreadFirstOn({ q });
   const groupResults = [];
   for (const [groupKey, groupAccounts] of groups) {
     groupResults.push(
-      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted, ...order, pins: pins?.filter((p) => p.ownerKey === groupKey), pinsOnly })
+      cache.queryUnified(groupKey, groupAccounts, { box, page: 1, pageSize: need, q, unreadOnly, flaggedOnly, mutedPairs, threaded, unreadFirst, showDeleted: store.getSettings().showDeleted, ...order, pins: pins?.filter((p) => p.ownerKey === groupKey), pinsOnly, fromIndex })
     );
   }
   const { sort, subjectOf } = order;
@@ -1720,15 +1728,16 @@ function readSearch(req) {
 /**
  * A search that names its folders (`in:`), for one account or all of them.
  *
- * Folder by folder, by the rule a single folder already follows: from the cache
- * where the folder is cached — but asking the server when the cache holds only
- * its newest part and found nothing there — and from the server for the folders
- * that are never cached (Archive, Drafts, Spam, Trash). `everywhere` is the
- * link under the results: all of them live, message text included.
+ * From the search index (server/mailIndex.js), which has every folder, message text
+ * excepted. Where that is not complete yet, folder by folder and by the rule a single
+ * folder already follows: from the cache where the folder is cached — but asking the
+ * server when the cache holds only its newest part and found nothing there — and from
+ * the server for the folders that are never cached (Archive, Drafts, Spam, Trash).
+ * `everywhere` is the link under the results: all of them live, text included.
  *
  * `targets` is [{account, run, ownerKey}], see sweepLive.
  */
-async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere, order }) {
+async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere, order, res, shape }) {
   const unknown = new Map();
   const full = await Promise.all(targets.map(async (t) => {
     const folders = await foldersFor(t.account, t.ownerKey, t.run);
@@ -1738,7 +1747,13 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
   }));
   const wantFlagged = starred || flaggedOnly;
   let partial = false;
+  const indexed = ({ account, ownerKey }, path) => config.cacheEnabled && !(q && queryNeedsBodySearch(q)) && cache.indexReady(ownerKey, account.id, path);
+  const fromIndex = ({ account, ownerKey }, path, need) => cache.queryFolder(ownerKey, account.id, path, {
+    page: 1, pageSize: need, q, unreadOnly, flaggedOnly: wantFlagged,
+    showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
+  });
   const cached = ({ account, ownerKey, rows }, path, need) => {
+    if (indexed({ account, ownerKey }, path)) return fromIndex({ account, ownerKey }, path, need);
     if (!config.cacheEnabled || !cache.hasSyncedBefore(ownerKey, account.id, path)) return null;
     if (q && !cache.bodySearchServable(q, [account])) return null;
     const r = cache.queryFolder(ownerKey, account.id, path, {
@@ -1755,6 +1770,7 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
   const swept = await sweepLive(full, {
     page, pageSize, q, unreadOnly, flaggedOnly: wantFlagged, order,
     fullText: everywhere, cached: everywhere ? null : cached, label: 'in:',
+    preview: everywhere ? (t, path, need) => (indexed(t, path) ? fromIndex(t, path, need) : null) : null, res, shape,
   });
   // Only a name no account knows is worth mentioning: in:rechnungen over three
   // accounts is a fine question when one of them has that folder.
@@ -1764,50 +1780,113 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
     scope: everywhere ? 'folders-live' : (partial ? 'cache' : 'folders'),
     foldersSwept: full.reduce((n, t) => n + t.folders.length, 0),
     ...(nowhere.length ? { unknownFolders: nowhere } : {}),
+    ...(everywhere ? {} : stillIndexing(targets)),
     ...searchGaps(q, targets.map((t) => t.account), { live: everywhere }),
   };
 }
 
-async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, cached = null, label = 'sweep', order = NEWEST_FIRST, outgoing = false }) {
+/** What "Search everywhere" shows at once, before the server has looked at the text:
+ *  the messages that match by subject, sender or recipient. */
+const indexPreview = ({ q, unreadOnly }) => ({ account, ownerKey }, path, need) => (mailIndex.answers(ownerKey, account.id, path, q)
+  ? cache.queryFolder(ownerKey, account.id, path, { page: 1, pageSize: need, q, unreadOnly, showDeleted: store.getSettings().showDeleted, fromIndex: true }) : null);
+
+/** For an answer that would be better with the search index complete: how far it is. */
+function stillIndexing(targets) {
+  const sum = { done: 0, of: 0 };
+  for (const { account, ownerKey } of targets) {
+    const p = mailIndex.progress(ownerKey, account);
+    sum.done += p.done;
+    sum.of += p.of;
+  }
+  return config.cacheEnabled && sum.done < sum.of ? { indexing: sum } : {};
+}
+
+// How many folders of one account are asked at a time, where the search has
+// connections of its own (imapClient.js#searchLane).
+const SEARCH_LANES = 2;
+const PARTIAL_EVERY_MS = 400;
+const SLOW_SEARCH_MS = 3000;
+
+/**
+ * `cached(target, path, need)` answers a folder from here, or null to have the server
+ * asked. `preview`, the same shape, is what to show for a folder until the server has.
+ * With `res` (see streamable) everything found so far goes out as it comes in, put
+ * into the form of the final answer by `shape`.
+ */
+async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, cached = null, preview = null, label = 'sweep', order = NEWEST_FIRST, outgoing = false, res = null, shape = (b) => b }) {
   const need = liveNeed(order, page, pageSize);
   const stlog = log.scope('search');
   const t0 = Date.now();
+  const signal = res?.gone;
   const sweptFolders = targets.reduce((n, t) => n + t.folders.length, 0);
   let incomplete = false;
-  const perAccount = await Promise.all(targets.map(async (target) => {
-    const { account, run, folders } = target;
-    const messages = [];
-    let total = 0;
-    for (const path of folders) {
-      try {
-        const r = cached?.(target, path, need)
-          || await run(() => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }));
-        total += r.total;
-        if (r.incomplete) incomplete = true;
-        // Every row carries its own folder and account: the results genuinely span
-        // both, and the client opens/stars/moves by exactly these (app.js#withMsgCtx,
-        // batchOpInner). Without them a click would act on whatever folder the list
-        // happened to be showing before the search.
-        for (const m of r.messages) {
-          messages.push({ ...m, folder: path, account: { id: account.id, label: account.label, color: account.color } });
-        }
-      } catch (e) {
-        // One unreadable folder (gone mid-search, permissions, a server that refuses
-        // SEARCH on it) must not lose the other twenty — the same per-source tolerance
-        // unifiedLive applies, one level further in.
-        stlog.warn(`${label} failed for ${account.label}/${path}:`, e.message);
-      }
-    }
-    return { total, messages };
-  }));
+  let done = 0;
+  const failed = [];
+  const took = [];
+  const found = targets.map(() => new Map()); // per account: folder -> { total, messages }
+
   // Each folder was asked for its own top `need` by date, so the true global page can
   // be sliced out of the merge — same k-way-merge argument as mergeGroupResults.
-  const result = livePage(perAccount, { page, pageSize, order, outgoing });
+  const merged = () => livePage(found.flatMap((m) => [...m.values()]), { page, pageSize, order, outgoing });
+  let lastPartial = 0;
+  const report = () => {
+    if (!res?.partial || signal.aborted || Date.now() - lastPartial < PARTIAL_EVERY_MS) return;
+    lastPartial = Date.now();
+    const r = merged();
+    res.partial(shape({ ...r, page, pageSize, progress: { done, of: sweptFolders } }));
+  };
+
+  await Promise.all(targets.map(async (target, n) => {
+    const { account, run, folders } = target;
+    // Every row carries its own folder and account: the results genuinely span
+    // both, and the client opens/stars/moves by exactly these (app.js#withMsgCtx,
+    // batchOpInner). Without them a click would act on whatever folder the list
+    // happened to be showing before the search.
+    const keep = (path, r) => found[n].set(path, {
+      total: r.total,
+      messages: r.messages.map((m) => ({ ...m, folder: path, account: { id: account.id, label: account.label, color: account.color } })),
+    });
+    const ask = [];
+    for (const path of folders) {
+      const r = cached?.(target, path, need);
+      if (r) { keep(path, r); done++; continue; }
+      const p = preview?.(target, path, need);
+      if (p) keep(path, p);
+      ask.push(path);
+    }
+    if (ask.length) report();
+    const lane = async (no) => {
+      for (let path = ask.shift(); path !== undefined && !signal?.aborted; path = ask.shift()) {
+        const at = Date.now();
+        try {
+          const r = await run(() => runWithAccount(account.id,
+            () => imap.listMessages(path, { page: 1, pageSize: need, query: q, unreadOnly, flaggedOnly, fullText }),
+            { purpose: 'search', lane: no, signal }));
+          if (r.incomplete) incomplete = true;
+          keep(path, r);
+        } catch (e) {
+          if (signal?.aborted) return;
+          // One unreadable folder (gone mid-search, permissions, a server that refuses
+          // SEARCH on it) must not lose the other twenty — the same per-source tolerance
+          // unifiedLive applies, one level further in. But the answer says so.
+          failed.push(targets.length > 1 ? `${account.label}: ${path}` : path);
+          stlog.warn(`${label} failed for ${account.label}/${path}:`, e.message);
+        }
+        took.push([Date.now() - at, path]);
+        done++;
+        report();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SEARCH_LANES, ask.length) }, (_, i) => lane(i + 1)));
+  }));
+  const result = merged();
   // Worth a line in the log: this is the one search whose cost scales with how many
   // folders you have, so a "search felt slow" report can be checked against the real
   // number rather than guessed at.
-  stlog.debug(`${label} swept ${sweptFolders} folder(s) across ${targets.length} account(s) in ${Date.now() - t0}ms — ${result.covered?.total ?? result.total} hit(s)`);
-  return { ...result, ...(incomplete ? { incomplete } : {}) };
+  const ms = Date.now() - t0;
+  const slowest = took.sort((a, b) => b[0] - a[0]).slice(0, 5).map(([t, path]) => `${path} ${t}ms`).join(', ');
+  stlog[ms > SLOW_SEARCH_MS ? 'info' : 'debug'](`${label} ${signal?.aborted ? 'given up' : 'swept'} ${done}/${sweptFolders} folder(s) across ${targets.length} account(s) in ${ms}ms, ${took.length} of them live — ${result.covered?.total ?? result.total} hit(s)${slowest ? `; slowest: ${slowest}` : ''}`);
+  return { ...result, ...(incomplete ? { incomplete } : {}), ...(failed.length ? { notAnswered: failed } : {}) };
 }
 
 /** The folder list to sweep for one account, preferring the cached folder tree and
@@ -1853,11 +1932,56 @@ function shortenSubjects(messages, fallbackAccountId = null) {
  *  delete's messages do not come back with the next refresh
  *  (bulkJobs.js#overlayList). */
 function withPendingJobs(res, scope) {
+  const shape = (body) => {
+    const uidv = uidValidity.forList(body, scope);
+    return bulkJobs.overlayList(Object.keys(uidv).length ? { ...body, uidv } : body, scope);
+  };
+  const json = res.json.bind(res);
+  res.json = (body) => json(shape(body));
+  const { partial } = res;
+  if (partial) res.partial = (body) => partial(shape(body));
+}
+
+/**
+ * A search that shows what it has while it goes on looking (?stream=1).
+ *
+ * Asking every folder at the mail server can take minutes. In one piece that meant
+ * nothing on screen until the end — and past five minutes the browser gave the
+ * request up, which the app could only read as "no connection". So an answer that is
+ * not there within a second or so turns into one JSON object per line: any number of
+ * them with `partial: true` (res.partial), then the real one. Blank lines in between
+ * keep proxies from cutting a quiet connection. A quick answer stays plain JSON.
+ *
+ * `res.gone` is aborted when the browser hangs up: a search that was cleared or
+ * replaced must not go on occupying the mail server.
+ */
+const STREAM_AFTER_MS = 1000;
+const STREAM_PULSE_MS = 10e3;
+function streamable(req, res) {
+  const gone = new AbortController();
+  res.gone = gone.signal;
+  let pulse = null;
+  res.on('close', () => { clearInterval(pulse); clearTimeout(timer); if (!res.writableEnded) gone.abort(); });
+  let timer = null;
+  if (req.query.stream !== '1') return;
+  let latest = null;
+  const line = (body) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(body)}\n`); };
+  timer = setTimeout(() => {
+    if (res.headersSent) return;
+    res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    if (latest) line(latest);
+    pulse = setInterval(() => res.write('\n'), STREAM_PULSE_MS);
+  }, STREAM_AFTER_MS);
   const json = res.json.bind(res);
   res.json = (body) => {
-    const uidv = uidValidity.forList(body, scope);
-    return json(bulkJobs.overlayList(Object.keys(uidv).length ? { ...body, uidv } : body, scope));
+    clearTimeout(timer);
+    clearInterval(pulse);
+    if (!res.headersSent) return json(body);
+    line(res.statusCode >= 400 ? { ...body, status: res.statusCode } : body);
+    return res.end();
   };
+  res.partial = (body) => { latest = { ...body, partial: true }; if (res.headersSent) line(latest); };
 }
 
 app.get('/api/unified/:box', wrap(async (req, res) => {
@@ -1867,6 +1991,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // (see that route's own comment); this endpoint changes on every new/read/deleted
   // message just as often and had no such protection.
   res.set('Cache-Control', 'no-store');
+  streamable(req, res);
   withPendingJobs(res);
   const box = req.params.box; // inbox | sent
   const page = +(req.query.page || 1);
@@ -1909,6 +2034,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   if (inTerms.length) {
     const r = await searchFolders(list.map(asTarget), {
       inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account', order,
+      res, shape: (b) => ({ ...b, unified: true, messages: shortenSubjects(b.messages) }),
     });
     return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
   }
@@ -1923,9 +2049,9 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
       const folders = box === 'sent'
         ? [a.sentFolder || 'Sent']
         : await starredFoldersFor(a, ownerKey, run);
-      return { account: a, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
+      return { account: a, ownerKey, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
     }));
-    const starredResult = await sweepLive(targets, { page, pageSize, order, outgoing: box === 'sent', q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
+    const starredResult = await sweepLive(targets, { page, pageSize, order, outgoing: box === 'sent', q, unreadOnly, flaggedOnly: true, label: 'is:starred', res, shape: (b) => ({ ...b, unified: true, messages: shortenSubjects(b.messages) }) });
     return res.json({ ...starredResult, page, pageSize, unified: true, messages: shortenSubjects(starredResult.messages), scope: 'starred', ...searchGaps(q, list, { live: true }) });
   }
   // "Search everywhere", the unified view's own version of the per-folder route's
@@ -1939,9 +2065,9 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
       // The Sent box keeps its own scope even here — widening it would answer a
       // question nobody asked, exactly as the is:starred branch above reasons.
       const folders = box === 'sent' ? [a.sentFolder || 'Sent'] : await starredFoldersFor(a, ownerKey, run, searchFolderPaths);
-      return { account: a, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
+      return { account: a, ownerKey, run, folders: folders.filter((p) => !mutedPairs?.has(schedule.pairKey(a.id, p))) };
     }));
-    const swept = await sweepLive(targets, { page, pageSize, order, outgoing: box === 'sent', q, unreadOnly, fullText: true, label: 'search-everywhere' });
+    const swept = await sweepLive(targets, { page, pageSize, order, outgoing: box === 'sent', q, unreadOnly, fullText: true, label: 'search-everywhere', preview: indexPreview({ q, unreadOnly }), res, shape: (b) => ({ ...b, unified: true, messages: shortenSubjects(b.messages) }) });
     return res.json({
       ...swept, page, pageSize, unified: true, messages: shortenSubjects(swept.messages),
       scope: 'account', foldersSwept: targets.reduce((n, t) => n + t.folders.length, 0),
@@ -1978,14 +2104,16 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // is a flat lie for a body: term — that one is already live and covers the
   // folder's whole history — and it sent a real "why didn't it find yesterday's
   // mail?" hunt looking at the cache when the actual limit was folder scope.
-  let scopeUsed = indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
+  // Every message of every folder this view spans, not just the cached ones.
+  const fromIndex = mailIndex.answersAll(groups, q);
+  let scopeUsed = fromIndex ? 'headers' : indexAnswered ? 'index' : (cacheEligible ? 'cache' : 'inboxes');
   // What came back from a snooze stands above the list. A search and the starred
   // list are asked for something else, and there it keeps its place by date.
   const pins = returned.pinsFor(currentUser().viewerKey, list.map((a) => ({ id: a.id, ownerKey: asTarget(a).ownerKey })));
   const onTop = !q && !flaggedOnly;
   let result = cacheEligible
-    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null })
-    : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order });
+    ? queryUnifiedGrouped(groups, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, pins: onTop ? pins : null, fromIndex })
+    : await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, signal: res.gone });
   // The cache only ever holds each folder's newest syncBackfillLimit messages (see
   // store.js — 250 by default), not full history. A real search that comes up
   // completely empty there might just be older mail the cache never kept, not a
@@ -1993,8 +2121,8 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
   // reporting nothing found for something that actually exists further back in the
   // mailbox. Only for an actual empty result (not just "fewer than a page"), so a
   // normal small-but-real result set doesn't pay this cost on top of the cache read.
-  if (q && result.total === 0 && cacheEligible) {
-    result = await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order });
+  if (q && result.total === 0 && cacheEligible && !fromIndex) {
+    result = await unifiedLive(me, list, { box, page, pageSize, q, unreadOnly, flaggedOnly, mutedPairs, order, signal: res.gone });
     scopeUsed = 'inboxes';
   }
   result = onTop ? withReturned(result, pins, {
@@ -2006,6 +2134,7 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
     ...(result.incomplete ? { incomplete: true } : {}),
     ...(result.covered ? { covered: result.covered } : {}),
     ...searchGaps(q, list, { live: scopeUsed === 'inboxes' }),
+    ...(q && !fromIndex ? stillIndexing(list.map(asTarget)) : {}),
   });
 }));
 
@@ -4089,6 +4218,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // browser-side staleness risk, this endpoint's contents change just as often.
   res.set('Cache-Control', 'no-store');
   const folder = decodeURIComponent(req.params.folder);
+  streamable(req, res);
   withPendingJobs(res, { accountId: currentUser().accountId, folder });
   const settings = store.getSettings();
   const page = parseInt(req.query.page || '1', 10);
@@ -4110,6 +4240,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     const acc = accounts.currentAccount();
     const r = await searchFolders([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], {
       inTerms, q, starred: starredSearch, page, pageSize, unreadOnly, flaggedOnly, everywhere: req.query.scope === 'account', order,
+      res, shape: (b) => ({ ...b, messages: shortenSubjects(b.messages, acc.id) }),
     });
     return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
   }
@@ -4135,7 +4266,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
     // No cached folder tree to expand (never synced) — search the one folder asked for
     // rather than nothing at all.
     const folders = subtree.length ? starredFolderPaths(subtree, acc) : [folder];
-    const starredResult = await sweepLive([{ account: acc, run: (fn) => fn(), folders }], { page, pageSize, order, q, unreadOnly, flaggedOnly: true, label: 'is:starred' });
+    const starredResult = await sweepLive([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn(), folders }], { page, pageSize, order, q, unreadOnly, flaggedOnly: true, label: 'is:starred', res, shape: (b) => ({ ...b, messages: shortenSubjects(b.messages, acc.id) }) });
     return res.json({ ...starredResult, page, pageSize, messages: shortenSubjects(starredResult.messages, acc.id), scope: 'starred', ...searchGaps(q, [acc], { live: true }) });
   }
 
@@ -4150,8 +4281,8 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   if (q && req.query.scope === 'account' && !onlyAttachmentTerms(q)) {
     const acc = accounts.currentAccount();
     const folders = await starredFoldersFor(acc, currentUser().userKey, (fn) => fn(), searchFolderPaths);
-    const swept = await sweepLive([{ account: acc, run: (fn) => fn(), folders }],
-      { page, pageSize, order, q, unreadOnly, fullText: true, label: 'search-everywhere' });
+    const swept = await sweepLive([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn(), folders }],
+      { page, pageSize, order, q, unreadOnly, fullText: true, label: 'search-everywhere', preview: indexPreview({ q, unreadOnly }), res, shape: (b) => ({ ...b, messages: shortenSubjects(b.messages, acc.id) }) });
     return res.json({ ...swept, page, pageSize, messages: shortenSubjects(swept.messages, acc.id), scope: 'account', foldersSwept: folders.length, ...searchGaps(q, [acc], { live: true }) });
   }
 
@@ -4189,6 +4320,12 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   const place = (body, live = false) => (onTop
     ? withReturned(body, pins, { page, accountId: searchAcc.id, live, query: (only) => listed({ page: 1, pageSize: only.length, pins: only, pinsOnly: true }) })
     : { ...body, messages: returned.mark(body.messages, pins, { accountId: searchAcc.id }) });
+  // The whole folder from the search index. Not under the ★ filter: that one also
+  // takes in the subfolders, which are the cache's business.
+  if (!flaggedOnly && mailIndex.answers(currentUser().userKey, searchAcc.id, folder, q)) {
+    const r = place(listed({ page, pageSize, q, indexed: !!searchAcc.searchIndex, fromIndex: true }));
+    return res.json({ ...r, messages: shortenSubjects(r.messages, searchAcc.id), scope: 'folder-headers', ...searchGaps(q, [searchAcc]) });
+  }
   if (config.cacheEnabled && !needsLive && !wholeFolder) {
     const acc = searchAcc;
     const uKey = currentUser().userKey;
@@ -4227,6 +4364,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
           ...cached, messages: shortenSubjects(cached.messages, acc.id),
           scope: indexAnswered ? 'index' : 'cache',
           ...searchGaps(q, [acc]),
+          ...(q ? stillIndexing([{ account: acc, ownerKey: uKey }]) : {}),
         });
       }
     }
@@ -4234,13 +4372,13 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
 
   let result;
   if (ListSort.isDefault(order.sort)) {
-    result = await imap.listMessages(folder, { page, pageSize, query: q, unreadOnly, flaggedOnly });
+    result = await liveList(searchAcc.id, folder, { page, pageSize, query: q, unreadOnly, flaggedOnly }, res.gone);
   } else {
-    const newest = await imap.listMessages(folder, { page: 1, pageSize: LIVE_SORT_MAX, query: q, unreadOnly, flaggedOnly });
+    const newest = await liveList(searchAcc.id, folder, { page: 1, pageSize: LIVE_SORT_MAX, query: q, unreadOnly, flaggedOnly }, res.gone);
     result = { ...newest, page, pageSize, ...livePage([newest], { page, pageSize, order, outgoing, accountId: searchAcc.id }) };
   }
   result = place(result, true);
-  res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }) });
+  res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }), ...(q && !needsLive ? stillIndexing([{ account: searchAcc, ownerKey: currentUser().userKey }]) : {}) });
 }));
 
 /**
@@ -5347,6 +5485,7 @@ async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
     sync.noteLocalWrite(uKey, acctId, folder);
     sync.noteLocalWrite(uKey, acctId, target);
     analytics.noteMoved(uKey, acctId, folder, uids, target, result?.uidMap);
+    mailIndex.soon(acctId, target);
     await settleSourceCounts(uKey, acctId, folder, uids, cache.removeMessages(uKey, acctId, folder, uids));
     // The destination doesn't self-heal until the next background sync tick
     // otherwise — a moved message gets a new UID there, which the poller's
@@ -5866,6 +6005,7 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
     if (result.action === 'flagged') cache.applyFlags(uKey, acctId, folder, req.body.uids, { add: ['\\Deleted'] });
     else {
       // moved to trash or expunged — either way, gone from this folder
+      mailIndex.soon(acctId, result.destination || accounts.getAccount(acctId)?.trashFolder);
       const removed = cache.removeMessages(uKey, acctId, folder, req.body.uids);
       // removeMessages measures the delta from the rows it actually holds, and
       // for the Drafts folder it holds none: that folder is never synced

@@ -311,6 +311,55 @@ addColumn('messages', 'sort_subject', 'TEXT');
 addColumn('message_content', 'indexed_at', 'INTEGER');
 db.exec('CREATE INDEX IF NOT EXISTS idx_content_unindexed ON message_content (user_key, account_id, folder, indexed_at)');
 
+/* ---------- the search index (server/mailIndex.js) ----------
+ *
+ * `messages` holds the newest part of the synced folders. mail_index holds EVERY
+ * message of EVERY folder, Archive and Trash included, in the same columns — list
+ * rows only, no bodies — so that a search by subject, sender or recipient is one
+ * local query instead of a SEARCH per folder at the mail server.
+ *
+ * A folder answers from here once its mail_index_state row says `complete`. The
+ * triggers carry over what the sync writes to `messages` (new mail, flags read on
+ * another device). Deletes are NOT carried over: a row also leaves `messages` when
+ * it falls out of the cached window, and that message still exists. What Hmelj
+ * itself removes is taken out in removeMessages() and its neighbours below.
+ */
+const INDEX_COLS = ['user_key', 'account_id', 'folder', 'uid', 'subject', 'from_name', 'from_addr', 'to_json', 'date', 'size',
+  'seen', 'flagged', 'answered', 'forwarded', 'deleted', 'draft', 'has_attachment', 'special_use', 'message_id', 'thread_id',
+  'attachment_names', 'preview', 'sort_sender', 'sort_to', 'sort_subject'];
+const INDEX_LIVE = ['subject', 'seen', 'flagged', 'answered', 'forwarded', 'deleted', 'special_use', 'preview'];
+db.exec(`
+CREATE TABLE IF NOT EXISTS mail_index (
+  user_key TEXT NOT NULL, account_id TEXT NOT NULL, folder TEXT NOT NULL, uid TEXT NOT NULL,
+  subject TEXT, from_name TEXT, from_addr TEXT, to_json TEXT, date INTEGER, size INTEGER,
+  seen INTEGER, flagged INTEGER, answered INTEGER, forwarded INTEGER, deleted INTEGER, draft INTEGER,
+  has_attachment INTEGER, special_use TEXT, message_id TEXT, thread_id TEXT, attachment_names TEXT, preview TEXT,
+  sort_sender TEXT, sort_to TEXT, sort_subject TEXT,
+  PRIMARY KEY (user_key, account_id, folder, uid)
+);
+-- total/unseen are the server's counts at the last comparison: a different number
+-- now is what says that the folder has to be looked at again.
+CREATE TABLE IF NOT EXISTS mail_index_state (
+  user_key TEXT NOT NULL, account_id TEXT NOT NULL, folder TEXT NOT NULL,
+  complete INTEGER, checked_at INTEGER, flags_at INTEGER, total INTEGER, unseen INTEGER,
+  PRIMARY KEY (user_key, account_id, folder)
+);
+DROP TRIGGER IF EXISTS mail_index_insert;
+CREATE TRIGGER mail_index_insert AFTER INSERT ON messages
+WHEN EXISTS (SELECT 1 FROM mail_index_state s WHERE s.user_key=NEW.user_key AND s.account_id=NEW.account_id AND s.folder=NEW.folder)
+BEGIN
+  DELETE FROM mail_index WHERE user_key=NEW.user_key AND account_id=NEW.account_id AND folder=NEW.folder AND uid=CAST(NEW.uid AS TEXT);
+  INSERT INTO mail_index (${INDEX_COLS.join(', ')}) VALUES (${INDEX_COLS.map((c) => `NEW.${c}`).join(', ')});
+END;
+DROP TRIGGER IF EXISTS mail_index_update;
+CREATE TRIGGER mail_index_update AFTER UPDATE ON messages
+WHEN ${INDEX_LIVE.map((c) => `NEW.${c} IS NOT OLD.${c}`).join(' OR ')}
+BEGIN
+  UPDATE mail_index SET ${INDEX_LIVE.map((c) => `${c}=NEW.${c}`).join(', ')}
+  WHERE user_key=NEW.user_key AND account_id=NEW.account_id AND folder=NEW.folder AND uid=CAST(NEW.uid AS TEXT);
+END;
+`);
+
 /**
  * Canonical JS-side form of a message id, for BOTH binding into a query and
  * comparing two ids in JavaScript. Always call this on anything that will be
@@ -501,6 +550,30 @@ function removedSince(userKey, accountId, folder, key, since) {
   return t != null && t >= since && Date.now() - t <= REMOVED_TTL_MS;
 }
 
+/** One fetched envelope as the bound values of the upserts above. */
+function rowParams(userKey, accountId, folder, specialUse, m) {
+  return {
+    userKey, accountId, folder, uid: uidKey(m.uid),
+    subject: m.subject || '', fromName: m.from?.name || '', fromAddr: m.from?.address || '',
+    toJson: JSON.stringify(m.to || []), date: m.date ? new Date(m.date).getTime() : 0, size: m.size || 0,
+    seen: m.seen ? 1 : 0, flagged: m.flagged ? 1 : 0, answered: m.answered ? 1 : 0, forwarded: m.forwarded ? 1 : 0,
+    deleted: m.deleted ? 1 : 0, draft: m.draft ? 1 : 0, hasAttachment: m.hasAttachment ? 1 : 0,
+    specialUse: specialUse || null,
+    // Computed by each protocol client's envelope mapper (server/threading.js).
+    // A client that doesn't supply them — or a message with no usable ids —
+    // stores NULL, which every read below treats as a conversation of one.
+    messageId: m.messageId || null, threadId: m.threadKey || null,
+    sortSender: ListSort.senderKey(m.from), sortTo: ListSort.recipientKey(m.to), sortSubject: ListSort.subjectKey(m.subject),
+    // '' from a backend that supplies names and found none; null from one
+    // that cannot supply them at all. The difference is what lets a search
+    // say which accounts it could not cover.
+    attachmentNames: m.attachmentNames ?? null,
+    // No protocol client supplies this today; accepted so one that gets a
+    // snippet for free with its envelope can pass it straight through.
+    preview: typeof m.preview === 'string' && m.preview ? m.preview : null,
+  };
+}
+
 /** Upsert a folder's freshly-fetched envelope list; returns the UIDs that weren't cached before (i.e. genuinely new mail).
  *  `preserveFlags` keeps existing rows' flag columns — see upsertKeepFlagsStmt.
  *  `fetchedAt` (ms, when the listing was requested from the server) drops
@@ -515,26 +588,7 @@ export function upsertMessages(userKey, accountId, folder, specialUse, messages,
   );
   const tx = db.transaction((rows) => {
     for (const m of rows) {
-      stmt.run({
-        userKey, accountId, folder, uid: uidKey(m.uid),
-        subject: m.subject || '', fromName: m.from?.name || '', fromAddr: m.from?.address || '',
-        toJson: JSON.stringify(m.to || []), date: m.date ? new Date(m.date).getTime() : 0, size: m.size || 0,
-        seen: m.seen ? 1 : 0, flagged: m.flagged ? 1 : 0, answered: m.answered ? 1 : 0, forwarded: m.forwarded ? 1 : 0,
-        deleted: m.deleted ? 1 : 0, draft: m.draft ? 1 : 0, hasAttachment: m.hasAttachment ? 1 : 0,
-        specialUse: specialUse || null,
-        // Computed by each protocol client's envelope mapper (server/threading.js).
-        // A client that doesn't supply them — or a message with no usable ids —
-        // stores NULL, which every read below treats as a conversation of one.
-        messageId: m.messageId || null, threadId: m.threadKey || null,
-        sortSender: ListSort.senderKey(m.from), sortTo: ListSort.recipientKey(m.to), sortSubject: ListSort.subjectKey(m.subject),
-        // '' from a backend that supplies names and found none; null from one
-        // that cannot supply them at all. The difference is what lets a search
-        // say which accounts it could not cover.
-        attachmentNames: m.attachmentNames ?? null,
-        // No protocol client supplies this today; accepted so one that gets a
-        // snippet for free with its envelope can pass it straight through.
-        preview: typeof m.preview === 'string' && m.preview ? m.preview : null,
-      });
+      stmt.run(rowParams(userKey, accountId, folder, specialUse, m));
       // Only for genuinely new-to-cache messages — not on every re-upsert
       // of an already-cached row (sync.js's periodic full rescan re-fetches
       // and re-upserts the SAME messages regularly; indexing those again
@@ -1609,7 +1663,7 @@ export function storageCategoryOf(name) {
   if (n === 'message_content' || n.startsWith('idx_content')) return 'bodies';
   if (n.startsWith('message_fts') || n === 'search_words' || n.startsWith('attachment_index') || n.startsWith('idx_attach')) return 'search';
   if (n.startsWith('analytics_') || n.startsWith('idx_an_')) return 'analytics';
-  if (n === 'messages' || n.startsWith('idx_messages') || n === 'folders' || n === 'sync_state') return 'list';
+  if (n === 'messages' || n.startsWith('mail_index') || n.startsWith('idx_messages') || n === 'folders' || n === 'sync_state') return 'list';
   if (n.startsWith('calendar_') || n.startsWith('idx_calendar') || n.startsWith('idx_reminders') || n.startsWith('idx_snoozes')) return 'calendars';
   return 'other';
 }
@@ -1689,21 +1743,23 @@ export function storageReport(userKey, accountIds, { includeWholeFile = false } 
     'SELECT account_id, SUM(size) AS n FROM message_content WHERE user_key=? AND content_json IS NOT NULL GROUP BY account_id', userKey);
   const bodyCounts = countsByAccount(
     'SELECT account_id, COUNT(*) AS n FROM message_content WHERE user_key=? AND content_json IS NOT NULL GROUP BY account_id', userKey);
-  const envelopes = countsByAccount('SELECT account_id, COUNT(*) AS n FROM messages WHERE user_key=? GROUP BY account_id', userKey);
+  const rowsOf = (t) => countsByAccount(`SELECT account_id, COUNT(*) AS n FROM ${t} WHERE user_key=? GROUP BY account_id`, userKey);
+  const envelopes = rowsOf('messages');
+  const searchable = rowsOf('mail_index');
   const analytics = countsByAccount('SELECT account_id, COUNT(*) AS n FROM analytics_messages WHERE user_key=? GROUP BY account_id', userKey);
   const indexed = countsByAccount(
     'SELECT account_id, COUNT(*) AS n FROM message_content WHERE user_key=? AND indexed_at IS NOT NULL GROUP BY account_id', userKey);
 
   // Whole-table row counts, for turning a row share into bytes.
   const total = (sql) => { try { return db.prepare(sql).get().n || 0; } catch { return 0; } };
-  const allEnvelopes = total('SELECT COUNT(*) AS n FROM messages');
+  const allEnvelopes = total('SELECT COUNT(*) AS n FROM messages') + total('SELECT COUNT(*) AS n FROM mail_index');
   const allAnalytics = total('SELECT COUNT(*) AS n FROM analytics_messages');
   const share = (part, all, bytes) => (all && bytes ? Math.round((part / all) * bytes) : 0);
 
   const accounts = accountIds.map((id) => ({
     accountId: id,
     bodies: { bytes: bodies[id] || 0, count: bodyCounts[id] || 0 },
-    list: { count: envelopes[id] || 0, bytes: share(envelopes[id] || 0, allEnvelopes, whole.categories?.list) },
+    list: { count: Math.max(envelopes[id] || 0, searchable[id] || 0), bytes: share((envelopes[id] || 0) + (searchable[id] || 0), allEnvelopes, whole.categories?.list) },
     analytics: { count: analytics[id] || 0, bytes: share(analytics[id] || 0, allAnalytics, whole.categories?.analytics) },
     indexed: indexed[id] || 0,
   }));
@@ -1837,6 +1893,68 @@ export function unseenAmong(userKey, accountId, folder, uids) {
     .all(userKey, accountId, folder).map((r) => uidOut(r.uid)).filter((u) => want.has(uidKey(u)));
 }
 
+/* ---------- writing the search index (server/mailIndex.js) ---------- */
+
+const indexStateStmt = db.prepare('SELECT * FROM mail_index_state WHERE user_key=? AND account_id=? AND folder=?');
+const indexInsertStmt = db.prepare(upsertStmt.source.replaceAll('messages', 'mail_index'));
+
+export function indexState(userKey, accountId, folder) {
+  return indexStateStmt.get(userKey, accountId, folder) || null;
+}
+export function indexReady(userKey, accountId, folder) {
+  return !!indexStateStmt.get(userKey, accountId, folder)?.complete;
+}
+
+/** Starts a folder's index with the rows the cache has anyway. */
+export const indexBegin = db.transaction((userKey, accountId, folder) => {
+  if (indexState(userKey, accountId, folder)) return;
+  db.prepare('INSERT INTO mail_index_state (user_key, account_id, folder, complete) VALUES (?, ?, ?, 0)').run(userKey, accountId, folder);
+  const cols = INDEX_COLS.join(', ');
+  db.prepare(`INSERT OR REPLACE INTO mail_index (${cols}) SELECT ${cols} FROM messages WHERE user_key=? AND account_id=? AND folder=?`).run(userKey, accountId, folder);
+});
+
+/** A comparison with the server is through. No-op when the folder was forgotten meanwhile. */
+export function indexSetState(userKey, accountId, folder, patch) {
+  const cols = Object.keys(patch);
+  db.prepare(`UPDATE mail_index_state SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE user_key=? AND account_id=? AND folder=?`)
+    .run(...cols.map((c) => patch[c]), userKey, accountId, folder);
+}
+
+export function indexUids(userKey, accountId, folder) {
+  return new Set(db.prepare('SELECT uid FROM mail_index WHERE user_key=? AND account_id=? AND folder=?').all(userKey, accountId, folder).map((r) => uidKey(r.uid)));
+}
+
+/** Adds fetched envelopes. False when the folder is no longer being indexed
+ *  (account deleted, folder renumbered): the caller stops. */
+export const indexAdd = db.transaction((userKey, accountId, folder, specialUse, messages, fetchedAt) => {
+  if (!indexState(userKey, accountId, folder)) return false;
+  for (const m of messages) {
+    if (!removedSince(userKey, accountId, folder, uidKey(m.uid), fetchedAt)) indexInsertStmt.run(rowParams(userKey, accountId, folder, specialUse, m));
+  }
+  return true;
+});
+
+export function indexRemove(userKey, accountId, folder, uids) {
+  const stmt = db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
+  db.transaction(() => { for (const u of uids) stmt.run(userKey, accountId, folder, uidKey(u)); })();
+}
+
+/** Flags as the server has them, for rows of the index the sync does not look after. */
+export function indexFlags(userKey, accountId, folder, rows) {
+  const stmt = db.prepare(`UPDATE mail_index SET seen=?, flagged=?, answered=?, forwarded=?, deleted=?
+    WHERE user_key=? AND account_id=? AND folder=? AND uid=?
+      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_key=mail_index.user_key AND m.account_id=mail_index.account_id AND m.folder=mail_index.folder AND m.uid=mail_index.uid)`);
+  const bit = (v) => (v ? 1 : 0);
+  db.transaction(() => {
+    for (const r of rows) if (!r.gone) stmt.run(bit(r.seen), bit(r.flagged), bit(r.answered), bit(r.forwarded), bit(r.deleted), userKey, accountId, folder, uidKey(r.uid));
+  })();
+}
+
+export function indexForget(userKey, accountId, folder) {
+  db.prepare('DELETE FROM mail_index_state WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
+  db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
+}
+
 /**
  * Mirror a flag change made through Hmelj (flags/delete routes in index.js)
  * into the cache immediately, so the very next read of this folder — a
@@ -1878,6 +1996,10 @@ export function applyFlags(userKey, accountId, folder, uids, { add = [], remove 
 
   db.prepare(
     `UPDATE messages SET ${assignments.join(', ')} WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${placeholders})`
+  ).run(userKey, accountId, folder, ...keys);
+  // Not left to the trigger: most of the index has no row in `messages`.
+  db.prepare(
+    `UPDATE mail_index SET ${assignments.join(', ')} WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${placeholders})`
   ).run(userKey, accountId, folder, ...keys);
   return { unseenDelta };
 }
@@ -2012,6 +2134,7 @@ export function removeMessages(userKey, accountId, folder, uids) {
   db.prepare(
     `DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${placeholders})`
   ).run(userKey, accountId, folder, ...keys);
+  indexRemove(userKey, accountId, folder, keys);
   noteRemoved(userKey, accountId, folder, keys);
   return { unseenDelta: -(row?.unseen || 0), totalDelta: -(row?.total || 0) };
 }
@@ -2021,6 +2144,7 @@ export function removeMessages(userKey, accountId, folder, uids) {
  * uid list, so the message list and folder counts reflect it immediately
  * instead of only after the next background sync tick. */
 export function clearFolder(userKey, accountId, folder) {
+  db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   // The cached bodies and their index rows go too. Emptying a folder used to
   // leave both behind: harmless while nothing read bodies without an envelope
@@ -2037,6 +2161,7 @@ export function clearFolder(userKey, accountId, folder) {
  *  (uidValidity.js). Unlike clearFolder the folder is not empty, so its counts
  *  stay, and so does sync_state: this is not a first sync. */
 export function forgetFolderRows(userKey, accountId, folder) {
+  indexForget(userKey, accountId, folder);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   pruneMessageContent(userKey, accountId, folder, []);
   db.prepare('DELETE FROM attachment_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
@@ -2046,6 +2171,7 @@ export function forgetFolderRows(userKey, accountId, folder) {
  * folder's own row too so a just-deleted folder doesn't linger as a ghost
  * entry in the sidebar/settings until the next background sync tick. */
 export function removeFolder(userKey, accountId, path) {
+  indexForget(userKey, accountId, path);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, path);
   pruneMessageContent(userKey, accountId, path, []); // content AND its index rows, in that order
   db.prepare('DELETE FROM sync_state WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, path);
@@ -2073,6 +2199,7 @@ export function pruneMissingFolders(userKey, accountId, keepPaths) {
   const seen = new Set([
     ...db.prepare('SELECT DISTINCT folder AS p FROM messages WHERE user_key=? AND account_id=?').all(userKey, accountId).map((r) => r.p),
     ...db.prepare('SELECT path AS p FROM folders WHERE user_key=? AND account_id=?').all(userKey, accountId).map((r) => r.p),
+    ...db.prepare('SELECT folder AS p FROM mail_index_state WHERE user_key=? AND account_id=?').all(userKey, accountId).map((r) => r.p),
     ...db.prepare('SELECT DISTINCT folder AS p FROM sync_state WHERE user_key=? AND account_id=?').all(userKey, accountId).map((r) => r.p),
   ]);
   const gone = [...seen].filter((p) => p != null && !keep.has(p));
@@ -2234,6 +2361,8 @@ export function setFoldersHidden(userKey, accountId, hiddenPaths) {
 export function renameUserKey(oldKey, newKey) {
   const tx = db.transaction(() => {
     db.prepare('UPDATE messages SET user_key=? WHERE user_key=?').run(newKey, oldKey);
+    db.prepare('UPDATE mail_index SET user_key=? WHERE user_key=?').run(newKey, oldKey);
+    db.prepare('UPDATE mail_index_state SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE folders SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE sync_state SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE OR REPLACE folder_validity SET user_key=? WHERE user_key=?').run(newKey, oldKey);
@@ -2416,8 +2545,8 @@ const TID_EXPR = `COALESCE(NULLIF(thread_id, ''), 'u:' || folder || char(0) || u
  * question a folder's own unread count answers, and counting conversations
  * would make the two disagree on the same mail.
  */
-function countMessages({ where, params }) {
-  return db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`).get(...params).n;
+function countMessages({ where, params, table = 'messages' }) {
+  return db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...params).n;
 }
 
 // A viewer's subject rules (Settings > Subject) change what a row SHOWS, and a list
@@ -2471,13 +2600,13 @@ function coverage(userKey, folders) {
   return missing ? { held, total: held + missing } : null;
 }
 
-function pageMessages({ where, params, page, pageSize, unreadFirst = false, sort = null, outgoing = false, subjectOf = null }) {
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`).get(...params).n;
+function pageMessages({ where, params, page, pageSize, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, table = 'messages' }) {
+  const total = countMessages({ where, params, table });
   // The page is picked by rowid first: sorting twenty thousand whole rows to show
   // fifty of them is most of the cost of a long folder.
   const order = orderBy(sort, { unreadFirst, outgoing, subjectOf });
   const rows = withShownSubject(subjectOf, () => db.prepare(
-    `SELECT * FROM messages WHERE rowid IN (SELECT rowid FROM messages WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?) ORDER BY ${order}`
+    `SELECT * FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?) ORDER BY ${order}`
   ).all(...params, pageSize, (page - 1) * pageSize));
   return { total, rows };
 }
@@ -2602,7 +2731,8 @@ const EXCLUDED_INBOX_USE = ['\\Trash', '\\Junk', '\\Drafts', '\\Sent'];
  * `accounts` is [{id, label, color, sentFolder}] for the requesting user's
  * mail accounts (cache.js has no notion of accounts on its own).
  */
-export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false, sort = null, subjectOf = null, pins = null, pinsOnly = false }) {
+export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, mutedPairs = null, threaded = false, countOnly = false, unreadFirst = false, showDeleted = false, sort = null, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false }) {
+  const table = fromIndex ? 'mail_index' : 'messages'; // see queryFolder
   if (!accounts.length) return { total: 0, messages: [] };
   const ids = accounts.map((a) => a.id);
   const placeholders = ids.map(() => '?').join(',');
@@ -2624,6 +2754,15 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     // the specialUse flag.
     const sentClauses = accounts.filter((a) => a.sentFolder).map((a) => { params.push(a.id, a.sentFolder); return '(account_id=? AND folder=?)'; });
     if (sentClauses.length) where += ` AND NOT (${sentClauses.join(' OR ')})`;
+  }
+  // The index also has the folders the cache never holds. The Archive is welcome in
+  // a search; the virtual ones would list every message twice, and what the account
+  // uses as Trash, Spam and Drafts stays out even where the server does not mark it.
+  if (fromIndex) {
+    where += " AND COALESCE(special_use, '') NOT IN ('\\All', '\\Flagged', '\\Important')";
+    for (const a of accounts) {
+      for (const path of [a.trashFolder, a.junkFolder, a.draftsFolder].filter(Boolean)) { where += ' AND NOT (account_id=? AND folder=?)'; params.push(a.id, path); }
+    }
   }
   // A folder hidden via the per-account "Show in sidebar" toggle shouldn't
   // surface here either — mirrors sync.js's own hidden-folder skip (which
@@ -2697,7 +2836,7 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
 
   if (pins) { const pin = pinClause(pins, { threaded, only: pinsOnly }); where += pin.sql; params.push(...pin.params); }
 
-  if (countOnly) return { total: countMessages({ where, params }), messages: [] };
+  if (countOnly) return { total: countMessages({ where, params, table }), messages: [] };
 
   // Grouped per ACCOUNT as well as per conversation: a Message-ID is globally
   // unique, so the same mail delivered to two of the user's accounts would
@@ -2722,8 +2861,8 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
     : {};
   const { total, rows } = threaded
     ? pageThreads({ where, params, page, pageSize, tidExpr: `account_id || char(0) || ${TID_EXPR}`, ...convo, unreadFirst, sort, outgoing: box === 'sent', subjectOf })
-    : pageMessages({ where, params, page, pageSize, unreadFirst, sort, outgoing: box === 'sent', subjectOf });
-  const covered = q || !ListSort.isDefault(sort)
+    : pageMessages({ where, params, page, pageSize, unreadFirst, sort, outgoing: box === 'sent', subjectOf, table });
+  const covered = !fromIndex && (q || !ListSort.isDefault(sort))
     ? coverage(userKey, db.prepare(`SELECT DISTINCT account_id, folder FROM messages WHERE ${inFolders[0]}`).all(...inFolders[1])) : null;
 
   const byId = Object.fromEntries(accounts.map((a) => [a.id, a]));
@@ -2753,7 +2892,10 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
  * every open — the poller already pays that cost once in the background,
  * on its own schedule, instead of blocking whoever's waiting on a click.
  */
-export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false } = {}) {
+export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false } = {}) {
+  // `fromIndex`: a search over the whole folder (mail_index) instead of its cached
+  // part. The caller has asked indexReady(); never together with `threaded`.
+  const table = fromIndex ? 'mail_index' : 'messages';
   // `subtreeDelimiter` widens the read to this folder AND everything nested under
   // it — what the starred view (flaggedOnly, from /api/messages/:folder's
   // `flagged=1`) means by "starred in Work": the whole Work tree, not just its top
@@ -2787,7 +2929,7 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
 
   if (pins) { const pin = pinClause(pins, { threaded, only: pinsOnly }); where += pin.sql; params.push(...pin.params); }
 
-  if (countOnly) return { total: countMessages({ where, params }), realTotal: null, page, pageSize, messages: [] };
+  if (countOnly) return { total: countMessages({ where, params, table }), realTotal: null, page, pageSize, messages: [] };
 
   const homeFolders = new Set([folder]);
   // `threadFolders` is what the LISTING reads (this folder + Sent);
@@ -2808,7 +2950,7 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
     : {};
   const { total, rows } = threaded
     ? pageThreads({ where, params, page, pageSize, homeSql: 'folder=?', homeParams: [folder], ...convo, unreadFirst, sort, outgoing, subjectOf })
-    : pageMessages({ where, params, page, pageSize, unreadFirst, sort, outgoing, subjectOf });
+    : pageMessages({ where, params, page, pageSize, unreadFirst, sort, outgoing, subjectOf, table });
   const messages = threaded ? rows.map((r) => threadRowToMessage(r, homeFolders)) : rows.map(rowToMessage);
   // `total` above is how many rows are actually cached and pageable — for a
   // folder bigger than BACKFILL_LIMIT that's NOT the same as the real
@@ -2826,7 +2968,7 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
     // Without the ones pinned to the top, which `total` does not count either.
     if (row && row.total != null) realTotal = row.total - (pins?.length || 0);
   }
-  const covered = !subtreeDelimiter && (q || !ListSort.isDefault(sort)) ? coverage(userKey, [{ account_id: accountId, folder }]) : null;
+  const covered = !fromIndex && !subtreeDelimiter && (q || !ListSort.isDefault(sort)) ? coverage(userKey, [{ account_id: accountId, folder }]) : null;
   return { total, realTotal, page, pageSize, messages, ...(covered ? { covered } : {}) };
 }
 
@@ -2905,6 +3047,9 @@ export function getThread(userKey, accountId, threadId, folders) {
  * no account column to filter by in the first place.
  */
 export function deleteAccountCache(userKey, accountId) {
+  // The state first: an indexing run still under way stops when it is gone.
+  db.prepare('DELETE FROM mail_index_state WHERE user_key=? AND account_id=?').run(userKey, accountId);
+  db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=?').run(userKey, accountId);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=?').run(userKey, accountId);
   dropSearchIndex(userKey, accountId);
   db.prepare('DELETE FROM message_content WHERE user_key=? AND account_id=?').run(userKey, accountId);

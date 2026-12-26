@@ -78,7 +78,10 @@ const API = {
    *  waits for a quiet moment rather than competing with it (see offline.js). */
   lastUserRequestAt: 0,
 
-  async _req(method, url, body, { background = false, timeoutMs = 0, keepalive = false } = {}) {
+  /** `onPartial` asks for the answer in pieces (server/index.js#streamable) and gets
+   *  each one as it arrives; what is returned is the last, complete one. `signal`
+   *  calls the request off, at the server as well. */
+  async _req(method, url, body, { background = false, timeoutMs = 0, keepalive = false, signal = null, onPartial = null } = {}) {
     if (!background) API.lastUserRequestAt = Date.now();
     // A background request that hangs holds one of the browser's handful of
     // connections to this host — and the SSE stream is already holding another.
@@ -90,16 +93,17 @@ const API = {
     const json = !body ? undefined : typeof BigBody !== 'undefined' && !keepalive && BigBody.needs(body) ? await BigBody.build(body) : JSON.stringify(body);
     let res;
     try {
-      res = await fetch(url, {
+      res = await fetch(onPartial ? `${url}${url.includes('?') ? '&' : '?'}stream=1` : url, {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: json,
-        signal: ctl?.signal,
+        signal: signal || ctl?.signal,
         keepalive, // outlives the page: the last write as it is being left
       });
     } catch (e) {
       // Our own timeout, not the network's answer: it says the server is slow,
       // which is not the same as unreachable and must not be reported as one.
+      if (signal?.aborted) throw API._calledOff();
       if (e?.name === 'AbortError') throw Object.assign(new Error('Timed out'), { timedOut: true });
       return API._offlineAnswer(method, url, background);
     } finally {
@@ -136,7 +140,8 @@ const API = {
       // `duplicate`: this mailbox is connected already (settings.js).
       throw Object.assign(new Error(API._say(msg)), { status: res.status, draftFate: body?.draftFate, duplicate: body?.duplicate });
     }
-    const data = await res.json();
+    const data = onPartial && (res.headers.get('Content-Type') || '').includes('ndjson')
+      ? await API._readStream(res, onPartial, signal) : await res.json();
     // Remember it, so the same question can be answered with no server. Not
     // awaited: a cache write must never add latency to a response somebody is
     // waiting for, and offline.js swallows its own failures.
@@ -146,6 +151,36 @@ const API = {
     if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
     if (!background) API._learnUidv(data);
     return data;
+  },
+
+  _calledOff: () => Object.assign(new Error('Called off'), { aborted: true }),
+
+  /** One JSON object per line: any number with `partial`, then the answer. A stream
+   *  that ends before that says nothing about the connection as a whole — the search
+   *  was cut off, which is not "offline". */
+  async _readStream(res, onPartial, signal) {
+    const reader = res.body.getReader();
+    const text = new TextDecoder();
+    let rest = '';
+    for (;;) {
+      let chunk;
+      try { chunk = await reader.read(); } catch {
+        if (signal?.aborted) throw API._calledOff();
+        chunk = { done: true };
+      }
+      rest += chunk.done ? '' : text.decode(chunk.value, { stream: true });
+      const lines = rest.split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue; // only there to keep the connection open
+        const data = JSON.parse(line);
+        if (data.error) throw Object.assign(new Error(API._say(data.error)), { status: data.status });
+        if (!data.partial) return data;
+        API._learnUidv(data);
+        onPartial(data);
+      }
+      if (chunk.done) throw Object.assign(new Error(API._say('The search was cut off before it was finished.')), { cutOff: true });
+    }
   },
 
   /* ----- which numbering the uids on screen belong to -----
@@ -316,6 +351,7 @@ const API = {
     const q = new URLSearchParams();
     if (opts.page) q.set('page', opts.page);
     // Only "select all in this list" asks for bigger pages (app.js#collectListKeys).
+    // `live` is for a search: {onPartial, signal}, see _req.
     if (opts.pageSize) q.set('pageSize', opts.pageSize);
     if (opts.q) q.set('q', opts.q);
     if (opts.unread) q.set('unread', '1');
@@ -326,7 +362,7 @@ const API = {
     if (opts.scope) q.set('scope', opts.scope);
     API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
-    return API.get('/api/unified/' + box + '?' + q);
+    return API.get('/api/unified/' + box + '?' + q, opts.live);
   },
   // Composer spell checking (server/proofread.js). Word-level, not
   // document-level: {words:[...], language} in, {language, bad:{word:[…]}} out.
@@ -572,7 +608,7 @@ const API = {
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
     API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
-    return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId));
+    return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId), opts.live);
   },
   /** Unfinished mail, both halves at once: `links` — every message with an
    *  unsent reply/forward waiting for it (see server/draftLinks.js), one flat
