@@ -980,6 +980,7 @@ export async function syncAccountNow(uKey, account, { limit = ON_DEMAND_SYNC_LIM
     for (const f of inScope) {
       await pollFolder(uKey, account, f, { force: true, limit, statusAt });
     }
+    mailIndex.kickHere(account);
   });
 }
 
