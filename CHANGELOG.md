@@ -7,6 +7,12 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.8.0 — 2026-12-26
+
+### Hmelj suggests folders for the Archive from who writes to you: Settings › Filters › "Suggest folders for the Archive", or the menu of the Archive folder. Tick the senders, change a name where you like, and the folders and their filters for archiving are made in one go. What is in the Archive already can be sorted at the same time, with an undo
+
+### The filter editor suggests the folder in the Archive that goes with the sender, and makes it with one click where there is none
+
 ## 1.7.1 — 2026-12-26
 
 ### Searching by subject, sender and recipients is immediate, in every folder including the Archive and over the whole history: Hmelj keeps its own index of the lines of the list. It is built once in the background after the update; until then a search takes longer and says so

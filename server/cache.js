@@ -1950,6 +1950,16 @@ export function indexFlags(userKey, accountId, folder, rows) {
   })();
 }
 
+/** Who wrote the mail in these folders, from the index: one row per address, with the
+ *  name it used last. `loose` counts what lies directly in `archive`. */
+export function senderCounts(userKey, accountId, folders, archive) {
+  if (!folders.length) return [];
+  return db.prepare(`
+    SELECT LOWER(from_addr) AS address, from_name AS name, COUNT(*) AS count, SUM(folder = ?) AS loose, MAX(date) AS lastDate
+    FROM mail_index WHERE user_key=? AND account_id=? AND from_addr <> '' AND deleted = 0 AND folder IN (${folders.map(() => '?').join(',')})
+    GROUP BY LOWER(from_addr)`).all(archive || '', userKey, accountId, ...folders);
+}
+
 export function indexForget(userKey, accountId, folder) {
   db.prepare('DELETE FROM mail_index_state WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);

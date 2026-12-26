@@ -2409,7 +2409,7 @@ const Settings = (() => {
   const ARCHIVE_ACTIONS = ['move', 'markRead', 'markUnread', 'star'];
   const FILTER_WHEN = [['arrival', 'When a message arrives'], ['archive', 'When I archive a message']];
 
-  let filtersView = 'list'; // 'list' | 'edit'
+  let filtersView = 'list'; // 'list' | 'edit' | 'suggest'
   let editingFilterId = null;
   // The filter exactly as the editor opened it, so leaving can tell "nothing
   // was touched" from "there are changes to save or throw away" — and, for a
@@ -2574,7 +2574,8 @@ const Settings = (() => {
           <div class="card-list">${g.items.map(filterRow).join('')}</div>
         </div>`).join('')}
       ${groups.length ? '' : `<p class="set-hint" style="grid-column:auto">${I18n.t('No filters yet.')}</p>`}
-      <p style="margin:6px 0 0"><button class="link-btn" id="f-add">+ Add filter</button></p>
+      <p style="margin:6px 0 0"><button class="link-btn" id="f-add">+ Add filter</button>
+        ${suggestAccounts().length ? `<button class="link-btn" id="f-suggest">${iconHtml('archive')}${esc(I18n.t('Suggest folders for the Archive'))}</button>` : ''}</p>
       <p class="set-hint f-hint">Filters run automatically in the background as new mail arrives, and on demand via "Run filters" in the sidebar. "Run filters when opening Inbox" (General) additionally re-applies them to your whole Inbox every time you open it.</p>
       <p class="set-hint f-hint">${esc(I18n.t('A filter can also wait until you archive a message, and then put it in the right folder. Example: bills stay in the Inbox until you are done with them, and archiving takes them to Archive/Bills. Choose “When I archive a message” in the filter.'))}</p>
       <p class="set-hint f-hint">Within one account they run top to bottom in the order shown here, and the first one that moves or deletes a message stops the rest for that message. Drag ⠿ to arrange them; filters set to "All accounts" run before the account's own.</p>
@@ -2830,6 +2831,186 @@ const Settings = (() => {
       openFilterEditor(f.id, { isNew: true });
     });
     document.getElementById('f-save-all')?.addEventListener('click', (e) => saveFiltersNow(e.currentTarget));
+    document.getElementById('f-suggest')?.addEventListener('click', () => openSuggest());
+  }
+
+  /* ----- folders for the Archive, by who writes here -----
+   * One folder and one filter per company is a lot of clicking when set up by hand.
+   * The server knows every sender (server/archiveSuggestions.js); this is the list to
+   * tick, and one button that makes the folders and the filters. */
+  let suggestFor = null; // account id
+  let suggestData = null;
+  let suggestTimer = null;
+
+  /** Accounts with an Archive there can be folders in. */
+  function suggestAccounts() {
+    return allAccounts().filter((a) => a.archiveFolder && a.archiveFolder.toUpperCase() !== 'INBOX');
+  }
+
+  async function openSuggest(accountId = null) {
+    // Making the filters saves the whole list, so nothing half-done may be in it.
+    collectFilters();
+    if (filtersDirty() && !await saveFiltersNow()) return;
+    filtersListScrollTop = body().scrollTop;
+    const list = suggestAccounts();
+    suggestFor = (list.find((a) => a.id === accountId) || list.find((a) => a.id === defaultFilterAccountId()) || list[0])?.id || null;
+    filtersView = 'suggest';
+    suggestData = null;
+    await renderSuggest();
+  }
+  /** From the Archive's own menu in the sidebar. */
+  async function suggestFolders(accountId) {
+    await open('filters');
+    await openSuggest(accountId);
+  }
+  function closeSuggest() {
+    clearTimeout(suggestTimer);
+    filtersView = 'list';
+    renderFilters();
+  }
+
+  async function renderSuggest() {
+    clearTimeout(suggestTimer);
+    const forAccount = suggestFor;
+    const accts = suggestAccounts();
+    const head = `<div class="f-editor-bar"><button class="link-btn" id="sf-back">← ${esc(I18n.t('Back to filters'))}</button></div>
+      <h4 class="sf-title">${esc(I18n.t('Folders for the Archive'))}</h4>
+      <p class="set-hint f-hint" style="margin-top:0">${esc(I18n.t('These senders write to you most. Tick what should get a folder of its own: Hmelj makes the folder and a filter that takes their mail there when you archive it.'))}</p>
+      ${accts.length > 1 ? `<div class="sf-account"><label for="sf-account">${esc(I18n.t('Account'))}</label>${sel('sf-account', accts.map((a) => [a.id, a.label]), forAccount).replace('<select', '<select data-no-i18n')}</div>` : ''}`;
+    const bindHead = () => {
+      document.getElementById('sf-back').addEventListener('click', closeSuggest);
+      document.getElementById('sf-account')?.addEventListener('change', (e) => { suggestFor = e.target.value; suggestData = null; renderSuggest(); });
+    };
+    if (!suggestData) {
+      body().innerHTML = `${head}<p class="set-hint" style="grid-column:auto">${esc(I18n.t('Loading…'))}</p>`;
+      bindHead();
+      try {
+        const data = await API.archiveSuggestions(forAccount);
+        if (filtersView !== 'suggest' || suggestFor !== forAccount || !document.getElementById('sf-back')) return;
+        suggestData = data;
+      } catch (e) {
+        if (filtersView === 'suggest' && suggestFor === forAccount && document.getElementById('sf-back')) body().querySelector('.set-hint:last-child').textContent = e.message;
+        return;
+      }
+    }
+    const { groups, people, indexing } = suggestData;
+    const done = groups.filter((g) => g.filter?.all);
+    const open = groups.filter((g) => !g.filter?.all);
+    const n = (x) => Number(x).toLocaleString(I18n.lang());
+    body().innerHTML = `${head}
+      ${indexing ? `<p class="sf-note">${esc(I18n.t('Hmelj is still reading your folders ({done} of {of}). The numbers will go up.').replace('{done}', indexing.done).replace('{of}', indexing.of))}
+        <button class="link-btn" id="sf-again">${esc(I18n.t('Refresh'))}</button></p>` : ''}
+      ${open.length ? `<div class="sf-list">${open.map((g) => `
+        <div class="sf-row" data-key="${escAttr(g.key)}">
+          <input type="checkbox" class="sf-pick" aria-label="${escAttr(g.name)}">
+          <div class="sf-main">
+            <input class="sf-name" value="${escAttr(g.name)}" maxlength="80" aria-label="${escAttr(I18n.t('Folder name'))}">
+            <span class="sf-from" data-no-i18n title="${escAttr(g.senders.map((s) => s.address).join('\n'))}">${esc(g.domains.join(', '))}</span>
+          </div>
+          <div class="sf-side"><b>${esc(I18n.t(g.count === 1 ? '{n} message' : '{n} messages').replace('{n}', n(g.count)))}</b><span class="sf-state"></span></div>
+        </div>`).join('')}</div>`
+    : `<p class="set-hint" style="grid-column:auto">${esc(I18n.t(done.length ? 'Every frequent sender has a folder already.' : 'No sender has written often enough yet.'))}</p>`}
+      ${done.length ? `<details class="sf-done"><summary>${esc(I18n.t('Already set up'))} (${done.length})</summary>
+        ${done.map((g) => `<p><span data-no-i18n>${esc(g.name)}</span> → <span data-no-i18n>${esc(g.filter.target)}</span></p>`).join('')}</details>` : ''}
+      ${people ? `<p class="set-hint f-hint">${esc(I18n.t('Not listed: {n} messages from addresses at mail providers such as Gmail or GMX. There the domain says nothing about who is writing.').replace('{n}', n(people)))}</p>` : ''}
+      ${open.length ? `<div class="sf-foot">
+        <label class="mini-toggle"><input type="checkbox" id="sf-sort" checked> <span id="sf-sort-text"></span></label>
+        <button class="send-btn" id="sf-make" disabled></button>
+      </div>` : ''}`;
+    bindHead();
+    document.getElementById('sf-again')?.addEventListener('click', () => { suggestData = null; renderSuggest(); });
+    if (!open.length) return;
+    const byKey = new Map(open.map((g) => [g.key, g]));
+    const rows = [...body().querySelectorAll('.sf-row')];
+    const chosen = () => rows.filter((r) => r.querySelector('.sf-pick').checked).map((r) => ({ g: byKey.get(r.dataset.key), name: r.querySelector('.sf-name').value.trim() }));
+    await loadFilterFolders();
+    if (filtersView !== 'suggest' || suggestFor !== forAccount || !rows[0].isConnected) return;
+    const paintRow = (r) => {
+      const g = byKey.get(r.dataset.key);
+      const name = SenderFolders.safeName(r.querySelector('.sf-name').value, suggestData.delimiter);
+      const path = suggestPath(g, name);
+      const exists = (filterFolderCache[forAccount] || []).some((f) => f.path === path) || (g.exists && path === g.folder);
+      r.classList.toggle('picked', r.querySelector('.sf-pick').checked);
+      r.querySelector('.sf-state').textContent = I18n.t(!name ? 'Name missing' : g.filter ? 'partly sorted already' : exists ? 'folder exists' : 'new folder');
+    };
+    const paintFoot = () => {
+      const list = chosen();
+      const loose = list.reduce((s, c) => s + c.g.loose, 0);
+      const make = document.getElementById('sf-make');
+      make.disabled = !list.length || list.some((c) => !c.name);
+      make.textContent = I18n.t(list.length === 1 ? 'Set up 1 folder' : 'Set up {n} folders').replace('{n}', list.length || '');
+      document.getElementById('sf-sort').parentElement.hidden = !loose;
+      document.getElementById('sf-sort-text').textContent = I18n.t('Also sort what is in the Archive already ({n} messages)').replace('{n}', n(loose));
+    };
+    rows.forEach((r) => {
+      paintRow(r);
+      r.querySelector('.sf-pick').addEventListener('change', () => { paintRow(r); paintFoot(); });
+      r.querySelector('.sf-name').addEventListener('input', () => { r.querySelector('.sf-pick').checked = true; paintRow(r); paintFoot(); });
+      // The whole line ticks, the name in it is for typing.
+      r.addEventListener('click', (e) => { if (!e.target.closest('input')) r.querySelector('.sf-pick').click(); });
+    });
+    paintFoot();
+    document.getElementById('sf-make').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const list = chosen();
+      btn.disabled = true;
+      btn.textContent = I18n.t('Setting up…');
+      try {
+        const r = await API.useArchiveSuggestions(forAccount, list.map(({ g, name }) => ({ name, domains: g.domains, folder: suggestPath(g, SenderFolders.safeName(name, suggestData.delimiter)) })),
+          document.getElementById('sf-sort').checked && list.some((c) => c.g.loose));
+        filters = r.filters;
+        savedFiltersKey = filtersKey(filters);
+        filterFoldersLoaded = false;
+        if (r.job) Tasks.add(r.job);
+        loadFolders();
+        const text = I18n.t(r.added === 1 ? '1 folder set up. Archiving sorts its mail from now on.' : '{n} folders set up. Archiving sorts their mail from now on.').replace('{n}', r.added);
+        if (r.failed.length) await Dialog.alert([r.added ? text : '', ...r.failed.map((f) => [f.name, I18n.t(f.error)].filter(Boolean).join(': '))].filter(Boolean).join('\n'), { title: I18n.t('Not everything could be set up') });
+        else toast(text + ' ✓', 6000);
+        if (filtersView !== 'suggest') return;
+        suggestData = null;
+        await renderSuggest();
+      } catch (err) {
+        toast(I18n.t(err.message), 6000);
+        paintFoot();
+      }
+    });
+  }
+  /** Where a suggestion goes: into the folder found for it as long as its name is left
+   *  alone, that one may lie deeper in the Archive. */
+  function suggestPath(g, name) {
+    return g.exists && name === g.name ? g.folder : suggestData.archive + suggestData.delimiter + name;
+  }
+
+  /** In the filter editor: the folder in the Archive that goes with the sender of the
+   *  first "From" rule, to be taken over or made with one click. */
+  function paintFolderHint() {
+    const card = body().querySelector('.card[data-fid]');
+    const slot = card?.querySelector('.f-suggest');
+    if (!slot) return;
+    const accountId = card.querySelector('.f-account').value || defaultFilterAccountId();
+    const archive = state.accounts.find((a) => a.id === accountId)?.archiveFolder;
+    const folders = filterFolderCache[accountId] || [];
+    const target = [...card.querySelectorAll('.action-row')].find((r) => r.querySelector('.fa-type').value === 'move')?.querySelector('.fa-value-folder');
+    const from = [...card.querySelectorAll('.rule-row')].find((r) => r.querySelector('.fr-field').value === 'from' && r.querySelector('.fr-op').value !== 'notContains')?.querySelector('.fr-value').value;
+    const s = target && from && /[@.]/.test(from) ? SenderFolders.suggest(from, { folders, archive, name: card.querySelector('.f-name').value }) : null;
+    slot.hidden = !s || target.value === s.path;
+    if (slot.hidden) return;
+    const label = (path) => folderPathLabel(folders.find((f) => f.path === path) || { path, name: path, delimiter: '/' }, folders);
+    const shown = s.exists ? label(s.path) : `${label(archive)}/${s.name}`;
+    slot.innerHTML = `<span>${esc(I18n.t('Suggestion:'))} <b data-no-i18n>${esc(shown)}</b></span> <button type="button" class="link-btn">${esc(I18n.t(s.exists ? 'Use this folder' : 'Make and use this folder'))}</button>`;
+    slot.querySelector('button').addEventListener('click', async (e) => {
+      if (!s.exists) {
+        e.currentTarget.disabled = true;
+        try {
+          await API.createFolder(s.path, accountId);
+          filterFolderCache[accountId] = await API.folders(accountId);
+          loadFolders();
+        } catch (err) { toast(I18n.t(err.message), 5000); paintFolderHint(); return; }
+      }
+      if (!target.isConnected) return;
+      target.closest('.action-row').outerHTML = actionRow({ type: 'move', value: s.path }, accountId, editorWhen());
+      bindRowDeletes(); bindActionTypeSwaps(); paintFolderHint();
+    });
   }
 
   /**
@@ -2852,6 +3033,12 @@ const Settings = (() => {
   async function newFilterFrom({ accountId = null, from = '', name = '', subject = '', moveTo = '', rules: extra = [], everyAccount = false } = {}) {
     await open('filters');
     const account = state.accounts.find((a) => a.id === accountId);
+    // A folder of this sender's own in the Archive beats the Archive itself.
+    if (from && !moveTo && account?.archiveFolder) {
+      await loadFilterFolders();
+      const s = SenderFolders.suggest(from, { folders: filterFolderCache[account.id], archive: account.archiveFolder, name });
+      if (s?.exists) moveTo = s.path;
+    }
     const rules = [
       ...(from ? [{ field: 'from', op: 'contains', value: from }] : []),
       ...(subject ? [{ field: 'subject', op: 'contains', value: subject }] : []),
@@ -2964,6 +3151,7 @@ const Settings = (() => {
       </div>
       <div><label>Actions</label>
         <div class="f-actions">${(f.actions || []).map((a) => actionRow(a, accountId, f.when)).join('')}</div>
+        <p class="f-suggest" hidden></p>
         <button class="link-btn f-add-action">+ action</button>
       </div>
     </div>`;
@@ -3028,7 +3216,7 @@ const Settings = (() => {
   }
 
   function renderFilters() {
-    return filtersView === 'edit' ? renderFilterEditor() : renderFiltersList();
+    return filtersView === 'edit' ? renderFilterEditor() : filtersView === 'suggest' ? renderSuggest() : renderFiltersList();
   }
 
   function bindFilterEditor() {
@@ -3041,7 +3229,7 @@ const Settings = (() => {
     }));
     body().querySelectorAll('.f-add-action').forEach((b) => b.addEventListener('click', () => {
       const accountId = b.closest('[data-fid]').querySelector('.f-account').value || defaultFilterAccountId();
-      b.previousElementSibling.insertAdjacentHTML('beforeend', actionRow(undefined, accountId, editorWhen())); bindRowDeletes(); bindActionTypeSwaps();
+      b.closest('[data-fid]').querySelector('.f-actions').insertAdjacentHTML('beforeend', actionRow(undefined, accountId, editorWhen())); bindRowDeletes(); bindActionTypeSwaps();
     }));
     document.getElementById('f-when').addEventListener('change', onWhenChange);
     // Switching a filter's account swaps its move/copy dropdowns to that
@@ -3066,6 +3254,10 @@ const Settings = (() => {
     }));
     bindRowDeletes();
     bindActionTypeSwaps();
+    // Whatever changes in the card; the handlers above have run by then.
+    const card = body().querySelector('.card[data-fid]');
+    for (const ev of ['input', 'change', 'click']) card.addEventListener(ev, () => setTimeout(paintFolderHint, 0));
+    paintFolderHint();
   }
   const editorWhen = () => document.getElementById('f-when')?.value || 'arrival';
 
@@ -7686,6 +7878,7 @@ const Settings = (() => {
    * of closing the whole dialog from two levels deep. False when there's no
    * inner level to leave, and the caller closes Settings itself. */
   function collapseOneLevel() {
+    if (tab === 'filters' && filtersView === 'suggest') { closeSuggest(); return true; }
     if (tab === 'filters' && filtersView === 'edit') {
       // Async (it may put a save/discard prompt up first), but the caller
       // needs its answer now — "yes, this press was handled in here".
@@ -7876,5 +8069,5 @@ const Settings = (() => {
     if (btn) btn.hidden = !isAdmin;
   }
 
-  return { init, open, close, show, where, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom };
+  return { init, open, close, show, where, isOpen, collapseOneLevel, accountWizard, accountsUpdated, setAdmin, newFilterFrom, suggestFolders };
 })();

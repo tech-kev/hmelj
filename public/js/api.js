@@ -516,6 +516,8 @@ const API = {
   importContactsFromGraph: (accountId) => API.post(API._acct('/api/contacts/import/graph', accountId)),
   filters: () => API.get('/api/filters'),
   saveFilters: (l) => API.put('/api/filters', l),
+  archiveSuggestions: (accountId) => API.get(API._acct('/api/archive-suggestions', accountId)),
+  useArchiveSuggestions: (accountId, items, sort) => API.post(API._acct('/api/archive-suggestions', accountId), { items, sort }),
 
   // Settings > Subject — how a subject is rewritten FOR DISPLAY in the list and
   // in push notifications (server/subjectRules.js). Not account-scoped: one set

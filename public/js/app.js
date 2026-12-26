@@ -2874,6 +2874,9 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
   if (own && account.hasArchive && isArchivableFrom(path, accountId)) {
     quiet.push({ icon: 'archive', label: 'Archive before…', onClick: () => askArchiveBefore(path, accountId) });
   }
+  if (own && account.archiveFolder === path && path.toUpperCase() !== 'INBOX') {
+    quiet.push({ icon: 'filter', label: 'Suggest folders…', onClick: () => Settings.suggestFolders(accountId) });
+  }
   if (quiet.length) items.push({ divider: true }, ...quiet);
   const danger = [];
   // Emptying the account's main Inbox isn't offered at all — unlike every
