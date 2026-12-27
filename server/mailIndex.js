@@ -61,6 +61,7 @@ const failures = new Map(); // Schlüssel -> Fehlversuche in Folge
 const GIVE_UP_AFTER = 2;
 const failKey = (uKey, accountId, folder) => `${uKey}\0${accountId}\0${folder}`;
 const last = new Map(); // accountId -> { user, account } des letzten Abgleichs
+const byHand = new Map(); // accountId -> Konto, solange es nur von Hand abgeglichen wurde
 
 /** Ist jeder Ordner dieses Kontos vollständig verzeichnet? */
 export function accountReady(uKey, account) {
@@ -180,6 +181,9 @@ async function run(uKey, account, enter, only = null) {
 
 const asSync = (user, account) => (fn) => runAsAccount(user, account.id, fn, { purpose: 'sync' });
 
+/** Im Namen dessen, der gerade anfragt. */
+const asCaller = (account) => (fn) => runWithAccount(account.id, fn, { purpose: 'sync' });
+
 /** Nach jedem Abgleich eines Kontos (sync.js). Wartet nicht. */
 export function kick(user, account) {
   if (!config.cacheEnabled) return;
@@ -191,7 +195,8 @@ export function kick(user, account) {
  *  im Namen des Kontos, und der planmäßige kann noch Minuten hin sein. */
 export function kickHere(account) {
   if (!config.cacheEnabled) return;
-  run(currentUser().userKey, account, (fn) => runWithAccount(account.id, fn, { purpose: 'sync' }));
+  byHand.set(account.id, account);
+  run(currentUser().userKey, account, asCaller(account));
 }
 
 /** Diese Ordner sind neu, oder es ist gerade etwas hinein verschoben worden: gleich nachsehen, statt
@@ -199,9 +204,13 @@ export function kickHere(account) {
 export function soon(accountId, folders) {
   const known = last.get(accountId);
   const paths = [folders].flat().filter(Boolean);
-  if (!known || !paths.length) return;
-  setTimeout(() => run(userKey(known.user.username), known.account, asSync(known.user, known.account), paths), SOON_MS).unref?.();
+  // Der erste planmäßige Abgleich steht noch aus (nach einem Neustart, oder weil einer
+  // von Hand dazwischenkam): dann im Namen dessen, der verschoben hat.
+  const account = known?.account || byHand.get(accountId);
+  if (!account || !paths.length) return;
+  setTimeout(() => (known ? run(userKey(known.user.username), account, asSync(known.user, account), paths)
+    : run(currentUser().userKey, account, asCaller(account), paths)), SOON_MS).unref?.();
 }
 
 /** Das Konto wird nicht mehr abgeglichen (gelöscht, abgeschaltet). */
-export function stop(accountId) { last.delete(accountId); }
+export function stop(accountId) { last.delete(accountId); byHand.delete(accountId); }
