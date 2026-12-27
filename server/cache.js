@@ -2935,7 +2935,9 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
  * every open — the poller already pays that cost once in the background,
  * on its own schedule, instead of blocking whoever's waiting on a click.
  */
-export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false } = {}) {
+export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false, folders = null } = {}) {
+  // `folders`: these instead of `folder`, in one query — a search over two hundred
+  // folders one by one takes seconds.
   // `fromIndex`: the whole folder (mail_index) instead of its cached part. The caller
   // has asked indexReady(); never together with `threaded`.
   const table = fromIndex ? 'mail_index' : 'messages';
@@ -2953,7 +2955,10 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
   const extraFolders = threaded ? (threadFolders || []).filter((f) => f && f !== folder) : [];
   let where = 'user_key=? AND account_id=? AND folder=?';
   const params = [userKey, accountId, folder];
-  if (subtreeDelimiter) {
+  if (folders) {
+    where = `user_key=? AND account_id=? AND folder IN (${folders.map(() => '?').join(',')})`;
+    params.splice(2, 1, ...folders);
+  } else if (subtreeDelimiter) {
     where = `user_key=? AND account_id=? AND (folder=? OR folder LIKE ? ESCAPE '\\')`;
     params.push(likeEscape(folder + subtreeDelimiter) + '%');
   } else if (extraFolders.length) {

@@ -24,6 +24,10 @@ eq(S.suggest('ticketnews@service.eventim.de', { folders: tree, archive: 'Archiv'
 eq(S.suggest('x@booking.com', { folders: tree.map((f) => ({ ...f, delimiter: '.' })), archive: 'Archiv', name: 'Booking.com' })?.path, 'Archiv.Booking', 'Trennzeichen kommt nicht in den Namen');
 eq([S.suggest('oma@web.de', { folders: tree, archive: 'Archiv' }), S.suggest('Rechnung', { folders: tree, archive: 'Archiv' }), S.suggest('a@b.de', { folders: tree, archive: '' })], [null, null, null], 'kein Vorschlag');
 
+eq([S.safeName('E.ON'), S.safeName('E.ON', '.'), S.safeName('Dr. Müller & Co.'), S.safeName('~#Test'), S.safeName('AC/DC'), S.safeName('...')], ['EON', 'EON', 'Dr Müller & Co', 'Test', 'AC DC', ''], 'was der Mailserver ablehnt, fällt weg');
+eq(S.suggest('info@eon.de', { folders: tree, archive: 'Archiv', name: 'E.ON Energie' }), { path: 'Archiv/EON', name: 'EON', exists: false }, 'E.ON wird zu EON');
+eq(S.suggest('info@eon.de', { folders: [...tree, { path: 'Archiv/E.ON', delimiter: '/' }], archive: 'Archiv', name: 'E.ON' })?.path, 'Archiv/E.ON', 'ein vorhandener Ordner mit Punkt wird weiter benutzt');
+
 console.log('Durch den Server');
 const USER = 'me@mein-name.example', PASS = 'geheim';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-ordner-'));
@@ -35,7 +39,7 @@ try {
   const add = (folder, from, n, subject = 'x') => { for (let i = 0; i < n; i++) imap.server.appendMessage(folder, [], new Date(Date.now() - i * 864e5), rawMail({ from, to: USER, subject: `${subject} ${i}` })); };
   add('INBOX', 'EVENTIM <ticketnews@service.eventim.de>', 4); add('Archiv', 'Eventim <info@eventim.de>', 3); add('Archiv', 'Eventim AT <info@eventim.at>', 1);
   add('Archiv', 'Telekom <rechnung@telekom.de>', 5); add('Archiv', 'PayPal <service@paypal.de>', 6); add('INBOX', 'Oma <oma@web.de>', 5);
-  add('INBOX', 'Selten <x@selten.de>', 2); add('INBOX', 'Ich <server@mein-name.example>', 9); add('Trash', 'Müll <a@werbung.de>', 9); add('Archiv', 'Fremd <a@meineventim.de>', 1);
+  add('INBOX', 'Selten <x@selten.de>', 2); add('INBOX', 'Ich <server@mein-name.example>', 9); add('INBOX', `Ich <${USER}>`, 4); add('Archiv', 'Cron Daemon <omv@mein-name.example>', 3); add('Trash', 'Müll <a@werbung.de>', 9); add('Archiv', 'Fremd <a@meineventim.de>', 1);
   app = await startHmelj({ dataDir: dir, port: await freePort() });
   const call = api(app.base);
   await call('POST', '/api/signup', { username: 'demo', password: 'demo-passwort' });
@@ -50,9 +54,11 @@ try {
   let r; for (let i = 0; i < (process.env.DBG ? 20 : 150); i++) { r = await get(); if (!r.indexing && r.groups.length) break; await sleep(100); }
   if (!r.groups.length) console.log(JSON.stringify(r).slice(0, 600), app.out.join('').slice(-1500), (await call('GET', `/api/folders?${A}`)).map((f) => f.path));
   const by = (key) => r.groups.find((g) => g.key === key);
-  eq(r.groups.map((g) => [g.name, g.count, g.loose]), [['Eventim', 8, 4], ['PayPal', 6, 6], ['Telekom', 5, 5]], 'nach Anzahl; ohne eigene, seltene, gelöschte und Postfach-Anbieter');
+  eq(r.groups.map((g) => [g.name, g.count, g.loose]), [['Server', 9, 0], ['Eventim', 8, 4], ['PayPal', 6, 6], ['Telekom', 5, 5], ['OMV', 3, 3]], 'nach Anzahl; ohne eigene Adresse, seltene, gelöschte und Postfach-Anbieter');
   eq([by('eventim').domains, by('eventim').folder, by('eventim').exists, by('eventim').filter], [['eventim.de', 'eventim.at'], 'Archiv.Eventim', false, null], 'mehrere Domains, eine Firma');
   eq([by('telekom').exists, by('telekom').folder, r.people], [true, 'Archiv.Telekom', 5], 'vorhandener Ordner erkannt, private gezählt');
+
+  eq([by('omv@mein-name.example').domains, by('omv@mein-name.example').folder], [['omv@mein-name.example'], 'Archiv.OMV'], 'ein Gerät in der eigenen Domain: nur seine Adresse');
 
   await call('PUT', '/api/filters', [{ id: 'alt', name: 'Alt', enabled: true, match: 'all', accountId: acc.id, when: 'archive', rules: [{ field: 'from', op: 'contains', value: 'service@paypal.de' }], actions: [{ type: 'move', value: 'Archiv.Telekom' }] },
     { id: 'betreff', name: 'Teil', enabled: true, match: 'all', accountId: null, rules: [{ field: 'from', op: 'contains', value: 'eventim' }, { field: 'subject', op: 'contains', value: 'Rechnung' }], actions: [{ type: 'move', value: 'Archiv.Telekom' }] }]);
@@ -61,16 +67,19 @@ try {
 
   const refused = await call('POST', `/api/archive-suggestions?${A}`, { items: [] }).then(() => '', (e) => e.message);
   ok(/400/.test(refused), 'nichts gewählt wird abgelehnt', refused);
-  const done = await call('POST', `/api/archive-suggestions?${A}`, { sort: true, items: [{ name: 'Tickets', domains: by('eventim').domains }, { name: 'Telekom', domains: ['telekom.de'] }] });
-  eq([done.made, done.added, done.failed, done.filters.length], [['Archiv.Tickets'], 2, [], 4], 'ein Ordner neu, zwei Filter dazu, die alten bleiben');
+  const done = await call('POST', `/api/archive-suggestions?${A}`, { sort: true, items: [{ name: 'Tickets', domains: by('eventim').domains }, { name: 'Telekom', domains: ['telekom.de'] }, { name: 'OMV', domains: by('omv@mein-name.example').domains }] });
+  eq([done.made, done.added, done.failed, done.filters.length], [['Archiv.Tickets', 'Archiv.OMV'], 3, [], 5], 'zwei Ordner neu, drei Filter dazu, die alten bleiben');
+  eq(done.filters.at(-1).rules, [{ field: 'from', op: 'is', value: 'omv@mein-name.example' }], 'der Filter trifft genau diese Adresse');
   ok(done.job?.type === 'filters', 'das Archiv wird als Hintergrundaufgabe sortiert');
-  const f = done.filters.at(-2);
+  const f = done.filters.at(-3);
   eq([f.name, f.match, f.when, f.accountId === acc.id, f.actions], ['Tickets', 'any', 'archive', true, [{ type: 'move', value: 'Archiv.Tickets' }]], 'der Filter läuft beim Archivieren');
   const box = (x) => imap.server.getMailbox(x)?.messages.length;
   for (let i = 0; i < 200 && box('Archiv') > 7; i++) await sleep(100);
-  eq([box('Archiv.Tickets'), box('Archiv.Telekom'), box('Archiv'), box('INBOX')], [4, 5, 7, 20], 'was schon im Archiv lag, ist einsortiert; der Posteingang bleibt');
+  eq([box('Archiv.Tickets'), box('Archiv.Telekom'), box('Archiv.OMV'), box('Archiv'), box('INBOX')], [4, 5, 3, 7, 24], 'was schon im Archiv lag, ist einsortiert; der Posteingang bleibt');
   ok(imap.server.getMailbox('Archiv').messages.some((m) => String(m.raw).includes('meineventim')), 'meineventim.de ist nicht eventim.de');
-  r = await get();
+  // Verschobenes steht gut eine Sekunde später im Verzeichnis des neuen Ordners.
+  for (let i = 0; i < 100; i++) { r = await get(); if (by('omv@mein-name.example')?.count === 3) break; await sleep(100); }
+  eq(by('omv@mein-name.example')?.filter?.all, true, 'auch die einzelne Adresse gilt als eingerichtet');
   eq([by('eventim').filter?.target, by('eventim').filter?.all, by('eventim').folder], ['Archiv.Tickets', true, 'Archiv.Eventim'], 'danach als erledigt erkannt');
 } catch (e) { fail++; console.log('  ✗ abgebrochen — ' + (e.stack || e.message)); console.log(app?.out.join('').slice(-1500)); } finally {
   app?.close(); await imap.close(); await smtp.close();

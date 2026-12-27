@@ -133,6 +133,19 @@ try {
   eq(from(trash(), bySender(10)), 4, 'what was in the Trash already is still there, not deleted for good');
   eq(anyway.senders.find((s) => s.address === bySender(10).address).url, bySender(10).url, 'the website is still offered, although the mail that named it is deleted');
 
+  console.log('\nleaving and archiving');
+  const archived = () => mail.imap.getMailbox('Archive').messages;
+  const three = [3, 5].map((n) => bySender(n).address), trashBefore = trash().length;
+  const filing = await call('POST', `/api/analytics/unsubscribe?${q}`, { addresses: three, archive: true, dryRun: true });
+  eq([filing.messages.left, filing.messages.other], [4, 4], 'the question names the mail of both');
+  const filed = await finish((await call('POST', `/api/analytics/unsubscribe?${q}`, { addresses: three, deleteMode: 'success', archive: true })).id);
+  eq([filed.archived, filed.deleted, filed.undoable], [4, 0, 4], 'the mail of the one that was left is archived');
+  eq([3, 5].map((n) => [from(inbox(), bySender(n)), from(archived(), bySender(n))]), [[0, 4], [4, 0]], 'the other one keeps its mail in the Inbox');
+  eq(trash().length, trashBefore, 'and nothing went to the Trash');
+  eq((await call('POST', `/api/analytics/unsubscribe?${q}`, { addresses: three, archive: true, dryRun: true })).messages.left, 0, 'what is archived is not counted again');
+  await finish((await call('POST', `/api/jobs/${filed.id}/undo`)).id);
+  eq([from(inbox(), bySender(3)), from(archived(), bySender(3))], [4, 0], 'and it can be undone');
+
   console.log('\na mass delete from the message list');
   const page = await call('GET', `/api/messages/INBOX?${q}&pageSize=500`);
   const uids = page.messages.flatMap((m) => m.threadUids || [m.uid]);

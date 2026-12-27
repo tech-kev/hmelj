@@ -5332,7 +5332,8 @@ body.toast-up .tasks-pill { bottom: calc(88px + var(--sab)); }
 /* Name and buttons share the first line where both fit, the figures get the
    second: with hundreds of senders every line of height counts. */
 @media (min-width: 601px) {
-  .an-sub-row .an-sub-who { flex: 1 1 15em; }
+  #analytics-modal .modal { width: min(94vw, max(1080px, clamp(920px, 62vw, 1400px))); max-width: none; }
+  .an-sub-row .an-sub-who { flex: 1 1 11em; }
   .an-sub-row .an-sub-acts { order: 1; }
   .an-sub-row .an-sub-meta { order: 2; flex: 1 1 100%; padding-left: 24px; }
 }

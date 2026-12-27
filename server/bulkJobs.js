@@ -523,7 +523,7 @@ export function undoGroups(jobId) {
 /* ---------------------------------------------------------------------------
  * unsubscribe
  *
- * payload: { senders: [{ address, name, folder, uid, info, already }], deleteMode }
+ * payload: { senders: [{ address, name, folder, uid, info, already }], deleteMode, archive? }
  *
  * `info` is read from the headers BEFORE the job exists (analytics.js
  * #resolveUnsubscribe) and travels in the payload, so nothing here depends on a
@@ -532,6 +532,8 @@ export function undoGroups(jobId) {
  *   'success'  only senders that were really left ('ok', or left earlier)
  *   'always'   everybody's, whatever became of the unsubscribe — only ever set
  *              when the person ticked exactly that box
+ * With `archive` ({ target, skipFolders }) that mail is archived instead, the way the
+ * filters for archiving say.
  *
  * One item per sender (kind 'sender'): { name, status, method, target, url,
  * error, at, removed }, status one of
@@ -585,7 +587,7 @@ const LEFT = new Set(['ok', 'already']);
 jobs.register('unsubscribe', {
   summary: ({ state }) => ({
     errors: state.errors || [], cancelling: !!state.cancelling,
-    counts: state.counts || {}, deleted: state.deleted || 0, deleteFailed: state.deleteFailed || 0,
+    counts: state.counts || {}, deleted: state.deleted || 0, archived: state.archived || 0, deleteFailed: state.deleteFailed || 0,
     undoable: state.undone ? 0 : (state.undo || 0), undone: !!state.undone,
   }),
 
@@ -597,7 +599,7 @@ jobs.register('unsubscribe', {
     userLog.record(access.viewerKey, {
       level: c.failed ? 'warn' : 'info', category: 'send',
       message: `Unsubscribed from ${c.ok || 0} sender(s)`,
-      detail: `${c.website || 0} need their website, ${c.failed || 0} failed, ${job.state.deleted || 0} message(s) deleted`,
+      detail: `${c.website || 0} need their website, ${c.failed || 0} failed, ${job.state.deleted || 0} message(s) deleted, ${job.state.archived || 0} archived`,
       accountId: job.accountId, accountLabel: job.accountLabel,
     });
   },
@@ -625,7 +627,9 @@ jobs.register('unsubscribe', {
     };
     const note = (address, item) => { done.set(address, item); ctx.putItem('sender', address, item); };
 
-    /* ----- deleting, alongside ----- */
+    /* ----- deleting (or archiving), alongside ----- */
+    const lost = new Set();
+    const gone = payload.archive ? 'archived' : 'deleted';
     let toDelete = [];
     let deleting = Promise.resolve();
     async function deleteNow() {
@@ -638,18 +642,22 @@ jobs.register('unsubscribe', {
       const plan = await ctx.inAccount(({ ownerKey }) => analytics.planDelete(ownerKey, job.accountId, {
         filter: { fromAny: batch },
         // The owner's setting, like the deleting itself (imapClient.js).
-        skipFolders: (store.getOwnerSettings().deleteBehavior || 'trash') === 'trash' ? [accounts.currentAccount()?.trashFolder].filter(Boolean) : [],
+        skipFolders: payload.archive ? payload.archive.skipFolders : (store.getOwnerSettings().deleteBehavior || 'trash') === 'trash' ? [accounts.currentAccount()?.trashFolder].filter(Boolean) : [],
       }));
       let failed = 0;
       const run = Date.now();
-      for (const [n, chunk] of chunksOf(plan.groups, { op: 'delete' }).entries()) {
+      for (const [n, chunk] of chunksOf(plan.groups, payload.archive ? { op: 'move', target: payload.archive.target, archive: true } : { op: 'delete' }).entries()) {
         if (ctx.cancelled) return;
         try {
-          const result = await applyWithRetry(ctx, chunk, `${run}-${n}`);
           sources.add(chunk.folder);
-          if (result.destination) targets.add(result.destination);
-          state.deleted = (state.deleted || 0) + chunk.uids.length;
-          state.undo = (state.undo || 0) + noteUndo(ctx, `${run}-${n}`, chunk, result);
+          if (chunk.archive) {
+            for (const t of await archiveChunk(ctx, chunk, `${run}-${n}`, lost)) targets.add(t);
+          } else {
+            const result = await applyWithRetry(ctx, chunk, `${run}-${n}`);
+            if (result.destination) targets.add(result.destination);
+            state.undo = (state.undo || 0) + noteUndo(ctx, `${run}-${n}`, chunk, result);
+          }
+          state[gone] = (state[gone] || 0) + chunk.uids.length;
         } catch (e) {
           if (e.fatal) throw e;
           if (ctx.cancelled) return;
@@ -735,7 +743,7 @@ jobs.register('unsubscribe', {
     progress();
 
     try {
-      state.deleted = (state.deleted || 0) + await recoverAll(ctx);
+      state[gone] = (state[gone] || 0) + await recoverAll(ctx);
       await pool(todo, (s) => hostKey(s.info), (key) => (key === 'mail' ? 1 : PER_HOST), () => ctx.cancelled, async (s) => {
         await leave(s);
         const item = done.get(s.address);
@@ -1024,7 +1032,7 @@ export function pendingSenders(userId, accountId) {
     for (const s of job.payload.senders) {
       const i = items.get(s.address);
       if (!i || i.status === 'sending') out[s.address] = 'unsubscribe';
-      else if (!i.removed && (job.payload.deleteMode === 'always' || (job.payload.deleteMode === 'success' && LEFT.has(i.status)))) out[s.address] = 'delete';
+      else if (!i.removed && (job.payload.deleteMode === 'always' || (job.payload.deleteMode === 'success' && LEFT.has(i.status)))) out[s.address] = job.payload.archive ? 'archive' : 'delete';
     }
   }
   return out;
@@ -1080,7 +1088,7 @@ export function startMail(body = {}, extra = {}) {
 
 /** What unsubscribing from these senders would come to — the confirmation's
  *  numbers — and the sender list the job needs. */
-export async function planUnsubscribe(addresses) {
+export async function planUnsubscribe(addresses, { archive = null } = {}) {
   const want = [...new Set((Array.isArray(addresses) ? addresses : []).map((a) => String(a ?? '').trim().toLowerCase()).filter(Boolean))];
   if (!want.length) throw bad('No senders selected');
   const { userKey: uKey } = currentUser();
@@ -1088,10 +1096,10 @@ export async function planUnsubscribe(addresses) {
   const infos = await analytics.resolveUnsubscribe(uKey, acc.id, want);
   const left = store.getUnsubscribes();
   const wanted = new Set(want);
-  const senders = analytics.subscriptions(uKey, acc.id, { unsubscribed: left }).rows
+  const senders = analytics.subscriptions(uKey, acc.id, { unsubscribed: left, ...(archive ? { done: { archive: archive.skipFolders } } : {}) }).rows
     .filter((r) => wanted.has(r.address))
     .map((r) => ({
-      address: r.address, name: r.name, messages: r.messages, folder: r.folder, uid: r.uid == null ? null : cache.uidOut(r.uid),
+      address: r.address, name: r.name, messages: archive ? r.open : r.messages, folder: r.folder, uid: r.uid == null ? null : cache.uidOut(r.uid),
       ...(r.folder ? { uidv: uidValidity.current(uKey, acc.id, r.folder) } : {}),
       info: infos.get(r.address) || null, already: leftAt(left[r.address], r.lastBulkDate),
     }));
@@ -1106,16 +1114,16 @@ export async function planUnsubscribe(addresses) {
   return { senders, kinds, messages };
 }
 
-export async function startUnsubscribe({ addresses, deleteMode = 'none' } = {}) {
+export async function startUnsubscribe({ addresses, deleteMode = 'none', archive = null } = {}) {
   if (!['none', 'success', 'always'].includes(deleteMode)) throw bad('Unknown operation');
-  const { senders, messages } = await planUnsubscribe(addresses);
+  const { senders, messages } = await planUnsubscribe(addresses, { archive });
   const acc = accounts.currentAccount();
   return jobs.create({
     userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'unsubscribe', total: senders.length,
     params: {
-      senders: senders.length, deleteMode, messages: messages.left + messages.other,
+      senders: senders.length, deleteMode, ...(archive ? { archive: true } : {}), messages: messages.left + messages.other,
       ...(senders.length === 1 ? { name: senders[0].name || senders[0].address } : {}),
     },
-    payload: { deleteMode, senders: senders.map(({ messages: _, ...s }) => s) },
+    payload: { deleteMode, ...(archive ? { archive } : {}), senders: senders.map(({ messages: _, ...s }) => s) },
   });
 }

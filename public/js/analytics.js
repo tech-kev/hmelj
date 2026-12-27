@@ -400,6 +400,7 @@ const Analytics = (() => {
       <span class="an-sub-sel-text an-sel-text"></span>
       <span class="an-subbar-acts">
         <button class="btn-sm" data-sub="leave" disabled>${esc(I18n.t('Unsubscribe'))}</button>
+        ${subsData.archiveFolder ? `<button class="btn-sm" data-sub="leave-archive" disabled>${esc(I18n.t('Unsubscribe and archive all their mail'))}</button>` : ''}
         <button class="btn-sm an-danger" data-sub="leave-delete" disabled>${esc(I18n.t('Unsubscribe and delete all their mail'))}</button>
         ${subsData.archiveFolder ? `<button class="btn-sm" data-sub="archive" disabled>${esc(I18n.t('Archive all their mail'))}</button>` : ''}
         <button class="btn-sm an-danger" data-sub="delete" disabled>${esc(I18n.t('Delete all their mail'))}</button>
@@ -458,6 +459,7 @@ const Analytics = (() => {
         </div>
         <div class="an-sub-acts">
           ${canLeave ? `<button class="btn-sm" data-row="leave">${esc(I18n.t('Unsubscribe'))}</button>
+          ${subsData.archiveFolder ? `<button class="btn-sm" data-row="leave-archive" title="${escAttr(I18n.t('Unsubscribe and archive all mail of this sender'))}">${esc(I18n.t('Unsubscribe + archive'))}</button>` : ''}
           <button class="btn-sm an-danger" data-row="leave-delete" title="${escAttr(I18n.t('Unsubscribe and delete all mail of this sender'))}">${esc(I18n.t('Unsubscribe + delete'))}</button>` : ''}
           ${busy ? '' : `${subsData.archiveFolder ? `<button class="btn-sm an-icon-btn" data-row="autoarch" title="${escAttr(I18n.t('Auto-archive'))}" aria-label="${escAttr(I18n.t('Auto-archive'))}">${iconHtml('archive')}</button>` : ''}
           <button class="btn-sm an-icon-btn" data-row="clean" title="${escAttr(I18n.t('Clean up →'))}" aria-label="${escAttr(I18n.t('Clean up →'))}">${iconHtml('eraser')}</button>`}
@@ -554,8 +556,9 @@ const Analytics = (() => {
       const what = e.target.closest('button[data-sub]')?.dataset.sub;
       const picked = [...subsPicked];
       if (!what || !picked.length) return;
-      if (what === 'leave') askUnsubscribe(picked, false);
-      else if (what === 'leave-delete') askUnsubscribe(picked, true);
+      if (what === 'leave') askUnsubscribe(picked);
+      else if (what === 'leave-archive') askUnsubscribe(picked, 'archive');
+      else if (what === 'leave-delete') askUnsubscribe(picked, 'delete');
       else if (what === 'archive') askArchive(picked);
       // Every message from these senders, not only their newsletters: the
       // point is to be rid of them. The dry run's count says exactly how many.
@@ -644,10 +647,11 @@ const Analytics = (() => {
   async function onSubRowAction(b, r) {
     const what = b.dataset.row;
     if (what === 'leave') return leaveOne(b, r);
+    if (what === 'leave-archive') return startUnsubscribe([r.address], 'success', 'archive'); // the task offers an undo
     if (what === 'leave-delete') {
       // One click where it can be taken back (the mail goes to Trash and the
       // task offers an undo); a question where it could not.
-      if ((state.settings.deleteBehavior || 'trash') !== 'trash') return askUnsubscribe([r.address], true);
+      if ((state.settings.deleteBehavior || 'trash') !== 'trash') return askUnsubscribe([r.address], 'delete');
       return startUnsubscribe([r.address], 'success');
     }
     if (what === 'autoarch') {
@@ -719,11 +723,12 @@ const Analytics = (() => {
    * the figures follow, since finding out who can be left automatically may
    * take reading headers.
    *
-   * Mail is deleted only where leaving worked. The newsletter somebody still
+   * `then`: what becomes of their mail, 'delete', 'archive' or nothing. Only where leaving worked. The newsletter somebody still
    * has to leave by hand is worth keeping until that is done — unless the box
    * says otherwise.
    */
-  async function askUnsubscribe(addresses, withDelete) {
+  async function askUnsubscribe(addresses, then = null) {
+    const archive = then === 'archive';
     const n = fmtNum(addresses.length);
     let plan = null;
     const line = (text) => `<li>${esc(text)}</li>`;
@@ -736,12 +741,12 @@ const Analytics = (() => {
         k.none ? line(tr(k.none === 1 ? 'One names no way to unsubscribe in its header. Hmelj looks for a link in its latest mail.' : '{n} name no way to unsubscribe in their header. Hmelj looks for a link in their latest mail.', { n: fmtNum(k.none) })) : '',
         k.already ? line(tr(k.already === 1 ? 'One is already unsubscribed and is not asked again.' : '{n} are already unsubscribed and are not asked again.', { n: fmtNum(k.already) })) : '',
         '</ul>'];
-      if (withDelete) {
-        out.push(`<p>${esc(tr('The mail of a sender is deleted once leaving it has worked: up to {n} messages.', { n: fmtNum(p.messages.left) }))}
+      if (then) {
+        out.push(`<p>${esc(tr(archive ? 'The mail of a sender is archived once leaving it has worked: up to {n} messages.' : 'The mail of a sender is deleted once leaving it has worked: up to {n} messages.', { n: fmtNum(p.messages.left) }))}
             ${p.messages.other ? esc(tr('{n} messages of the others stay.', { n: fmtNum(p.messages.other) })) : ''}</p>
           <label class="an-plan-always"><input type="checkbox" id="an-always">
-            <span>${esc(tr('Delete the mail even where unsubscribing does not work ({n} messages in all)', { n: fmtNum(p.messages.left + p.messages.other) }))}</span></label>
-          <p class="set-hint">${esc(fateText([]))}</p>`);
+            <span>${esc(tr(archive ? 'Archive the mail even where unsubscribing does not work ({n} messages in all)' : 'Delete the mail even where unsubscribing does not work ({n} messages in all)', { n: fmtNum(p.messages.left + p.messages.other) }))}</span></label>
+          ${archive ? '' : `<p class="set-hint">${esc(fateText([]))}</p>`}`);
       }
       return out.join('');
     };
@@ -749,26 +754,26 @@ const Analytics = (() => {
       tr(addresses.length === 1 ? 'Unsubscribe from one sender?' : 'Unsubscribe from {n} senders?', { n }),
       `<div class="dialog-message an-plan-body"><span class="an-sub-state"><span class="list-spinner" aria-hidden="true"></span>${esc(I18n.t('Checking how they can be left…'))}</span></div>`,
       {
-        okLabel: I18n.t(withDelete ? 'Unsubscribe and delete' : 'Unsubscribe'), danger: withDelete,
-        getValue: (root) => (!plan ? null : !withDelete ? 'none' : root.querySelector('#an-always')?.checked ? 'always' : 'success'),
+        okLabel: I18n.t(archive ? 'Unsubscribe and archive' : then ? 'Unsubscribe and delete' : 'Unsubscribe'), danger: then === 'delete',
+        getValue: (root) => (!plan ? null : !then ? 'none' : root.querySelector('#an-always')?.checked ? 'always' : 'success'),
         onOpen: async (root) => {
           const ok = root.querySelector('.dialog-buttons [data-value="ok"]');
           ok.disabled = true;
           try {
-            const p = await API.anUnsubscribe(accountId, { addresses, dryRun: true });
+            const p = await API.anUnsubscribe(accountId, { addresses, archive, dryRun: true });
             root.querySelector('.an-plan-body').innerHTML = fill(p);
             plan = p;
             ok.disabled = false;
           } catch (e) { root.querySelector('.an-plan-body').textContent = `${I18n.t('Could not check the selection: ')}${I18n.t(e.message)}`; }
         },
       });
-    if (mode) startUnsubscribe(addresses, mode);
+    if (mode) startUnsubscribe(addresses, mode, then);
   }
 
-  async function startUnsubscribe(addresses, deleteMode) {
+  async function startUnsubscribe(addresses, deleteMode, then = null) {
     markPending(addresses, 'unsubscribe');
     try {
-      Tasks.add(await API.anUnsubscribe(accountId, { addresses, deleteMode }));
+      Tasks.add(await API.anUnsubscribe(accountId, { addresses, deleteMode, archive: then === 'archive' }));
     } catch (e) { toast('Unsubscribe failed: ' + e.message, 6000); }
     refreshSubs({ now: true });
   }

@@ -2971,12 +2971,28 @@ const Settings = (() => {
       document.getElementById('sf-sort').parentElement.hidden = !loose;
       document.getElementById('sf-sort-text').textContent = I18n.t('Also sort what is in the Archive already ({n} messages)').replace('{n}', n(loose));
     };
-    rows.forEach((r) => {
+    // Shift+click, as in the analytics tables: every line between the last one clicked
+    // and this one takes the state this one just got.
+    let anchor = -1;
+    // Keeps the browser from selecting the text in between; the click still happens.
+    body().querySelector('.sf-list').addEventListener('mousedown', (e) => { if (e.shiftKey && !e.target.closest('.sf-name')) e.preventDefault(); });
+    rows.forEach((r, i) => {
+      const pick = r.querySelector('.sf-pick');
       paintRow(r);
-      r.querySelector('.sf-pick').addEventListener('change', () => { paintRow(r); paintFoot(); });
-      r.querySelector('.sf-name').addEventListener('input', () => { r.querySelector('.sf-pick').checked = true; paintRow(r); paintFoot(); });
+      r.querySelector('.sf-name').addEventListener('input', () => { pick.checked = true; paintRow(r); paintFoot(); });
       // The whole line ticks, the name in it is for typing.
-      r.addEventListener('click', (e) => { if (!e.target.closest('input')) r.querySelector('.sf-pick').click(); });
+      r.addEventListener('click', (e) => {
+        if (e.target.closest('.sf-name')) return;
+        // A click on the box itself has switched it already.
+        if (e.target !== pick) pick.checked = !pick.checked;
+        const from = e.shiftKey && anchor >= 0 ? anchor : i;
+        anchor = i;
+        for (const row of rows.slice(Math.min(from, i), Math.max(from, i) + 1)) {
+          row.querySelector('.sf-pick').checked = pick.checked;
+          paintRow(row);
+        }
+        paintFoot();
+      });
     });
     paintFoot();
     document.getElementById('sf-make').addEventListener('click', async (e) => {
@@ -3007,7 +3023,7 @@ const Settings = (() => {
   /** Where a suggestion goes: into the folder found for it as long as its name is left
    *  alone, that one may lie deeper in the Archive. */
   function suggestPath(g, name) {
-    return g.exists && name === g.name ? g.folder : suggestData.archive + suggestData.delimiter + name;
+    return g.exists && name === SenderFolders.safeName(g.name, suggestData.delimiter) ? g.folder : suggestData.archive + suggestData.delimiter + name;
   }
 
   /** In the filter editor: the folder in the Archive that goes with the sender of the

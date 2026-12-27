@@ -7,6 +7,20 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.10.0 — 2026-12-27
+
+### Suggested folders for the Archive: tick one sender, hold Shift and click another, and every sender in between is ticked or unticked with it
+
+### Subscriptions: "Unsubscribe + archive" for one sender, "Unsubscribe and archive all their mail" for a selection. As with deleting, the mail only goes once leaving has worked, and the task can be undone
+
+### Fixed: right after new folders had been made, a search only looked through the folder on screen, without saying so. New folders are in the search index at once now, and one that is not there yet no longer holds up the rest
+
+### Searching a mailbox with very many folders is much faster
+
+### Suggested folders for the Archive: senders in your own domain are suggested too, each address by itself — a NAS or a contact form that writes as omv@your-domain. Your own addresses stay out
+
+### Fixed: a folder for a sender such as E.ON could not be made, because many mail servers do not take a dot in a folder name. Suggested names now leave such characters out (EON). If a server refuses a folder all the same, its reason is shown instead of "Command failed"
+
 ## 1.9.0 — 2026-12-26
 
 ### The mail list has no pages any more: scrolling down loads more, back to the oldest message of the folder. This goes for every folder, All inboxes, search results and attachments, on the desktop and on the phone. With conversation view on, the list still ends with the newest messages kept here, and says so
