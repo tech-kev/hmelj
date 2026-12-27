@@ -40,6 +40,9 @@ function filterFor(filters, folders, account, senders) {
  * { key, name, domains, count, loose, senders, lastDate, folder, exists, filter }.
  * `loose` sind ihre Mails, die direkt im Archiv liegen, `people` die Mails von
  * Postfach-Anbietern, bei denen die Domain nichts über den Absender sagt.
+ *
+ * In der eigenen Domain steht jede Adresse für sich (`domains` nennt dann sie): Dort
+ * schreiben das NAS oder ein Formular, keine Firma. Die eigenen Adressen zählen nie.
  */
 export function suggestions(uKey, account, { filters, ownAddresses = [] }) {
   const folders = cache.getFolders(uKey, account.id);
@@ -49,18 +52,22 @@ export function suggestions(uKey, account, { filters, ownAddresses = [] }) {
   // Gmail zeigt jede Mail in jedem ihrer Labels; in „Alle Nachrichten“ liegt sie einmal.
   const allMail = folders.find((f) => f.specialUse === '\\All');
   const paths = allMail ? [allMail.path] : folders.filter((f) => !LEFT_OUT.has(f.specialUse) && !f.system && !skip.has(f.path)).map((f) => f.path);
+  const mine = new Set(ownAddresses.map((a) => String(a || '').trim().toLowerCase()));
   const own = new Set(ownAddresses.map((a) => owner(a)?.domain).filter(Boolean));
   const groups = new Map();
   let people = 0;
   for (const row of cache.senderCounts(uKey, account.id, paths, archive)) {
     const who = owner(row.address);
-    if (!who || own.has(who.domain)) continue;
-    if (isFreemail(who)) { people += row.count; continue; }
+    if (!who || mine.has(row.address)) continue;
+    if (isFreemail(who)) { if (!own.has(who.domain)) people += row.count; continue; }
+    const alone = own.has(who.domain) && row.address.includes('@');
+    const label = alone ? row.address.split('@')[0].replace(/[._+]+/g, '-') : who.label;
+    const domain = alone ? row.address : who.domain;
     // amazon.de und amazon.com sind eine Firma.
-    const key = plain(who.label);
+    const key = alone ? row.address : plain(label);
     if (!key) continue;
-    const g = groups.get(key) || { key, label: who.label, domains: new Map(), count: 0, loose: 0, lastDate: 0, senders: [] };
-    g.domains.set(who.domain, (g.domains.get(who.domain) || 0) + row.count);
+    const g = groups.get(key) || { key, label, domains: new Map(), count: 0, loose: 0, lastDate: 0, senders: [] };
+    g.domains.set(domain, (g.domains.get(domain) || 0) + row.count);
     g.count += row.count;
     g.loose += row.loose;
     g.lastDate = Math.max(g.lastDate, row.lastDate || 0);
@@ -88,7 +95,8 @@ export function filterOf({ name, domains, folder }, { id, accountId }) {
   return { id, name, enabled: true, match: 'any', accountId, when: 'archive', rules: rulesFor(domains), actions: [{ type: 'move', value: folder }] };
 }
 
-const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+// Eine Domain oder, aus der eigenen, eine ganze Adresse.
+const DOMAIN = /^([^\s@"<>]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 /** Prüft, was der Browser anlegen lassen will: [{ name, domains, folder }]. Einen
  *  anderen Ordner als den dieses Namens gibt es nur, wenn er schon im Archiv liegt. */
 export function readChoices(items, { archive, delimiter, folders }) {

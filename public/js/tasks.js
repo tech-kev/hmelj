@@ -47,6 +47,10 @@ const Tasks = (() => {
     const n = num(p.count || job.total);
     if (job.type === 'unsubscribe') {
       const del = p.deleteMode && p.deleteMode !== 'none';
+      if (del && p.archive) {
+        return p.senders === 1 && p.name ? tr('Unsubscribe from {name} and archive the mail', { name: p.name })
+          : tr('Unsubscribe from {n} newsletters and archive their mail', { n: num(p.senders || job.total) });
+      }
       if (p.senders === 1 && p.name) return tr(del ? 'Unsubscribe from {name} and delete the mail' : 'Unsubscribe from {name}', { name: p.name });
       return tr(del ? 'Unsubscribe from {n} newsletters and delete their mail' : 'Unsubscribe from {n} newsletters', { n: num(p.senders || job.total) });
     }
@@ -70,7 +74,8 @@ const Tasks = (() => {
       c.website ? tr('{n} only on their website', { n: num(c.website) }) : '',
       c.failed ? tr('{n} failed', { n: num(c.failed) }) : '',
       job.deleted ? tr('{n} messages deleted', { n: num(job.deleted) }) : '',
-      job.deleteFailed ? tr('{n} messages could not be deleted', { n: num(job.deleteFailed) }) : '',
+      job.archived ? tr('{n} messages archived', { n: num(job.archived) }) : '',
+      job.deleteFailed ? tr(job.params?.archive ? '{n} messages could not be archived' : '{n} messages could not be deleted', { n: num(job.deleteFailed) }) : '',
     ].filter(Boolean).join(' · ');
   }
 

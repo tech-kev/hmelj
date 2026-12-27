@@ -644,9 +644,15 @@ export async function folderStatus(path) {
   return { total: status?.messages ?? 0, unseen: status?.unseen ?? 0 };
 }
 
+/** What the server said, not ImapFlow's bare "Command failed". */
+function folderRefused(e) {
+  if (e.responseText) e.message = `The mail server refused: ${e.responseText}`;
+  throw e;
+}
+
 export async function createFolder(path) {
   const c = await getClient();
-  return c.mailboxCreate(path);
+  return c.mailboxCreate(path).catch(folderRefused);
 }
 
 export async function deleteFolder(path) {
@@ -656,7 +662,7 @@ export async function deleteFolder(path) {
 
 export async function renameFolder(path, newPath) {
   const c = await getClient();
-  return c.mailboxRename(path, newPath);
+  return c.mailboxRename(path, newPath).catch(folderRefused);
 }
 
 // Emptying a folder is one bulk store + one EXPUNGE over everything in it, and

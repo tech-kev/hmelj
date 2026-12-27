@@ -1754,7 +1754,6 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
     showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
   });
   const cached = ({ account, ownerKey, rows }, path, need) => {
-    if (indexed({ account, ownerKey }, path)) return fromIndex({ account, ownerKey }, path, need);
     if (!config.cacheEnabled || !cache.hasSyncedBefore(ownerKey, account.id, path)) return null;
     if (q && !cache.bodySearchServable(q, [account])) return null;
     const r = cache.queryFolder(ownerKey, account.id, path, {
@@ -1768,7 +1767,9 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
     }
     return r;
   };
+  const held = (t, need) => heldInIndex(t, t.folders.filter((path) => indexed(t, path)), need, { q, unreadOnly, flaggedOnly: wantFlagged });
   const swept = await sweepLive(full, {
+    held: everywhere ? null : held,
     page, pageSize, q, unreadOnly, flaggedOnly: wantFlagged, order,
     fullText: everywhere, cached: everywhere ? null : cached, label: 'in:',
     preview: everywhere ? (t, path, need) => (indexed(t, path) ? fromIndex(t, path, need) : null) : null, res, shape,
@@ -1792,13 +1793,19 @@ async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unr
  * was archived is the ordinary case for a search, and "nothing found" from an inbox
  * reads as "you don't have it".
  *
- * Only from the search index, where it costs no more than one folder does. null when
- * that cannot answer: still being built, the text of the messages is asked about, or
+ * From the search index, where it costs no more than one folder does. null when that
+ * cannot answer: nothing in it yet, the text of the messages is asked about, or
  * `folder` is Trash or Spam, where a search means exactly that folder.
+ *
+ * Folders the index does not have yet (just made, say) are asked at the mail server,
+ * up to WAITING_LIVE_MAX of them; of the others counts what is kept here. The answer
+ * says so. They must never be a reason to look through the folder on screen only: that
+ * reads as "you don't have it".
  */
-async function searchMailbox(targets, { folder = null, q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs = null }) {
+const WAITING_LIVE_MAX = 20;
+async function searchMailbox(targets, { folder = null, q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs = null, res = null, shape }) {
   if (!q || queryNeedsBodySearch(q) || !config.cacheEnabled) return null;
-  if (!targets.length || !targets.every(({ account, ownerKey }) => mailIndex.accountReady(ownerKey, account))) return null;
+  if (!targets.length || !targets.every(({ account, ownerKey }) => mailIndex.progress(ownerKey, account).done)) return null;
   const full = [];
   for (const t of targets) {
     const folders = await foldersFor(t.account, t.ownerKey, t.run);
@@ -1807,17 +1814,34 @@ async function searchMailbox(targets, { folder = null, q, page, pageSize, unread
       if (bin.includes(folder)) return null;
     }
     const paths = resolveFolders([{ text: 'all' }], folders, t.account).paths;
-    // A folder that cannot be read at all is not in the index, and no reason to wait.
-    full.push({ ...t, folders: paths.filter((p) => mailIndex.answers(t.ownerKey, t.account.id, p, q) && !mutedPairs?.has(schedule.pairKey(t.account.id, p))) });
+    const wanted = paths.filter((p) => !mutedPairs?.has(schedule.pairKey(t.account.id, p)));
+    const ready = wanted.filter((p) => mailIndex.answers(t.ownerKey, t.account.id, p, q));
+    // A folder that cannot be read at all is in neither, and no reason to wait.
+    const waiting = mailIndex.waiting(t.ownerKey, t.account).filter((p) => wanted.includes(p));
+    full.push({ ...t, folders: [...ready, ...waiting], ready, local: new Set(waiting.slice(WAITING_LIVE_MAX)) });
   }
+  const opts = { q, unreadOnly, flaggedOnly };
   const swept = await sweepLive(full, {
-    page, pageSize, q, unreadOnly, flaggedOnly, order, label: 'mailbox',
-    cached: ({ account, ownerKey }, path, need) => cache.queryFolder(ownerKey, account.id, path, {
-      page: 1, pageSize: need, q, unreadOnly, flaggedOnly,
-      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
-    }),
+    page, pageSize, ...opts, order, label: 'mailbox', res, shape,
+    held: (t, need) => heldInIndex(t, t.ready, need, opts),
+    cached: ({ account, ownerKey, local }, path, need) => (local.has(path) ? cache.queryFolder(ownerKey, account.id, path, {
+      page: 1, pageSize: need, ...opts, showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex,
+      fromIndex: !!cache.indexState(ownerKey, account.id, path),
+    }) : null),
   });
-  return { ...swept, page, pageSize, scope: 'mailbox', ...searchGaps(q, targets.map((t) => t.account)) };
+  return {
+    ...swept, page, pageSize, scope: 'mailbox', ...searchGaps(q, targets.map((t) => t.account)),
+    ...(full.some((t) => t.folders.length > t.ready.length) ? stillIndexing(targets) : {}),
+  };
+}
+
+/** What the search index has in these folders of one account, for sweepLive's `held`. */
+function heldInIndex({ account, ownerKey }, paths, need, { q, unreadOnly, flaggedOnly }) {
+  if (!paths.length) return null;
+  return { paths, result: cache.queryFolder(ownerKey, account.id, null, {
+    folders: paths, page: 1, pageSize: need, q, unreadOnly, flaggedOnly,
+    showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
+  }) };
 }
 
 /** What "Search everywhere" shows at once, before the server has looked at the text:
@@ -1845,10 +1869,11 @@ const SLOW_SEARCH_MS = 3000;
 /**
  * `cached(target, path, need)` answers a folder from here, or null to have the server
  * asked. `preview`, the same shape, is what to show for a folder until the server has.
+ * `held(target, need)` answers many folders in one go: { paths, result } or null.
  * With `res` (see streamable) everything found so far goes out as it comes in, put
  * into the form of the final answer by `shape`.
  */
-async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, cached = null, preview = null, label = 'sweep', order = NEWEST_FIRST, outgoing = false, res = null, shape = (b) => b }) {
+async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly = false, fullText = false, held = null, cached = null, preview = null, label = 'sweep', order = NEWEST_FIRST, outgoing = false, res = null, shape = (b) => b }) {
   const need = liveNeed(order, page, pageSize);
   const stlog = log.scope('search');
   const t0 = Date.now();
@@ -1879,10 +1904,14 @@ async function sweepLive(targets, { page, pageSize, q, unreadOnly, flaggedOnly =
     // happened to be showing before the search.
     const keep = (path, r) => found[n].set(path, {
       total: r.total,
-      messages: r.messages.map((m) => ({ ...m, folder: path, account: { id: account.id, label: account.label, color: account.color } })),
+      messages: r.messages.map((m) => ({ ...m, folder: path ?? m.folder, account: { id: account.id, label: account.label, color: account.color } })),
     });
     const ask = [];
+    const have = held?.(target, need);
+    if (have) { keep(null, have.result); done += have.paths.length; }
+    const answered = new Set(have?.paths);
     for (const path of folders) {
+      if (answered.has(path)) continue;
       const r = cached?.(target, path, need);
       if (r) { keep(path, r); done++; continue; }
       const p = preview?.(target, path, need);
@@ -2112,8 +2141,9 @@ app.get('/api/unified/:box', wrap(async (req, res) => {
 
   // The Sent box keeps its own scope, as above.
   if (req.query.scope === 'mailbox' && box !== 'sent') {
-    const r = await searchMailbox(list.map(asTarget), { q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs });
-    if (r) return res.json({ ...r, unified: true, messages: shortenSubjects(r.messages) });
+    const shape = (b) => ({ ...b, unified: true, messages: shortenSubjects(b.messages) });
+    const r = await searchMailbox(list.map(asTarget), { q, page, pageSize, unreadOnly, flaggedOnly, order, mutedPairs, res, shape });
+    if (r) return res.json(shape(r));
   }
 
   // Cached search covers subject/from/to (see cache.js's buildCacheSearchClause) — the
@@ -3616,7 +3646,11 @@ async function refreshFolderCache() {
   const uKey = currentUser().userKey;
   const acctId = currentUserAccountId();
   try {
-    cache.upsertFolders(uKey, acctId, await imap.listFolders());
+    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path));
+    const folders = await imap.listFolders();
+    cache.upsertFolders(uKey, acctId, folders);
+    // Into the search index right away, not only after the next sync.
+    if (before.size) mailIndex.soon(acctId, folders.map((f) => f.path).filter((p) => !before.has(p)));
   } catch (e) {
     // The mutation itself already succeeded; a stale sidebar until the next
     // poll is worth far less than turning a completed create into an error.
@@ -4021,6 +4055,18 @@ function startAnalyticsJob(op, acc, req, extra = {}) {
   });
 }
 
+/** Where "archive all their mail" takes it, and the folders it leaves alone. */
+function archivePlaces(acc, uKey) {
+  const target = refileFolderFor(acc, 'archive', uKey);
+  if (!target) throw Object.assign(new Error('No Archive folder is set for this account'), { status: 400 });
+  const folders = cache.getFolders(uKey, acc.id);
+  const specials = folders
+    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse) || scope.isInArchive(f, acc)).map((f) => f.path);
+  // The Archive's subfolders too: what has been sorted there stays sorted.
+  const skipFolders = [...new Set([target, ...scope.doneFolders(folders, acc, target).archive, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  return { target, skipFolders };
+}
+
 /** "Archive all their mail" for a set of senders: into the account's Archive
  *  folder, leaving alone what is not incoming mail or already thrown away. */
 app.post('/api/analytics/archive', wrap(async (req, res) => {
@@ -4028,13 +4074,7 @@ app.post('/api/analytics/archive', wrap(async (req, res) => {
   const uKey = currentUser().userKey;
   const { selection, dryRun } = req.body || {};
   const filter = req.body?.filter && { ...req.body.filter, timezone: viewerTimezone(req) };
-  const target = refileFolderFor(acc, 'archive', uKey);
-  if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
-  const folders = cache.getFolders(uKey, acc.id);
-  const specials = folders
-    .filter((f) => ['\\Trash', '\\Junk', '\\Sent', '\\Drafts', '\\All'].includes(f.specialUse) || scope.isInArchive(f, acc)).map((f) => f.path);
-  // The Archive's subfolders too: what has been sorted there stays sorted.
-  const skipFolders = [...new Set([target, ...scope.doneFolders(folders, acc, target).archive, acc.trashFolder, acc.junkFolder, acc.sentFolder, acc.draftsFolder, acc.snoozeFolder, ...specials].filter(Boolean))];
+  const { target, skipFolders } = archivePlaces(acc, uKey);
   if (dryRun) {
     const { groups, ...plan } = analytics.planDelete(uKey, acc.id, { filter, selection, skipFolders });
     return res.json({ dryRun: true, target, ...plan });
@@ -4046,15 +4086,16 @@ app.post('/api/analytics/archive', wrap(async (req, res) => {
  * Leave many newsletters at once. `dryRun` answers what that would come to —
  * how many Hmelj can leave by itself, how many need their website — for the one
  * confirmation; without it the job starts. See bulkJobs.js for what the
- * deleteMode values promise.
+ * deleteMode values promise; with `archive` the mail is archived instead of deleted.
  */
 app.post('/api/analytics/unsubscribe', wrap(async (req, res) => {
   const { addresses, deleteMode, dryRun } = req.body || {};
+  const archive = req.body?.archive ? archivePlaces(accounts.currentAccount(), currentUser().userKey) : null;
   if (dryRun) {
-    const { senders, kinds, messages } = await bulkJobs.planUnsubscribe(addresses);
+    const { senders, kinds, messages } = await bulkJobs.planUnsubscribe(addresses, { archive });
     return res.json({ dryRun: true, senders: senders.length, kinds, messages });
   }
-  res.status(202).json(await bulkJobs.startUnsubscribe({ addresses, deleteMode }));
+  res.status(202).json(await bulkJobs.startUnsubscribe({ addresses, deleteMode, archive }));
 }));
 
 /** How each bulk sender can be left, for the rows that do not know yet. Asked
@@ -4382,8 +4423,9 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
 
   if (req.query.scope === 'mailbox') {
     const acc = accounts.currentAccount();
-    const r = await searchMailbox([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], { folder, q, page, pageSize, unreadOnly, flaggedOnly, order });
-    if (r) return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+    const shape = (b) => ({ ...b, messages: shortenSubjects(b.messages, acc.id) });
+    const r = await searchMailbox([{ account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() }], { folder, q, page, pageSize, unreadOnly, flaggedOnly, order, res, shape });
+    if (r) return res.json(shape(r));
   }
 
   // See /api/unified/:box above: only an explicit body:/-body: term needs a live

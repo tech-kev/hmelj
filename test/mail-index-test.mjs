@@ -109,6 +109,20 @@ try {
   ok(bin.total === 1 && bin.scope === 'folder-headers', 'vom Papierkorb aus schon', `${bin.total} ${bin.scope}`);
   ok(tap.searches === 0, 'alles ohne Suche beim Mailserver', String(tap.searches));
 
+  console.log('Ein neuer Ordner hält die Suche nicht auf');
+  await call('POST', `/api/folders?${A}`, { path: 'Archive/Kinoheld' });
+  const during = await find('zugspitze', '&scope=mailbox');
+  ok(during.total === 1 && during.scope === 'mailbox', 'gleich nach dem Anlegen: weiter im ganzen Postfach', JSON.stringify([during.scope, subjects(during)]));
+  ok(during.indexing?.done === during.indexing?.of - 1, 'und sie sagt, dass einer noch fehlt', JSON.stringify(during.indexing));
+  await put('Archive/Kinoheld', 'Buchung Kinokarten');
+  const fresh = await find('kinokarten', '&scope=mailbox');
+  ok(fresh.total === 1 && fresh.messages[0].folder === 'Archive/Kinoheld', 'was darin liegt, sagt der Mailserver', JSON.stringify(subjects(fresh)));
+  const freshAll = await call('GET', '/api/unified/inbox?scope=mailbox&q=kinokarten');
+  ok(freshAll.total === 1 && freshAll.scope === 'mailbox', 'auch über alle Konten', `${freshAll.total} ${freshAll.scope}`);
+  ok(await until(async () => { const r = await find('kinokarten', '&scope=mailbox'); return r.total === 1 && !r.indexing; }, 8000), 'kurz darauf steht er im Verzeichnis, ohne Abgleich');
+  const two = await find('a', '&scope=mailbox');
+  ok(new Set(two.messages.map((m) => m.folder)).size > 1 && two.messages.every((m) => m.account?.id === acc.id), 'Treffer aus mehreren Ordnern tragen Ordner und Konto', JSON.stringify(subjects(two)));
+
   console.log('Eine Liste reicht bis zur ältesten Mail');
   await call('PUT', '/api/settings', { syncBackfillLimit: 50 });
   await direct.mailboxCreate('Vereine');

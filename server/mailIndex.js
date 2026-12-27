@@ -68,6 +68,13 @@ export function accountReady(uKey, account) {
   return p.of > 0 && p.done === p.of;
 }
 
+/** Die Ordner, deren Verzeichnis noch entsteht, die vollsten zuerst. */
+export function waiting(uKey, account) {
+  return indexScope(account, cache.getFolders(uKey, account.id))
+    .filter((f) => !cache.indexReady(uKey, account.id, f.path) && (failures.get(failKey(uKey, account.id, f.path)) || 0) < GIVE_UP_AFTER)
+    .sort((a, b) => (b.total || 0) - (a.total || 0)).map((f) => f.path);
+}
+
 /** { done, of }: wie viele Ordner schon vollständig sind. */
 export function progress(uKey, account) {
   const scope = indexScope(account, cache.getFolders(uKey, account.id));
@@ -187,7 +194,7 @@ export function kickHere(account) {
   run(currentUser().userKey, account, (fn) => runWithAccount(account.id, fn, { purpose: 'sync' }));
 }
 
-/** In diese Ordner ist gerade etwas verschoben worden: gleich nachsehen, statt
+/** Diese Ordner sind neu, oder es ist gerade etwas hinein verschoben worden: gleich nachsehen, statt
  *  erst nach dem nächsten Abgleich. */
 export function soon(accountId, folders) {
   const known = last.get(accountId);

@@ -70,15 +70,19 @@ const SenderFolders = (() => {
     const hit = findFolder(folders, archive, who.label, called);
     if (hit) return { path: hit.path, name: hit.path, exists: true };
     const delimiter = (folders || []).find((f) => f.delimiter)?.delimiter || '/';
-    return { path: archive + delimiter + safeName(called, delimiter), name: called, exists: false };
+    const fresh = safeName(called, delimiter);
+    return { path: archive + delimiter + fresh, name: fresh, exists: false };
   }
 
-  /** Ohne Trennzeichen (sonst wären es zwei Ordner) und ohne, was IMAP nicht erlaubt. */
-  const safeName = (name, delimiter = '/') => String(name || '').split(delimiter).join(' ').replace(/[*%"\\\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  /** Ohne Trennzeichen (sonst wären es zwei Ordner) und ohne, was IMAP nicht erlaubt.
+   *  Punkte fallen ganz weg (E.ON → EON): Dovecot trennt damit auf der Platte die
+   *  Ebenen und lehnt sie im Namen ab, auch wenn es „/“ als Trennzeichen nennt.
+   *  Ebenso „~“ und „#“ am Anfang. */
+  const safeName = (name, delimiter = '/') => String(name || '').replace(/\./g, '').replace(/^[\s~#]+/, '').split(delimiter).join(' ').replace(/[*%"\\\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
   /** Die Regeln, die genau diese Domains treffen: „enthält eventim.de“ allein nähme
-   *  auch meineventim.de. */
-  const rulesFor = (domains) => domains.flatMap((d) => [{ field: 'from', op: 'contains', value: `@${d}` }, { field: 'from', op: 'contains', value: `.${d}` }]);
+   *  auch meineventim.de. Eine ganze Adresse trifft nur sich selbst. */
+  const rulesFor = (domains) => domains.flatMap((d) => (d.includes('@') ? [{ field: 'from', op: 'is', value: d }] : [{ field: 'from', op: 'contains', value: `@${d}` }, { field: 'from', op: 'contains', value: `.${d}` }]));
 
   return { plain, owner, isFreemail, folderName, findFolder, suggest, safeName, rulesFor };
 })();
