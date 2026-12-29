@@ -9,6 +9,8 @@
 const I18n = (() => {
   const LANGUAGES = [['en', 'English'], ['de', 'Deutsch'], ['fr', 'Français'], ['sl', 'Slovenščina']];
 
+  const VERSION = globalThis.document?.currentScript?.src?.match(/\?v=\w+$/)?.[0] || '';
+
   let lang = 'en';
   let strings = {};
   let prefixes = [];
@@ -19,7 +21,9 @@ const I18n = (() => {
   async function loadLanguage(l) {
     if (cache[l]) return cache[l];
     try {
-      const url = `/i18n/${l}.json`;
+      // With the version this script came with (server/index.js#currentAssetStamp) the
+      // file is read from the browser's own cache: the whole start waits for it.
+      const url = `/i18n/${l}.json${VERSION}`;
       // Without a connection, the copy of last time, however old. The service
       // worker has one, but the Android app on a plain http address has no
       // service worker: started offline, it turned English and stayed that way.

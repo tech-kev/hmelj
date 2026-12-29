@@ -100,6 +100,9 @@
 <script>
 (async () => {
   // Language: saved choice, else browser language. Selectable right here.
+  // Whoever has just signed in may be somebody else than the last time: the app then
+  // asks the server who it is before it shows anything saved (app.js#ASK_FIRST_KEY).
+  const askFirst = () => { try { localStorage.setItem('hmelj-ask-first', '1'); } catch { /* no storage, nothing saved */ } };
   // Always persist the resolved value (not just on explicit change) — a
   // fresh signup with a browser already set to Slovenian must not silently
   // fall back to English on first load of the app just because the user
@@ -158,7 +161,7 @@
   if (navigator.onLine) {
     try {
       const s = await fetch('/api/session').then((r) => r.json());
-      if (s.loggedIn) { location.replace('/'); return; }
+      if (s.loggedIn) { askFirst(); location.replace('/'); return; }
       allowSignup = !!s.allowSignup;
       // Mailbox sign-in (server/imapLogin.js): say what to type, since the
       // password asked for is the mailbox's and not a Hmelj one.
@@ -203,6 +206,7 @@
     // usually a product name — and kept away from the translator.
     if (oidc.label) { $('btn-oidc').textContent = oidc.label; $('btn-oidc').dataset.noI18n = ''; }
     $('btn-oidc').addEventListener('click', () => {
+      askFirst();
       location.assign('/auth/oidc/start?remember=' + ($('remember').checked ? '1' : '0') + (viaApp ? '&app=1' : ''));
     });
     // Typing a password on a phone is the hard way in, so there the button
@@ -292,7 +296,7 @@
       // twice looked like the right code being ignored.
       if (!ticket) {
         const { r, d } = await sendPassword();
-        if (r.ok && !d.totpRequired) { location.replace('/'); return; }
+        if (r.ok && !d.totpRequired) { askFirst(); location.replace('/'); return; }
         if (!r.ok) { err.textContent = I18n.t(d.error || 'Invalid username or password'); btn.disabled = false; return; }
         ticket = d.ticket;
       }
@@ -302,7 +306,7 @@
         body: JSON.stringify({ ticket, code, remember: $('remember').checked }),
       });
       const d = await r.json().catch(() => ({}));
-      if (r.ok) { location.replace('/'); return; }
+      if (r.ok) { askFirst(); location.replace('/'); return; }
       err.textContent = I18n.t(d.error || 'That code is not right');
       // Spent on the server whether the code was right or not; the next try
       // gets a new one (above).
@@ -346,7 +350,7 @@
       // Right password, account has a second factor: no session yet, just a
       // ticket to trade for one. The response is 200 — nothing has failed.
       if (r.ok && d.totpRequired) { ticket = d.ticket; btn.disabled = false; showTotpStep(true); return; }
-      if (r.ok) { location.replace('/'); return; }
+      if (r.ok) { askFirst(); location.replace('/'); return; }
       err.textContent = I18n.t(d.error || 'Invalid username or password');
     } catch {
       // A genuine network failure (not merely offline — navigator.onLine

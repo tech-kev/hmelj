@@ -7,6 +7,14 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.11.0 — 2026-12-30
+
+### Mail saved in the browser is on screen at once, also while the server is slow: a list, a message or a conversation first appears as this device has it, and is brought in line when the server answers. The refresh button turns until then. What was deleted, moved or read here in the meantime does not come back. Drafts, searches and anything not saved on the device still wait for the server
+
+### The app opens at once, too. It gives the server a moment to answer, then opens with the accounts, folders, settings and list saved on this device, and brings in whatever the server says differently. Only right after signing in, and on a device that has nothing saved yet, does it wait
+
+### A message can be downloaded as an .eml file straight from its ⋯ menu. Until now this was hidden in the "View headers" window
+
 ## 1.10.0 — 2026-12-27
 
 ### Suggested folders for the Archive: tick one sender, hold Shift and click another, and every sender in between is ticked or unticked with it

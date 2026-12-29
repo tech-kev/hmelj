@@ -116,6 +116,7 @@ const Offline = (() => {
   async function wipe() {
     envelopesChanged();
     await OfflineDb.wipe();
+    window.OwnWrites?.clear();
     try { localStorage.removeItem(USER_KEY); } catch {}
     user = null;
     ready = null;
@@ -173,7 +174,8 @@ const Offline = (() => {
     '/api/accounts', '/api/folders', '/api/saved-searches', '/api/templates',
     '/api/snoozed', '/api/scheduled', '/api/unread', '/api/filters',
     '/api/subject-rules', '/api/holidays', '/api/fonts',
-    '/api/contacts', '/api/contact-sources',
+    '/api/contacts', '/api/contact-sources', '/api/contact-groups',
+    '/api/trusted-senders', '/api/follow-ups',
     '/api/calendars', '/api/calendar/events',
     '/api/thread/', '/api/message/', // /api/message/... that isn't a body: /headers
   ];
@@ -591,23 +593,27 @@ const Offline = (() => {
    * caller — a cache write must not add a millisecond to a response the user
    * is waiting for.
    */
-  async function remember(url, data) {
+  async function remember(url, data, asked = Date.now()) {
     try {
       if (!await usable()) return;
       const kind = route(url);
       if (!kind || !data || typeof data !== 'object') return;
       if (kind === 'list') {
-        await OfflineDb.put('lists', { key: urlKey(url), url: path(url), at: Date.now(), data });
+        await OfflineDb.put('lists', { key: urlKey(url), url: path(url), at: Date.now(), asked, data });
         await harvest(url, data);
         return;
       }
       if (kind === 'body') {
         const ref = bodyRef(url);
         if (!ref?.account) return; // unaddressable without one — see harvest()
-        await storeBody(ref, data, { inlined: false });
+        // Opened with its remote images: good enough to be read offline, where none
+        // load, but not to stand in for the message as it is normally shown.
+        const images = query(url).get('allowImages') === '1';
+        if (images && await savedBody(ref)) return;
+        await storeBody(ref, data, { inlined: false, images });
         return;
       }
-      await OfflineDb.put('kv', { key: urlKey(url), url: path(url), at: Date.now(), data });
+      await OfflineDb.put('kv', { key: urlKey(url), url: path(url), at: Date.now(), asked, data });
     } catch { /* a cache that cannot write is not an error the user should see */ }
   }
 
@@ -617,7 +623,7 @@ const Offline = (() => {
 
   /** Write one message body and its searchable text, and keep the cache under its
    *  cap. With `guard`, the account is kept whole and has none (offlineAll.js). */
-  async function storeBody(ref, msg, { inlined, guard = null }) {
+  async function storeBody(ref, msg, { inlined, guard = null, images = false }) {
     if (!currentUser()) return { done: 'gone', bytes: 0 };
     const own = bodyKey(ref.account, ref.folder, ref.uid);
     const env = await OfflineDb.get('envelopes', own);
@@ -636,6 +642,7 @@ const Offline = (() => {
       key, user: currentUser(), account: ref.account, folder: ref.folder, uid: ref.uid,
       date: dateMs(msg.date),
       at: Date.now(), inlined: !!inlined, msg,
+      ...(images ? { images } : {}),
     };
     record.bytes = OfflineDb.sizeOf(record);
     const text = env ? String(msg.text || '').slice(0, TEXT_MAX).toLowerCase() : '';
@@ -691,6 +698,42 @@ const Offline = (() => {
       const rec = await OfflineDb.get(kind === 'list' ? 'lists' : 'kv', urlKey(url));
       if (!rec) return null;
       return decorate(url, rec.data, rec.at);
+    } catch { return null; }
+  }
+
+  /* ---------- peek (the copy shown while the server is still answering) ---------- */
+
+  /**
+   * What this device has saved for a GET that is on its way to the server at the
+   * same moment. Null when there is nothing, or nothing that may be shown.
+   *
+   * Unlike recall(), the server is there: pictures inside a message keep their
+   * address, and the copy has to stand up to what was done since it was made
+   * (ownWrites.js), because it is on screen beside a server that knows better.
+   */
+  async function peek(url) {
+    try {
+      if (!await usable()) return null;
+      const kind = route(url);
+      if (kind === 'body') {
+        const ref = bodyRef(url);
+        const rec = ref?.account ? await savedBody(ref) : null;
+        return rec && !rec.images ? { ...rec.msg, _cachedAt: rec.at } : null;
+      }
+      if (kind === 'list') {
+        const rec = await OfflineDb.get('lists', urlKey(url));
+        // `asked` is missing on what was saved before it was kept.
+        const ctx = { ...listCtx(url), unread: query(url).get('unread') === '1', flagged: query(url).get('flagged') === '1' };
+        const data = rec && OwnWrites.apply(rec.data, ctx, rec.asked || 0);
+        return data ? decorate(url, data, rec.at) : null;
+      }
+      if (path(url).startsWith('/api/thread/')) {
+        const rec = await OfflineDb.get('kv', urlKey(url));
+        const ctx = { account: query(url).get('account') || '', folder: query(url).get('folder') || '' };
+        const data = rec && OwnWrites.apply(rec.data, ctx, rec.asked || 0);
+        return data ? decorate(url, data, rec.at) : null;
+      }
+      return null;
     } catch { return null; }
   }
 
@@ -1231,7 +1274,7 @@ const Offline = (() => {
 
   return {
     init, wipe, clearMail, usable, enabled,
-    remember, recall, cachedSession, rememberSession,
+    remember, recall, peek, cachedSession, rememberSession,
     buildList, hasMail, rowsOf, attachment, forget, forgetFolder,
     loadFonts, fontUrl, cacheFonts,
     prefetch, schedulePrefetch,

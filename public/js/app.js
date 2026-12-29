@@ -2010,7 +2010,9 @@ async function switchAccount(id, target = 'INBOX', at = {}) {
   // account's tree, which it can now show without switching first.
   state.currentFolder = target;
   renderAccounts();
-  await loadFolders();
+  // With the tree known already, the list does not have to wait for a fresh one.
+  const folders = loadFolders();
+  if (id === 'all' || !state.folders.length) await folders;
   // Something else was opened while the folders loaded: `target` is a path of
   // THIS account and must not be opened in that one.
   if (state.currentAccount !== id || state.currentFolder !== target) return;
@@ -5404,6 +5406,43 @@ const localList = (page, pageSize) => Offline.buildList({
   everywhere: ['account', 'mailbox'].includes(searchScopeParam()) && state.currentFolder !== '__SENT__',
 });
 
+/**
+ * The copy of a list this device has, on screen while the server is still answering.
+ *
+ * The server is asked at the same time and has the last word (loadMessages takes
+ * its answer in where it differs). It gets a moment's head start, so that a quick
+ * one does not make the list jump. Not for Drafts: a draft is saved over and
+ * over, and its row from before names a copy that no longer exists.
+ */
+const SAVED_LIST_AFTER_MS = 80;
+let listAnswered = 0; // the loadMessagesSeq the server has answered
+async function paintSavedList(seq, view, want) {
+  if (acct()?.draftsFolder === state.currentFolder) return;
+  const [data] = await Promise.all([
+    ListMore.head(listRequest({ saved: true }), want).catch(() => null),
+    new Promise((resolve) => setTimeout(resolve, SAVED_LIST_AFTER_MS)),
+  ]);
+  if (!data?.messages?.length || seq !== loadMessagesSeq || seq === listAnswered || view !== listView()) return;
+  state.messages = keepOpenRow(data.messages, view);
+  messagesView = view;
+  ListMore.loaded(want);
+  state.total = data.total;
+  state.returnedTotal = data.returnedTotal || 0;
+  state.listPending = 0;
+  state.listCut = listCutOf(data);
+  state.listLocal = false;
+  state.searchScopeUsed = data.scope || null;
+  state.covered = data.covered || null;
+  state.searchGaps = {};
+  savedListShown = { seq, mutations: mutationsSeen, rev: ListMore.rev() };
+  updateRefreshSpin();
+  renderList();
+  scrollListToTopOnNavigation();
+  savedListPainted?.();
+}
+/** Set while the app starts: a saved list is on screen. */
+let savedListPainted = null;
+
 async function loadMessages() {
   runningSearch?.abort();
   runningSearch = null;
@@ -5427,6 +5466,8 @@ async function loadMessages() {
   // "No mail account selected" from the server. The empty state stays put.
   if (hasNoAccounts()) { renderNoAccountState(); return; }
   const seq = ++loadMessagesSeq;
+  savedListShown = null;
+  updateRefreshSpin();
   const view = listView();
   const ul = $('#msg-list');
   const searchView = state.query ? `${view}\u0000${state.searchScope}` : null;
@@ -5449,7 +5490,7 @@ async function loadMessages() {
   // request has actually been in flight for a bit, and only if nothing newer
   // has superseded this call by then.
   const loadingTimer = setTimeout(() => {
-    if (seq === loadMessagesSeq && (searchView || !again)) ul.innerHTML = state.searching ? searchingHtml() : listLoadingHtml();
+    if (seq === loadMessagesSeq && !savedListShown && (searchView || !again)) ul.innerHTML = state.searching ? searchingHtml() : listLoadingHtml();
   }, 150);
   // The views below paint themselves and return, so they get here what the mail
   // list gets further down: a new view starts at its top.
@@ -5471,6 +5512,7 @@ async function loadMessages() {
     return renderOutbox();
   }
   applyScheduledChrome(false); // leaving the queue view — restore the real toolbar
+  if (!searchView && !again) paintSavedList(seq, view, want);
   let data;
   try {
     data = await ListMore.head(listRequest(live), want);
@@ -5488,6 +5530,13 @@ async function loadMessages() {
     if (!data) {
       clearTimeout(loadingTimer);
       if (seq !== loadMessagesSeq) return; // superseded — a newer call already owns the view
+      listAnswered = seq;
+      if (savedListShown) { // the copy is still worth having
+        savedListShown = null;
+        updateRefreshSpin();
+        toast(I18n.t('Could not refresh the list') + ': ' + e.message);
+        return;
+      }
       const found = !!state.searching && state.messages.length > 0;
       state.searching = null;
       if (found) { // what came in before it broke off is still worth having
@@ -5503,6 +5552,19 @@ async function loadMessages() {
   }
   clearTimeout(loadingTimer);
   if (seq !== loadMessagesSeq) return; // superseded while this fetch was in flight — discard, don't paint stale data over newer
+  listAnswered = seq;
+  if (savedListShown) {
+    const shown = savedListShown;
+    savedListShown = null;
+    updateRefreshSpin();
+    state.listLocal = !!data._local;
+    // As in reconcileMessages: not over something done, or loaded, in the meantime.
+    if (pendingMutations || shown.mutations !== mutationsSeen || shown.rev !== ListMore.rev()) scheduleReconcile(1);
+    else takeInFresh(data, want, { overCopy: true });
+    syncDraftMarks();
+    runFiltersAfterLoad();
+    return;
+  }
   const painted = again || (!!state.searching && state.messages.length > 0);
   state.searching = null;
   state.messages = keepOpenRow(data.messages, view);
@@ -5530,6 +5592,10 @@ async function loadMessages() {
   renderList();
   if (painted) ul.scrollTop = top; // someone is reading the results already
   scrollListToTopOnNavigation();
+  runFiltersAfterLoad();
+}
+
+function runFiltersAfterLoad() {
   if (state.settings.runFiltersOnLoad && state.currentAccount !== 'all' && state.currentFolder === 'INBOX') {
     API.runFilters('INBOX').then((r) => { if (r.matched) { toast(`Filters applied to ${r.matched} message(s)`); loadMessages(); loadFolders(); } }).catch(() => {});
   }
@@ -5582,9 +5648,10 @@ const syncStatus = {}; // accountId -> {lastSyncedAt, syncing, lastError}
 // try/finally and pollSyncStatus() can't stomp on each other's state.
 let manualRefreshInFlight = false;
 let backgroundSyncActive = false;
+let savedListShown = null; // the list on screen is this device's copy, see paintSavedList
 function updateRefreshSpin() {
   const btn = $('#btn-refresh');
-  if (btn) btn.classList.toggle('spinning', manualRefreshInFlight || backgroundSyncActive);
+  if (btn) btn.classList.toggle('spinning', manualRefreshInFlight || backgroundSyncActive || !!savedListShown);
 }
 
 function watchedAccountIds() {
@@ -5614,6 +5681,7 @@ function watchedAccountIds() {
  *     request each click used to make (the SSE handler and quickToggleRead
  *     both asked for the same folder refresh), collapse into one pass. */
 let pendingMutations = 0;
+let mutationsSeen = 0; // how many there ever were: has one started since …?
 let reconcileWants = 0; // bitmask: 1 = message list, 2 = folders/badges
 let reconcileTimer = null;
 const RECONCILE_DEBOUNCE_MS = 150;
@@ -5624,6 +5692,7 @@ const MUTATION_MAX_MS = 30000;
  * gets the same resolution/rejection it would have without this. */
 function trackMutation(p) {
   pendingMutations++;
+  mutationsSeen++;
   let released = false;
   const release = () => {
     if (released) return;
@@ -5733,6 +5802,15 @@ async function reconcileMessages() {
   if (seq !== reconcileMessagesSeq || load !== loadMessagesSeq) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 1; return; } // a write started while we were fetching — this answer predates it
   if (rev !== ListMore.rev()) { scheduleReconcile(1); return; } // more rows came in meanwhile: this answer is too short
+  takeInFresh(data, want);
+}
+
+/** A fresh answer for the rows on screen: only what differs is touched. `overCopy`:
+ *  they are this device's copy (paintSavedList), so every row is looked at — the
+ *  signature below leaves out what never changes under a list from the server. */
+function takeInFresh(data, want, { overCopy = false } = {}) {
+  // Today, Snoozed and the like have been opened since: they paint themselves.
+  if (messagesView !== listView()) return;
   ListMore.loaded(want);
   data.messages = keepOpenRow(data.messages, listView()); // the message being read must not vanish — see keepOpenRow
   const wasPending = state.listPending;
@@ -5741,12 +5819,16 @@ async function reconcileMessages() {
   state.covered = data.covered || null;
   paintCoverageNote();
   if (!data.messages.length && !!wasPending !== !!state.listPending) { state.messages = []; state.total = data.total; renderList(); return; }
-  if (data.total === state.total && (data.returnedTotal || 0) === (state.returnedTotal || 0) && messagesSignature(data.messages) === messagesSignature(state.messages)) { paintListEnd(); return; }
+  if (!overCopy && data.total === state.total && (data.returnedTotal || 0) === (state.returnedTotal || 0) && messagesSignature(data.messages) === messagesSignature(state.messages)) { paintListEnd(); return; }
   state.returnedTotal = data.returnedTotal || 0;
   state.messages = sameObjects(data.messages);
   state.total = data.total;
   followOpenThread();
-  patchList();
+  if (!data._local) { patchList(); return; }
+  const ul = $('#msg-list');
+  const top = ul.scrollTop;
+  renderList(); // with its note that this is only what the device has
+  ul.scrollTop = top;
 }
 
 /**
@@ -5781,6 +5863,23 @@ async function followOpenThread() {
     if (cards.some((c) => c.__listEntry && rowKey(c.__listEntry) === k)) continue;
     const later = cards.find((c) => c.__listEntry && new Date(c.__listEntry.date) > new Date(entry.date));
     view.insertBefore(buildThreadStub(entry), later || $('.mv-replybar', view));
+  }
+}
+
+/** The server's answer for a conversation opened from the saved copy: what is no
+ *  longer in it goes, what was read elsewhere is read. New messages come the way
+ *  they always do, with the list (followOpenThread). */
+function correctThreadCards(view, m, members) {
+  if (view.hidden || state.openKey !== rowKey(m)) return;
+  const now = new Map(members.map((e) => [rowKey(m.account ? { ...e, account: m.account } : e), e]));
+  for (const card of $$('.mv-card', view)) {
+    const entry = card.__listEntry;
+    if (!entry || rowKey(entry) === state.openKey) continue;
+    const fresh = now.get(rowKey(entry));
+    if (!fresh) { card.remove(); continue; }
+    if (!fresh.seen || entry.seen) continue;
+    entry.seen = true;
+    if (card.classList.contains('mv-stub') && !card.__expanding) card.replaceWith(buildThreadStub(entry));
   }
 }
 
@@ -6070,6 +6169,7 @@ function scheduleReconnectRefresh() {
 async function runReconnectRefresh() {
   reconnectTimer = null;
   if (!Connection.isOnline() || reconnectRunning) return; // gone again, or already doing it
+  if (!await confirmLogin()) return; // unreachable once more, or on the way to another page
   const since = Date.now() - lastReconnectAt;
   if (since < RECONNECT_MIN_GAP_MS) {
     // Too soon after the last one. Not dropped — deferred, so a link that
@@ -6121,7 +6221,7 @@ async function runReconnectRefresh() {
  * — the message was moved or deleted from another client while this device was
  * away — are reported rather than retried forever; see outbox.js. */
 async function flushOutbox() {
-  if (!Outbox.count()) return;
+  if (!Outbox.count() || !await confirmLogin()) return;
   const r = await Outbox.replay({
     onDropped: (dropped) => toast(
       `${I18n.t('Some queued actions could not be applied — those messages are no longer where they were')} (${dropped.length})`,
@@ -7871,7 +7971,7 @@ function messagesSignature(list) {
   // returns early when this is unchanged, so a state the signature omits stays
   // invisible until something forces a full reload — which is exactly what
   // happened to the reply/forward marker before answered/forwarded were added.
-  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${Returned.sig(m)}`).join(',');
+  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${m.threadFlagged ? 1 : 0}:${Returned.sig(m)}`).join(',');
 }
 
 /** Far down in the list, a message that arrives at its top must not push what is being
@@ -8812,12 +8912,79 @@ function offlineMessageCardHtml(m) {
 /** Reopens the message whose offline card is on screen; run on reconnect. */
 let retryOfflineMessage = null;
 
+/**
+ * The copy of a message this device has, or null.
+ *
+ * Not of a draft, which is opened to be written on: that has to be its latest
+ * state. And only if it is the message of this row: a uid names another one once
+ * the mail server has renumbered the folder.
+ */
+async function savedMessage(m) {
+  const { folder, accountId } = msgCtx(m);
+  if (folder === acctById(accountId)?.draftsFolder) return null;
+  const msg = await API.message(folder, m.uid, false, accountId, { saved: true }).catch(() => null);
+  if (!msg) return null;
+  const bare = (id) => String(id).trim().replace(/^<|>$/g, '');
+  const same = m.messageId && msg.messageId ? bare(m.messageId) === bare(msg.messageId)
+    : !m.date || +new Date(m.date) === +new Date(msg.date);
+  return same ? msg : null;
+}
+
+/** Does a fresh answer show what the saved copy shows? The copy has its pictures in
+ *  it where the server names an address, and flags are the list's business. */
+function drawsTheSame(a, b) {
+  const plain = ({ html, flags, seen, flagged, answered, forwarded, ...msg }) => JSON.stringify([
+    Object.entries(msg).filter(([k, v]) => !/^_|^uidv$/.test(k) && v != null).sort(([x], [y]) => (x < y ? -1 : 1)),
+    (html || '').replace(/src="(?:\/api\/message\/[^"]*?\/cid\/|data:)[^"]*"/gi, 'src=""'),
+  ]);
+  return plain(a) === plain(b);
+}
+
+/**
+ * One message, from this device if it is saved here, else from the server.
+ *
+ * The server is asked either way: it knows whether the message is still there, and
+ * its answer renews the copy. `later` is that answer when the copy came first,
+ * and resolves to null when it brings nothing new.
+ */
+async function readMessage(m) {
+  const asked = withMsgCtx(m, (folder, acct) => API.message(folder, m.uid, false, acct));
+  const saved = await Promise.race([savedMessage(m), asked.then(() => null, () => null)]);
+  if (!saved) return { msg: await asked, later: null };
+  return {
+    msg: saved,
+    later: asked.then(
+      (msg) => (msg._cachedAt || drawsTheSame(saved, msg) ? null : { msg }),
+      (e) => (e.status === 410 ? { gone: e } : null), // anything else: the copy is still worth having
+    ),
+  };
+}
+
+/** The server's answer for a card drawn from the saved copy. */
+async function renewCard(card, entry, later) {
+  const r = await later;
+  if (!r || !card?.isConnected) return;
+  if (r.gone) {
+    dropMessageRow(entry);
+    toast(r.gone.message, 5000);
+    return;
+  }
+  const old = card.__msg;
+  r.msg.__folder = old.__folder;
+  r.msg.__account = old.__account;
+  if (state.openMessage === old) state.openMessage = r.msg;
+  const collapsed = !!$('.mv-header-card.mv-head-collapsed', card);
+  card.replaceWith(buildMessageCard(r.msg, entry, { collapsed, inThread: !card.__frameOpts?.expandQuote }));
+}
+
 async function showSingleMessage(view, m, { allowImages = false } = {}) {
   const msgFolder = m.folder || state.currentFolder;
   const msgAccount = accountOf(m);
   let msg;
+  let later = null;
   try {
-    msg = await withMsgCtx(m, (folder, acct) => API.message(folder, m.uid, allowImages, acct));
+    if (allowImages) msg = await withMsgCtx(m, (folder, acct) => API.message(folder, m.uid, true, acct));
+    else ({ msg, later } = await readMessage(m));
   } catch (e) {
     // 410: the server says this message is gone — moved, deleted, or (a meeting
     // invitation) consumed by answering it. It has already dropped its own
@@ -8868,6 +9035,7 @@ async function showSingleMessage(view, m, { allowImages = false } = {}) {
   }
   renderMessage(view, msg, m);
   scheduleMarkRead(m);
+  if (later) renewCard($('.mv-card', view), m, later);
 }
 
 /** Drops every pending auto-mark-as-read. Called wherever the messages those
@@ -9970,6 +10138,7 @@ function openCardMenu(card, x, y, { everything = false } = {}) {
   // Offered only where there is somewhere to put it — a read-only calendar
   // cannot take one, and neither can no calendar at all.
   if (hasWritableCalendar()) items.push({ label: 'Add to calendar', icon: 'calendar', onClick: () => eventFromMessage(msg) });
+  items.push({ label: 'Download', icon: 'download', onClick: () => downloadMessage(msg) });
   items.push({ label: 'View headers', icon: 'file', onClick: () => showHeadersDialog(msg) });
   items.push({ label: 'Print', icon: 'file', onClick: () => printMessage(msg) });
   // Opening a whole new tab is an awkward gesture on a phone — desktop only.
@@ -10187,7 +10356,13 @@ async function openThread(m) {
   const view = $('#message-view');
   let members;
   try {
-    members = (await API.thread(m.threadId, listedFolderFor(m), accountId)).messages;
+    const ask = (opts) => API.thread(m.threadId, listedFolderFor(m), accountId, opts);
+    const asked = ask(); // in any case: the answer renews the copy
+    const saved = await Promise.race([ask({ saved: true }).catch(() => null), asked.then(() => null, () => null)]);
+    // The copy will do if it is the conversation this row counts.
+    const fits = saved?.messages?.length === m.threadCount && String(saved.messages.at(-1).uid) === String(m.uid);
+    members = (fits ? saved : await asked).messages;
+    if (fits) asked.then((r) => correctThreadCards(view, m, r.messages), () => {});
   } catch (e) {
     // The thread listing is a cache read and can only really fail if the cache
     // is off or the row is stale. Either way the message itself still opens.
@@ -10208,8 +10383,9 @@ async function openThread(m) {
   // open: collapsed lines appeared, then a card replaced the last of them, then
   // the scroll jumped. One paint, already sitting on the bottom message.
   let newestMsg = null;
+  let later = null;
   try {
-    newestMsg = await withMsgCtx(newest, (f, acct) => API.message(f, newest.uid, false, acct));
+    ({ msg: newestMsg, later } = await readMessage(newest));
   } catch (e) { /* handled below — the conversation is still perfectly readable */ }
   if (state.openKey !== rowKey(m)) return;
 
@@ -10235,6 +10411,7 @@ async function openThread(m) {
   // opened, rather than marking a whole conversation read for having glanced at
   // the end of it.
   scheduleMarkRead(newest);
+  if (later) renewCard(card, newest, later);
 
   // "Expand every message in a conversation" (Settings › General). The rest are
   // opened after this one is on screen and pinned, so the pane is readable
@@ -10384,8 +10561,9 @@ async function expandThreadStub(stub, entry, { collapsed = true } = {}) {
   if (!stub || stub.__expanding) return null;
   stub.__expanding = true;
   let msg;
+  let later = null;
   try {
-    msg = await withMsgCtx(entry, (folder, acct) => API.message(folder, entry.uid, false, acct));
+    ({ msg, later } = await readMessage(entry));
   } catch (e) {
     stub.__expanding = false;
     toast('Could not open message: ' + e.message);
@@ -10397,6 +10575,7 @@ async function expandThreadStub(stub, entry, { collapsed = true } = {}) {
   const card = buildMessageCard(msg, entry, { collapsed, inThread: true });
   stub.replaceWith(card);
   scheduleMarkRead(entry);
+  if (later) renewCard(card, entry, later);
   return card;
 }
 
@@ -10806,24 +10985,26 @@ async function showHeadersDialog(msg) {
     try { await navigator.clipboard.writeText(data.raw); toast('Copied'); }
     catch { toast('Could not copy to clipboard'); }
   });
-  // The whole raw message, saved as a .eml file — a plain anchor navigation to
-  // the server route rather than a Blob built here, so nothing has to hold the
-  // full source in memory and the Android shell's DownloadListener sees a
-  // normal download with the session cookie attached (an in-page Blob URL
-  // wouldn't reach it, and JS can't read the HttpOnly cookie to re-fetch).
-  backdrop.querySelector('#headers-eml').addEventListener('click', () => {
-    const name = (msg.subject || 'message').replace(/[\\/:*?"<>|]+/g, '_').trim().slice(0, 120) || 'message';
-    const a = document.createElement('a');
-    a.href = API.messageEmlUrl(msg.__folder, msg.uid, name, msg.__account);
-    a.download = name + '.eml';
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  });
+  backdrop.querySelector('#headers-eml').addEventListener('click', () => downloadMessage(msg));
   backdrop.querySelector('.dialog-cancel').addEventListener('click', closeHeadersDialog);
   Dialog.onOutsideClick(backdrop, closeHeadersDialog);
   document.addEventListener('keydown', headersDialogEscHandler);
+}
+
+/** The whole raw message, saved as a .eml file — a plain anchor navigation to
+ * the server route rather than a Blob built here, so nothing has to hold the
+ * full source in memory and the Android shell's DownloadListener sees a
+ * normal download with the session cookie attached (an in-page Blob URL
+ * wouldn't reach it, and JS can't read the HttpOnly cookie to re-fetch). */
+function downloadMessage(msg) {
+  const name = (msg.subject || 'message').replace(/[\\/:*?"<>|]+/g, '_').trim().slice(0, 120) || 'message';
+  const a = document.createElement('a');
+  a.href = API.messageEmlUrl(msg.__folder, msg.uid, name, msg.__account);
+  a.download = name + '.eml';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /** "Open in new view" — same message.html popout the readingPane:'window'
@@ -11514,7 +11695,8 @@ function applyUsername() {
  * and a tapped notification ended up in the list instead of in the message.
  * Settled as well when boot has given up. */
 let bootDone;
-const booted = new Promise((resolve) => { bootDone = resolve; });
+// From then on every answer is the server's again: what is read to catch up must be.
+const booted = new Promise((resolve) => { bootDone = () => { API.calm(); resolve(); }; });
 /** The query of this start. Kept for the length of it, because the login page and
  *  an app update both load the page anew; taken out of the address, because
  *  reloading an hour later must not open the same message again. */
@@ -11529,19 +11711,122 @@ function keepStartQuery() {
   history.replaceState(history.state, '', location.pathname);
 }
 
+/* ---------- a start that does not wait for the server ----------
+ * This device has everything the app opens with: who is logged in, the settings,
+ * the accounts, the folders, the list. The server gets a moment to answer; after
+ * that the app opens on what is saved here (api.js#hurry), and what the server
+ * says differently is brought in when it comes. */
+const START_PATIENCE_MS = 700;
+/** Set by login.html: the next start waits until the server has said who this is.
+ *  What is saved here may be somebody else's mail. */
+const ASK_FIRST_KEY = 'hmelj-ask-first';
+function askFirst() { try { return !!localStorage.getItem(ASK_FIRST_KEY); } catch { return true; } }
+
+/** What a start may take from this device, each with the way the app reads it again. */
+const CATCH_UP = {
+  '/api/settings': freshSettings,
+  '/api/fonts': async () => { await refreshCustomFonts(); applyUiFont(); },
+  '/api/identities': async () => { state.identities = await API.identities(); Compose.setIdentities(state.identities); },
+  '/api/contacts': async () => { state.contacts = await API.contacts(); },
+  '/api/trusted-senders': async () => { state.trustedSenders = (await API.trustedSenders()).senders || []; },
+  '/api/saved-searches': async () => { state.savedSearches = await API.savedSearches(); renderSavedSearches(); },
+  '/api/contact-groups': async () => { state.contactGroups = await API.contactGroups(); },
+  '/api/templates': async () => { Compose.setTemplates(await API.templates()); },
+  '/api/snoozed': async () => { await refreshSnoozed(); if (state.currentFolder === SNOOZED_FOLDER) paintSnoozed(); },
+  '/api/follow-ups': async () => { await refreshFollowUps(); if (state.currentFolder === FOLLOWUP_FOLDER) paintFollowUps(); },
+  '/api/accounts': async () => { await accountsChanged(); Settings.accountsUpdated(); },
+  '/api/folders': async () => { foldersOutdated(); await loadFolders(); },
+  '/api/unread': refreshUnread,
+};
+const catchUpFor = (url) => CATCH_UP[url.split('?')[0]];
+
+/** The settings were changed on another device since this one was last open. The
+ *  language is the one thing that waits for the next start: the page is drawn in it. */
+async function freshSettings() {
+  const s = await API.settings();
+  const unified = (s.unifiedInbox !== false) !== (state.settings.unifiedInbox !== false);
+  state.settings = s;
+  applyDeviceSettings();
+  applyTheme();
+  applyUiFont();
+  applyKeepScreenOn();
+  applyReadingPane();
+  applyColumnWidths();
+  applyShowMuted();
+  applyListLayout();
+  updateSortHeader();
+  if (unified) applyUnifiedInbox(s.unifiedInbox);
+  renderAccounts();
+  loadMessages();
+  refreshUnread();
+}
+
+function adoptSession(session) {
+  state.session = session;
+  // displayUsername preserves the case actually typed at signup/rename (see
+  // server/session.js) — login itself stays case-insensitive either way
+  // (matched against the lowercase-normalized username under the hood).
+  state.username = session.displayUsername || session.username;
+  state.isAdmin = !!session.isAdmin; // the user menu's head says so
+  applyUsername();
+  Settings.setAdmin(state.isAdmin);
+  if (!session.version) return;
+  $('#brand-version').textContent = 'v' + session.version;
+  $('#user-menu-version').textContent = 'Hmelj v' + session.version;
+  // The version used to sit next to the name in the sidebar; the rail has only
+  // the logo, so it rides on the logo's tooltip.
+  $('#btn-reload-app').title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
+}
+
+/** The server's word on who is logged in, after the app has opened on the saved
+ *  one. Resolves whether it is still the same person. */
+async function sessionArrived(reading) {
+  const session = await reading;
+  if (!session) return false; // unreachable after all; connection.js looks after it
+  if (!session.loggedIn) { ViewUrl.keep(); location.replace('/login.html'); return false; }
+  if (session.username !== state.session.username) {
+    try { localStorage.setItem(ASK_FIRST_KEY, '1'); } catch { /* askFirst() says yes without storage */ }
+    location.reload();
+    return false;
+  }
+  Offline.rememberSession(session);
+  await booted;
+  adoptSession(session);
+  return true;
+}
+/** Has the server confirmed that this is still the login the app opened with?
+ *  Nothing that waited here may go out before that, under whatever name. */
+let loginConfirmed = false;
+let confirming = null;
+function confirmLogin(reading) {
+  if (loginConfirmed) return Promise.resolve(true);
+  confirming ??= sessionArrived(reading || Connection.session())
+    .then((same) => { loginConfirmed = same; return same; })
+    .finally(() => { confirming = null; });
+  return confirming;
+}
+
 async function boot() {
   Connection.start();
+  const until = Date.now() + START_PATIENCE_MS;
   // A failed session read used to be indistinguishable from "not logged in", so
   // opening the app with no connection bounced you to a login page you also
   // couldn't use — reading as "signed out" when the truth was "unreachable".
   // Connection.session() returns null only for the latter.
-  let session = await Connection.session();
+  const reading = Connection.session();
+  let early = null;
+  if (!askFirst()) {
+    const slow = new Promise((resolve) => setTimeout(resolve, START_PATIENCE_MS, 'slow'));
+    if (await Promise.race([reading, slow]) === 'slow') early = await Offline.cachedSession();
+  }
+  let session = early || await reading;
   if (!session) {
     // Unreachable — but if this device has booted successfully before, it has
     // the session (and the mail) it booted with, and can open on that instead.
     // Only a device with nothing cached still gets the boot-offline screen,
     // which polls and reloads itself once the server answers.
-    session = await Offline.cachedSession();
+    // Somebody signed in here since: what is saved may not be theirs to see.
+    session = askFirst() ? null : await Offline.cachedSession();
     if (!session) { Connection.showBootOffline(); return; }
     state.offlineBoot = true;
   }
@@ -11555,7 +11840,16 @@ async function boot() {
   // layer of ours can make a dead server look alive — which means the one read
   // that decides whether the app can open offline at all never passes through
   // api.js's cache hook. Hand it over explicitly.
-  if (!state.offlineBoot) Offline.rememberSession(session);
+  if (!state.offlineBoot && !early) {
+    Offline.rememberSession(session);
+    try { localStorage.removeItem(ASK_FIRST_KEY); } catch { /* asked every time, then */ }
+  }
+  state.session = session;
+  if (early) confirmLogin(reading);
+  else loginConfirmed = !state.offlineBoot;
+  API.hurry(until, (url) => !!catchUpFor(url), (url) => {
+    booted.then(() => catchUpFor(url)()).catch((e) => console.warn('could not catch up on', url, e));
+  });
   // Loads whatever was queued while this device was last offline, and rebuilds
   // the overlay that keeps those actions visible in cached listings.
   await Outbox.init();
@@ -11567,17 +11861,8 @@ async function boot() {
   // language and the accounts have loaded: every start showed an empty sheet first.
   if (isMobileViewport()) $('#sidebar').classList.add('collapsed');
   $('#app').hidden = false;
-  // displayUsername preserves the case actually typed at signup/rename (see
-  // server/session.js) — login itself stays case-insensitive either way
-  // (matched against the lowercase-normalized username under the hood).
-  state.username = session.displayUsername || session.username;
-  state.session = session;
   $('#btn-logout').addEventListener('click', Logout.ask);
-  applyUsername();
-  if (session.version) {
-    $('#brand-version').textContent = 'v' + session.version;
-    $('#user-menu-version').textContent = 'Hmelj v' + session.version;
-  }
+  adoptSession(session);
 
   state.settings = await API.settings();
   applyDeviceSettings();
@@ -11587,11 +11872,11 @@ async function boot() {
     state.settings = await saveServerSettings({ language: loginLang }).catch(() => state.settings);
   }
   localStorage.removeItem('hmelj-lang');
-  await migrateUiRevision();
+  // Not from the copy saved here: another device may have done it long since, and
+  // somebody chosen otherwise after it.
+  if (!API._start.saved.has('/api/settings')) await migrateUiRevision();
   await I18n.init(state.settings.language);
-  // The version used to sit next to the name in the sidebar; the rail has only
-  // the logo, so it rides on the logo's tooltip. After the catalogue is loaded.
-  if (session.version) $('#btn-reload-app').title = `${I18n.t('Reload')} · Hmelj v${session.version}`;
+  adoptSession(session); // once more: the tooltip in it needs the language
   // Before applyUiFont() — migrateFontValue() (used there) needs to already
   // know the custom-font list to correctly keep a custom family selected
   // instead of momentarily falling back to system-ui.
@@ -11620,8 +11905,6 @@ async function boot() {
   Shortcuts.init();
   AccountSwitcher.init();
   DragMove.init();
-  Settings.setAdmin(!!session.isAdmin);
-  state.isAdmin = !!session.isAdmin; // the user menu's head says so
   // Sidebar starts closed (a sheet) on mobile, open on desktop; crossing the
   // breakpoint later (a tablet rotated past it) is bindBottomNav's listener.
   setSidebarOpen(sidebarAtRest());
@@ -11705,7 +11988,16 @@ async function startMail() {
   conn.title = active.map((a) => a.label).join(', ') || I18n.t('No active mail accounts');
 
   await loadFolders();
-  const there = view ? await ViewUrl.showList(view) : await openFolder('INBOX');
+  // The list as it is saved here is enough to go on with; the server's answer is
+  // brought in by whoever asked for it (loadMessages).
+  const painted = new Promise((resolve) => { savedListPainted = () => resolve('painted'); });
+  const opened = view ? ViewUrl.showList(view) : openFolder('INBOX');
+  let there = await Promise.race([opened, painted]);
+  if (there === 'painted') {
+    there = !view || (state.currentAccount === view.account && state.currentFolder === view.folder);
+    opened.catch((e) => console.error('could not refresh the list', e));
+  }
+  savedListPainted = null;
   // Establishes the hardware-back trap even if the very first back press
   // ever happens before any other navigation — without this, a fresh
   // launch sitting at rest has no history entry of ours to catch that

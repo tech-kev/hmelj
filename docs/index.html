@@ -394,7 +394,7 @@ Stalwart — and then Hmelj can read it.
 <li><strong>Calendar invitations</strong> — Accept / Tentative / Decline, with or without a reply</li>
 <li><strong>Read receipts</strong> — asked for, and answered, on your terms</li>
 <li><strong>Auto mark-as-read</strong> — immediately, after a delay, only via the icon, or never</li>
-<li><strong>Print, View headers, Save as EML, Open in a new view</strong></li>
+<li><strong>Print, View headers, Download (EML), Open in a new view</strong></li>
 </ul>
 </div>
 
@@ -2109,6 +2109,7 @@ what <code>ATTACHMENT_CACHE_MB</code> exists for — see
 <li><strong>Mark as read / unread</strong></li>
 <li><strong>Move</strong>, and the Spam / Archive entries the account supports</li>
 <li><strong>Search in message</strong></li>
+<li><strong>Download</strong> — the message as an <code>.eml</code> file, exactly as it arrived</li>
 <li><strong>View headers</strong> — the full header block, copyable, and <strong>Save as EML</strong> next to it</li>
 <li><strong>Print</strong></li>
 <li><strong>Open in new view</strong> (desktop only)</li>
@@ -4204,6 +4205,20 @@ over plain HTTP on a LAN address will not offer to install.
 <p>
   A message whose body was not saved — older than the limit, or dropped to stay under the
   storage cap — says so plainly when you open it, and opens normally once you are back.
+</p>
+
+<h2 id="offline-first">Saved mail comes first</h2>
+<p>
+  The same copy is used while you are online. A folder, a message or a conversation that
+  is saved on this device is on screen at once, and the server is asked at the same time:
+  the refresh button turns until it has answered, and whatever differs is then brought in
+  line. A slow server no longer keeps you waiting for mail you already have. Drafts and
+  searches always wait for the server.
+</p>
+<p>
+  Opening the app works the same way: when the server has not answered within a moment, the
+  app starts with the accounts, folders and settings saved here. Right after signing in it
+  always waits, so that nobody sees what somebody else left on the device.
 </p>
 
 <h2 id="offline-all">Saving all of an account's mail</h2>

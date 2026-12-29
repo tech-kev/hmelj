@@ -10,7 +10,7 @@
 //    exist. What this branch contributes is the SIGNAL — the X-Hmelj-Offline
 //    503 below is how api.js tells "nothing answered" from "the server said no",
 //    and it is what makes it reach for the offline store.
-const VERSION = 'hmelj-202612271100';
+const VERSION = 'hmelj-202612292355';
 const SHELL = [
   '/',
   '/index.html',
@@ -28,6 +28,7 @@ const SHELL = [
   '/js/listSort.js',
   '/js/settingLimits.js',
   '/js/offlineDb.js',
+  '/js/ownWrites.js',
   '/js/offline.js',
   '/js/offlineAll.js',
   '/js/outbox.js',
@@ -125,6 +126,9 @@ const SHELL = [
 // the app shell, so an update must not throw it away with the old one.
 const PUSH_STATE = 'hmelj-push-state';
 
+const NAVIGATE_PATIENCE_MS = 1500;
+const PAGES = ['/', '/index.html', '/message.html', '/login.html'];
+
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -193,15 +197,37 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Shell & static: network-first with cache fallback.
+  // The way back from a login elsewhere (OIDC, a mailbox's own sign-in) carries a
+  // one-time code: only the server can answer it, never a copy of the last one.
+  if (/^\/(auth|oauth)\//.test(url.pathname)) return;
+
+  // Shell & static: network-first with cache fallback. A page is kept under its
+  // path alone: what follows the "?" says where to go, not which page it is.
+  const page = PAGES.includes(url.pathname);
+  const asked = fetch(e.request).then((res) => {
+    if (res.ok && (page || e.request.mode !== 'navigate')) {
+      const copy = res.clone();
+      e.waitUntil(caches.open(VERSION).then((c) => c.put(page ? url.pathname : e.request, copy)).catch(() => {}));
+    }
+    return res;
+  });
+  asked.catch(() => {}); // it may fail after the copy was handed out
+  if (e.request.mode === 'navigate') e.waitUntil(asked.catch(() => {}));
   e.respondWith((async () => {
-    try {
-      const res = await fetch(e.request);
-      if (res.ok) {
-        const copy = res.clone();
-        caches.open(VERSION).then((c) => c.put(e.request, copy));
-        return res;
+    // The page itself, from a server that is there but takes its time: the copy
+    // of last time. Only for the page, whose scripts carry their version and are
+    // in the browser's own cache already — anything else has nothing to tell an
+    // old file from a new one by.
+    if (page && e.request.mode === 'navigate') {
+      const slow = new Promise((resolve) => setTimeout(resolve, NAVIGATE_PATIENCE_MS));
+      if (!await Promise.race([asked, slow]).catch(() => true)) {
+        const copy = await (await caches.open(VERSION)).match(url.pathname);
+        if (copy) return copy;
       }
+    }
+    try {
+      const res = await asked;
+      if (res.ok) return res;
       // A proxy's error page is not the application. Serving it would replace a
       // working offline app with somebody else's "this site is down" screen —
       // which is exactly what happened. Fall through to the cache instead.

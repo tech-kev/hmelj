@@ -180,7 +180,7 @@ app.use(express.json({ limit: '50mb' })); // attachments come base64 in JSON
  * file changes the URL, and a URL that has never been requested cannot be
  * stale — in the browser cache, in a service worker, or in a proxy.
  *
- * The stamp is the newest mtime among public/js and public/css, cached for a
+ * The stamp is the newest mtime among public/js, css and i18n, cached for a
  * few seconds so this costs one stat sweep per burst of requests rather than
  * one per file.
  */
@@ -190,7 +190,7 @@ let assetStamp = { value: '0', at: 0 };
 function currentAssetStamp() {
   if (Date.now() - assetStamp.at < 5000) return assetStamp.value;
   let newest = 0;
-  for (const dir of ['js', 'css']) {
+  for (const dir of ['js', 'css', 'i18n']) {
     let names = [];
     try { names = fs.readdirSync(path.join(PUBLIC_DIR, dir)); } catch { continue; }
     for (const n of names) {
@@ -289,7 +289,7 @@ app.get('/manifest.webmanifest', (req, res) => {
  */
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   setHeaders(res, filePath) {
-    if (res.req?.query?.v && /[/\\](?:js|css)[/\\]/.test(filePath)) {
+    if (res.req?.query?.v && /[/\\](?:js|css|i18n)[/\\]/.test(filePath)) {
       res.set('Cache-Control', 'public, max-age=31536000, immutable');
     }
     // public/images — the app's own icon set (see app.js#iconHtml). These are

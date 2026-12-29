@@ -82,6 +82,7 @@ const API = {
    *  each one as it arrives; what is returned is the last, complete one. `signal`
    *  calls the request off, at the server as well. */
   async _req(method, url, body, { background = false, timeoutMs = 0, keepalive = false, signal = null, onPartial = null } = {}) {
+    const asked = Date.now();
     if (!background) API.lastUserRequestAt = Date.now();
     // A background request that hangs holds one of the browser's handful of
     // connections to this host — and the SSE stream is already holding another.
@@ -148,7 +149,7 @@ const API = {
     // Saving the settings answers with all of them, so it replaces the offline copy
     // as well: without that, a language chosen today was the old one again as soon
     // as the app was next opened without a connection.
-    if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data);
+    if (method === 'GET' || (method === 'PUT' && url === '/api/settings')) window.Offline?.remember?.(url, data, asked);
     if (!background) API._learnUidv(data);
     return data;
   },
@@ -256,9 +257,13 @@ const API = {
   async _write(type, account, payload, run, { queueOnFailure = true } = {}) {
     const meta = { account, payload };
     if (window.Outbox?.shouldQueue?.()) return window.Outbox.enqueue(type, meta);
+    const settle = window.OwnWrites?.begin(type, account, payload);
     try {
-      return await run();
+      const r = await run();
+      settle?.(true);
+      return r;
     } catch (e) {
+      settle?.(false);
       if (queueOnFailure && e?.offline && window.Outbox?.isReady?.() && !window.Outbox.isReplaying()) {
         return window.Outbox.enqueue(type, meta);
       }
@@ -266,8 +271,63 @@ const API = {
     }
   },
 
-  // `opts` is only ever passed by the offline prefetcher — {background, timeoutMs}.
-  get: (u, opts) => API._req('GET', u, undefined, opts),
+  /** A write the queue does not take, remembered for the saved lists (ownWrites.js).
+   *  Without a `type` (a dry run) it changes nothing, and nothing is remembered. */
+  async _noting(type, account, payload, run) {
+    const settle = type && window.OwnWrites?.begin(type, account, payload);
+    try { const r = await run(); if (settle) settle(true); return r; } catch (e) { if (settle) settle(false); throw e; }
+  },
+
+  // `opts` is only ever passed by the offline prefetcher — {background, timeoutMs} —
+  // and by whoever asks for the copy on this device alone: {saved: true}.
+  get: (u, opts) => {
+    if (opts?.saved) return API._peek(u);
+    if (API._start?.covers(u) && !opts?.background) return API._getInTime(u, opts);
+    return API._req('GET', u, undefined, opts);
+  },
+
+  /* ----- a start that does not wait -----
+   * Opening the app takes a dozen answers, one after the other, and a server that
+   * is busy with something else for a few seconds held up every one of them. Until
+   * `until`, what `covers(url)` names is answered by the server as always; after
+   * that by the copy saved here, if there is one. The server is still asked, and
+   * `onLate(url)` is told when its answer turned out different. */
+  _start: null,
+  hurry(until, covers, onLate) { API._start = { until, covers, onLate, saved: new Set() }; },
+  calm() { API._start = null; },
+  async _getInTime(url, opts) {
+    const start = API._start;
+    const fresh = API._req('GET', url, undefined, opts);
+    fresh.catch(() => {}); // it may fail long after the copy was handed out
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, Math.max(0, start.until - Date.now()), API); });
+    if (await Promise.race([fresh, late]).finally(() => clearTimeout(timer)) !== API) return fresh;
+    const copy = await window.Offline?.recall?.(url);
+    // No mailbox at all would open the form for the first one.
+    if (!copy || (url === '/api/accounts' && !copy.length)) return fresh;
+    if (!Array.isArray(copy)) delete copy._cachedAt;
+    start.saved.add(url);
+    const was = JSON.stringify(copy);
+    fresh.then((data) => {
+      if (!Array.isArray(data)) data = { ...data, _cachedAt: undefined }; // no server after all: the same copy again
+      if (JSON.stringify(data) !== was) start.onLate(url);
+    }).catch(() => {});
+    return copy;
+  },
+  /** The saved copy, or null. A list from an earlier numbering of its folder is
+   *  none: its uids are other messages now. */
+  async _peek(url) {
+    const hit = await window.Offline?.peek?.(url);
+    if (!hit) return null;
+    for (const [account, folders] of Object.entries(hit.uidv && typeof hit.uidv === 'object' ? hit.uidv : {})) {
+      for (const [folder, value] of Object.entries(folders)) {
+        const known = API._uidv.get(account + '\0' + folder);
+        if (known && known !== value) return null;
+      }
+    }
+    API._learnUidv(hit); // an action on one of its rows names the numbering it is from
+    return hit;
+  },
   put: (u, b) => API._req('PUT', u, b),
   post: (u, b, opts) => API._req('POST', u, b, opts),
   del: (u) => API._req('DELETE', u),
@@ -312,8 +372,9 @@ const API = {
   // different one, so falling back to API.account sends the request with no
   // account at all and the server answers "No mail account selected".
   snooze: (folder, uids, wakeAt, addCalendar = false, accountId, calendarId = null, envelope = null, uidv = API.uidvOf(folder, accountId)) =>
-    API.post(API._acct(`/api/messages/${encodeURIComponent(folder)}/snooze`, accountId),
-      { uids, wakeAt, addCalendar, calendarId, envelope, uidv }),
+    API._noting('snooze', API._acctId(accountId), { folder, uids },
+      () => API.post(API._acct(`/api/messages/${encodeURIComponent(folder)}/snooze`, accountId),
+        { uids, wakeAt, addCalendar, calendarId, envelope, uidv })),
   snoozed: () => API.get('/api/snoozed'),
   // `undo`: it was only just snoozed, and goes back to exactly where it was.
   wakeSnoozed: (id, { undo = false } = {}) => API.post(`/api/snoozed/${encodeURIComponent(id)}/wake`, { undo }),
@@ -539,9 +600,10 @@ const API = {
   patchCustomHoliday: (id, patch) => API._req('PATCH', '/api/holidays/custom/' + encodeURIComponent(id), patch),
   deleteCustomHoliday: (id) => API.del('/api/holidays/custom/' + encodeURIComponent(id)),
   // `filterIds`: only these of the enabled filters; without it, all of them.
-  runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds }),
+  runFilters: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds })
+    .then((r) => { if (r.matched) window.OwnWrites?.begin('job', API._acctId(accountId), { folders: [folder] })(true); return r; }),
   /** Over every message of the folder: a background task (js/tasks.js). */
-  runFiltersOverAll: (folder, accountId, filterIds) => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds, all: true }),
+  runFiltersOverAll: (folder, accountId, filterIds) => API._noting('job', API._acctId(accountId), { folders: [folder] }, () => API.post(API._acct('/api/filters/run', accountId), { folder, filterIds, all: true })),
 
   // Not account-scoped (see cache.js#suggestWord — one word index per Hmelj
   // login user, across every account) — no ?account= needed.
@@ -551,17 +613,17 @@ const API = {
   /** "Archive before…" — `dryRun` answers only how many would move, which is
    *  what the confirmation names before anything is touched. */
   archiveBefore: (path, before, { dryRun = false, background = false, accountId } = {}) =>
-    API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background }),
+    API._noting(!dryRun && 'job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/archive-before', accountId), { before, dryRun, background })),
   createFolder: (path, accountId) => API.post(API._acct('/api/folders', accountId), { path }),
   deleteFolder: (path, accountId, { subfolders = false } = {}) => API.del(API._acct('/api/folders/' + encodeURIComponent(path) + (subfolders ? '?subfolders=1' : ''), accountId)),
   /** {total, unseen}, from the mail server itself. */
   folderStatus: (path, accountId) => API.get(API._acct('/api/folders/' + encodeURIComponent(path) + '/status', accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
   /** Answers with a background task (see jobs below), not with the result. */
-  emptyFolder: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true }),
-  markFolderRead: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId)),
-  markAccountRead: (accountId) => API.post(API._acct('/api/account/mark-read', accountId)),
-  markAllAccountsRead: () => API.post('/api/unified/mark-read'),
+  emptyFolder: (path, accountId) => API._noting('job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true })),
+  markFolderRead: (path, accountId) => API._noting('job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId))),
+  markAccountRead: (accountId) => API._noting('job', API._acctId(accountId), {}, () => API.post(API._acct('/api/account/mark-read', accountId))),
+  markAllAccountsRead: () => API._noting('job', '', {}, () => API.post('/api/unified/mark-read')),
   syncFolderNow: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/sync-now', accountId)),
   syncAccountNow: (accountId) => API.post(API._acct('/api/sync-now', accountId)),
 
@@ -573,12 +635,12 @@ const API = {
   anSenders: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/senders?sort=' + encodeURIComponent(sort || 'bytes') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 100) + '&offset=' + (offset || 0), accountId)),
   anLargest: (accountId, sort, dir, limit, offset) => API.get(API._acct('/api/analytics/largest?sort=' + encodeURIComponent(sort || 'size') + '&dir=' + encodeURIComponent(dir || 'desc') + '&limit=' + (limit || 200) + '&offset=' + (offset || 0), accountId)),
   anQuery: (accountId, body) => API.post(API._acct('/api/analytics/query?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
-  anDelete: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
+  anDelete: (accountId, body) => API._noting(!body?.dryRun && 'job', API._acctId(accountId), {}, () => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body)),
   // Each of these three answers a dryRun with numbers, and otherwise with the
   // background task it started.
-  anDeleteJob: (accountId, body) => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), { ...body, background: true }),
-  anArchive: (accountId, body) => API.post(API._acct('/api/analytics/archive?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body),
-  anUnsubscribe: (accountId, body) => API.post(API._acct('/api/analytics/unsubscribe', accountId), body),
+  anDeleteJob: (accountId, body) => API._noting(!body?.dryRun && 'job', API._acctId(accountId), {}, () => API.post(API._acct('/api/analytics/delete?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), { ...body, background: true })),
+  anArchive: (accountId, body) => API._noting(!body?.dryRun && 'job', API._acctId(accountId), {}, () => API.post(API._acct('/api/analytics/archive?' + API._searchZone(new URLSearchParams(), body?.filter?.q), accountId), body)),
+  anUnsubscribe: (accountId, body) => API._noting(!body?.dryRun && 'job', API._acctId(accountId), {}, () => API.post(API._acct('/api/analytics/unsubscribe', accountId), body)),
   anSubscriptionMethods: (accountId) => API.post(API._acct('/api/analytics/subscriptions/methods', accountId)),
   anClear: (accountId) => API.post(API._acct('/api/analytics/clear', accountId)),
   anSubscriptions: (accountId) => API.get(API._acct('/api/analytics/subscriptions', accountId)),
@@ -589,7 +651,8 @@ const API = {
   jobs: () => API.get('/api/jobs'),
   job: (id) => API.get('/api/jobs/' + encodeURIComponent(id)),
   /** { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove } */
-  startJob: (accountId, body) => API.post(API._acct('/api/jobs', accountId), body),
+  startJob: (accountId, body) => API._noting('job', API._acctId(accountId), { folders: (body.groups || []).map((g) => g.folder) },
+    () => API.post(API._acct('/api/jobs', accountId), body)),
   jobCancel: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/cancel'),
   jobRetry: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/retry'),
   jobUndo: (id) => API.post('/api/jobs/' + encodeURIComponent(id) + '/undo'),
@@ -624,12 +687,12 @@ const API = {
   trustedSenders: () => API.get('/api/trusted-senders'),
   trustSender: (address) => API.post('/api/trusted-senders', { address }),
   untrustSender: (address) => API.del('/api/trusted-senders/' + encodeURIComponent(address)),
-  message: (folder, uid, allowImages, accountId) =>
-    API.get(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + (allowImages ? '?allowImages=1' : ''), accountId)),
+  message: (folder, uid, allowImages, accountId, opts) =>
+    API.get(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + (allowImages ? '?allowImages=1' : ''), accountId), opts),
   /** Every message of one conversation, oldest first (envelopes only — bodies
    *  are fetched per message, on expand, through API.message). */
-  thread: (threadId, folder, accountId) =>
-    API.get(API._acct('/api/thread/' + encodeURIComponent(threadId) + '?folder=' + encodeURIComponent(folder), accountId)),
+  thread: (threadId, folder, accountId, opts) =>
+    API.get(API._acct('/api/thread/' + encodeURIComponent(threadId) + '?folder=' + encodeURIComponent(folder), accountId), opts),
   /** Unsubscribes from the newsletter a message came from. The server decides
    *  HOW from the message's own headers — see /api/message/:folder/:uid/unsubscribe. */
   unsubscribe: (folder, uid, accountId) =>

@@ -14,7 +14,7 @@ let failed = 0;
 const check = (ok, name, extra) => { console.log(`${ok ? '  ok ' : 'FAIL '} ${name}${ok || extra === undefined ? '' : ` — ${JSON.stringify(extra)}`}`); if (!ok) failed++; };
 const until = async (fn, what, ms = 90000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) { const r = await fn(); if (r) return r; } throw new Error(`waited in vain: ${what}`); };
 
-const SCRIPTS = ['settingLimits', 'searchSyntax', 'listSort', 'offlineDb', 'offline', 'api', 'offlineAll'].map((n) => [n, fs.readFileSync(path.join(REPO, 'public/js', `${n}.js`), 'utf8')]);
+const SCRIPTS = ['settingLimits', 'searchSyntax', 'listSort', 'offlineDb', 'ownWrites', 'offline', 'api', 'offlineAll'].map((n) => [n, fs.readFileSync(path.join(REPO, 'public/js', `${n}.js`), 'utf8')]);
 /** One opened app. The same `idb` again is the same device after a restart. */
 function open(idb, answer, settings = {}) {
   const storage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };

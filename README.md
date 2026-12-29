@@ -111,7 +111,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Tell the name check it is wrong** — a ticketing system that sends as *Name Surname &lt;service-desk@firma.si&gt;* is character for character the shape the spoofed-name warning exists to catch. **This sender is fine** adds that address to an allowlist and the warning stops, for that address only
 - **Calendar invitations** — accept, tentative or decline, with or without a reply; the answer puts the event in your calendar or takes it out, and the organiser's later changes and cancellations follow on their own. An invitation you have not answered is never added by itself
 - **Read receipts** — asked for and answered on your terms, never automatically
-- **Print · View headers · Save as EML · Open in a new view**
+- **Print · View headers · Download (EML) · Open in a new view**
 
 ### Composing
 - **Rich HTML or plain text**, multiple **identities**, and **several signatures per identity** — pick which one a message uses while writing it
@@ -183,7 +183,7 @@ over this connection, and installing it as a PWA requires HTTPS.
 - **Storage page** — what the server's own cache holds, by category and per account, with safe prunes for cached bodies and analytics
 - **Instant cross-device sync** over Server-Sent Events
 - **Export everything** — settings, identities, filters, saved searches, templates, contacts, contact groups and local calendars as one zip; mail as streamed mbox, one folder at a time, in the format Thunderbird imports
-- **Works offline** — the mail you have read stays readable with no connection, and anything you do to it queues in an Outbox and goes out when the connection is back. Settings › Offline can save **all messages of an account** on the device
+- **Works offline** — the mail you have read stays readable with no connection, and anything you do to it queues in an Outbox and goes out when the connection is back. Settings › Offline can save **all messages of an account** on the device. Online, saved mail is on screen at once and brought in line when the server answers
 - **PWA** install on desktop and mobile, plus a native Android APK
 - **English and Slovenščina**
 
