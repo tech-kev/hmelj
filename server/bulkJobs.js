@@ -109,6 +109,9 @@ const SEEN = '\\Seen', FLAGGED = '\\Flagged';
 export function overlayList(body, scope = {}) {
   if (!body?.messages?.length && !body?.total) return body;
   if (![...pending.values()].some((m) => m.size) && ![...pendingFolders.values()].some((m) => m.size)) return body;
+  // Archived from Gmail's All Mail, a message stays in that list (`stays`), except
+  // where it shows only what is not archived yet.
+  const leaves = (h) => !!h?.gone && (!h.stays || !!scope.unarchived);
   let gone = 0;
   const messages = [];
   for (const m of body.messages || []) {
@@ -121,7 +124,7 @@ export function overlayList(body, scope = {}) {
     const held = uids.map((u) => box.get(cache.uidKey(u)));
     // A conversation goes only when all of it here goes; with part of it left,
     // the row stands for that part.
-    if (held.every((h) => h?.gone)) { gone += uids.length; continue; }
+    if (held.every(leaves)) { gone += uids.length; continue; }
     if (held.every((h) => h && !h.gone)) {
       const next = { ...m };
       if (held.every((h) => h.add?.includes(SEEN))) { next.seen = true; if (m.threadUids) next.threadUnseen = 0; }
@@ -140,13 +143,13 @@ export function overlayList(body, scope = {}) {
   if (scope.folders) {
     const whole = pendingFolders.get(scope.accountId);
     all = (body.messages || []).filter((m) => whole?.has(m.folder)).length;
-    for (const f of scope.folders) if (!whole?.has(f)) for (const h of pending.get(scope.accountId)?.get(f)?.values() || []) if (h.gone) all++;
+    for (const f of scope.folders) if (!whole?.has(f)) for (const h of pending.get(scope.accountId)?.get(f)?.values() || []) if (leaves(h)) all++;
   } else if (scope.folder) {
     all = pendingFolders.get(scope.accountId)?.has(scope.folder) ? body.total
-      : [...(pending.get(scope.accountId)?.get(scope.folder)?.values() || [])].filter((h) => h.gone).length;
+      : [...(pending.get(scope.accountId)?.get(scope.folder)?.values() || [])].filter(leaves).length;
   } else {
     all = 0;
-    for (const folders of pending.values()) for (const m of folders.values()) for (const h of m.values()) if (h.gone) all++;
+    for (const folders of pending.values()) for (const m of folders.values()) for (const h of m.values()) if (leaves(h)) all++;
   }
   const before = (Number(body.page || 1) - 1) * Number(body.pageSize || 0);
   return { ...body, messages, total: Math.max(before + messages.filter((m) => !m.returned?.top).length, (body.total || 0) - all), pending: gone };
@@ -271,7 +274,9 @@ async function recover(ctx, key) {
   const { op, folder, dest, messages } = intent;
   const n = await inFolder(ctx, intent, async ({ ownerKey }) => {
     const here = await imap.describeMessages(folder, messages.map(([u]) => u));
-    const missing = messages.filter(([u]) => !here.has(u));
+    // Nothing leaves Gmail's All Mail by being archived: there only the other side tells.
+    const stays = op === 'move' && config.cacheEnabled && cache.staysInAllMail(ownerKey, ctx.job.accountId, folder, dest);
+    const missing = stays ? messages : messages.filter(([u]) => !here.has(u));
     if (!missing.length) return 0;
     const arrived = await imap.arrivedSince(dest, intent.from);
     const destUidv = uidValidity.current(ownerKey, ctx.job.accountId, dest);
@@ -283,6 +288,7 @@ async function recover(ctx, key) {
     for (const [uid, mark] of missing) { const at = byMark.get(mark)?.shift(); if (at !== undefined) uidMap[uid] = at; }
     const uids = missing.map(([u]) => u).filter((u) => uidMap[u] !== undefined);
     if (!uids.length) return 0;
+    if (stays) ctx.recovered = new Set([...ctx.recovered || [], ...uids.map((u) => `${folder}\n${u}`)]);
     await unreadAgain(dest, intent.restore, uidMap);
     const chunk = { op, folder, uids, target: dest, index: intent.index };
     const result = mirrorChunk(chunk, { action: 'moved', destination: dest, uidMap, validity: destUidv });
@@ -384,7 +390,10 @@ async function archiveChunk(ctx, chunk, i, lost) {
   };
   let error = null, moves = [];
   try {
-    moves = await inFolder(ctx, chunk, () => archiveRules.file(chunk.folder, chunk.uids, chunk.target, move, { lost, stopped: () => ctx.cancelled }));
+    moves = await inFolder(ctx, chunk, () => archiveRules.file(chunk.folder, chunk.uids, chunk.target, move, {
+      lost, stopped: () => ctx.cancelled, // What this job had archived itself before it was cut off is not among them.
+      onAlready: (list) => { ctx.state.already = (ctx.state.already || 0) + list.filter((u) => !ctx.recovered?.has(`${chunk.folder}\n${u}`)).length; },
+    }));
   } catch (e) { error = e; }
   for (const { key, part, result } of parts) {
     if (!result) continue;
@@ -429,7 +438,7 @@ const groupsOf = (job) => {
 
 jobs.register('mail', {
   summary: ({ state }) => ({
-    errors: state.errors || [], cancelling: !!state.cancelling,
+    errors: state.errors || [], cancelling: !!state.cancelling, already: state.already || 0,
     undoable: state.undone ? 0 : (state.undo || 0), undone: !!state.undone,
   }),
 
@@ -442,7 +451,9 @@ jobs.register('mail', {
     }
     const chunks = chunksOf(groups, job.payload);
     const left = [...(job.state.redo || []), ...chunks.keys()].filter((i, n) => n < (job.state.redo?.length || 0) || i >= (job.state.cursor || 0));
-    for (const i of left) hold(job.accountId, job.id, chunks[i].folder, chunks[i].uids, op === 'flags' ? { add, remove } : { gone: true });
+    const ownerKey = jobs.accessFor(job.userId, job.accountId)?.ownerKey;
+    const stays = (c) => op === 'move' && config.cacheEnabled && cache.staysInAllMail(ownerKey, job.accountId, c.folder, c.target);
+    for (const i of left) hold(job.accountId, job.id, chunks[i].folder, chunks[i].uids, op === 'flags' ? { add, remove } : { gone: true, stays: stays(chunks[i]) });
   },
 
   onSettled(job) {

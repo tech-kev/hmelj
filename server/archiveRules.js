@@ -147,6 +147,28 @@ async function flag(folder, { uids, add, remove, messages }) {
 }
 
 /**
+ * Gmail's All Mail also holds what is in the Archive already. Archiving that once more
+ * only gave it a second label there. Asked of the server, since a label may have been
+ * changed elsewhere a moment ago. Returns the uids that are not in the Archive.
+ */
+async function withoutArchived(folder, uids, home) {
+  const { userKey: uKey, accountId } = currentUser();
+  const row = config.cacheEnabled && cache.getFolders(uKey, accountId).find((f) => f.path === folder);
+  if (row?.specialUse !== '\\All') return uids;
+  let rows;
+  try { rows = await imap.fetchLabels(folder, uids); }
+  catch (e) {
+    if (e.renumbered) throw e;
+    alog.warn(`${folder}: could not read the labels:`, e.message);
+  }
+  if (!rows) return uids;
+  if (cache.labelledFolder(accountId)?.path === folder) cache.setLabels(uKey, accountId, folder, rows);
+  const inside = (path) => isInArchive({ path, delimiter: row.delimiter }, { archiveFolder: home });
+  const there = new Set(rows.filter((r) => r.labels.some(inside)).map((r) => cache.uidKey(r.uid)));
+  return uids.filter((u) => !there.has(cache.uidKey(u)));
+}
+
+/**
  * Archives messages of one folder, each to where the filters want it. In the
  * account's context.
  *
@@ -155,13 +177,17 @@ async function flag(folder, { uids, add, remove, messages }) {
  * landed (filters.js#noteFiled) before that folder is read again, or the filters
  * for new mail take them for new. A filter's folder that refuses is replaced by
  * the Archive, and remembered in `lost` for the caller's next batch. `stopped`
- * says that the caller has given up, rather than the folder.
+ * says that the caller has given up, rather than the folder. `onAlready` is told which
+ * were in the Archive before and stay as they are.
  *
  * Returns the moves: [{ target, uids, uidMap, validity, restore }], `restore`
  * being the flags an undo takes back.
  */
-export async function file(folder, uids, home, move, { lost = new Set(), stopped = () => false } = {}) {
+export async function file(folder, all, home, move, { lost = new Set(), stopped = () => false, onAlready = null } = {}) {
   const moves = [];
+  const uids = await withoutArchived(folder, all, home);
+  if (uids.length < all.length) { const left = new Set(uids); onAlready?.(all.filter((u) => !left.has(u))); }
+  if (!uids.length) return moves;
   for (const g of await plan(folder, uids, home, lost)) {
     const restore = await flag(folder, g);
     let { target } = g, res;

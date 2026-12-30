@@ -42,7 +42,7 @@ const Tasks = (() => {
     return f ? folderPathLabel(f, list) : box(path);
   };
   /** Archived out of a search: what was in the Archive before (app.js#inArchiveText). */
-  const already = (job) => (job.params?.already ? inArchiveText(job.params.already) : '');
+  const already = (job) => { const n = (job.params?.already || 0) + (job.already || 0); return n ? inArchiveText(n) : ''; };
   const isUnread = (p) => (p.remove || []).includes('\\Seen');
   function title(job) {
     const p = job.params || {};

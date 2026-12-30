@@ -35,6 +35,25 @@ ok(left(ALL) === '1', 'endgültig gelöscht: weg', left(ALL));
 cache.removeMessages(U, A, 'INBOX', [1], { target: 'Archiv/IFTTT' });
 ok(left('INBOX') === '2,3,4', 'aus einem gewöhnlichen Ordner verschoben: dort weg', left('INBOX'));
 
+console.log('\nLabels');
+const labelsAt = () => cache.indexState(U, A, ALL).labels_at;
+const at = (uid) => cache.archivedIn(U, A, ALL, [uid], 'Archiv').get(cache.uidKey(uid)) || null;
+cache.indexAdd(U, A, ALL, '\\All', [5, 6, 7].map((n) => ({ ...mail(n), messageId: `<${n}@x>` })), Date.now());
+cache.setLabels(U, A, ALL, [{ uid: 5, labels: ['Archiv/IFTTT'] }]);
+cache.removeMessages(U, A, ALL, [5, 6], { target: 'Archiv' });
+ok(at(5)?.length === 2, 'solange noch gelesen wird: Gelesenes wird nachgeführt', JSON.stringify(at(5)));
+ok(at(6) === null && cache.unlabelled(U, A, ALL).map(String).includes('6'), 'noch nicht Gelesenes bleibt offen, statt nur ein Label zu kennen');
+cache.setLabels(U, A, ALL, [{ uid: 1, labels: [] }, { uid: 6, labels: ['Archiv/IFTTT'] }, { uid: 7, labels: [] }]);
+ok(cache.unlabelled(U, A, ALL).length === 0, 'eine Mail ohne Label gilt als gelesen');
+cache.indexSetState(U, A, ALL, { labels_at: 1000 });
+cache.removeMessages(U, A, ALL, [7], { target: 'Archiv/IFTTT' });
+ok(at(7)?.[0] === 'Archiv/IFTTT' && labelsAt() === 1000, 'archiviert: steht sofort da, und nichts ist neu zu lesen');
+cache.removeMessages(U, A, 'Archiv/IFTTT', [77], { target: 'INBOX' });
+ok(labelsAt() === 0 && cache.labelledFolder(A)?.path === ALL, 'aus einem Ordner, den hier niemand kennt: alles neu lesen, der Filter bleibt');
+cache.indexSetState(U, A, ALL, { labels_at: 1000 });
+cache.removeFolder(U, A, 'Archiv/IFTTT');
+ok(labelsAt() === 0, 'ein Ordner ist weg: ebenso');
+
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

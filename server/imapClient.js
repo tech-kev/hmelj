@@ -1,4 +1,5 @@
 import { ImapFlow } from 'imapflow';
+import imapTools from 'imapflow/lib/tools.js';
 import { simpleParser } from 'mailparser';
 import { config } from './config.js';
 import { store } from './store.js';
@@ -1180,6 +1181,23 @@ export async function refreshFlags(path, uids) {
         answered: msg.flags?.has('\\Answered') || false,
         forwarded: hasKeyword(msg.flags, '$Forwarded'),
         deleted: msg.flags?.has('\\Deleted') || false,
+      });
+    }
+    return rows;
+  }, true, GIVEN);
+}
+
+/** Gmail's labels of these messages, [{ uid, labels: [path…] }], or null where the server
+ *  has none. As folder paths, but the special ones by Gmail's own names ("\\Inbox"). */
+export async function fetchLabels(path, uids) {
+  return withMailbox(path, async (c) => {
+    if (!c.capabilities.has('X-GM-EXT-1')) return null;
+    const rows = [];
+    if (uids.length) {
+      await changing(c, async () => {
+        for await (const msg of c.fetch(uids, { uid: true, labels: true }, { uid: true })) {
+          rows.push({ uid: msg.uid, labels: [...msg.labels || []].map((l) => imapTools.decodePath(c, l)) });
+        }
       });
     }
     return rows;

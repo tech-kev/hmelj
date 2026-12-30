@@ -222,6 +222,10 @@ const API = {
     return !(res.headers.get('Content-Type') || '').includes('json');
   },
 
+  /** Marks a write that takes nothing out of its folder (app.js#staysInAllMail), so
+   *  that no copy on this device hides the messages meanwhile. */
+  _stays: (folder, accountId, target) => (window.staysInAllMail?.(folder, API._acctId(accountId), target) ? { stays: true } : {}),
+
   /** The resolved account for a call — the explicit argument if there is one,
    *  otherwise the ambient one. Same rule as _acct, factored out because the
    *  outbox needs the ANSWER (to key a queued action by account) rather than a
@@ -675,6 +679,7 @@ const API = {
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
     if (opts.sub) q.set('sub', '1'); // with its subfolders
+    if (opts.unarchived) q.set('unarchived', '1'); // of Gmail's All Mail, what is not in the Archive
     API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId), opts.live);
@@ -738,7 +743,7 @@ const API = {
     'flags', API._acctId(accountId), { folder, uids, add, remove, uidv },
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/flags', accountId), { uids, add, remove, uidv })),
   move: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
-    'move', API._acctId(accountId), { folder, uids, target, uidv },
+    'move', API._acctId(accountId), { folder, uids, target, uidv, ...API._stays(folder, accountId, target) },
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/move', accountId), { uids, target, uidv })),
   copy: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
     'copy', API._acctId(accountId), { folder, uids, target, uidv },
@@ -758,7 +763,7 @@ const API = {
   applyInvitation: (folder, uid, accountId) =>
     API.post(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + '/invitation/apply', accountId), {}),
   refile: (folder, uids, box, revert, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
-    'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert, uidv },
+    'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert, uidv, ...(box === 'archive' ? API._stays(folder, accountId) : {}) },
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert, uidv })),
   // Queued rather than failed when there is no server: the composed message is
   // kept whole (recipients, body, attachments) and goes out on reconnect. The

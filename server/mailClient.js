@@ -84,6 +84,8 @@ export const listNewMessages = (...a) => client().listNewMessages(...a);
 export const fetchListHeaders = async (...a) => client().fetchListHeaders?.(...a) ?? new Map();
 export const getEnvelopes = (...a) => client().getEnvelopes(...a);
 export const refreshFlags = (...a) => client().refreshFlags(...a);
+// Gmail over IMAP only; null: this account has no labels.
+export const fetchLabels = async (...a) => client().fetchLabels?.(...a) ?? null;
 export const scanMessages = (...a) => client().scanMessages(...a);
 export const getMessageSource = (...a) => client().getMessageSource(...a);
 export const getMessageHeaders = (...a) => client().getMessageHeaders(...a);

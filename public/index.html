@@ -294,6 +294,8 @@
             <button type="button" class="list-chip" id="btn-unread-only" aria-pressed="false">Unread</button>
             <button type="button" class="list-chip" id="btn-starred-only" aria-pressed="false">Starred</button>
             <button type="button" class="list-chip" id="btn-attach-only" aria-pressed="false">With attachment</button>
+            <!-- Only in Gmail's All Mail, which never gets shorter by archiving. -->
+            <button type="button" class="list-chip" id="btn-unarchived-only" aria-pressed="false" title="Only the messages that are not in the Archive yet" hidden>Not archived</button>
             <!-- Not one of the filters beside it: it adds mail, and stays on with any of them. -->
             <button type="button" class="list-chip chip-sub" id="btn-subfolders" aria-pressed="false" title="Also show the messages of all subfolders" hidden><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>With subfolders</span></button>
           </div>

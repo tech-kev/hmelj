@@ -97,6 +97,8 @@ const Outbox = (() => {
         // Junk/Archive setting) — nothing here needs to model the destination,
         // because the destination folder's own cached listing is refreshed from
         // the server the moment the connection is back.
+        // Archived from Gmail's All Mail it stays in that list.
+        if (p.stays) break;
         for (const uid of p.uids || []) entry(keyOf(op.account, p.folder, uid)).removed = true;
         break;
       case 'returned':
@@ -171,7 +173,7 @@ const Outbox = (() => {
     // What the server recognises this message by when it arrives a second time
     // because the answer to the first got lost (POST /api/send).
     if (type === 'send') op.sendKey = uniqueId();
-    if (type === 'flags' || type === 'delete' || type === 'move' || type === 'refile') {
+    if (type === 'flags' || type === 'delete' || ((type === 'move' || type === 'refile') && !payload.stays)) {
       op.unreadDelta = await unreadDeltaFor(type, account, payload.folder, payload.uids, payload.add, payload.remove);
     }
     // One compose window (see app.js's #compose-window), so a draft autosave

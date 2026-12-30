@@ -7,6 +7,14 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.15.0 — 2026-12-30
+
+### Gmail: in All Mail, every message says where in the Archive it is. Gmail keeps every message in that folder whatever you do with it, so archiving never made the list shorter and there was no telling what had been archived already. A new filter, "Not archived", shows only the rest. Hmelj reads Gmail's labels for this once after the update; the filter appears when it has them
+
+### Gmail: archiving from All Mail leaves the message in the list and marks it, as that is what happens on the server. What is in the Archive already is skipped and counted. Before, it was put into the Archive a second time, next to the folder it was sorted into
+
+### Fixed: a message just deleted or archived could come back at the end of a short list until the mail server was done with it
+
 ## 1.14.1 — 2026-12-30
 
 ### Fixed: an archived message came back into the Inbox, and the same went for deleting, moving and marking. When Hmelj itself was held up for more than a quarter of a second while connecting to the mail server, it took the server for unreachable and undid the action. It now waits longer and tries again before it gives up

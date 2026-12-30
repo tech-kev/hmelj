@@ -50,7 +50,7 @@ const AccountSwitcher = (() => {
     if (state.currentAccount === id && state.currentFolder === 'INBOX' && !state.query && !state.savedSearchId) return;
     // The starred filter is a destination of its own in the folder sheet;
     // carried along it would make the other mailbox look all but empty.
-    if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
+    if (state.starredOnly || state.unarchivedOnly) { state.starredOnly = false; state.unarchivedOnly = false; syncFilterButtons(); }
     // The old account's mail is still on screen until the new list is here.
     // Dimmed, it does not pass for the new one's.
     const list = $('#msg-list');

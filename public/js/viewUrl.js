@@ -31,7 +31,7 @@ const ViewUrl = (() => {
   };
   const FIXED_NAME = Object.fromEntries(Object.entries(FIXED).map(([name, path]) => [path, name]));
   const isFixed = (folder) => Object.hasOwn(FIXED_NAME, folder);
-  const FILTERS = ['unread', 'starred', 'attachment'];
+  const FILTERS = ['unread', 'starred', 'attachment', 'unarchived'];
   const SCOPES = ['here', 'folder-live', 'account'];
   const CAL_VIEWS = ['month', 'week', 'day', 'agenda'];
   const NAME = /^[a-z]{1,30}$/;
@@ -159,7 +159,7 @@ const ViewUrl = (() => {
     return {
       account: state.currentAccount, folder: state.currentFolder,
       filter: inCalendar() || (isFixed(state.currentFolder) && state.currentFolder !== FIXED.sent) ? null
-        : state.unreadOnly ? 'unread' : state.starredOnly ? 'starred' : state.attachOnly ? 'attachment' : null,
+        : state.unreadOnly ? 'unread' : state.starredOnly ? 'starred' : state.attachOnly ? 'attachment' : state.unarchivedOnly ? 'unarchived' : null,
       q: state.query, scope: state.searchScope, saved: state.savedSearchId,
       calendar: inCalendar() ? Calendar.where() : null,
       mail: openMail(),
@@ -195,6 +195,7 @@ const ViewUrl = (() => {
     state.unreadOnly = to.filter === 'unread';
     state.starredOnly = to.filter === 'starred';
     state.attachOnly = to.filter === 'attachment';
+    state.unarchivedOnly = to.filter === 'unarchived';
     syncFilterButtons();
     const saved = (state.savedSearches || []).find((s) => String(s.id) === to.saved && s.query === to.q);
     const at = { query: to.q, scope: to.scope, saved: saved?.id ?? null, calendar: to.calendar };

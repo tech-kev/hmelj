@@ -9,7 +9,7 @@
 // fällt eine weg, verschiebt sich alles darunter. Darum zählt nicht, welches Stück
 // zuletzt kam, sondern wie viele Zeilen da sind, und was schon da ist, wird übergangen.
 /* global $, state, Returned, rowKey, listView, messagesView, loadMessagesSeq, listRequest,
-   localList, appendRows, paintListEnd, ATTACH_FOLDER, attachMore */
+   localList, appendRows, paintListEnd, leavingRows, ATTACH_FOLDER, attachMore */
 const ListMore = (() => {
   const CHUNK = 500; // mehr gibt der Server nicht auf einmal her
   const AHEAD = 1.5; // so viele Bildschirme vor dem Ende geht es los
@@ -93,7 +93,7 @@ const ListMore = (() => {
       if (seq !== loadMessagesSeq || !ready()) return 0;
       if (!data) { failed = true; return 0; }
       if (at !== rev) continue;
-      const more = fresh(state.messages, data.messages).filter((m) => !Returned.isPinned(m));
+      const more = fresh(state.messages, data.messages).filter((m) => !Returned.isPinned(m) && !leavingRows.has(rowKey(m)));
       state.total = data.total;
       if (more.length) {
         rows = Math.max(rows, page * step);

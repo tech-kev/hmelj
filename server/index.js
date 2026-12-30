@@ -2022,8 +2022,40 @@ function shortenSubjects(messages, fallbackAccountId = null) {
  *  shows the mailbox as the running background jobs will leave it, so a mass
  *  delete's messages do not come back with the next refresh
  *  (bulkJobs.js#overlayList). */
+/** Rows from Gmail's All Mail say which folders of the Archive they are in
+ *  (`archivedIn`): nothing else about them does (cache.js, "Gmail's labels"). */
+function withArchivePlaces(body, scope = {}) {
+  if (!config.cacheEnabled || !body?.messages?.length) return body;
+  const all = new Map(); // accountId -> its All Mail, or null
+  const wanted = new Map(); // accountId -> [uid…]
+  // A conversation: only the messages of it that lie in this folder.
+  const at = (m) => ({ id: m.account?.id || scope.accountId, folder: m.threadFolder || m.folder || scope.folder, uids: m.threadUids?.length ? m.threadUids : [m.uid] });
+  for (const m of body.messages) {
+    const { id, folder, uids } = at(m);
+    if (!id) continue;
+    if (!all.has(id)) all.set(id, cache.labelledFolder(id));
+    if (all.get(id)?.path !== folder) continue;
+    if (!wanted.has(id)) wanted.set(id, []);
+    wanted.get(id).push(...uids);
+  }
+  if (!wanted.size) return body;
+  const places = new Map([...wanted].map(([id, uids]) => {
+    const { userKey: ownerKey, path } = all.get(id);
+    const archiveFolder = refileFolderFor(accounts.getAccount(id), 'archive', ownerKey);
+    const delimiter = cache.getFolders(ownerKey, id).find((f) => f.path === path)?.delimiter || '/';
+    return [id, cache.archivedIn(ownerKey, id, path, uids, archiveFolder, delimiter)];
+  }));
+  return { ...body, messages: body.messages.map((m) => {
+    const { id, folder, uids } = at(m);
+    if (!id || all.get(id)?.path !== folder) return m;
+    const inside = uids.map((u) => places.get(id)?.get(cache.uidKey(u)));
+    return inside.every(Boolean) ? { ...m, archivedIn: [...new Set(inside.flat())] } : m;
+  }) };
+}
+
 function withPendingJobs(res, scope) {
-  const shape = (body) => {
+  const shape = (answer) => {
+    const body = withArchivePlaces(answer, scope);
     const uidv = uidValidity.forList(body, scope);
     return bulkJobs.overlayList(Object.keys(uidv).length ? { ...body, uidv } : body, scope);
   };
@@ -3407,6 +3439,7 @@ app.post('/api/filters/run', wrap(async (req, res) => {
     if (result.departed?.length) {
       sync.noteLocalWrite(uKey, acctId, folder);
       cache.adjustFolderCounts(uKey, acctId, folder, cache.removeMessages(uKey, acctId, folder, result.departed));
+      cache.labelsStale(acctId); // which message went where is not said
     }
     // Destinations don't self-heal until their own next poll, which is what
     // made a moved message look like it had simply disappeared for a couple of
@@ -3593,6 +3626,10 @@ app.get('/api/folders', wrap(async (req, res) => {
   // in the account, and a folder they never chose to hide should not start
   // appearing in their hidden list. This is a property of what the folder IS.
   const systemFolders = new Set([acc.snoozeFolder].filter(Boolean));
+  // Gmail's All Mail, once it is known which of its messages are in the Archive.
+  // Not where All Mail itself is the Archive: then everything is in it.
+  const known = config.cacheEnabled ? cache.labelledFolder(acc.id)?.path : null;
+  const labelled = known && refileFolderFor(acc, 'archive', currentUser().userKey) !== known ? known : null;
   const decorate = (list, copied = scope.deviceCopyScope(list, acc)) => list.map((f) => {
     const hidden = f.hidden || myHiddenSet.has(f.path);
     const system = systemFolders.has(f.path);
@@ -3602,6 +3639,7 @@ app.get('/api/folders', wrap(async (req, res) => {
       hiddenByMe: myHiddenSet.has(f.path),
       hidden,
       system,
+      ...(f.path === labelled ? { archiveKnown: true } : {}),
       // Whether a device that keeps the whole account keeps this folder, and as
       // what (server/scope.js#deviceCopyScope).
       deviceCopy: copied.get(f.path) || null,
@@ -3735,6 +3773,7 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
     }
     gone.forEach(forget);
   } finally {
+    if (config.cacheEnabled) mailIndex.labelsChanged(acctId);
     events.broadcastForAccount(uKey, acctId);
   }
   res.json({ ...result, account });
@@ -3770,6 +3809,7 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
     }
   }
   await refreshFolderCache();
+  if (config.cacheEnabled) mailIndex.labelsChanged(currentUserAccountId());
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
   res.json({ ...result, account });
 }));
@@ -4410,6 +4450,22 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   // the cache can do that — a live listing is one mailbox at a time — which is why
   // the cache branch below never falls through to IMAP while it's on.
   const flaggedOnly = req.query.flagged === '1';
+
+  // "Not archived": what in Gmail's All Mail has no label of the Archive. Only the index
+  // knows, and the client offers it once that does (`archiveKnown`, GET /api/folders).
+  if (req.query.unarchived === '1') {
+    const acc = accounts.currentAccount();
+    const uKey = currentUser().userKey;
+    const home = refileFolderFor(acc, 'archive', uKey);
+    if (!config.cacheEnabled || !home || home === folder || cache.labelledFolder(acc.id)?.path !== folder) return res.status(409).json({ error: 'What is in the Archive is not known here yet' });
+    pendingScope.unarchived = true;
+    const delimiter = cache.getFolders(uKey, acc.id).find((f) => f.path === folder)?.delimiter || '/';
+    const r = cache.queryFolder(uKey, acc.id, folder, {
+      page, pageSize, unreadOnly, flaggedOnly, showDeleted: settings.showDeleted, unreadFirst: unreadFirstOn({ q: '' }), ...order,
+      fromIndex: true, unarchived: { archive: home, delimiter },
+    });
+    return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id), scope: 'cache' });
+  }
 
   // Folders named in the query replace the one being shown.
   if (inTerms.length) {
@@ -5756,7 +5812,8 @@ app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
     if (box === 'junk') plan = [{ target: home, uids }];
   }
 
-  const moves = plan ? [] : await archiveRules.file(folder, uids, home, (some, target) => moveAndMirror(folder, some, target, { filed: true }));
+  let already = 0; // of Gmail's All Mail: in the Archive before
+  const moves = plan ? [] : await archiveRules.file(folder, uids, home, (some, target) => moveAndMirror(folder, some, target, { filed: true }), { onAlready: (list) => { already = list.length; } });
   for (const g of plan || []) {
     const r = await moveAndMirror(folder, g.uids, g.target);
     moves.push({ target: g.target, uids: g.uids, uidMap: r.uidMap || null, validity: r.validity });
@@ -5783,7 +5840,7 @@ app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
   }
 
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json({ ok: true, box, revert: !!revert, moves });
+  res.json({ ok: true, box, revert: !!revert, moves, ...(already ? { already } : {}) });
 }));
 /* ---------- snooze (server/snooze.js) ----------
  *

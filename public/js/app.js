@@ -90,6 +90,7 @@ const state = {
   // The "With attachment" chip — sent as has:attachment (see listQuery). Per
   // tab, like the two above.
   attachOnly: false,
+  unarchivedOnly: false, // in Gmail's All Mail: what is not in the Archive (showsUnarchived)
   // "Show muted" toggle in the All-inbox toolbar. Confirmed polarity (asked directly,
   // not guessed): UNCHECKED (this default) means filtering IS active — unread mail from
   // whatever the notification scheduler (server/schedule.js, Settings' Scheduler tab)
@@ -1180,6 +1181,7 @@ function placeSmartRow(ul, li) {
 async function openSmartInbox() {
   if (!requireAccount()) return;
   state.starredOnly = false;
+  state.unarchivedOnly = false;
   syncFilterButtons();
   const target = singleAccount() ? activeAccounts()[0].id : 'all';
   if (state.currentAccount !== target) await switchAccount(target, 'INBOX');
@@ -1417,7 +1419,7 @@ function folderRow(a, n, depth) {
 async function openAccountFolder(accountId, path) {
   // The starred filter stays behind with the folder it was set in — the next
   // one would look all but empty.
-  if (state.starredOnly) { state.starredOnly = false; syncFilterButtons(); }
+  if (state.starredOnly || state.unarchivedOnly) { state.starredOnly = false; state.unarchivedOnly = false; syncFilterButtons(); }
   if (state.currentAccount !== accountId) return switchAccount(accountId, path);
   return openFolder(path);
 }
@@ -1544,6 +1546,7 @@ function paintListTitle() {
   const h = $('#list-title');
   if (!h) return;
   AccountSwitcher.render();
+  paintFilterButtons();
   paintSubfoldersChip();
   const { title, unread = 0, account = '' } = listTitleInfo();
   if (h.textContent !== title) h.textContent = title;
@@ -1685,7 +1688,7 @@ function markListReadAction() {
   // Starred and With attachment show a part of the mail; the server calls below
   // would mark everything else as well, and there is no undo. (Unread only is
   // fine: the read ones are already read.)
-  if (state.starredOnly || state.attachOnly) return null;
+  if (state.starredOnly || state.attachOnly || showsUnarchived()) return null;
   // The call below is for one folder; the list shows several.
   if (showsSubfolders()) return null;
   if (state.currentAccount === 'all') {
@@ -3091,6 +3094,25 @@ async function quickToggleRead(m) {
   }
 }
 
+/** Rows that were just taken out of the list. Until the server is done it still names
+ *  them, and loading more would put them back at the end (listMore.js). */
+const leavingRows = new Set();
+const LEAVING_MS = 5000; // for an answer that was already on its way
+
+/** Takes a row out of the list ahead of the server, whose answer is `op`. The number of
+ *  messages goes with it, or the list looks as if something were missing at its end.
+ *  Returns what puts it back. */
+function takeRowOut(m, op) {
+  const idx = state.messages.indexOf(m);
+  if (idx === -1) return () => {};
+  const key = rowKey(m), n = Returned.isPinned(m) ? 0 : 1;
+  state.messages.splice(idx, 1);
+  state.total = Math.max(0, (Number(state.total) || 0) - n);
+  leavingRows.add(key);
+  op.then(() => setTimeout(() => leavingRows.delete(key), LEAVING_MS), () => leavingRows.delete(key));
+  return () => { state.messages.splice(idx, 0, m); state.total += n; };
+}
+
 /** Delete one message — shared by the context menu and swipe gestures. Removes the
  * row immediately (same reasoning as quickToggleRead above — waiting on the IMAP
  * round-trip to see it happen is what makes a delete feel slow) and deletes on the
@@ -3108,8 +3130,7 @@ async function quickDelete(m, { confirm = true } = {}) {
   if (confirm && !await Dialog.confirm(prompt, { title: I18n.t('Delete'), okLabel: I18n.t('Delete'), danger: true })) return;
   const { folder, accountId } = rowCtx(m);
   const op = trackMutation(API.deleteMsgs(folder, uids, accountId));
-  const idx = state.messages.indexOf(m);
-  if (idx !== -1) state.messages.splice(idx, 1);
+  const putBack = takeRowOut(m, op);
   // Was unread — deleting it takes it off the badge too, once per unread
   // message in the conversation.
   const unread = m.threadUids ? (m.threadUnseen || 0) : (m.seen ? 0 : 1);
@@ -3128,7 +3149,7 @@ async function quickDelete(m, { confirm = true } = {}) {
     // counts have moved, and nothing else on this path reloads the list.
     syncDraftMarks();
   } catch (e) {
-    if (idx !== -1) state.messages.splice(idx, 0, m);
+    putBack();
     if (unread) adjustUnreadCounts(m, unread);
     repaintRows();
     toast('Delete failed: ' + e.message);
@@ -3257,6 +3278,8 @@ function refileFor(m, box) {
   // `here` — the message is already in that folder, so the action is the way
   // back rather than the way in. It is the same route either way. A folder inside
   // the Archive is the Archive too: a filter may have put it there.
+  // `filed`: seen from Gmail's All Mail, where there is no way back to offer.
+  if (box === 'archive' && m.archivedIn?.length) return { box, target, folder, accountId, here: true, filed: true };
   return { box, target, folder, accountId, here: folder === target || (box === 'archive' && isInArchive(folder, acc.id)) };
 }
 
@@ -3292,7 +3315,7 @@ function refileMenuItems(m) {
   const items = [];
   for (const box of ['junk', 'archive']) {
     const r = refileFor(m, box);
-    if (!r) continue;
+    if (!r || r.filed) continue;
     items.push({ icon: box === 'junk' ? 'spam' : 'archive', label: r.here ? REFILE_TEXT[box].back : REFILE_TEXT[box].to, onClick: () => quickRefile(m, box) });
   }
   return items;
@@ -3309,9 +3332,10 @@ async function quickRefile(m, box) {
   const r = refileFor(m, box);
   if (!r) return;
   const uids = rowUids(m);
-  const op = trackMutation(API.refile(r.folder, uids, box, r.here, r.accountId));
-  const idx = state.messages.indexOf(m);
-  if (idx !== -1) state.messages.splice(idx, 1);
+  const op = trackMutation(API.refile(r.folder, uids, box, r.here && !r.filed, r.accountId));
+  // Marked as archived already: the server looks, a label may have changed elsewhere.
+  if (r.filed || (box === 'archive' && !r.here && staysOnScreen(r.folder, r.accountId))) return archiveInPlace(m, { ...r, here: false }, op);
+  const putBack = takeRowOut(m, op);
   // Same bookkeeping a delete does: the messages are leaving this folder, so
   // they leave its unread badge with it. The destination's own count is fixed
   // by the sync the server forces on it.
@@ -3323,7 +3347,7 @@ async function quickRefile(m, box) {
   try {
     res = await op;
   } catch (e) {
-    if (idx !== -1) state.messages.splice(idx, 0, m);
+    putBack();
     if (unread) adjustUnreadCounts(m, unread);
     repaintRows();
     // 'Move failed: ' is an existing translated PREFIX (i18n.js#prefixes), so
@@ -3333,7 +3357,18 @@ async function quickRefile(m, box) {
     return;
   }
   scheduleReconcile();
-  offerUndoRefile(r, res);
+  offerUndoRefile(r, res, res?.already);
+}
+
+/** quickRefile for a row of Gmail's All Mail: it stays, and says where it went. */
+async function archiveInPlace(m, r, op) {
+  try {
+    const res = await op;
+    const to = (res?.moves || []).map((mv) => mv.target);
+    if (to.length) { m.archivedIn = to; repaintRows(); }
+    scheduleReconcile();
+    offerUndoRefile(r, res, res?.already);
+  } catch (e) { toast('Move failed: ' + e.message, 8000); }
 }
 
 /**
@@ -3347,6 +3382,7 @@ async function quickRefile(m, box) {
  */
 function offerUndoRefile(r, res, already = 0) {
   const text = REFILE_TEXT[r.box];
+  if (already && !res?.moves?.length) return toast(inArchiveText(already), 5000);
   const what = r.box === 'archive' && !r.here ? archivedText(r.accountId, res?.moves || []) : I18n.t(r.here ? text.doneBack : text.doneTo);
   const done = already ? `${what} · ${inArchiveText(already)}` : what;
   const moves = (res?.moves || []).filter((mv) => mv.uidMap);
@@ -3538,7 +3574,7 @@ function showMessageMenu(m, x, y) {
     ...snoozeMenuItems(m, x, y),
     ...(pseudo ? [] : [{ icon: 'move', label: 'Move', submenu: () => moveMenuPage(m) }]),
     { icon: 'star', label: rowStarred(m) ? 'Remove star' : 'Star', onClick: () => quickToggleStar(m) },
-    ...(archive?.here ? [{ icon: 'archive', label: REFILE_TEXT.archive.back, onClick: () => quickRefile(m, 'archive') }] : []),
+    ...(archive?.here && !archive.filed ? [{ icon: 'archive', label: REFILE_TEXT.archive.back, onClick: () => quickRefile(m, 'archive') }] : []),
     { divider: true },
     ...filterLikeThisItems(m, m.from),
     ...(hasWritableCalendar() && !pseudo
@@ -4470,7 +4506,7 @@ function bindSwipe(li, m) {
     // Everything else returns home first: a mark-as-read row stays in the
     // list, and an irreversible delete still has a confirm dialog to put in
     // front of the user, which would look absurd over a row flung off-screen.
-    const flingOff = action === 'delete' ? deleteIsReversible(m) : action === 'archive' && !!refileFor(m, 'archive');
+    const flingOff = action === 'delete' ? deleteIsReversible(m) : action === 'archive' && !!refileFor(m, 'archive') && !staysOnScreen(rowCtx(m).folder, rowCtx(m).accountId);
     if (flingOff) {
       const away = Math.sign(offset) * width;
       li.style.transition = 'transform .18s ease-out, opacity .18s ease-out';
@@ -4761,6 +4797,7 @@ async function openSavedSearch(s) {
   state.unreadOnly = !!s.unreadOnly;
   state.starredOnly = !!s.flaggedOnly;
   state.attachOnly = false; // part of the query when it was saved (listQuery)
+  state.unarchivedOnly = false;
   syncFilterButtons();
   const input = $('#search-input');
   if (input) input.value = s.query;
@@ -5377,7 +5414,7 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, showsSubfolders() ? 1 : 0, sortKey()]
+  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, showsUnarchived() ? 1 : 0, showsSubfolders() ? 1 : 0, sortKey()]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
@@ -5423,6 +5460,31 @@ function toggleSubfolders() {
   paintSubfoldersChip();
   loadMessages();
 }
+
+/* ---------- Gmail's All Mail ----------
+ * Gmail has labels instead of folders, and All Mail lists every message whatever its
+ * labels are: archiving takes nothing out of it. So each row there says where in the
+ * Archive it is (`archivedIn`, server/index.js#withArchivePlaces), and a filter shows
+ * what is not in there yet. */
+
+/** That folder of an account, or undefined. Never asks the folder tree. */
+const allMailOf = (accountId) => (foldersOf(accountId) || []).find((f) => f.specialUse === '\\All');
+
+/** Does a message moved from `folder` to `target` (without: the Archive) stay in it? */
+function staysInAllMail(folder, accountId, target = null) {
+  if (allMailOf(accountId || state.currentAccount)?.path !== folder) return false;
+  const use = target && foldersOf(accountId || state.currentAccount).find((f) => f.path === target)?.specialUse;
+  return use !== '\\Trash' && use !== '\\Junk';
+}
+/** The same for the row on screen: not where the list shows only what is not archived. */
+const staysOnScreen = (folder, accountId, target) => !showsUnarchived() && staysInAllMail(folder, accountId, target);
+
+function unarchivedPossible() {
+  if (state.currentAccount === 'all' || state.query || !acct()?.hasArchive) return false;
+  const all = allMailOf(state.currentAccount);
+  return !!all?.archiveKnown && all.path === state.currentFolder;
+}
+const showsUnarchived = () => !!state.unarchivedOnly && unarchivedPossible();
 
 /** What the server is asked for: the typed search plus the "With attachment"
  *  chip, which is the search operator has:attachment rather than a filter of
@@ -5488,11 +5550,11 @@ let runningSearch = null;
 let searchedView = null; // what the rows of the last search answered
 
 /** A part of the list on screen out of what this device has saved, or null. */
-const localList = (page, pageSize) => Offline.buildList({
+const localList = (page, pageSize) => (showsUnarchived() ? null : Offline.buildList({
   scopes: offlineScopes(), page, pageSize,
   q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, sort: listSort(), outgoing: listIsOutgoing(),
   everywhere: ['account', 'mailbox'].includes(searchScopeParam()) && state.currentFolder !== '__SENT__',
-});
+}));
 
 /**
  * The copy of a list this device has, on screen while the server is still answering.
@@ -5543,6 +5605,8 @@ async function loadMessages() {
   runningSearch?.abort();
   runningSearch = null;
   state.searching = null;
+  if (!unarchivedPossible()) state.unarchivedOnly = false; // another folder, or a search
+  paintFilterButtons();
   paintSubfoldersChip(); // a search over the whole mailbox puts it away
   ViewUrl.sync(); // a filter or a search: they all end up here
   // The calendar owns the whole content area and fetches its own data. Checked
@@ -6893,7 +6957,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, showsSubfolders(), sortKey()].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, showsUnarchived(), showsSubfolders(), sortKey()].join('\u0000');
 }
 
 /**
@@ -7025,7 +7089,7 @@ function choseAll() {
 /** What "this list" is: the same view, filters and search. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
-    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted, showsSubfolders(), sortKey()]);
+    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, showsUnarchived(), !!state.showMuted, showsSubfolders(), sortKey()]);
 }
 
 /** Is there more of this list than what is loaded? */
@@ -7089,7 +7153,7 @@ function showSelectMenu(btn) {
  *  folder. The answer takes { page, pageSize }; `live` is for a search (api.js). */
 function listRequest(live = undefined) {
   const account = state.currentAccount, folder = state.currentFolder;
-  const opts = { q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sub: showsSubfolders(), sort: listSort(), live };
+  const opts = { q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sub: showsSubfolders(), unarchived: showsUnarchived(), sort: listSort(), live };
   const hideMuted = !state.showMuted;
   return (part) => (account === 'all'
     ? API.unified(folder === '__SENT__' ? 'sent' : 'inbox', { ...opts, ...part, hideMuted })
@@ -7319,7 +7383,7 @@ function dayHeadRow(group) {
  *  signature moved instead of patching individual bits of markup, which is
  *  what kept going stale one forgotten field at a time. */
 function rowSig(m) {
-  return [rowFolderName(m), m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
+  return [rowFolderName(m), (m.archivedIn || []).join(','), m.seen ? 1 : 0, m.flagged ? 1 : 0, m.deleted ? 1 : 0, m.answered ? 1 : 0, m.forwarded ? 1 : 0,
     m.threadCount || 1, m.threadUnseen || 0, m.threadFlagged ? 1 : 0, m.subject || '', m.preview || '',
     draftLinkFor(m) ? 1 : 0, isPreviewLayout() ? 'p' : 'c', dayGroupsActive() ? 'g' : '', Returned.sig(m)].join('|');
 }
@@ -7334,7 +7398,19 @@ function rowFolderName(m) {
   if (f?.specialUse === '\\All') return '';
   return f ? folderLabel(f) : m.folder.toUpperCase() === 'INBOX' ? I18n.t('Inbox') : m.folder.split(acctById(accountId)?.delimiter || '/').pop();
 }
+/** The folders of the Archive a row of Gmail's All Mail is in. */
+function archivedInHtml(m) {
+  const { accountId } = rowCtx(m);
+  const list = foldersOf(accountId) || [];
+  const home = acctById(accountId || state.currentAccount)?.archiveFolder;
+  // Directly in the Archive and in a folder of it: the folder says more.
+  const inside = m.archivedIn.filter((p) => p !== home);
+  const names = (inside.length ? inside : m.archivedIn).map((p) => { const f = list.find((x) => x.path === p); return f ? folderLabel(f) : p.split(acctById(accountId)?.delimiter || '/').pop(); });
+  const title = m.archivedIn.map((p) => { const f = list.find((x) => x.path === p); return f ? folderPathLabel(f, list) : p; }).join(', ');
+  return `<span class="m-folder" title="${escAttr(`${I18n.t('In the Archive')}: ${title}`)}">${iconHtml('archive')}${esc(names.join(', '))}</span>`;
+}
 function rowFolderHtml(m) {
+  if (m.archivedIn?.length) return archivedInHtml(m);
   const name = rowFolderName(m);
   if (!name) return '';
   // A folder inside the Archive is called after a sender or a project, and nothing in
@@ -8062,16 +8138,22 @@ function groupHeadRow(group) {
  *  wherever the state changes without a click on the button itself (the
  *  sidebar rows, opening a saved search). */
 function syncFilterButtons() {
-  const none = !state.unreadOnly && !state.starredOnly && !state.attachOnly;
+  paintFilterButtons();
+  paintSubfoldersChip();
+  paintSidebarActive();
+}
+
+function paintFilterButtons() {
+  const unarchived = $('#btn-unarchived-only');
+  if (unarchived) unarchived.hidden = !unarchivedPossible();
+  const none = !state.unreadOnly && !state.starredOnly && !state.attachOnly && !showsUnarchived();
   for (const [id, on] of [['btn-filter-all', none], ['btn-unread-only', state.unreadOnly],
-    ['btn-starred-only', state.starredOnly], ['btn-attach-only', state.attachOnly]]) {
+    ['btn-starred-only', state.starredOnly], ['btn-attach-only', state.attachOnly], ['btn-unarchived-only', showsUnarchived()]]) {
     const btn = document.getElementById(id);
     if (!btn) continue;
     btn.classList.toggle('active', !!on);
     btn.setAttribute('aria-pressed', String(!!on));
   }
-  paintSubfoldersChip();
-  paintSidebarActive();
 }
 
 
@@ -8083,7 +8165,7 @@ function messagesSignature(list) {
   // returns early when this is unchanged, so a state the signature omits stays
   // invisible until something forces a full reload — which is exactly what
   // happened to the reply/forward marker before answered/forwarded were added.
-  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${m.threadFlagged ? 1 : 0}:${Returned.sig(m)}`).join(',');
+  return list.map((m) => `${m.uid}:${m.seen ? 1 : 0}:${m.flagged ? 1 : 0}:${m.deleted ? 1 : 0}:${m.answered ? 1 : 0}:${m.forwarded ? 1 : 0}:${m.threadCount || 1}:${m.threadUnseen || 0}:${m.threadFlagged ? 1 : 0}:${(m.archivedIn || []).join('|')}:${Returned.sig(m)}`).join(',');
 }
 
 /** Far down in the list, a message that arrives at its top must not push what is being
@@ -10888,16 +10970,18 @@ async function moveRowTo(m, target) {
   if (target === folder) return;
   // Picking the Archive from the list is archiving like any other.
   const archive = refileFor(m, 'archive');
-  if (archive && !archive.here && archive.target === target) return quickRefile(m, 'archive');
+  if (archive && (!archive.here || archive.filed) && archive.target === target) return quickRefile(m, 'archive');
   const uids = rowUids(m);
   let res;
   try {
     res = await trackMutation(API.move(folder, uids, target, accountId));
   } catch (e) { toast('Move failed: ' + e.message); return; }
-  const idx = state.messages.indexOf(m);
-  if (idx !== -1) state.messages.splice(idx, 1);
-  if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
-  repaintRows();
+  if (!staysOnScreen(folder, accountId, target)) {
+    const idx = state.messages.indexOf(m);
+    if (idx !== -1) state.messages.splice(idx, 1);
+    if (!dropOpenCard(m) && state.openKey === rowKey(m)) closeMessage();
+    repaintRows();
+  }
   loadMessages(); loadFolders();
   refreshOtherTree(accountId);
   offerUndoSelection([{ folder, account: accountId, uids, res: res && { ...res, destination: res.destination || target } }],
@@ -11273,10 +11357,10 @@ const BULK_TASK_MIN = 100;
  * conversation row stands for several messages, so it moves the badge by
  * however many of ITS messages actually changed state.
  */
-function applyToList(wanted, { gone = false, seen = true, all = false, only = null }) {
+function applyToList(wanted, { gone = false, seen = true, all = false, only = null, stays = null }) {
   // By all the keys a row puts into the selection: a conversation answered last
   // sits under Sent and does not contribute its own rowKey (see rowPicked).
-  const hit = state.messages.filter((m) => rowKeys(m).some((k) => (all ? !only || only(k) : wanted.has(k))));
+  const hit = state.messages.filter((m) => rowKeys(m).some((k) => (all ? !only || only(k) : wanted.has(k))) && !stays?.(m));
   let openGone = false;
   for (const m of hit) {
     const unread = m.threadUids ? (m.threadUnseen || 0) : (m.seen ? 0 : 1);
@@ -11288,7 +11372,7 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
       if (m.threadUids) m.threadUnseen = seen ? 0 : m.threadCount;
     }
   }
-  if (gone) {
+  if (gone && (hit.length || !stays)) {
     const out = new Set(hit);
     state.messages = state.messages.filter((m) => !out.has(m));
     const pins = Returned.pinned(hit).length;
@@ -11328,7 +11412,10 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
   }
   const request = listRequest();
   const task = { op, target, box, add, remove };
-  const effect = { gone: op !== 'flags', seen: add.includes('\\Seen'), all: whole, only };
+  // Out of Gmail's All Mail into a label: those rows stay where they are.
+  const stays = op === 'move' || (op === 'refile' && box === 'archive')
+    ? (m) => { const { folder, accountId } = rowCtx(m); return staysOnScreen(folder, accountId, target); } : null;
+  const effect = { gone: op !== 'flags', seen: add.includes('\\Seen'), all: whole, only, stays };
   // Offline the outbox takes it, whatever its size.
   if (!whole && (total < BULK_TASK_MIN || Outbox.shouldQueue())) return actNow(keys, task, effect, already.length);
 
@@ -11400,7 +11487,7 @@ async function actNow(keys, { op, target, box, add, remove }, effect, already = 
     return;
   }
   scheduleReconcile();
-  if (op === 'refile') return offerUndoRefile({ box, here: false, accountId: results[0]?.account }, { moves: results.flatMap((g) => g.res?.moves || []) }, already);
+  if (op === 'refile') return offerUndoRefile({ box, here: false, accountId: results[0]?.account }, { moves: results.flatMap((g) => g.res?.moves || []) }, already + results.reduce((n, g) => n + (g.res?.already || 0), 0));
   if (op === 'delete') return offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`, unread);
   // The move route answers {destination, uidMap} like a delete into Trash
   // does, so the same undo works for it.
@@ -11463,10 +11550,11 @@ function bindToolbar() {
   // stored (see state.starredOnly): a filter that hides most of the mailbox
   // shouldn't outlive the tab that asked for it.
   const setFilter = (which) => {
-    const was = { unread: state.unreadOnly, starred: state.starredOnly, attach: state.attachOnly }[which];
+    const was = { unread: state.unreadOnly, starred: state.starredOnly, attach: state.attachOnly, unarchived: showsUnarchived() }[which];
     state.unreadOnly = which === 'unread' && !was;
     state.starredOnly = which === 'starred' && !was;
     state.attachOnly = which === 'attach' && !was;
+    state.unarchivedOnly = which === 'unarchived' && !was;
     syncFilterButtons();
     loadMessages();
   };
@@ -11475,6 +11563,7 @@ function bindToolbar() {
   $('#btn-unread-only').addEventListener('click', () => setFilter('unread'));
   $('#btn-starred-only').addEventListener('click', () => setFilter('starred'));
   $('#btn-attach-only').addEventListener('click', () => setFilter('attach'));
+  $('#btn-unarchived-only').addEventListener('click', () => setFilter('unarchived'));
   $('#btn-subfolders').addEventListener('click', toggleSubfolders);
   // The dot only shows when something is wrong; pressed offline, it says what
   // that means for what is on screen.

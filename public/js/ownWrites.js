@@ -22,6 +22,7 @@ const OwnWrites = (() => {
 
   /** Was eine Aktion mit einer Mail macht: { gone, seen, flagged }, oder null. */
   function effectOf(type, p) {
+    if (p.stays) return null; // aus Gmails „Alle Nachrichten“ archiviert: bleibt in der Liste
     if (['delete', 'move', 'refile', 'snooze'].includes(type)) return { gone: true };
     if (type !== 'flags') return null;
     const e = {};

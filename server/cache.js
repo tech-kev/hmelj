@@ -350,6 +350,14 @@ CREATE TABLE IF NOT EXISTS mail_index_state (
   complete INTEGER, checked_at INTEGER, flags_at INTEGER, total INTEGER, unseen INTEGER,
   PRIMARY KEY (user_key, account_id, folder)
 );
+-- Gmail only: the labels of each message in All Mail, which is what tells whether it is
+-- in the Archive (see "Gmail's labels" below). One text per message, every label between
+-- two line breaks. Apart from mail_index, whose rows the triggers below write anew.
+CREATE TABLE IF NOT EXISTS mail_labels (
+  user_key TEXT NOT NULL, account_id TEXT NOT NULL, folder TEXT NOT NULL, uid TEXT NOT NULL, labels TEXT NOT NULL,
+  PRIMARY KEY (user_key, account_id, folder, uid)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_mail_index_all_mid ON mail_index (user_key, account_id, folder, message_id) WHERE special_use='\\All';
 DROP TRIGGER IF EXISTS mail_index_insert;
 CREATE TRIGGER mail_index_insert AFTER INSERT ON messages
 WHEN EXISTS (SELECT 1 FROM mail_index_state s WHERE s.user_key=NEW.user_key AND s.account_id=NEW.account_id AND s.folder=NEW.folder)
@@ -365,6 +373,9 @@ BEGIN
   WHERE user_key=NEW.user_key AND account_id=NEW.account_id AND folder=NEW.folder AND uid=CAST(NEW.uid AS TEXT);
 END;
 `);
+
+// When the labels of a folder were last read; NULL: not known yet.
+addColumn('mail_index_state', 'labels_at', 'INTEGER');
 
 /**
  * Canonical JS-side form of a message id, for BOTH binding into a query and
@@ -1669,7 +1680,7 @@ export function storageCategoryOf(name) {
   if (n === 'message_content' || n.startsWith('idx_content')) return 'bodies';
   if (n.startsWith('message_fts') || n === 'search_words' || n.startsWith('attachment_index') || n.startsWith('idx_attach')) return 'search';
   if (n.startsWith('analytics_') || n.startsWith('idx_an_')) return 'analytics';
-  if (n === 'messages' || n.startsWith('mail_index') || n.startsWith('idx_messages') || n === 'folders' || n === 'sync_state') return 'list';
+  if (n === 'messages' || n.startsWith('mail_index') || n === 'mail_labels' || n.startsWith('idx_messages') || n === 'folders' || n === 'sync_state') return 'list';
   if (n.startsWith('calendar_') || n.startsWith('idx_calendar') || n.startsWith('idx_reminders') || n.startsWith('idx_snoozes')) return 'calendars';
   return 'other';
 }
@@ -1950,8 +1961,8 @@ export const indexAdd = db.transaction((userKey, accountId, folder, specialUse, 
 });
 
 export function indexRemove(userKey, accountId, folder, uids) {
-  const stmt = db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=? AND uid=?');
-  db.transaction(() => { for (const u of uids) stmt.run(userKey, accountId, folder, uidKey(u)); })();
+  const stmts = ['mail_index', 'mail_labels'].map((t) => db.prepare(`DELETE FROM ${t} WHERE user_key=? AND account_id=? AND folder=? AND uid=?`));
+  db.transaction(() => { for (const u of uids) for (const stmt of stmts) stmt.run(userKey, accountId, folder, uidKey(u)); })();
 }
 
 /** Flags as the server has them, for rows of the index the sync does not look after. */
@@ -1978,6 +1989,97 @@ export function senderCounts(userKey, accountId, folders, archive) {
 export function indexForget(userKey, accountId, folder) {
   db.prepare('DELETE FROM mail_index_state WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
+  db.prepare('DELETE FROM mail_labels WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
+}
+
+/* ---------- Gmail's labels ----------
+ * Gmail has no folders, only labels, and All Mail shows every message whatever labels it
+ * has. Archiving from there takes nothing out of the list, so which messages are in the
+ * Archive has to be said by the labels. Read by mailIndex.js, kept up to date for what
+ * Hmelj itself moves in removeMessages(). */
+
+const labelText = (labels) => `\n${labels.join('\n')}\n`;
+
+/** Labels as the server has them, [{ uid, labels }]. Returns how many had changed. */
+export const setLabels = db.transaction((userKey, accountId, folder, rows) => {
+  const was = db.prepare('SELECT labels FROM mail_labels WHERE user_key=? AND account_id=? AND folder=? AND uid=?').pluck();
+  const put = db.prepare('INSERT OR REPLACE INTO mail_labels (user_key, account_id, folder, uid, labels) VALUES (?, ?, ?, ?, ?)');
+  let changed = 0;
+  for (const r of rows) {
+    const at = [userKey, accountId, folder, uidKey(r.uid)];
+    const text = labelText([...r.labels].sort());
+    if (was.get(...at) === text) continue;
+    put.run(...at, text);
+    changed++;
+  }
+  return changed;
+});
+
+/** The account's All Mail, once its labels are known: { userKey, path }, or null. */
+export function labelledFolder(accountId) {
+  return db.prepare('SELECT user_key AS userKey, folder AS path FROM mail_index_state WHERE account_id=? AND complete=1 AND labels_at IS NOT NULL').get(accountId) || null;
+}
+
+/** Which of these messages are in `archive` or a folder inside it: Map uidKey -> [folder…]. */
+export function archivedIn(userKey, accountId, folder, uids, archive, delimiter = '/') {
+  const out = new Map();
+  if (!uids.length || !archive) return out;
+  const rows = db.prepare(`SELECT uid, labels FROM mail_labels WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${uids.map(() => '?').join(',')})`)
+    .all(userKey, accountId, folder, ...uids.map(uidKey));
+  for (const r of rows) {
+    const inside = r.labels.split('\n').filter((l) => l === archive || l.startsWith(archive + delimiter));
+    if (inside.length) out.set(uidKey(r.uid), inside);
+  }
+  return out;
+}
+
+const labelRevs = new Map();
+/** Counts what Hmelj itself does to an account's labels (`writes`): an answer asked for
+ *  before that is outdated. And how often they stopped being sure (`stale`). */
+export const labelRev = (accountId) => labelRevs.get(accountId) || { writes: 0, stale: 0 };
+
+/** The labels kept here are no longer sure: read again with the next pass of the index. */
+export function labelsStale(accountId) {
+  const n = labelRev(accountId);
+  labelRevs.set(accountId, { writes: n.writes + 1, stale: n.stale + 1 });
+  db.prepare('UPDATE mail_index_state SET labels_at=0 WHERE account_id=? AND labels_at IS NOT NULL').run(accountId);
+}
+
+/** Messages of All Mail whose labels have not been read. */
+export function unlabelled(userKey, accountId, folder) {
+  return db.prepare(`SELECT uid FROM mail_index i WHERE user_key=? AND account_id=? AND folder=?
+    AND NOT EXISTS (SELECT 1 FROM mail_labels l WHERE l.user_key=i.user_key AND l.account_id=i.account_id AND l.folder=i.folder AND l.uid=i.uid)`)
+    .pluck().all(userKey, accountId, folder);
+}
+
+/** Hmelj has moved these messages from `folder` to `target`. */
+function moveLabels(userKey, accountId, folder, keys, target) {
+  const all = db.prepare("SELECT path FROM folders WHERE user_key=? AND account_id=? AND special_use='\\All'").pluck().get(userKey, accountId);
+  if (!all || !indexState(userKey, accountId, all)) return;
+  const n = labelRev(accountId);
+  labelRevs.set(accountId, { ...n, writes: n.writes + 1 });
+  const use = db.prepare('SELECT special_use FROM folders WHERE user_key=? AND account_id=? AND path=?').pluck().get(userKey, accountId, target);
+  if (['\\Trash', '\\Junk'].includes(use)) return; // leaves All Mail, and its labels with it
+  const marks = keys.map(() => '?').join(',');
+  // From another label the message has another uid there: found by its Message-ID.
+  const here = folder === all ? keys : db.prepare(`SELECT uid FROM mail_index WHERE user_key=? AND account_id=? AND folder=? AND special_use='\\All'
+      AND message_id IN (SELECT message_id FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${marks}) AND message_id <> ''
+        UNION SELECT message_id FROM mail_index WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${marks}) AND message_id <> '')`)
+    .pluck().all(userKey, accountId, all, userKey, accountId, folder, ...keys, userKey, accountId, folder, ...keys);
+  // A label that is not synced itself: nothing here says which messages these were.
+  if (here.length < keys.length) labelsStale(accountId);
+  const read = db.prepare('SELECT labels FROM mail_labels WHERE user_key=? AND account_id=? AND folder=? AND uid=?').pluck();
+  const label = (path) => (path.toUpperCase() === 'INBOX' ? '\\Inbox' : path);
+  const rows = [];
+  for (const uid of here) {
+    const was = read.get(userKey, accountId, all, uidKey(uid));
+    if (was === undefined) continue; // not read yet: comes with all its labels
+    const labels = new Set(was.split('\n').filter(Boolean));
+    if (folder !== all) labels.delete(label(folder));
+    if (target !== all) labels.add(label(target));
+    rows.push({ uid, labels });
+  }
+  setLabels(userKey, accountId, all, rows);
 }
 
 /**
@@ -2144,7 +2246,8 @@ function pinClause(pins, { threaded, only }) {
     : { sql: ` AND (account_id, folder, uid) ${not}IN ${values(3)}`, params: pins.flatMap((p) => [p.accountId, p.folder, uidKey(p.uid)]) };
 }
 
-function staysInAllMail(userKey, accountId, folder, target) {
+/** A move that takes nothing out of the folder: from Gmail's All Mail to a label. */
+export function staysInAllMail(userKey, accountId, folder, target) {
   const use = db.prepare('SELECT special_use FROM folders WHERE user_key=? AND account_id=? AND path=?').pluck();
   return use.get(userKey, accountId, folder) === '\\All' && !['\\Trash', '\\Junk'].includes(use.get(userKey, accountId, target));
 }
@@ -2155,12 +2258,14 @@ function staysInAllMail(userKey, accountId, folder, target) {
  * badge just went away, measured before the rows are gone.
  *
  * `target` is where a move took them. Gmail's All Mail does not lose a message by it:
- * filing one only adds a label, and just Trash and Spam really take it out. The search
- * index keeps it then, or in:all would miss everything archived from its own results
- * until the next comparison with the server. */
+ * filing one only adds a label, and just Trash and Spam really take it out. Nothing is
+ * dropped then: in:all would miss everything archived from its own results, and the list
+ * would lose rows that are still there. */
 export function removeMessages(userKey, accountId, folder, uids, { target = null } = {}) {
   if (!uids.length) return { unseenDelta: 0, totalDelta: 0 };
   const keys = uids.map(uidKey);
+  if (target) moveLabels(userKey, accountId, folder, keys, target);
+  if (target && staysInAllMail(userKey, accountId, folder, target)) return { unseenDelta: 0, totalDelta: 0 };
   const placeholders = keys.map(() => '?').join(',');
   const row = db.prepare(
     `SELECT COUNT(*) AS total, SUM(CASE WHEN seen=0 THEN 1 ELSE 0 END) AS unseen
@@ -2169,10 +2274,8 @@ export function removeMessages(userKey, accountId, folder, uids, { target = null
   db.prepare(
     `DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=? AND uid IN (${placeholders})`
   ).run(userKey, accountId, folder, ...keys);
-  if (!target || !staysInAllMail(userKey, accountId, folder, target)) {
-    indexRemove(userKey, accountId, folder, keys);
-    noteRemoved(userKey, accountId, folder, keys);
-  }
+  indexRemove(userKey, accountId, folder, keys);
+  noteRemoved(userKey, accountId, folder, keys);
   return { unseenDelta: -(row?.unseen || 0), totalDelta: -(row?.total || 0) };
 }
 
@@ -2182,6 +2285,7 @@ export function removeMessages(userKey, accountId, folder, uids, { target = null
  * instead of only after the next background sync tick. */
 export function clearFolder(userKey, accountId, folder) {
   db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
+  db.prepare('DELETE FROM mail_labels WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, folder);
   // The cached bodies and their index rows go too. Emptying a folder used to
   // leave both behind: harmless while nothing read bodies without an envelope
@@ -2208,6 +2312,7 @@ export function forgetFolderRows(userKey, accountId, folder) {
  * folder's own row too so a just-deleted folder doesn't linger as a ghost
  * entry in the sidebar/settings until the next background sync tick. */
 export function removeFolder(userKey, accountId, path) {
+  labelsStale(accountId); // in Gmail the messages lost that label, or have it under a new name
   indexForget(userKey, accountId, path);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=? AND folder=?').run(userKey, accountId, path);
   pruneMessageContent(userKey, accountId, path, []); // content AND its index rows, in that order
@@ -2400,6 +2505,7 @@ export function renameUserKey(oldKey, newKey) {
     db.prepare('UPDATE messages SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE mail_index SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE mail_index_state SET user_key=? WHERE user_key=?').run(newKey, oldKey);
+    db.prepare('UPDATE OR REPLACE mail_labels SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE folders SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE sync_state SET user_key=? WHERE user_key=?').run(newKey, oldKey);
     db.prepare('UPDATE OR REPLACE folder_validity SET user_key=? WHERE user_key=?').run(newKey, oldKey);
@@ -2935,7 +3041,9 @@ export function queryUnified(userKey, accounts, { box, page = 1, pageSize = 50, 
  * every open — the poller already pays that cost once in the background,
  * on its own schedule, instead of blocking whoever's waiting on a click.
  */
-export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false, folders = null } = {}) {
+export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 50, q = '', unreadOnly = false, flaggedOnly = false, subtreeDelimiter = null, showDeleted = false, threaded = false, threadFolders = [], convoFolders = [], indexed = false, countOnly = false, unreadFirst = false, sort = null, outgoing = false, subjectOf = null, pins = null, pinsOnly = false, fromIndex = false, folders = null, unarchived = null } = {}) {
+  // `unarchived` ({ archive, delimiter }): only what is not in that Archive, for Gmail's
+  // All Mail (labelledFolder() has been asked).
   // `folders`: these instead of `folder`, in one query — a search over two hundred
   // folders one by one takes seconds.
   // `fromIndex`: the whole folder (mail_index) instead of its cached part. The caller
@@ -2968,6 +3076,10 @@ export function queryFolder(userKey, accountId, folder, { page = 1, pageSize = 5
   if (!showDeleted) where += ' AND deleted=0';
   if (unreadOnly) where += ' AND seen=0';
   if (flaggedOnly) where += ' AND flagged=1';
+  if (unarchived) {
+    where += ` AND uid NOT IN (SELECT uid FROM mail_labels WHERE user_key=? AND account_id=? AND folder=? AND (instr(labels, ?) > 0 OR instr(labels, ?) > 0))`;
+    params.push(userKey, accountId, folder, `\n${unarchived.archive}\n`, `\n${unarchived.archive}${unarchived.delimiter}`);
+  }
   if (q) {
     // One account here, so "some" and "every" are the same question.
     const built = buildCacheSearchClause(q, { indexed, userKey });
@@ -3100,6 +3212,7 @@ export function deleteAccountCache(userKey, accountId) {
   // The state first: an indexing run still under way stops when it is gone.
   db.prepare('DELETE FROM mail_index_state WHERE user_key=? AND account_id=?').run(userKey, accountId);
   db.prepare('DELETE FROM mail_index WHERE user_key=? AND account_id=?').run(userKey, accountId);
+  db.prepare('DELETE FROM mail_labels WHERE user_key=? AND account_id=?').run(userKey, accountId);
   db.prepare('DELETE FROM messages WHERE user_key=? AND account_id=?').run(userKey, accountId);
   dropSearchIndex(userKey, accountId);
   db.prepare('DELETE FROM message_content WHERE user_key=? AND account_id=?').run(userKey, accountId);

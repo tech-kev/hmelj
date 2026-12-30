@@ -188,7 +188,8 @@ const Offline = (() => {
   /** 'list' | 'body' | 'kv' | null — null means "never cache this". */
   function route(url) {
     const p = path(url);
-    if (IS_LIST.test(p)) return 'list';
+    // "Not archived": which messages those are, only the server knows.
+    if (IS_LIST.test(p)) return query(url).get('unarchived') ? null : 'list';
     if (IS_BODY.test(p)) return 'body';
     if (KV_ALLOW.some((a) => p === a || p.startsWith(a))) return 'kv';
     return null;

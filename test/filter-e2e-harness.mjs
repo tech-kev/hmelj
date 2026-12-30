@@ -44,12 +44,12 @@ export function rawMail({ from, to, subject, body = 'hello', date = new Date() }
   ].join('\r\n');
 }
 
-export async function startImap({ user, pass, plugins = [] }) {
+export async function startImap({ user, pass, plugins = [], storage = null }) {
   const port = await freePort();
   const server = hoodiecrow({
     plugins: ['ID', 'SASL-IR', 'ENABLE', 'NAMESPACE', 'SPECIAL-USE', 'UIDPLUS', 'MOVE', 'LITERALPLUS', ...plugins],
     id: { name: 'test', version: '1' },
-    storage: {
+    storage: storage || {
       INBOX: { messages: [] },
       '': {
         separator: '.',

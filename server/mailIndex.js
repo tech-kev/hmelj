@@ -18,6 +18,9 @@
 // Auch die gewöhnlichen Listen kommen von hier, damit man bis zur ältesten Mail
 // scrollen kann (index.js, `whole`).
 //
+// Bei Gmail kommen zu „Alle Nachrichten“ die Labels jeder Mail dazu (mail_labels). Nur sie
+// sagen, was im Archiv liegt, denn in diesem Ordner bleibt jede Mail stehen.
+//
 // Alles läuft als `purpose: 'sync'`, je Paket mit einer eigenen Sperre auf der
 // Verbindung: Wer gerade eine Mail öffnet, kommt dazwischen (imapClient.js).
 import * as cache from './cache.js';
@@ -33,6 +36,7 @@ const xlog = log.scope('mail-index');
 
 const BATCH = 200;
 const FLAG_BATCH = 2000;
+const LABELS_MIN_MS = 5 * 60e3; // so oft höchstens alle Labels, auch wenn dauernd verschoben wird
 const RECHECK_MS = 30 * 60e3;
 const FLAGS_MS = 60 * 60e3;
 const FLAGS_MIN_MS = 10 * 60e3; // so oft höchstens, auch wenn sich die Zahl laufend ändert
@@ -99,6 +103,27 @@ export function listsAll(groups) {
   return config.cacheEnabled && [...groups].every(([uKey, list]) => list.every((a) => cache.indexCoversCache(uKey, a.id)));
 }
 
+const labelsReadAt = new Map(); // accountId -> wann zuletzt alle gelesen wurden
+const noLabels = new Set(); // Konten mit einem „Alle Nachrichten“ ohne Labels: kein Gmail
+
+/** Liest die Labels dieser Mails nach. Wie viele sich geändert haben, oder null: gibt es hier nicht. */
+async function readLabels(uKey, account, folder, uids) {
+  let changed = 0;
+  for (let i = 0; i < uids.length; i += FLAG_BATCH) {
+    let rows, rev;
+    // Wurde währenddessen etwas verschoben, ist die Antwort womöglich älter als das.
+    for (let tries = 0; tries < 3; tries++) {
+      rev = cache.labelRev(account.id).writes;
+      rows = await imap.fetchLabels(folder, uids.slice(i, i + FLAG_BATCH));
+      if (!rows || rev === cache.labelRev(account.id).writes) break;
+    }
+    if (!rows) { noLabels.add(account.id); return null; }
+    if (!cache.indexState(uKey, account.id, folder)) return null; // Konto oder Ordner ist weg
+    changed += cache.setLabels(uKey, account.id, folder, rows);
+  }
+  return changed;
+}
+
 /** Gibt zurück, ob in einem schon vollständigen Ordner etwas dazukam oder wegfiel. */
 async function indexFolder(uKey, account, f, { force = false } = {}) {
   const { id } = account;
@@ -107,8 +132,10 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
   const listDue = force || !state?.complete || f.total !== state.total || now - (state.checked_at || 0) > RECHECK_MS;
   const flagsAge = now - (state?.flags_at || 0);
   const flagsDue = !!state?.complete && (flagsAge > FLAGS_MS || (f.unseen !== state.unseen && flagsAge > FLAGS_MIN_MS));
-  if (!listDue && !flagsDue) return false;
-  let moved = false;
+  const labelled = f.specialUse === '\\All' && !noLabels.has(id);
+  const labelsDue = labelled && (flagsDue || state?.labels_at == null || (force && !state.labels_at) || (now - state.labels_at > FLAGS_MS && now - (labelsReadAt.get(id) || 0) > LABELS_MIN_MS));
+  if (!listDue && !flagsDue && !labelsDue) return false;
+  let moved = false, labelsCame = false;
 
   if (listDue) {
     cache.indexBegin(uKey, id, f.path);
@@ -125,8 +152,10 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
       const rows = await imap.getEnvelopes(f.path, missing.slice(i, i + BATCH), { whole: true });
       if (!cache.indexAdd(uKey, id, f.path, f.specialUse, rows, at)) return false; // Konto oder Ordner ist weg
     }
+    // Nicht nur `missing`: Was der Abgleich schon gebracht hat, steht bereits im Verzeichnis.
+    if (labelled && !labelsDue && await readLabels(uKey, account, f.path, cache.unlabelled(uKey, id, f.path).map(cache.uidOut))) labelsCame = true;
     cache.indexSetState(uKey, id, f.path, { complete: 1, checked_at: Date.now(), total: f.total, ...(state?.complete ? {} : { flags_at: Date.now(), unseen: f.unseen }) });
-    moved = !!state?.complete && !!(missing.length || gone.length);
+    moved = labelsCame || (!!state?.complete && !!(missing.length || gone.length));
     if (missing.length || gone.length) xlog.debug(`${account.label}/${f.path}: +${missing.length} −${gone.length} (${Date.now() - now}ms)`);
     if (!state?.complete) xlog.info(`${account.label}/${f.path}: ${ids.length} message(s) in the search index (${Math.round((Date.now() - now) / 1000)}s)`);
   }
@@ -139,6 +168,17 @@ async function indexFolder(uKey, account, f, { force = false } = {}) {
       cache.indexFlags(uKey, id, f.path, await imap.refreshFlags(f.path, uids.slice(i, i + FLAG_BATCH)));
     }
     cache.indexSetState(uKey, id, f.path, { flags_at: Date.now(), unseen: f.unseen });
+  }
+
+  if (labelsDue) {
+    const { stale } = cache.labelRev(id);
+    const changed = await readLabels(uKey, account, f.path, [...cache.indexUids(uKey, id, f.path)].map(cache.uidOut));
+    if (changed !== null) {
+      cache.indexSetState(uKey, id, f.path, { labels_at: cache.labelRev(id).stale === stale ? Date.now() : 0 });
+      labelsReadAt.set(id, Date.now());
+      if (changed || !state?.labels_at) moved = true;
+      if (!state?.labels_at) xlog.info(`${account.label}/${f.path}: labels read (${Math.round((Date.now() - now) / 1000)}s)`);
+    }
   }
   return moved;
 }
@@ -211,6 +251,9 @@ export function soon(accountId, folders) {
   setTimeout(() => (known ? run(userKey(known.user.username), account, asSync(known.user, account), paths)
     : run(currentUser().userKey, account, asCaller(account), paths)), SOON_MS).unref?.();
 }
+
+/** Ein Ordner wurde umbenannt oder gelöscht: Bei Gmail heißen damit auch Labels anders. */
+export function labelsChanged(accountId) { soon(accountId, cache.labelledFolder(accountId)?.path); }
 
 /** Das Konto wird nicht mehr abgeglichen (gelöscht, abgeschaltet). */
 export function stop(accountId) { last.delete(accountId); byHand.delete(accountId); }
