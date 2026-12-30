@@ -225,8 +225,10 @@ export const DEFAULT_SETTINGS = {
   uiFont: 'system-ui',       // whole-app chrome font — separate from messageFont, which only styles message content
   uiFontSize: 14,            // px, base size everything else scales from (see --ui-scale in app.css)
   uiFontWeight: 400,         // 400 | 500 | 700 — lands on the base body rule only, not headers/badges that set their own weight
-  swipeGestures: true,       // mobile: swipe a message row to mark read/unread or delete (see bindSwipe in app.js)
-  swipeSwapDirection: false, // false: swipe left = read/unread, swipe right = delete. true: swapped.
+  swipeGestures: true,       // mobile: swipe a message row to act on it (see bindSwipe in app.js)
+  swipeLeft: '',             // what each side does: read | archive | delete | none. '' = as swipeSwapDirection says.
+  swipeRight: '',
+  swipeSwapDirection: false, // from before the two above. false: left = read/unread, right = delete. true: swapped.
   syncBackfillLimit: 250,    // newest N messages per folder kept in the local cache (see sync.js) — not full mailbox history
   contentCacheLimit: 50,     // newest N messages per folder kept ready to open instantly (full parsed content, not just envelope — see server/contentCache.js). 0 disables proactive pre-caching; opening a message still caches it for next time regardless.
   undoSendSeconds: 10,       // how long Send holds a message back so it can be recalled, in seconds. 0 turns it off (the message goes straight out). Implemented as a very short SCHEDULED send (server/scheduledSend.js), so the window is honoured even if the tab is closed the instant after Send — the queue is on the server, not in the browser. Capped at 120s by the send route.

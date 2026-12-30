@@ -7,6 +7,12 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.14.0 — 2026-12-30
+
+### Archive by swiping: on a phone, what a swipe to the left and one to the right does can now be chosen for each (Settings › General): read/unread, archive, delete or nothing. Archiving can be undone, as deleting can. Nothing changes until you choose: left is read/unread and right is delete, or the other way round if you had swapped them
+
+### Mail that has arrived since the app was last open is saved on the device as soon as the list is on screen, its top twenty messages before anything else. Until now this began some seconds later, and for an account kept whole only after every changed folder had been compared, so a new message opened in the meantime had to wait for the server
+
 ## 1.13.0 — 2026-12-30
 
 ### Delete all subfolders of a folder at once, from the folder's menu: for a Trash that has filled up with deleted folders, say. Their messages are kept unless you say otherwise. They are moved into the folder itself first, and a subfolder is only deleted once the mail server confirms that it is empty. What lies directly in the folder is not touched. It runs as a background task and names every folder it had to leave. Not for the Inbox, not where a special folder is among the subfolders, and not for Exchange and Microsoft accounts

@@ -431,8 +431,9 @@ const Settings = (() => {
       ${field('Delete behavior', sel('s-delmode', [['trash', 'Move to Trash folder'], ['flag', 'Only mark as \\Deleted (keep in place)'], ['expunge', 'Delete permanently (expunge)']], draft.deleteBehavior))}
       ${field('Mark as read when deleting', chk('s-delread', draft.markReadOnDelete))}
       <hr class="set-divider">
-      ${field('Swipe gestures on mobile', chk('s-swipe', draft.swipeGestures), 'Swipe a message left or right to mark it read/unread or delete it — the action fires once you drag it about a third of the way across, and a swipe-delete can be taken back from the message that appears afterwards.')}
-      ${field('Swipe direction', sel('s-swipedir', [['normal', 'Swipe left: read/unread · Swipe right: delete'], ['swapped', 'Swipe left: delete · Swipe right: read/unread']], draft.swipeSwapDirection ? 'swapped' : 'normal'))}
+      ${field('Swipe gestures on mobile', chk('s-swipe', draft.swipeGestures), 'Swipe a message left or right to mark it read/unread, archive or delete it — the action fires once you drag it about a third of the way across, and archiving or deleting can be taken back from the message that appears afterwards.')}
+      ${field('Swipe to the left', sel('s-swipeleft', SWIPES, swipeAction('left', draft)))}
+      ${field('Swipe to the right', sel('s-swiperight', SWIPES, swipeAction('right', draft)))}
       <hr class="set-divider">
       ${field('Export your data',
         `<div class="row"><button class="btn-sm" id="s-export-settings">${I18n.t('Export settings')}</button>
@@ -440,6 +441,8 @@ const Settings = (() => {
         'Settings, identities, filters, subject rules, saved searches, templates, contacts and local calendars come out as one zip. Mail comes out separately, one folder at a time, as an mbox file — the format Thunderbird and every migration tool import. Your mail ACCOUNTS are deliberately not included: their passwords are encrypted with this server\'s own key, so a copy would be useless elsewhere, and decrypting them into the file would put every mailbox password in your downloads folder.')}
     </div>`;
   }
+
+  const SWIPES = [['read', 'Mark as read/unread'], ['archive', 'Move to Archive'], ['delete', 'Delete'], ['none', 'Do nothing']];
 
   function renderGeneral() {
     body().innerHTML = generalHtml();
@@ -6660,7 +6663,7 @@ const Settings = (() => {
         if (!g('s-lang')) break;
         // desktopNotifications is deliberately absent: notifications.js saves it
         // itself (a permission prompt decides the outcome).
-        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: numValue('s-perpage', 'messagesPerPage'), syncBackfillLimit: numValue('s-backfill', 'syncBackfillLimit'), contentCacheLimit: numValue('s-contentcache', 'contentCacheLimit'), searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: numValue('s-ftsmax', 'searchIndexMaxMb'), runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeSwapDirection: g('s-swipedir').value === 'swapped' };
+        vals = { language: g('s-lang').value, keepScreenOn: g('s-keepawake').checked, weekStart: g('s-weekstart').value, timeFormat: g('s-time').value, dateFormat: g('s-date').value, conversationView: g('s-convview').checked, unreadFirst: g('s-unreadfirst').checked, conversationExpandAll: g('s-convexpand').checked, messagesPerPage: numValue('s-perpage', 'messagesPerPage'), syncBackfillLimit: numValue('s-backfill', 'syncBackfillLimit'), contentCacheLimit: numValue('s-contentcache', 'contentCacheLimit'), searchAutocomplete: g('s-searchauto').checked, searchIndexMaxMb: numValue('s-ftsmax', 'searchIndexMaxMb'), runFiltersOnLoad: g('s-runfilters').checked, deleteBehavior: g('s-delmode').value, markReadOnDelete: g('s-delread').checked, swipeGestures: g('s-swipe').checked, swipeLeft: g('s-swipeleft').value, swipeRight: g('s-swiperight').value };
         break;
       case 'offline':
         if (!g('s-offline')) break;
@@ -6709,7 +6712,7 @@ const Settings = (() => {
   const AUTOSAVE_SKIP = new Set(['theme-custom-bg', 'theme-custom-fg']);
   // Settings the message list draws from: a change reloads it.
   const LIST_KEYS = ['timeFormat', 'dateFormat', 'accountColorStyle', 'unreadFirst', 'conversationView',
-    'conversationExpandAll', 'messagesPerPage', 'showDeleted', 'listLayout', 'swipeGestures', 'swipeSwapDirection'];
+    'conversationExpandAll', 'messagesPerPage', 'showDeleted', 'listLayout', 'swipeGestures', 'swipeLeft', 'swipeRight'];
   let pending = {};
   let inFlight = {};                      // being written right now: what the server is about to hold
   let writing = Promise.resolve(true);    // writes go one after another, in the order they were made

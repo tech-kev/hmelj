@@ -181,6 +181,52 @@ console.log('message');
   check(dev.local.getItem('hmelj-own-writes') === null, 'signing out forgets the list of what was done');
 }
 
+console.log('the list on screen');
+{
+  const s = server({ INBOX: [] });
+  const asked = [];
+  const bodies = {};
+  const answer = async (url, opts = {}) => {
+    if (!/\/bodies\?/.test(url)) return s.answer(url, opts);
+    const { uids: want } = JSON.parse(opts.body);
+    asked.push(want.join());
+    if (s.hold) await s.hold;
+    if (s.fail) return json({ error: 'nope' }, 500);
+    return json({ messages: want.filter((u) => !bodies[u]).map((uid) => ({ uid, subject: 'x', text: `Text ${uid}` })), gone: want.filter((u) => bodies[u] === 'gone'), failed: [] });
+  };
+  const dev = await open({ answer });
+  const rows = (...list) => list.map((uid) => ({ accountId: 'a', folder: 'INBOX', msg: row(uid) }));
+  const copy = (uid) => dev.API.message('INBOX', uid, false, 'a', { saved: true });
+  await dev.API.message('INBOX', 3, false, 'a');
+  await sleep(30);
+  bodies[4] = 'gone';
+  await dev.Offline.saveShown(rows(1, 2, 3, 4, 5, 6, 7));
+  check(asked.join(' ') === '1,2,4,5,6 7', 'what is not saved yet is fetched, in small batches', asked);
+  check((await copy(1))?.text === 'Text 1' && !!await copy(7), 'and is there when it is opened');
+  check(!(await dev.Offline.rowsOf('a', 'INBOX', [4]))[0], 'one that is gone leaves no row behind');
+  asked.length = 0;
+  await dev.Offline.saveShown(rows(1, 2, 4, 7));
+  check(!asked.length, 'nothing is asked for twice', asked);
+
+  let go; s.hold = new Promise((r) => { go = r; });
+  const run = dev.Offline.saveShown(rows(...Array.from({ length: 30 }, (_, i) => 100 + i)));
+  await sleep(20);
+  dev.Offline.saveShown(rows(200));
+  go(); s.hold = null;
+  await run;
+  check(asked.length === 2 && asked[1] === '200', 'a newer list takes over', asked);
+  asked.length = 0;
+  await dev.Offline.saveShown(rows(...Array.from({ length: 30 }, (_, i) => 300 + i)));
+  check(asked.length === 4, 'only the top of a long list', asked);
+
+  asked.length = 0;
+  s.fail = true;
+  await dev.Offline.saveShown(rows(401, 402, 403, 404, 405, 406));
+  s.fail = false;
+  await dev.Offline.saveShown(rows(407));
+  check(asked.length === 1, 'a server in trouble is left alone', asked);
+}
+
 console.log('start');
 {
   const s = server({ INBOX: [row(1)] });

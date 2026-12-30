@@ -115,6 +115,7 @@ const Offline = (() => {
   /** Everything gone — logout, a different user, or the Settings button. */
   async function wipe() {
     envelopesChanged();
+    tried.clear();
     await OfflineDb.wipe();
     window.OwnWrites?.clear();
     try { localStorage.removeItem(USER_KEY); } catch {}
@@ -127,6 +128,7 @@ const Offline = (() => {
    *  account list are what the next download starts from. An account kept whole
    *  no longer is: otherwise all of it would be on its way back at once. */
   async function clearMail() {
+    tried.clear();
     await OfflineDb.deleteByPrefix('meta', OfflineDb.k('whole', currentUser(), ''));
     for (const s of ['lists', 'envelopes', 'texts', 'bodies', 'bodyIndex']) await OfflineDb.clear(s);
     for (const p of ['/api/thread/', '/api/message/']) await OfflineDb.deleteByPrefix('kv', OfflineDb.k(currentUser(), p));
@@ -1206,6 +1208,63 @@ const Offline = (() => {
     }
   }
 
+  // What saveShown takes on: about what a phone shows before anybody has scrolled far.
+  const SHOWN_MAX = 20;
+  let shown = null;    // the rows asked for last
+  let showing = null;  // the run that sees to them
+  // Once per message: one beyond the newest that are kept is taken away again by the
+  // next pass, and a list is read afresh every few minutes.
+  const tried = new Set();
+
+  /**
+   * The bodies of the list on screen, without waiting for a pass: what has arrived
+   * since the app was last open is what gets tapped first, and a pass starts seconds
+   * later and may have hundreds of folders to compare before it gets to a body.
+   *
+   * `rows`: [{ folder, accountId, msg }], in the order they are shown. A newer list
+   * takes over from one that is not through yet. Still one small request at a time.
+   */
+  function saveShown(rows) {
+    shown = rows.slice(0, SHOWN_MAX);
+    showing ||= (async () => {
+      try { while (shown) { const now = shown; shown = null; await saveRows(now); } }
+      catch { /* the next pass gets them */ } finally { showing = null; }
+    })();
+    return showing;
+  }
+
+  async function saveRows(rows) {
+    const may = () => !!window.Connection?.isOnline?.() && !saveDataOn() && Date.now() >= standDownUntil;
+    if (!rows.length || !may() || !await usable()) return;
+    const whole = await wholeAccounts();
+    const kept = rows.filter((r) => whole.has(r.accountId) || Number(deviceSettings().offlineMessages) > 0);
+    const keys = kept.map((r) => bodyKey(r.accountId, r.folder, r.msg.uid));
+    const known = await OfflineDb.getMany('envelopes', keys);
+    // api.js does not wait for the rows to be stored, and a body needs its row.
+    const fresh = kept.filter((r, i) => !known[i]).map((r) => envelopeOf(r.accountId, r.folder, r.msg));
+    if (fresh.length) await writeEnvelopes(fresh);
+    const own = await OfflineDb.getMany('bodyIndex', keys);
+    const shared = await OfflineDb.getMany('bodyIndex', keys.map((key, i) => known[i]?.midKey || key));
+    let missing = kept.filter((r, i) => !own[i] && !shared[i] && !tried.has(keys[i]));
+    while (missing.length && !shown && may() && enabled()) {
+      const { accountId, folder } = missing[0];
+      const batch = missing.filter((r) => r.accountId === accountId && r.folder === folder).slice(0, BODY_BATCH);
+      missing = missing.filter((r) => !batch.includes(r));
+      for (const r of batch) tried.add(bodyKey(accountId, folder, r.msg.uid));
+      let res;
+      try {
+        res = await API.post(`/api/messages/${encodeURIComponent(folder)}/bodies?account=${encodeURIComponent(accountId)}`,
+          { uids: batch.map((r) => r.msg.uid) }, { background: true, timeoutMs: BODIES_TIMEOUT_MS });
+      } catch { standDown(); return; }
+      const guard = whole.has(accountId) ? wholeKey(accountId) : null;
+      for (const msg of res?.messages || []) {
+        const html = await inlineCids(msg.html, { strict: true });
+        await storeBody({ account: accountId, folder, uid: String(msg.uid) }, html ? { ...msg, html } : msg, { inlined: true, guard });
+      }
+      await forget(accountId, folder, res?.gone || []);
+    }
+  }
+
   /** The attachment half of a prefetch pass, over the messages whose bodies are
    *  already saved. Newest first, like everything else here, and it stops the
    *  moment the connection does. */
@@ -1277,7 +1336,7 @@ const Offline = (() => {
     remember, recall, peek, cachedSession, rememberSession,
     buildList, hasMail, rowsOf, attachment, forget, forgetFolder,
     loadFonts, fontUrl, cacheFonts,
-    prefetch, schedulePrefetch,
+    prefetch, schedulePrefetch, saveShown,
     usage,
     // For offlineAll.js.
     currentUser, deviceSettings, saveDataOn, accountsForPrefetch, wholeKey, wholeAccounts,

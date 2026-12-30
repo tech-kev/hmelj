@@ -4344,9 +4344,23 @@ async function wakeSnoozedNow(item) {
   }
 }
 
-/** Swipe-to-act on mobile: drag a row left/right past a threshold to fire one
- * of {read, delete} (Settings lets the user swap which direction does which,
- * or disable this entirely). The action background is a standalone element
+/** What a swipe to this side does: 'read', 'archive', 'delete' or 'none'. Until the
+ *  two were chosen one by one there was only a switch that swapped them. */
+function swipeAction(dir, s = state.settings) {
+  const chosen = dir === 'left' ? s.swipeLeft : s.swipeRight;
+  if (['read', 'archive', 'delete', 'none'].includes(chosen)) return chosen;
+  return (dir === 'left') === !!s.swipeSwapDirection ? 'delete' : 'read';
+}
+
+/** Archive by swipe: with an account that has no Archive yet, that is set up first. */
+async function swipeArchive(m) {
+  if (!refileFor(m, 'archive') && !await setUpArchive(acctById(rowCtx(m).accountId || state.currentAccount))) return;
+  return quickRefile(m, 'archive');
+}
+
+/** Swipe-to-act on mobile: drag a row left/right past a threshold to fire the
+ * action chosen for that side (swipeAction above), or nothing with the whole
+ * thing switched off. The action background is a standalone element
  * positioned over the row's live rect rather than a child of it, so it can
  * slide the whole <li> via transform without touching buildRow()'s markup —
  * the card layouts key row children off grid-template-areas, which silently
@@ -4407,9 +4421,10 @@ function bindSwipe(li, m) {
     const clamped = Math.max(-width, Math.min(width, dx));
     offset = clamped;
     li.style.transform = `translateX(${clamped}px)`;
-    const swapped = !!state.settings.swipeSwapDirection;
     const dir = clamped <= -20 ? 'left' : clamped >= 20 ? 'right' : null;
-    const action = dir === 'left' ? (swapped ? 'delete' : 'read') : dir === 'right' ? (swapped ? 'read' : 'delete') : null;
+    let action = dir && swipeAction(dir);
+    // Nothing to do on this side, or it is in the Archive already: the row goes back.
+    if (action === 'none' || (action === 'archive' && refileFor(m, 'archive')?.here)) action = null;
     const wasArmed = armed;
     armed = Math.abs(clamped) >= commitAt(width) ? action : null;
     // One short tick at the moment it crosses the commit line, so the
@@ -4417,7 +4432,7 @@ function bindSwipe(li, m) {
     // out. Ignored on hardware/browsers without it (iOS has none).
     if (armed && !wasArmed) navigator.vibrate?.(12);
     bg.className = 'swipe-action-bg' + (action ? ` act-${action}` : '') + (armed ? ' armed' : '');
-    const icon = action === 'delete' ? 'trash' : action === 'read' ? (rowUnread(m) ? 'mail-open' : 'mail') : '';
+    const icon = action === 'delete' ? 'trash' : action === 'archive' ? 'archive' : action === 'read' ? (rowUnread(m) ? 'mail-open' : 'mail') : '';
     if (bg.dataset.icon !== icon) { bg.dataset.icon = icon; bg.innerHTML = icon ? iconHtml(icon) : ''; }
     // bg spans the row's full original width, but early in a drag only a
     // sliver of it is uncovered — a centered icon in a 300px+ wide row sat
@@ -4455,7 +4470,7 @@ function bindSwipe(li, m) {
     // Everything else returns home first: a mark-as-read row stays in the
     // list, and an irreversible delete still has a confirm dialog to put in
     // front of the user, which would look absurd over a row flung off-screen.
-    const flingOff = action === 'delete' && deleteIsReversible(m);
+    const flingOff = action === 'delete' ? deleteIsReversible(m) : action === 'archive' && !!refileFor(m, 'archive');
     if (flingOff) {
       const away = Math.sign(offset) * width;
       li.style.transition = 'transform .18s ease-out, opacity .18s ease-out';
@@ -4464,16 +4479,17 @@ function bindSwipe(li, m) {
       // The row is removed by renderList() as soon as the delete lands, so
       // these only matter if it somehow doesn't — restore() then puts a
       // still-present row back to normal rather than leaving it invisible.
-      // The delete itself waits for the row to actually leave the screen:
-      // quickDelete drops it from state.messages and renderList() rebuilds the
+      // The action itself waits for the row to actually leave the screen:
+      // quickDelete and quickRefile drop it from state.messages and renderList() rebuilds the
       // whole <ul> (innerHTML = ''), so firing it now would destroy the
       // element mid-flight and the gesture would end in a row that just blinks
       // out. 180ms is the animation above; the request is that much later, and
       // nothing else waits on it.
       setTimeout(() => {
         bg?.remove(); bg = null;
-        restore(); // only reachable if the delete fails and the row comes back
-        quickDelete(m, { confirm: false });
+        restore(); // only reachable if it fails and the row comes back
+        if (action === 'archive') quickRefile(m, 'archive');
+        else quickDelete(m, { confirm: false });
       }, 180);
       return;
     }
@@ -4482,6 +4498,7 @@ function bindSwipe(li, m) {
     bg?.remove(); bg = null;
     setTimeout(restore, 160);
     if (action === 'delete') quickDelete(m);
+    else if (action === 'archive') swipeArchive(m);
     else if (action === 'read') quickToggleRead(m);
   });
 }
@@ -5511,6 +5528,14 @@ async function paintSavedList(seq, view, want) {
   scrollListToTopOnNavigation();
   savedListPainted?.();
 }
+/** The messages of a list the server has just sent go onto this device at once: one
+ *  of them is what is opened next. Not a draft, which is never read from the copy. */
+function saveShownMail(data) {
+  if (!data?.messages || data._local || data._cachedAt) return;
+  Offline.saveShown(data.messages.map((m) => ({ ...msgCtx(m), msg: m }))
+    .filter((r) => r.accountId && r.folder !== acctById(r.accountId)?.draftsFolder));
+}
+
 /** Set while the app starts: a saved list is on screen. */
 let savedListPainted = null;
 
@@ -5625,6 +5650,7 @@ async function loadMessages() {
   clearTimeout(loadingTimer);
   if (seq !== loadMessagesSeq) return; // superseded while this fetch was in flight — discard, don't paint stale data over newer
   listAnswered = seq;
+  saveShownMail(data);
   if (savedListShown) {
     const shown = savedListShown;
     savedListShown = null;
@@ -5873,6 +5899,7 @@ async function reconcileMessages() {
   }
   if (seq !== reconcileMessagesSeq || load !== loadMessagesSeq) return; // superseded while in flight
   if (pendingMutations) { reconcileWants |= 1; return; } // a write started while we were fetching — this answer predates it
+  saveShownMail(data);
   if (rev !== ListMore.rev()) { scheduleReconcile(1); return; } // more rows came in meanwhile: this answer is too short
   takeInFresh(data, want);
 }

@@ -2893,6 +2893,7 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 }
 .swipe-action-bg.act-read { background: var(--accent); color: var(--on-accent); }
 .swipe-action-bg.act-delete { background: var(--danger); color: var(--on-danger); }
+.swipe-action-bg.act-archive { background: var(--ok); color: var(--surface); }
 /* Past the commit line (30% of the row) the action will fire on release; before it, the row
    just springs back. Saying so in the colour and the icon size is what makes
    a half-committed swipe readable without having to guess where the line is. */
