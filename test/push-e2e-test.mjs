@@ -178,6 +178,15 @@ try {
   ok(await until(() => dev.titles().some((t) => /After/.test(t)), 30000), 'and goes on listening', JSON.stringify(dev.titles()));
   ok(new Set(dev.got.map((g) => g.payload.tag)).size === dev.got.length, 'nothing came twice', JSON.stringify(dev.titles()));
 
+  console.log('an Inbox that had been cleared');
+  const all = async () => (await call('GET', '/api/unified/inbox')).messages.filter((m) => m.folder === 'INBOX').map((m) => m.subject);
+  await c.mailboxOpen('INBOX'); await c.messageDelete('1:*'); await c.mailboxClose();
+  await sync(); await sync();
+  ok(!(await all()).length, 'nothing is left in it', JSON.stringify(await all()));
+  await deliver('Into the empty one');
+  ok(await until(() => dev.titles().some((t) => /Into the empty one/.test(t)), 30000), 'the next mail is announced at once, not with the next full scan', JSON.stringify(dev.titles()));
+  ok((await all()).join() === 'Into the empty one', 'and is in All inboxes', JSON.stringify(await all()));
+
   console.log('the end of a device');
   await call('DELETE', `/api/push/subscribe/${encodeURIComponent(reg.deviceId)}`);
   ok(await until(() => dev.status === 401), 'removed in Settings, its credential is worth nothing');

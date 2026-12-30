@@ -7,6 +7,10 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.16.1 — 2026-12-31
+
+### Fixed: when an Inbox had been cleared, the next mail could be missing from "All inboxes" for twenty minutes or more, and its notification and filters came just as late. Hmelj asked the mail server only for what was newer than the newest message it knew, and with none left it did not ask at all
+
 ## 1.16.0 — 2026-12-30
 
 ### "Mark all as read" can take the subfolders along. A folded Archive shows the unread mail of all its subfolders, but the action only did the folder itself, which often had none, and so nothing happened. The menu of such a folder now has "Mark all as read, with subfolders" with the number it will mark, and so does the View menu while the list shows subfolders

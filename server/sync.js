@@ -447,6 +447,11 @@ export async function pollFolder(uKey, account, folder, { force = false, limit =
   // A renumbered folder (uidValidity.js) has to be read again from the start.
   let renumbered = uidValidity.knownBefore(uKey, account.id, path);
   let doFullScan = !!renumbered || force || isFirstSyncOfFolder || tick === 1 || (tick != null && tick % FULL_RESYNC_EVERY_N_TICKS === 0);
+  // "Anything newer than the newest one here" has no answer while nothing is here.
+  // An Inbox that had been cleared took new mail in only with the next full scan:
+  // for up to twenty minutes it was missing from All inboxes, unfiltered and
+  // unannounced. The scan costs one SEARCH as long as the folder is empty.
+  if (!doFullScan && !cache.getCachedUids(uKey, account.id, path).length) doFullScan = true;
   // A first-ever sync always backfills up to the user's full configured
   // depth regardless of what an on-demand caller asked for — `limit` caps
   // how deep a "catch up what changed" rescan of an already-cached folder
