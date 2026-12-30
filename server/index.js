@@ -3739,6 +3739,16 @@ app.delete('/api/folders/:path', wrap(async (req, res) => {
   }
   res.json({ ...result, account });
 }));
+// Deletes the folders inside this one, not the folder itself nor what lies directly in
+// it. Unless told `keepMail: false`, their messages are moved into it first.
+app.post('/api/folders/:path/delete-subfolders', wrap(async (req, res) => {
+  const acc = accounts.currentAccount();
+  if (!accounts.isOwnAccount(currentUser().viewerKey, acc.id)) return res.status(403).json({ error: 'Only the owner of this account can delete its folders' });
+  const folders = config.cacheEnabled ? cache.getFolders(currentUser().userKey, acc.id) : await imap.listFolders();
+  res.status(202).json(bulkJobs.startSubfolderDelete({
+    folder: decodeURIComponent(req.params.path), folders, wanted: req.body?.folders, keepMail: req.body?.keepMail !== false,
+  }));
+}));
 app.get('/api/folders/:path/status', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(await imap.folderStatus(decodeURIComponent(req.params.path)));

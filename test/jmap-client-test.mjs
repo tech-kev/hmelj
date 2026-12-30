@@ -105,6 +105,14 @@ const del = await run(() => jmap.deleteMessages('INBOX/Biblos', [S.ids.m1]));
 ok(del.action === 'moved' && S.emails.get(S.ids.m1)?.mailboxIds['mb-trash'], 'delete moves to the trash folder', JSON.stringify(del));
 const draft = await run(() => jmap.appendMessage('Drafts', Buffer.from('Subject: draft\r\n\r\nx\r\n'), ['\\Draft', '\\Seen']));
 ok(draft.uid && S.emails.get(draft.uid).mailboxIds['mb-drafts'] && S.emails.get(draft.uid).keywords.$draft, 'appendMessage imports into the folder with keywords');
+await run(() => jmap.createFolder('Voll'));
+const full = await run(() => jmap.appendMessage('Voll', 'From: a@x.example\r\nSubject: Bleibt\r\n\r\nx'));
+const held = await run(() => jmap.allMessages('Voll'));
+ok(held.total === 1 && held.uids.length === 1, 'everything in a folder, with the number the server has', JSON.stringify(held));
+const no = await run(() => jmap.deleteFolder('Voll', { onlyEmpty: true })).then(() => '', (e) => `${e.status} ${e.message}`);
+ok(/^400 .*mailboxHasEmail/.test(no) && S.emails.get(full.uid)?.mailboxIds, 'a folder to be deleted only when empty is refused by the server while it is not', no);
+await run(() => jmap.deleteFolder('Voll'));
+ok(!(await run(() => jmap.listFolders())).some((x) => x.path === 'Voll'), 'and deleted with its messages when that is what was asked');
 
 console.log('\nsending');
 const mime = Buffer.from('From: Me <me@example.com>\r\nTo: ana@example.com\r\nSubject: Hi\r\nMessage-ID: <out1@example.com>\r\n\r\nHi Ana\r\n');

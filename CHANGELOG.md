@@ -7,6 +7,10 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.13.0 — 2026-12-30
+
+### Delete all subfolders of a folder at once, from the folder's menu: for a Trash that has filled up with deleted folders, say. Their messages are kept unless you say otherwise. They are moved into the folder itself first, and a subfolder is only deleted once the mail server confirms that it is empty. What lies directly in the folder is not touched. It runs as a background task and names every folder it had to leave. Not for the Inbox, not where a special folder is among the subfolders, and not for Exchange and Microsoft accounts
+
 ## 1.12.0 — 2026-12-30
 
 ### A folder can show the mail of all its subfolders in one list: "With subfolders" above the list. For an Archive sorted into folders, that is everything in it at a glance, each message with the folder it is in. The filters, sorting, the search limited to this folder and selecting all work on the whole of it. It is there for every folder that has subfolders, and this device remembers it for each folder. Such a list shows single messages, not conversations. Trash, Spam, Sent, Drafts and the Archive stay out of it where they lie below the Inbox

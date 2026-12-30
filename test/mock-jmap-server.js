@@ -139,10 +139,12 @@ export function startMockJmap({ user = 'me@example.com', pass = 'secret', sessio
       return pick({ ...m, totalEmails: inIt.length, unreadEmails: inIt.filter((e) => !e.keywords.$seen).length }, a.properties);
     }), notFound: [] }),
     'Mailbox/set': (a) => {
-      const out = { accountId: ACCOUNT, created: {}, updated: {}, destroyed: [] };
+      const out = { accountId: ACCOUNT, created: {}, updated: {}, destroyed: [], notDestroyed: {} };
       for (const [cid, m] of Object.entries(a.create || {})) { const id = newId('mb-'); mailboxes.set(id, { id, sortOrder: 9, isSubscribed: true, role: null, ...m }); out.created[cid] = { id }; }
       for (const [id, p] of Object.entries(a.update || {})) { Object.assign(mailboxes.get(id), p); out.updated[id] = null; }
       for (const id of a.destroy || []) {
+        // RFC 8621 §2.5
+        if (!a.onDestroyRemoveEmails && [...emails.values()].some((e) => e.mailboxIds[id])) { out.notDestroyed[id] = { type: 'mailboxHasEmail' }; continue; }
         for (const e of emails.values()) delete e.mailboxIds[id];
         mailboxes.delete(id); out.destroyed.push(id);
       }

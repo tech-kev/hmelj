@@ -620,6 +620,9 @@ const API = {
   folderStatus: (path, accountId) => API.get(API._acct('/api/folders/' + encodeURIComponent(path) + '/status', accountId)),
   renameFolder: (path, newPath, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/rename', accountId), { newPath }),
   /** Answers with a background task (see jobs below), not with the result. */
+  /** The folders inside `path`, `folders` of them; their mail goes to `path` first. */
+  deleteSubfolders: (path, accountId, { folders, keepMail = true }) => API._noting('job', API._acctId(accountId), { folders: [path, ...folders] },
+    () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/delete-subfolders', accountId), { folders, keepMail })),
   emptyFolder: (path, accountId) => API._noting('job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true })),
   markFolderRead: (path, accountId) => API._noting('job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId))),
   markAccountRead: (accountId) => API._noting('job', API._acctId(accountId), {}, () => API.post(API._acct('/api/account/mark-read', accountId))),

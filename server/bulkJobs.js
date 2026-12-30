@@ -1,10 +1,12 @@
-// Hmelj — what the background jobs of server/jobs.js actually do. Three kinds:
+// Hmelj — what the background jobs of server/jobs.js actually do. Four kinds:
 //
 //   mail         one operation (delete, move, flags, expunge) over many
 //                messages of one account, in chunks;
 //   unsubscribe  leaves many newsletters at once and, if asked, then deletes
 //                their mail;
-//   filters      the person's filters over everything in one folder.
+//   filters      the person's filters over everything in one folder;
+//   folders      deletes the folders inside one folder, and puts their mail
+//                there first if asked.
 //
 // ── What the list shows meanwhile ────────────────────────────────────────────
 // The moment a job is started, its messages count as gone (or read, or unread),
@@ -27,6 +29,7 @@ import * as userLog from './userLog.js';
 import * as draftLinks from './draftLinks.js';
 import * as draftFates from './draftFates.js';
 import * as uidValidity from './uidValidity.js';
+import { forgetFolder, isSpecialFolder, planSubfolderDelete } from './folderRename.js';
 import * as filterState from './filterState.js';
 import * as archiveRules from './archiveRules.js';
 import { activeFilters, sendsMail, readsText, planMessage, noteFiled, samePath } from './filters.js';
@@ -1015,6 +1018,123 @@ export function startFilters({ folder, filterIds = null }) {
   return jobs.create({
     userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'filters',
     params: { folder }, payload: { folder, filters },
+  });
+}
+
+/* ---------------------------------------------------------------------------
+ * folders
+ *
+ * payload: { folder, paths, delimiter, keepMail }, the deepest of `paths` first.
+ * With `keepMail` the messages of each go to `folder` before it is deleted, and it
+ * is only deleted once the mail server says that it is empty: deleting a folder
+ * takes what is in it along, and there is no way back from that.
+ *
+ * Each folder that is gone is written down (item 'gone'): one of the same name that
+ * turns up later is another folder, and nobody agreed to deleting that when they press
+ * "Try again" days afterwards.
+ *
+ * state: { moved }
+ * ------------------------------------------------------------------------- */
+
+const refusal = (message) => Object.assign(new Error(message), { refused: true });
+/** Did this come from a server that is there and said no, or from none at all? */
+const answered = (e) => !!(e.refused || e.renumbered || e.responseText || e.cause?.responseText || (e.status >= 400 && e.status < 500));
+
+/** Every message of `path` into `target`. Throws unless it is then empty. */
+async function moveAllOut(ctx, path, target, n) {
+  const { state, job } = ctx;
+  let left = Infinity;
+  for (let round = 0; ; round++) {
+    const { uids, uidv, total } = await ctx.inAccount(async ({ ownerKey }) => ({
+      ...await imap.allMessages(path), uidv: uidValidity.current(ownerKey, job.accountId, path),
+    }));
+    if (!uids.length && total === 0) return;
+    if (!uids.length || total >= left) throw refusal('Not all of its messages could be moved, so it was not deleted');
+    left = total; // some servers name only the first few thousand at a time
+    for (let i = 0; i < uids.length; i += CHUNK) {
+      if (ctx.cancelled) return;
+      const chunk = { op: 'move', folder: path, target, uidv, uids: uids.slice(i, i + CHUNK) };
+      const key = `${n}:${round}:${i}`;
+      await applyWithRetry(ctx, chunk, key);
+      jobs.removeItems(job.id, 'intent', [key]);
+      state.moved = (state.moved || 0) + chunk.uids.length;
+      ctx.save();
+    }
+  }
+}
+
+jobs.register('folders', {
+  summary: ({ state }) => ({ errors: state.errors || [], cancelling: !!state.cancelling, moved: state.moved || 0 }),
+
+  onSettled(job) {
+    const access = jobs.accessFor(job.userId, job.accountId);
+    if (access) events.broadcastForAccount(access.ownerKey, job.accountId);
+  },
+
+  async run(ctx) {
+    const { payload, state, job } = ctx;
+    const { folder, paths, delimiter, keepMail } = payload;
+    const tick = mailTicker(() => jobs.accessFor(job.userId, job.accountId)?.ownerKey, job.accountId);
+    const listed = async () => new Map((await ctx.inAccount(() => imap.listFolders())).map((f) => [f.path, f]));
+    // Asked again each time: the account may have been set up differently since.
+    const spare = (path) => ctx.inAccount(() => {
+      if (isSpecialFolder(accounts.currentAccount(), path, there.get(path)?.specialUse)) throw refusal('This has become a special folder of the account');
+    });
+    const there = await listed();
+    if (!there.has(folder)) throw Object.assign(new Error('That folder is not there any more'), { fatal: true });
+    const before = state.moved || 0;
+    const gone = new Set(ctx.items('gone').map((i) => i.key));
+    const stayed = [];
+    let done = 0, inARow = 0;
+    try {
+      for (const [n, path] of paths.entries()) {
+        if (ctx.cancelled) return;
+        if (gone.has(path)) { ctx.save({ done: ++done, failed: stayed.length }); continue; }
+        try {
+          if (there.has(path)) {
+            await spare(path);
+            // Deleting it would leave the one inside hanging, or be refused. That may
+            // also be one that has only been made since, which nobody agreed to.
+            if ([...there.keys()].some((p) => p.startsWith(path + delimiter))) throw refusal('A folder inside it is still there');
+            if (keepMail) await moveAllOut(ctx, path, folder, n);
+            if (ctx.cancelled) return;
+            await spare(path);
+            try { await ctx.inAccount(() => imap.deleteFolder(path, { onlyEmpty: keepMail })); }
+            // A level that only existed for its subfolders can vanish with the last of them.
+            catch (e) { if ((await listed()).has(path)) throw e; }
+          }
+          ctx.putItem('gone', path, {});
+          there.delete(path);
+          await ctx.inAccount(({ ownerKey }) => {
+            if (config.cacheEnabled) cache.removeFolder(ownerKey, job.accountId, path);
+            forgetFolder(job.accountId, path);
+          });
+          inARow = 0;
+          ctx.save({ done: ++done, failed: stayed.length });
+        } catch (e) {
+          if (e.fatal) throw e;
+          if (ctx.cancelled) return;
+          stayed.push(path);
+          ctx.noteError(e.responseText || e.message, path);
+          ctx.save({ done, failed: stayed.length });
+          if (answered(e)) inARow = 0;
+          else if (++inARow >= GIVE_UP_AFTER) throw Object.assign(new Error(e.message), { fatal: true });
+        }
+        tick();
+      }
+    } finally {
+      if ((state.moved || 0) > before) await settleFolders(ctx, [], [folder]);
+    }
+  },
+});
+
+/** "Delete all subfolders" of a folder. `wanted` are the ones the person was shown. */
+export function startSubfolderDelete({ folder, folders, wanted, keepMail = true }) {
+  const acc = accounts.currentAccount();
+  const { paths, delimiter } = planSubfolderDelete(acc, folders, folder, wanted);
+  return jobs.create({
+    userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'folders', total: paths.length,
+    params: { folder, count: paths.length, keepMail }, payload: { folder, paths, delimiter, keepMail },
   });
 }
 

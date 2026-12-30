@@ -503,12 +503,13 @@ export async function createFolder(path) {
   return { path, created: true };
 }
 
-export async function deleteFolder(path) {
+export async function deleteFolder(path, { onlyEmpty = false } = {}) {
   const id = await resolveFolderId(path);
   // IMAP DELETE takes the folder's messages with it, and that is what the
   // Hmelj UI promises ("delete folder and its contents"); without this flag
-  // JMAP refuses to destroy a mailbox that still holds mail.
-  const r = await jone('Mailbox/set', { destroy: [id], onDestroyRemoveEmails: true });
+  // JMAP refuses to destroy a mailbox that still holds mail — which is just
+  // what `onlyEmpty` wants: mail that has come in since it was emptied.
+  const r = await jone('Mailbox/set', { destroy: [id], onDestroyRemoveEmails: !onlyEmpty });
   setFailures(r, 'Mailbox/set');
   invalidateFolders();
   return { ok: true };
@@ -544,6 +545,17 @@ async function idsWhere(filter, { cap = 5000 } = {}) {
 export async function findOlderThan(path, before, { cap } = {}) {
   const inMailbox = await resolveFolderId(path);
   return idsWhere({ inMailbox, before: new Date(before).toISOString() }, { cap });
+}
+
+/** { uids, total }: what is in a folder, whatever its date; `uids` the newest few
+ *  thousand of it. An answer without the number is an error, not an empty folder. */
+export async function allMessages(path) {
+  const id = await resolveFolderId(path);
+  const uids = await idsWhere({ inMailbox: id });
+  const { list = [] } = await jone('Mailbox/get', { ids: [id], properties: ['totalEmails'] });
+  const total = list[0]?.totalEmails;
+  if (!Number.isInteger(total)) throw new Error('The mail server did not say what is in the folder');
+  return { uids, total };
 }
 
 export async function emptyFolder(path) {

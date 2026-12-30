@@ -29,6 +29,9 @@ export const deleteFolder = (...a) => client().deleteFolder(...a);
 export const renameFolder = (...a) => client().renameFolder(...a);
 export const emptyFolder = (...a) => client().emptyFolder(...a);
 export const findOlderThan = (...a) => client().findOlderThan(...a);
+// What must be empty before a folder is deleted with "keep the messages". IMAP and JMAP
+// only, like that task itself (folderRename.js#planSubfolderDelete).
+export const allMessages = (...a) => client().allMessages(...a);
 export const markAllRead = (...a) => client().markAllRead(...a);
 
 // How many rows of one folder a search may read to check what its mail server

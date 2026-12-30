@@ -73,6 +73,29 @@ export function planFolderDelete(account, folders, path, { subfolders = false } 
   return { requests: wholeBranch ? [path] : [...below, path], gone: [...below, path] };
 }
 
+/** Sent, Trash, Archive and so on: by the account's settings or by what the server says. */
+export const isSpecialFolder = (account, path, specialUse = null) => !!specialUse || FOLDER_FIELDS.some((k) => account?.[k] === path);
+
+/**
+ * "Delete all subfolders" of `path`: which ones, in the order they have to go, the
+ * deepest first. `wanted` are the ones the person was shown and said yes to; one that
+ * has turned up since stays.
+ *
+ * Only for IMAP and JMAP. Exchange and Microsoft do not delete a folder, they put it
+ * in Deleted Items, which for a folder that already lies there means nothing happens.
+ */
+export function planSubfolderDelete(account, folders, path, wanted) {
+  const refuse = (message, status) => { throw Object.assign(new Error(message), { status }); };
+  if (!['imap', 'jmap'].includes(account?.type || 'imap')) refuse('This account cannot delete all subfolders at once', 400);
+  if (String(path).toUpperCase() === 'INBOX') refuse('The subfolders of the Inbox can only be deleted one by one', 400);
+  const d = (folders || []).find((f) => f.delimiter)?.delimiter || '/';
+  const said = new Set(Array.isArray(wanted) ? wanted : []);
+  const below = (folders || []).filter((f) => f.path.startsWith(path + d) && said.has(f.path));
+  if (!below.length) refuse('There are no subfolders to delete', 400);
+  if (below.some((f) => isSpecialFolder(account, f.path, f.specialUse))) refuse('A special folder of this account is inside that folder', 409);
+  return { delimiter: d, paths: below.map((f) => f.path).sort((a, b) => b.split(d).length - a.split(d).length) };
+}
+
 /** A deleted folder takes its mute, its schedule and its place among the hidden
  *  ones with it: they would mark the account as partly silenced with no folder
  *  left to lift that on. Returns the changed account fields, as below. */

@@ -709,6 +709,22 @@ export async function findOlderThan(path, before) {
   }, true); // read-only: this only ever reads, and the caller does the moving
 }
 
+/**
+ * { uids, total }: every message of a folder, whatever its date. For the question
+ * whether a folder is empty, so nothing here is taken for a "no messages" that is not
+ * one: ImapFlow answers a failed SEARCH or STATUS with `false`.
+ */
+export async function allMessages(path) {
+  const unknown = () => { throw new Error('The mail server did not say what is in the folder'); };
+  const uids = await withMailbox(path, async (c) => {
+    const found = await changing(c, () => c.search({ all: true }, { uid: true }));
+    return Array.isArray(found) ? found : unknown();
+  }, true);
+  const c = await getClient();
+  const status = await c.status(path, { messages: true });
+  return { uids, total: Number.isInteger(status?.messages) ? status.messages : unknown() };
+}
+
 /** "Mark all as read" for a whole folder — same cheap search-then-act shape
  * as emptyFolder above (a real IMAP SEARCH for the full matching UID set,
  * not a paginated envelope fetch just to read off uids) rather than routing

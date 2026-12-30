@@ -57,6 +57,7 @@ const Tasks = (() => {
       return tr(del ? 'Unsubscribe from {n} newsletters and delete their mail' : 'Unsubscribe from {n} newsletters', { n: num(p.senders || job.total) });
     }
     if (job.type === 'filters') return tr('Run filters over “{folder}”', { folder: nameIn(job.accountId, p.folder) });
+    if (job.type === 'folders') return tr('Delete the subfolders of “{folder}”', { folder: nameIn(job.accountId, p.folder) });
     if (p.undo) return tr('Put {n} messages back', { n });
     if (p.whole) return tr('Empty the folder “{folder}”', { folder: box(p.folder) });
     if (p.senders === 1 && p.name) return tr(p.op === 'move' ? 'Archive the mail of {name}' : 'Delete the mail of {name}', { name: p.name });
@@ -93,20 +94,24 @@ const Tasks = (() => {
     ].filter(Boolean).join(' · ');
   }
 
+  /** Deleting subfolders: how much mail was moved out of them. */
+  const rescued = (job) => (job.moved ? tr('{n} messages moved', { n: num(job.moved) }) : '');
+
   const progressOf = (j) => (j.total ? Math.min(100, Math.round((((j.done || 0) + (j.failed || 0)) / j.total) * 100)) : null);
 
   function subline(job) {
     const filters = job.type === 'filters';
-    const count = tr(filters ? '{n} of {total} checked' : '{n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) });
+    const folders = job.type === 'folders';
+    const count = tr(filters ? '{n} of {total} checked' : folders ? '{n} of {total} folders' : '{n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) });
     if (job.status === 'queued') return I18n.t('Waiting for the task before it');
     if (job.status === 'running') {
       const head = job.cancelling ? I18n.t('Stopping…') : (job.total ? count : I18n.t('Preparing…'));
-      const rest = job.type === 'unsubscribe' ? outcome(job) : filters ? filtered(job) : (job.failed ? tr('{n} failed', { n: num(job.failed) }) : '');
+      const rest = job.type === 'unsubscribe' ? outcome(job) : filters ? filtered(job) : [folders ? rescued(job) : '', job.failed ? tr('{n} failed', { n: num(job.failed) }) : ''].filter(Boolean).join(' · ');
       return [head, rest].filter(Boolean).join(' · ');
     }
     const result = job.type === 'unsubscribe' ? outcome(job)
       : filters ? (job.total ? [tr('{n} checked', { n: num((job.done || 0) + (job.failed || 0)) }), filtered(job) || I18n.t('no message matched')].join(' · ') : '')
-      : [job.done ? tr('{n} done', { n: num(job.done) }) : '', job.failed ? tr('{n} failed', { n: num(job.failed) }) : '', already(job)].filter(Boolean).join(' · ');
+      : [job.done ? tr(folders ? '{n} folders deleted' : '{n} done', { n: num(job.done) }) : '', folders ? rescued(job) : '', job.failed ? tr('{n} failed', { n: num(job.failed) }) : '', already(job)].filter(Boolean).join(' · ');
     const undone = job.undone ? I18n.t('Undone') : '';
     if (job.status === 'cancelled') return [tr('Stopped after {n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) }), job.type === 'unsubscribe' ? result : filters ? filtered(job) : '', undone].filter(Boolean).join(' · ');
     if (job.status === 'interrupted') return [I18n.t('Interrupted by a server restart'), count, undone].filter(Boolean).join(' · ');
@@ -145,7 +150,10 @@ const Tasks = (() => {
   function take(job) {
     const was = jobs.get(job.id);
     jobs.set(job.id, job);
-    if (was && ACTIVE.has(was.status) && !ACTIVE.has(job.status)) finished(job);
+    if (was && ACTIVE.has(was.status) && !ACTIVE.has(job.status)) {
+      finished(job);
+      if (job.type === 'folders') subfoldersDeleted(job).catch(() => {});
+    }
     Analytics.onJob?.(job, was);
     if (expanded.has(job.id)) loadDetails(job.id);
   }

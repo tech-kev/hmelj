@@ -2899,6 +2899,20 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
       },
     });
   }
+  const inside = own ? FolderDialogs.deletable({ account, path, folders: foldersOf(accountId), delimiter: folderDelimiter(accountId), isProtected: (p) => isProtectedFolder(p, accountId) }) : [];
+  if (inside.length) {
+    danger.push({
+      icon: 'close',
+      label: 'Delete all subfolders…', danger: true,
+      onClick: async () => {
+        const answer = await FolderDialogs.confirmDeleteBelow({ path, name: f ? folderLabel(f) : path, inside, delimiter: folderDelimiter(accountId) });
+        if (!answer) return;
+        // A background task; subfoldersDeleted() below follows when it is through.
+        try { Tasks.add(await API.deleteSubfolders(path, accountId, { ...answer, folders: inside.map((x) => x.path) })); }
+        catch (e) { toast(I18n.t('Could not delete the subfolders') + ': ' + I18n.t(e.message), 6000); }
+      },
+    });
+  }
   if (own && !isProtectedFolder(path, accountId)) {
     danger.push({
       icon: 'close',
@@ -2928,6 +2942,16 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
     title: f ? folderLabel(f) : splitFolderPath(path, accountId).leaf,
     subtitle: where ? `${where}, ${count}` : count,
   });
+}
+
+/** The task that deletes the folders inside one has ended: the tree without them, and
+ *  whoever is looking at one that is gone is taken to the folder it was in. */
+async function subfoldersDeleted(job) {
+  const { folder } = job.params;
+  await reloadFoldersOf(job.accountId);
+  if (state.currentAccount !== job.accountId) return;
+  const cur = String(state.currentFolder);
+  if (cur.startsWith(folder + folderDelimiter(job.accountId)) && state.folders.length && !state.folders.some((x) => x.path === cur)) openFolder(folder);
 }
 
 /** Right-click / long-press on an account row (or the "All inboxes" row,

@@ -1,5 +1,5 @@
-// Hmelj — the two questions before a folder loses its mail: deleting it, and
-// emptying it. Asked from the sidebar's folder menu (app.js) and from Settings ›
+// Hmelj — the questions before a folder loses its mail: deleting it, deleting the
+// folders in it, and emptying it. Asked from the sidebar's folder menu (app.js) and from Settings ›
 // Folders (settings.js), and they have to say the same in both: how much goes, and
 // what happens to the folders below.
 const FolderDialogs = (() => {
@@ -54,6 +54,28 @@ const FolderDialogs = (() => {
     return Dialog.form(title, body, { ...options, getValue: (r) => ({ subfolders: !choice || !!r.querySelector('#fd-below')?.checked }) });
   }
 
+  /** The folders "Delete all subfolders" would take, or none where it is not offered:
+   *  as folderRename.js#planSubfolderDelete on the server, which has the last word. */
+  function deletable({ account, path, folders, delimiter = '/', isProtected = () => false }) {
+    if (!['imap', 'jmap'].includes(account?.type || 'imap') || String(path).toUpperCase() === 'INBOX') return [];
+    const inside = below(folders, path, delimiter);
+    return inside.some((f) => f.specialUse || isProtected(f.path)) ? [] : inside;
+  }
+
+  /** "Delete all subfolders?" of `path`, `inside` being them. Resolves to null for no,
+   *  otherwise {keepMail}: whether their messages are moved to `path` first. */
+  async function confirmDeleteBelow({ path, name = path, inside, delimiter = '/' }) {
+    const n = (v) => v.toLocaleString(I18n.lang());
+    const mails = inside.reduce((sum, f) => sum + (Number(f.total) || 0), 0);
+    const fill = (text, count) => escape(I18n.t(text).replace('{n}', n(count)).replace('{name}', () => name));
+    const body = `<p class="fd-line">${fill(inside.length === 1 ? 'Delete the one subfolder of “{name}”?' : 'Delete all {n} subfolders of “{name}”?', inside.length)}</p>`
+      + `<p class="fd-line">${escape(names(inside, path, delimiter))}</p>`
+      + (mails ? `<label class="fd-check"><input type="checkbox" id="fd-keep" checked><span>${fill(mails === 1 ? 'Keep the one message in them: move it to “{name}”' : 'Keep the {n} messages in them: move them to “{name}”', mails)}</span></label>`
+        + `<p class="set-hint">${fill('Otherwise they are deleted permanently. What lies directly in “{name}” stays either way.', 0)}</p>` : '');
+    return Dialog.form(I18n.t('Delete all subfolders'), body, { okLabel: I18n.t('Delete'), danger: true,
+      getValue: (r) => ({ keepMail: r.querySelector('#fd-keep')?.checked !== false }) });
+  }
+
   /** "Empty this folder?", with the number of messages that would be gone — asked of
    *  the mail server now, because the figure kept here can be minutes old. */
   async function confirmEmpty({ accountId, path, name = path }) {
@@ -71,6 +93,6 @@ const FolderDialogs = (() => {
     return `${total === 1 ? I18n.t('1 message') : I18n.t('{n} messages').replace('{n}', n(total))}, ${I18n.t('{n} unread').replace('{n}', n(unseen))}`;
   }
 
-  return { below, names, confirmDelete, confirmEmpty, countText };
+  return { below, names, deletable, confirmDelete, confirmDeleteBelow, confirmEmpty, countText };
 })();
 if (typeof window !== 'undefined') window.FolderDialogs = FolderDialogs;
