@@ -103,7 +103,7 @@ import * as archiveSuggestions from './archiveSuggestions.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
 import {
-  queryNeedsBodySearch, onlyAttachmentTerms, queryUsesFields, extractStarredTerm, splitFolderTerms, resolveFolders, resolveDates,
+  queryNeedsBodySearch, onlyAttachmentTerms, queryUsesFields, extractStarredTerm, splitFolderTerms, resolveFolders, withSubfolders, resolveDates,
 } from './searchQuery.js';
 import * as subjectRules from './subjectRules.js';
 import { groupByKey, mergeGroupResults } from './unifiedMerge.js';
@@ -1736,13 +1736,14 @@ function readSearch(req) {
  * the server for the folders that are never cached (Archive, Drafts, Spam, Trash).
  * `everywhere` is the link under the results: all of them live, text included.
  *
- * `targets` is [{account, run, ownerKey}], see sweepLive.
+ * `targets` is [{account, run, ownerKey}], see sweepLive. `paths` names the folders
+ * outright, in place of `inTerms`.
  */
-async function searchFolders(targets, { inTerms, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere, order, res, shape }) {
+async function searchFolders(targets, { inTerms = [], paths = null, q, starred, page, pageSize, unreadOnly, flaggedOnly, everywhere, order, res, shape }) {
   const unknown = new Map();
   const full = await Promise.all(targets.map(async (t) => {
     const folders = await foldersFor(t.account, t.ownerKey, t.run);
-    const r = resolveFolders(inTerms, folders, t.account);
+    const r = paths ? { paths, unknown: [] } : resolveFolders(inTerms, folders, t.account);
     for (const name of r.unknown) unknown.set(name, (unknown.get(name) || 0) + 1);
     return { ...t, folders: r.paths, rows: new Map(folders.map((f) => [f.path, f])) };
   }));
@@ -1833,6 +1834,32 @@ async function searchMailbox(targets, { folder = null, q, page, pageSize, unread
     ...swept, page, pageSize, scope: 'mailbox', ...searchGaps(q, targets.map((t) => t.account)),
     ...(full.some((t) => t.folders.length > t.ready.length) ? stillIndexing(targets) : {}),
   };
+}
+
+/**
+ * A folder and all its subfolders as one list ("With subfolders" above it).
+ *
+ * In one query from the search index, which has every message of every folder, also of
+ * those the cache leaves out (Archive). As long as it does not have all of them, or
+ * for the text of messages, folder by folder like a search that names its folders.
+ */
+async function listSubfolders(target, paths, { q, page, pageSize, unreadOnly, flaggedOnly, order, outgoing, res, shape }) {
+  const { account, ownerKey } = target;
+  const gaps = searchGaps(q, [account]);
+  const byText = !!q && queryNeedsBodySearch(q);
+  // One that cannot be read at all is not worth waiting for.
+  const waiting = config.cacheEnabled ? new Set(mailIndex.waiting(ownerKey, account)) : null;
+  const ready = waiting ? paths.filter((p) => cache.indexReady(ownerKey, account.id, p)) : [];
+  if (!byText && ready.length && !paths.some((p) => waiting.has(p))) {
+    const r = cache.queryFolder(ownerKey, account.id, null, {
+      folders: ready, page, pageSize, q, unreadOnly, flaggedOnly, ...order, outgoing,
+      showDeleted: store.getSettings().showDeleted, indexed: !!account.searchIndex, fromIndex: true,
+    });
+    const tag = { id: account.id, label: account.label, color: account.color };
+    return { ...r, messages: r.messages.map((m) => ({ ...m, account: tag })), scope: 'subfolders', ...gaps };
+  }
+  const r = await searchFolders([target], { paths, q, page, pageSize, unreadOnly, flaggedOnly, order, res, shape });
+  return { ...r, scope: r.scope === 'folders' ? 'subfolders' : r.scope };
 }
 
 /** What the search index has in these folders of one account, for sweepLive's `held`. */
@@ -4139,14 +4166,17 @@ app.get('/api/jobs', (req, res) => {
 /** One mass operation from the message list, on one account (?account=):
  *  { op: 'delete' | 'move' | 'flags', groups: [{ folder, uids }], target, add, remove }.
  *  A move with box: 'archive' archives, the target being the account's own as in
- *  the refile route below. */
+ *  the refile route below. `already`: how many of the selection were in there
+ *  before, kept only to be shown with the result. */
 app.post('/api/jobs', wrap(async (req, res) => {
   const { op, box } = req.body || {};
   if (!['delete', 'move', 'flags'].includes(op)) return res.status(400).json({ error: 'Unknown operation' });
   if (op === 'move' && box === 'archive') {
     const target = refileFolderFor(accounts.currentAccount(), 'archive', currentUser().userKey);
     if (!target) return res.status(400).json({ error: 'No Archive folder is set for this account' });
-    return res.status(202).json(bulkJobs.startMail({ ...req.body, target }, { archive: true, params: { archive: true } }));
+    return res.status(202).json(bulkJobs.startMail({ ...req.body, target }, {
+      archive: true, params: { archive: true, ...(Number.isSafeInteger(req.body.already) && req.body.already > 0 ? { already: req.body.already } : {}) },
+    }));
   }
   res.status(202).json(bulkJobs.startMail(req.body));
 }));
@@ -4354,7 +4384,8 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const folder = decodeURIComponent(req.params.folder);
   streamable(req, res);
-  withPendingJobs(res, { accountId: currentUser().accountId, folder });
+  const pendingScope = { accountId: currentUser().accountId, folder };
+  withPendingJobs(res, pendingScope);
   const settings = store.getSettings();
   const page = parseInt(req.query.page || '1', 10);
   const pageSize = Math.min(500, parseInt(req.query.pageSize, 10) || settings.messagesPerPage);
@@ -4378,6 +4409,20 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
       res, shape: (b) => ({ ...b, messages: shortenSubjects(b.messages, acc.id) }),
     });
     return res.json({ ...r, messages: shortenSubjects(r.messages, acc.id) });
+  }
+
+  // "With subfolders": this folder and what lies below it, as one list.
+  if (req.query.sub === '1') {
+    const acc = accounts.currentAccount();
+    const target = { account: acc, ownerKey: currentUser().userKey, run: (fn) => fn() };
+    const paths = withSubfolders(folder, await foldersFor(acc, target.ownerKey, target.run), acc);
+    pendingScope.folders = paths;
+    const shape = (b) => ({ ...b, messages: shortenSubjects(b.messages, acc.id) });
+    const r = await listSubfolders(target, paths, {
+      q, page, pageSize, unreadOnly, flaggedOnly: flaggedOnly || starredSearch, order,
+      outgoing: [acc.sentFolder, acc.draftsFolder].includes(folder), res, shape,
+    });
+    return res.json(shape(r));
   }
 
   // `is:starred` from a single account's folder view keeps that view's scope — this

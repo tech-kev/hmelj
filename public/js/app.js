@@ -1544,6 +1544,7 @@ function paintListTitle() {
   const h = $('#list-title');
   if (!h) return;
   AccountSwitcher.render();
+  paintSubfoldersChip();
   const { title, unread = 0, account = '' } = listTitleInfo();
   if (h.textContent !== title) h.textContent = title;
   const sub = $('#list-sub');
@@ -1685,6 +1686,8 @@ function markListReadAction() {
   // would mark everything else as well, and there is no undo. (Unread only is
   // fine: the read ones are already read.)
   if (state.starredOnly || state.attachOnly) return null;
+  // The call below is for one folder; the list shows several.
+  if (showsSubfolders()) return null;
   if (state.currentAccount === 'all') {
     if (state.currentFolder !== 'INBOX') return null;
     return () => markAllReadOptimistic(() => true, () => API.markAllAccountsRead());
@@ -3318,9 +3321,10 @@ async function quickRefile(m, box) {
  * message goes, so an undo puts them back in the folder they were marked from,
  * not merely in the Inbox.
  */
-function offerUndoRefile(r, res) {
+function offerUndoRefile(r, res, already = 0) {
   const text = REFILE_TEXT[r.box];
-  const done = r.box === 'archive' && !r.here ? archivedText(r.accountId, res?.moves || []) : I18n.t(r.here ? text.doneBack : text.doneTo);
+  const what = r.box === 'archive' && !r.here ? archivedText(r.accountId, res?.moves || []) : I18n.t(r.here ? text.doneBack : text.doneTo);
+  const done = already ? `${what} · ${inArchiveText(already)}` : what;
   const moves = (res?.moves || []).filter((mv) => mv.uidMap);
   if (!moves.length) { toast(done); return; }
   toast(done, UNDO_MS, async () => {
@@ -5332,10 +5336,52 @@ async function cancelScheduled(item, unresolved) {
  * loadMessages() (the refresh button, a filter run, a folder resync) is a
  * repaint of the SAME view. */
 function messageViewKey() {
-  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, sortKey()]
+  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly ? 1 : 0, state.starredOnly ? 1 : 0, state.attachOnly ? 1 : 0, showsSubfolders() ? 1 : 0, sortKey()]
     .join(String.fromCharCode(0)); // NUL — a folder path can contain any printable separator
 }
 let lastMessageViewKey = null;
+
+/* "With subfolders": the list of a folder also shows what lies in the folders below
+ * it. For an Archive sorted into folders, say. Each folder keeps its own answer, on
+ * this device; it is off until somebody turns it on. */
+const SUBFOLDERS_KEY = 'hmelj-with-subfolders';
+let subfoldersOn = null;
+function subfoldersSet() {
+  if (!subfoldersOn) {
+    try { subfoldersOn = new Set(JSON.parse(localStorage.getItem(SUBFOLDERS_KEY)) || []); } catch { subfoldersOn = new Set(); }
+  }
+  return subfoldersOn;
+}
+const subfoldersId = () => `${state.currentAccount}/${state.currentFolder}`;
+/** The folders the list would then show, the one on screen first. */
+const foldersBelow = () => SearchSyntax.withSubfolders(state.currentFolder, state.folders || [], acct());
+
+/** Could the list on screen show subfolders? Only one folder of one account, and not
+ *  while a search looks through the whole mailbox anyway. */
+function subfoldersPossible() {
+  return state.currentAccount !== 'all' && !!state.currentFolder && !state.currentFolder.startsWith('__')
+    && (!state.query || state.searchScope === 'here');
+}
+/** Does it? Never asks the folder tree, which may only arrive after the list. */
+const showsSubfolders = () => subfoldersPossible() && subfoldersSet().has(subfoldersId());
+
+function paintSubfoldersChip() {
+  const btn = $('#btn-subfolders');
+  if (!btn) return;
+  const on = showsSubfolders();
+  btn.hidden = !on && !(subfoldersPossible() && foldersBelow().length > 1);
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
+function toggleSubfolders() {
+  const set = subfoldersSet();
+  const id = subfoldersId();
+  if (!set.delete(id)) set.add(id);
+  try { localStorage.setItem(SUBFOLDERS_KEY, JSON.stringify([...set])); } catch { /* full or blocked: for this visit then */ }
+  paintSubfoldersChip();
+  loadMessages();
+}
 
 /** What the server is asked for: the typed search plus the "With attachment"
  *  chip, which is the search operator has:attachment rather than a filter of
@@ -5356,7 +5402,8 @@ function listQuery() {
  */
 function offlineScopes() {
   if (state.currentAccount !== 'all') {
-    return [{ account: state.currentAccount, folder: state.currentFolder }];
+    const paths = showsSubfolders() ? foldersBelow() : [state.currentFolder];
+    return paths.map((folder) => ({ account: state.currentAccount, folder }));
   }
   const sent = state.currentFolder === '__SENT__';
   return activeAccounts()
@@ -5447,6 +5494,7 @@ async function loadMessages() {
   runningSearch?.abort();
   runningSearch = null;
   state.searching = null;
+  paintSubfoldersChip(); // a search over the whole mailbox puts it away
   ViewUrl.sync(); // a filter or a search: they all end up here
   // The calendar owns the whole content area and fetches its own data. Checked
   // before the no-mailbox guard below, deliberately: a calendar does not need a
@@ -6782,10 +6830,11 @@ function rowStarred(m) {
 /**
  * "Unread first" (the toolbar toggle, settings.unreadFirst): is it in force for
  * the list on screen? Not for a search — the server keeps search results in
- * date order (index.js#unreadFirstOn), and the list must agree with it.
+ * date order (index.js#unreadFirstOn), and the list must agree with it. The
+ * same goes for a folder shown with its subfolders.
  */
 function unreadFirstActive() {
-  return !!state.settings?.unreadFirst && !state.query;
+  return !!state.settings?.unreadFirst && !state.query && !showsSubfolders();
 }
 
 /**
@@ -6793,7 +6842,7 @@ function unreadFirstActive() {
  * in the unread half (UnreadFirst.isHeld) is held for this view only.
  */
 function listView() {
-  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, sortKey()].join('\u0000');
+  return [state.currentAccount, state.currentFolder, state.query, state.unreadOnly, state.starredOnly, state.attachOnly, showsSubfolders(), sortKey()].join('\u0000');
 }
 
 /**
@@ -6925,7 +6974,7 @@ function choseAll() {
 /** What "this list" is: the same view, filters and search. */
 function listSignature() {
   return JSON.stringify([state.currentAccount, state.currentFolder, state.query, state.searchScope,
-    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted, sortKey()]);
+    !!state.unreadOnly, !!state.starredOnly, !!state.attachOnly, !!state.showMuted, showsSubfolders(), sortKey()]);
 }
 
 /** Is there more of this list than what is loaded? */
@@ -6989,7 +7038,7 @@ function showSelectMenu(btn) {
  *  folder. The answer takes { page, pageSize }; `live` is for a search (api.js). */
 function listRequest(live = undefined) {
   const account = state.currentAccount, folder = state.currentFolder;
-  const opts = { q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sort: listSort(), live };
+  const opts = { q: listQuery(), unread: state.unreadOnly, flagged: state.starredOnly, scope: searchScopeParam(), sub: showsSubfolders(), sort: listSort(), live };
   const hideMuted = !state.showMuted;
   return (part) => (account === 'all'
     ? API.unified(folder === '__SENT__' ? 'sent' : 'inbox', { ...opts, ...part, hideMuted })
@@ -7236,7 +7285,17 @@ function rowFolderName(m) {
 }
 function rowFolderHtml(m) {
   const name = rowFolderName(m);
-  return name ? `<span class="m-folder" title="${escAttr(m.folder)}">${esc(name)}</span>` : '';
+  if (!name) return '';
+  // A folder inside the Archive is called after a sender or a project, and nothing in
+  // that name says that the message has been put away already.
+  const { accountId } = rowCtx(m);
+  const list = foldersOf(accountId) || [];
+  const f = list.find((x) => x.path === m.folder);
+  // Not in the Archive's own list, where it is true of every row.
+  const home = !showsSubfolders() && isInArchive(m.folder, accountId) ? acctById(accountId)?.archiveFolder : null;
+  const above = home && home !== m.folder ? list.find((x) => x.path === home) : null;
+  const where = home && home !== m.folder ? `<span class="m-folder-in">${esc(above ? folderLabel(above) : home)} › </span>` : '';
+  return `<span class="m-folder" title="${escAttr(f ? folderPathLabel(f, list) : m.folder)}">${home ? iconHtml('archive') : ''}${where}${esc(name)}</span>`;
 }
 
 /** One icon button on a row's hover strip. */
@@ -7594,7 +7653,7 @@ function searchScopeParam() {
 
 /** Do the results come from more folders than the one on screen? */
 function resultsSpanFolders() {
-  return !!state.query && ['mailbox', 'folders', 'folders-live', 'account', 'starred', 'headers', 'offline'].includes(state.searchScopeUsed);
+  return showsSubfolders() || !!state.query && ['mailbox', 'folders', 'folders-live', 'account', 'starred', 'headers', 'offline'].includes(state.searchScopeUsed);
 }
 
 /** Runs the search on screen again: 'folder-live' is this folder as the mail server
@@ -7686,6 +7745,7 @@ const SEARCH_SCOPE_TEXT = {
   // lines of the list, never the text.
   headers: 'Searched all mail, by subject, sender and recipients.',
   'folder-headers': 'Searched this whole folder, by subject, sender and recipients.',
+  subfolders: 'Searched this folder and its subfolders, by subject, sender and recipients.',
 };
 
 /** The query without its limit to the subject line, or null if it has none. That
@@ -7750,7 +7810,7 @@ function searchScopeRow() {
   const everywhere = inAllMail ? '' : `<button type="button" class="link-btn" id="search-everywhere">${esc(I18n.t(['headers', 'mailbox'].includes(used) || queryNamesFolders(state.query) ? 'Search message text too' : 'Search everywhere'))}</button>`;
   // All mail or just this folder: one step back and forth, both from the search index.
   const single = state.currentAccount !== 'all' && !String(state.currentFolder).startsWith('__');
-  const narrow = used === 'mailbox' && single ? 'here' : used === 'folder-headers' && state.searchScope === 'here' ? 'folder' : '';
+  const narrow = used === 'mailbox' && single ? 'here' : ['folder-headers', 'subfolders'].includes(used) && state.searchScope === 'here' ? 'folder' : '';
   const step = narrow ? `<button type="button" class="link-btn" id="search-narrow">${esc(narrow === 'here'
     ? I18n.t('Only in “{folder}”').replace('{folder}', () => listTitleInfo().title) : I18n.t('Search all folders'))}</button>` : '';
   li.innerHTML = `<span>${esc(I18n.t(SEARCH_SCOPE_TEXT[used] || SEARCH_SCOPE_TEXT.cache))}</span>${gaps}
@@ -7959,6 +8019,7 @@ function syncFilterButtons() {
     btn.classList.toggle('active', !!on);
     btn.setAttribute('aria-pressed', String(!!on));
   }
+  paintSubfoldersChip();
   paintSidebarActive();
 }
 
@@ -8125,7 +8186,7 @@ function paintListEnd() {
   const attachments = state.currentFolder === ATTACH_FOLDER && !!$('.att-bar', ul);
   const mail = ListMore.ready() && !!$('li[data-key]', ul);
   const total = attachments ? attachView.total : mail ? listTotal() : 0;
-  const unit = attachments ? '{n} attachments' : state.settings?.conversationView && !state.query && !state.unreadOnly && !state.starredOnly && !state.attachOnly ? '{n} conversations' : '{n} messages';
+  const unit = attachments ? '{n} attachments' : state.settings?.conversationView && !state.query && !state.unreadOnly && !state.starredOnly && !state.attachOnly && !showsSubfolders() ? '{n} conversations' : '{n} messages';
   const text = total > (attachments ? 50 : ListMore.size()) ? I18n.t(unit).replace('{n}', total.toLocaleString(I18n.lang())) : '';
   const slot = $('#list-count');
   if (slot) { slot.textContent = SinglePane.active() && !isMobileViewport() ? text : ''; slot.hidden = !slot.textContent; }
@@ -10810,10 +10871,15 @@ function moveSelectionTo(target) {
     ? archiveSelection(target) : actOnSelection({ op: 'move', target });
 }
 
+/** Of a message in the selection: is it in the Archive of its account already? */
+const keyInArchive = (k) => { const { account, folder } = keyMailbox(k); return isInArchive(folder, account || state.currentAccount); };
+/** A search finds archived mail as well, so a selection of 2,000 can come to 3 that
+ *  move. The rest is said, or it looks as if the task had stopped halfway. */
+const inArchiveText = (n) => I18n.t(n === 1 ? '1 is in the Archive already' : '{n} are in the Archive already').replace('{n}', n.toLocaleString(I18n.lang()));
+
 /** What is ticked into the Archive, leaving out what is in there already. */
 function archiveSelection(target) {
-  const only = (k) => { const { account, folder } = keyMailbox(k); return !isInArchive(folder, account || state.currentAccount); };
-  return actOnSelection({ op: 'refile', box: 'archive', target, only });
+  return actOnSelection({ op: 'refile', box: 'archive', target, only: (k) => !keyInArchive(k), there: keyInArchive });
 }
 
 /**
@@ -10823,15 +10889,15 @@ function archiveSelection(target) {
  */
 async function archiveSelected() {
   const whole = !!state.selectAllList && state.selectAllList === listSignature();
-  const archived = (k) => { const { account, folder } = keyMailbox(k); return isInArchive(folder, account || state.currentAccount); };
-  const keys = [...state.selected].filter((k) => !archived(k));
-  if (!keys.length && !whole) return toast(state.selected.size ? 'Nothing to archive here' : 'Nothing selected');
+  const keys = [...state.selected].filter((k) => !keyInArchive(k));
+  if (!keys.length && !whole) return toast(state.selected.size ? inArchiveText(state.selected.size) : 'Nothing selected');
   const ids = whole && state.currentAccount === 'all' ? state.accounts.filter((a) => !a.disabled).map((a) => a.id)
     : [...new Set(keys.map((k) => keyMailbox(k).account || state.currentAccount))];
   const without = new Set();
   for (const id of ids) if (!acctById(id)?.hasArchive && !await setUpArchive(acctById(id))) without.add(id);
   if (without.size === ids.length) return;
-  return actOnSelection({ op: 'refile', box: 'archive', only: (k) => !archived(k) && !without.has(keyMailbox(k).account || state.currentAccount) });
+  return actOnSelection({ op: 'refile', box: 'archive', there: keyInArchive,
+    only: (k) => !keyInArchive(k) && !without.has(keyMailbox(k).account || state.currentAccount) });
 }
 
 /** Asks for and sets up an Archive folder: an existing one by that name, or a new one.
@@ -10874,7 +10940,7 @@ function showSelectionMoveMenu(btn) {
   if (!account) return;
   const items = folderTreeItems(state.folders || [], {
     account,
-    disabled: (f) => f.path === state.currentFolder,
+    disabled: (f) => f.path === state.currentFolder && !showsSubfolders(),
     onPick: (f) => moveSelectionTo(f.path),
   });
   openCtxMenu(items, 0, 0, {
@@ -11175,8 +11241,8 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
     const out = new Set(hit);
     state.messages = state.messages.filter((m) => !out.has(m));
     const pins = Returned.pinned(hit).length;
-    state.total = all ? 0 : Math.max(0, (Number(state.total) || 0) - (out.size - pins));
-    state.returnedTotal = all ? 0 : Math.max(0, (state.returnedTotal || 0) - pins);
+    state.total = all && !only ? 0 : Math.max(0, (Number(state.total) || 0) - (out.size - pins));
+    state.returnedTotal = all && !only ? 0 : Math.max(0, (state.returnedTotal || 0) - pins);
     // An emptied page says that work goes on, not "All done", until the next
     // answer from the server says which of the two it is.
     state.listPending = out.size;
@@ -11195,12 +11261,14 @@ function applyToList(wanted, { gone = false, seen = true, all = false, only = nu
  * way the server asks the filters for archiving (archiveRules.js).
  * `confirm: false` and `only` are for a drop on a folder (dragMove.js), which
  * has its own say on asking and leaves out what is in the target already.
+ * `there`: which of those left out are where they should go, to be named at the end.
  */
-async function actOnSelection({ op, target = null, box = null, add = [], remove = [], confirm = true, only = null }) {
+async function actOnSelection({ op, target = null, box = null, add = [], remove = [], confirm = true, only = null, there = null }) {
   const whole = !!state.selectAllList && state.selectAllList === listSignature();
   const keys = [...state.selected].filter((k) => !only || only(k));
   const total = whole ? listTotal() : keys.length;
-  if (!total) return toast('Nothing selected');
+  const already = there ? [...state.selected].filter(there) : [];
+  if (!total) return toast(already.length ? inArchiveText(already.length) : 'Nothing selected');
   if (op === 'delete' && confirm) {
     // The whole list is counted in rows, and a row can be a conversation.
     const msg = whole ? I18n.t('Delete everything in this list ({n})?').replace('{n}', total.toLocaleString(I18n.lang()))
@@ -11211,7 +11279,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
   const task = { op, target, box, add, remove };
   const effect = { gone: op !== 'flags', seen: add.includes('\\Seen'), all: whole, only };
   // Offline the outbox takes it, whatever its size.
-  if (!whole && (total < BULK_TASK_MIN || Outbox.shouldQueue())) return actNow(keys, task, effect);
+  if (!whole && (total < BULK_TASK_MIN || Outbox.shouldQueue())) return actNow(keys, task, effect, already.length);
 
   // Started BEFORE the list changes: collecting remembers which mailbox is on
   // screen, and does so in this tick.
@@ -11224,8 +11292,11 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
   try {
     // Held back until the server knows: it would still list all of it.
     await trackMutation((async () => {
-      const list = (await collecting)?.filter((k) => !only || only(k));
-      if (list?.length) await startSelectionTasks(list, op === 'refile' ? { ...task, op: 'move' } : task);
+      const found = await collecting;
+      const list = found?.filter((k) => !only || only(k));
+      const left = !there ? [] : whole ? (found || []).filter(there) : already;
+      if (list?.length) await startSelectionTasks(list, op === 'refile' ? { ...task, op: 'move' } : task, left);
+      else if (left.length) toast(inArchiveText(left.length), 6000);
     })());
   } catch (e) {
     toast('Action failed: ' + e.message, 6000);
@@ -11236,7 +11307,7 @@ async function actOnSelection({ op, target = null, box = null, add = [], remove 
 }
 
 /** One task per mail account — a task works in exactly one. */
-async function startSelectionTasks(keys, { op, box, target, add, remove }) {
+async function startSelectionTasks(keys, { op, box, target, add, remove }, left = []) {
   const byAccount = new Map();
   for (const key of keys) {
     const { account, folder } = keyMailbox(key);
@@ -11250,7 +11321,8 @@ async function startSelectionTasks(keys, { op, box, target, add, remove }) {
     const to = target || (box === 'archive' ? acctById(account)?.archiveFolder : null);
     const groups = [...boxes].filter(([folder]) => op !== 'move' || folder !== to)
       .map(([folder, uids]) => ({ folder, uids, uidv: API.uidvOf(folder, account) }));
-    if (groups.length) Tasks.add(await API.startJob(account, { op, box, groups, target: to, add, remove }));
+    const already = left.filter((k) => keyMailbox(k).account === account).length;
+    if (groups.length) Tasks.add(await API.startJob(account, { op, box, groups, target: to, add, remove, ...(already ? { already } : {}) }));
   }
 }
 
@@ -11263,7 +11335,7 @@ function unreadKeys(keys) {
 }
 
 /** The small case: one request per mailbox, straight away. */
-async function actNow(keys, { op, target, box, add, remove }, effect) {
+async function actNow(keys, { op, target, box, add, remove }, effect, already = 0) {
   const run = batchOp(keys, (folder, u, acct) => (op === 'delete' ? API.deleteMsgs(folder, u, acct)
     : op === 'move' ? API.move(folder, u, target, acct)
     : op === 'refile' ? API.refile(folder, u, box, false, acct) : API.flags(folder, u, add, remove, acct)));
@@ -11277,7 +11349,7 @@ async function actNow(keys, { op, target, box, add, remove }, effect) {
     return;
   }
   scheduleReconcile();
-  if (op === 'refile') return offerUndoRefile({ box, here: false, accountId: results[0]?.account }, { moves: results.flatMap((g) => g.res?.moves || []) });
+  if (op === 'refile') return offerUndoRefile({ box, here: false, accountId: results[0]?.account }, { moves: results.flatMap((g) => g.res?.moves || []) }, already);
   if (op === 'delete') return offerUndoSelection(results, keys.length === 1 ? I18n.t('Message deleted') : `${I18n.t('Messages deleted')} (${keys.length})`, unread);
   // The move route answers {destination, uidMap} like a delete into Trash
   // does, so the same undo works for it.
@@ -11352,6 +11424,7 @@ function bindToolbar() {
   $('#btn-unread-only').addEventListener('click', () => setFilter('unread'));
   $('#btn-starred-only').addEventListener('click', () => setFilter('starred'));
   $('#btn-attach-only').addEventListener('click', () => setFilter('attach'));
+  $('#btn-subfolders').addEventListener('click', toggleSubfolders);
   // The dot only shows when something is wrong; pressed offline, it says what
   // that means for what is on screen.
   $('#conn-status').addEventListener('click', () => {
@@ -11392,7 +11465,10 @@ function bindToolbar() {
       // into a custom subfolder used to go unnoticed by this button even
       // though it already shows up in the unified list either way.
       const withTimeout = (p, ms) => Promise.race([p, new Promise((resolve) => setTimeout(resolve, ms))]);
-      if (state.currentAccount === 'all') {
+      if (showsSubfolders()) {
+        // Folder by folder would take as long as there are folders.
+        await withTimeout(API.syncAccountNow(state.currentAccount).catch(() => {}), 8000);
+      } else if (state.currentAccount === 'all') {
         await withTimeout(Promise.all(activeAccounts().map((a) => API.syncAccountNow(a.id).catch(() => {}))), 8000);
       } else {
         await withTimeout(API.syncFolderNow(state.currentFolder).catch(() => {}), 8000);

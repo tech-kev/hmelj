@@ -294,6 +294,8 @@
             <button type="button" class="list-chip" id="btn-unread-only" aria-pressed="false">Unread</button>
             <button type="button" class="list-chip" id="btn-starred-only" aria-pressed="false">Starred</button>
             <button type="button" class="list-chip" id="btn-attach-only" aria-pressed="false">With attachment</button>
+            <!-- Not one of the filters beside it: it adds mail, and stays on with any of them. -->
+            <button type="button" class="list-chip chip-sub" id="btn-subfolders" aria-pressed="false" title="Also show the messages of all subfolders" hidden><span class="app-icon" style="--icon:url(/images/folder.svg)" aria-hidden="true"></span><span>With subfolders</span></button>
           </div>
           <div class="select-toolbar" id="select-toolbar" hidden>
             <button class="select-count" id="select-count" title="Select…" aria-haspopup="menu">0 selected</button>

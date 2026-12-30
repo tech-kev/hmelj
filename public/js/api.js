@@ -671,6 +671,7 @@ const API = {
     // the root of it.
     if (opts.flagged) q.set('flagged', '1');
     if (opts.scope) q.set('scope', opts.scope); // see API.unified
+    if (opts.sub) q.set('sub', '1'); // with its subfolders
     API._listOrder(q, opts.sort);
     API._searchZone(q, opts.q);
     return API.get(API._acct('/api/messages/' + encodeURIComponent(folder) + '?' + q, accountId), opts.live);

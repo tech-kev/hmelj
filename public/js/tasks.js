@@ -41,6 +41,8 @@ const Tasks = (() => {
     const f = list.find((x) => x.path === path);
     return f ? folderPathLabel(f, list) : box(path);
   };
+  /** Archived out of a search: what was in the Archive before (app.js#inArchiveText). */
+  const already = (job) => (job.params?.already ? inArchiveText(job.params.already) : '');
   const isUnread = (p) => (p.remove || []).includes('\\Seen');
   function title(job) {
     const p = job.params || {};
@@ -104,7 +106,7 @@ const Tasks = (() => {
     }
     const result = job.type === 'unsubscribe' ? outcome(job)
       : filters ? (job.total ? [tr('{n} checked', { n: num((job.done || 0) + (job.failed || 0)) }), filtered(job) || I18n.t('no message matched')].join(' · ') : '')
-      : [job.done ? tr('{n} done', { n: num(job.done) }) : '', job.failed ? tr('{n} failed', { n: num(job.failed) }) : ''].filter(Boolean).join(' · ');
+      : [job.done ? tr('{n} done', { n: num(job.done) }) : '', job.failed ? tr('{n} failed', { n: num(job.failed) }) : '', already(job)].filter(Boolean).join(' · ');
     const undone = job.undone ? I18n.t('Undone') : '';
     if (job.status === 'cancelled') return [tr('Stopped after {n} of {total}', { n: num((job.done || 0) + (job.failed || 0)), total: num(job.total) }), job.type === 'unsubscribe' ? result : filters ? filtered(job) : '', undone].filter(Boolean).join(' · ');
     if (job.status === 'interrupted') return [I18n.t('Interrupted by a server restart'), count, undone].filter(Boolean).join(' · ');
@@ -134,10 +136,10 @@ const Tasks = (() => {
     const tail = needsYou(job) || job.type === 'unsubscribe';
     if (job.status === 'cancelled') return toast(I18n.t('Task stopped'), 5000, () => open(job.id), I18n.t('Show'));
     if (job.type === 'filters' && !tail) return toast(`${title(job)} — ${subline(job)}`, 9000, ...(job.undoable ? [() => undo(job.id), I18n.t('Undo')] : []));
-    if (job.undoable && !tail) return toast(`${title(job)} — ${I18n.t('Done')}`, 9000, () => undo(job.id), I18n.t('Undo'));
+    if (job.undoable && !tail) return toast([`${title(job)} — ${I18n.t('Done')}`, already(job)].filter(Boolean).join(' · '), 9000, () => undo(job.id), I18n.t('Undo'));
     if (job.type === 'unsubscribe') return toast(subline(job), 9000, () => open(job.id), I18n.t('Show'));
     if (tail) return toast(`${title(job)} — ${subline(job)}`, 9000, () => open(job.id), I18n.t('Show'));
-    toast(`${title(job)} — ${I18n.t('Done')}`, 5000);
+    toast([`${title(job)} — ${I18n.t('Done')}`, already(job)].filter(Boolean).join(' · '), 5000);
   }
 
   function take(job) {

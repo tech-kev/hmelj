@@ -138,6 +138,42 @@ try {
   await direct.mailboxOpen('Vereine'); await direct.messageDelete({ subject: 'Rundbrief 69' }); await direct.mailboxClose(); await sync();
   ok(await until(async () => (await list()).total === 69), 'eine alte, woanders gelöschte Mail verschwindet', String((await list()).total));
 
+  console.log('Ein Ordner mit seinen Unterordnern');
+  await direct.mailboxCreate('Archive/Kunden'); await direct.mailboxCreate('Archive/Kunden/Meyer'); await direct.mailboxCreate('Archivar');
+  await put('Archive/Kunden/Meyer', 'Meyer neu', { date: new Date(Date.now() - 2 * 864e5) });
+  await put('Archive/Kunden/Meyer', 'Meyer alt', { date: new Date(Date.now() - 800 * 864e5) }, ['\\Seen', '\\Flagged']);
+  await put('Archivar', 'Gehört nicht dazu');
+  await sync();
+  const tree = (extra = '') => call('GET', `/api/messages/Archive?${A}&pageSize=100&sub=1${extra}`);
+  ok(await until(async () => { const r = await find('subject:meyer in:all'); return r.total === 2 && !r.indexing; }), 'das Verzeichnis hat auch die Unterordner');
+  tap.searches = 0;
+  const whole = await tree();
+  const inTree = new Set(whole.messages.map((m) => m.folder));
+  ok(whole.scope === 'subfolders' && whole.total === whole.messages.length && inTree.has('Archive') && inTree.has('Archive/Kinoheld') && inTree.has('Archive/Kunden/Meyer')
+    && [...inTree].every((f) => f === 'Archive' || f.startsWith('Archive/')), 'das Archiv mit allen Ebenen, und sonst nichts', JSON.stringify([...inTree]));
+  const single = await call('GET', `/api/messages/Archive?${A}&pageSize=100`);
+  ok(single.messages.every((m) => !m.folder || m.folder === 'Archive') && single.total < whole.total, 'ohne den Schalter nur der Ordner selbst', `${single.total} ${whole.total}`);
+  const dates = whole.messages.map((m) => +new Date(m.date));
+  ok(dates.every((d, i) => !i || d <= dates[i - 1]), 'das Neueste zuerst, über die Ordner hinweg');
+  ok(whole.messages.every((m) => m.account?.id === acc.id && m.folder), 'jede Zeile nennt Ordner und Konto');
+  const paged = [];
+  for (let n = 1; n <= Math.ceil(whole.total / 2); n++) paged.push(...(await call('GET', `/api/messages/Archive?${A}&pageSize=2&sub=1&page=${n}`)).messages);
+  ok(JSON.stringify(subjects({ messages: paged })) === JSON.stringify(subjects(whole)), 'seitenweise jede genau einmal', String(paged.length));
+  const bySubject = (await tree('&sort=subject&dir=asc')).messages.map((m) => m.subject);
+  ok(bySubject.length === whole.total && bySubject.indexOf('Meyer alt') < bySubject.indexOf('Meyer neu') && bySubject.indexOf('Meyer neu') < bySubject.indexOf('Zugspitze im Archiv'), 'nach Betreff sortiert', JSON.stringify(bySubject));
+  const starred = await tree('&flagged=1'); const unread = await tree('&unread=1');
+  ok(starred.messages.some((m) => m.subject === 'Meyer alt') && starred.messages.every((m) => m.flagged), 'nur markierte');
+  ok(unread.messages.some((m) => m.subject === 'Meyer neu') && unread.messages.every((m) => !m.seen), 'nur ungelesene');
+  const meyer = await tree('&q=meyer');
+  ok(meyer.total === 2 && meyer.scope === 'subfolders', 'die Suche darin', `${meyer.total} ${meyer.scope}`);
+  ok(tap.searches === 0, 'alles ohne Suche beim Mailserver', String(tap.searches));
+  const inText = await tree('&q=body:murmeltier');
+  ok(inText.total === 1 && inText.messages[0].folder === 'Archive', 'im Text der Mails sucht der Mailserver', JSON.stringify(subjects(inText)));
+  await call('POST', `/api/folders?${A}`, { path: 'Archive/Frisch' });
+  await put('Archive/Frisch', 'Gerade abgelegt');
+  const early = await tree();
+  ok(early.total === whole.total + 1 && early.messages.some((m) => m.folder === 'Archive/Frisch'), 'ein ganz neuer Unterordner fehlt nicht', `${early.total} ${whole.total}`);
+
   console.log('Im Text der Mails, in Teilen');
   const stream = async (q, extra = '', signal) => {
     const res = await fetch(app.base + url(q, `${extra}&stream=1`), { headers: { cookie: call.cookie?.() || call.jar || '' }, signal });

@@ -64,7 +64,7 @@
 import '../public/js/searchSyntax.js';
 
 export const {
-  parse: parseSearchQuery, splitFolderTerms, resolveDates, resolveFolders, parseSize, dateWindow, fold,
+  parse: parseSearchQuery, splitFolderTerms, resolveDates, resolveFolders, withSubfolders, parseSize, dateWindow, fold,
   rewrite: rewriteQuery,
   matches: matchesTerms,
 } = globalThis.SearchSyntax;

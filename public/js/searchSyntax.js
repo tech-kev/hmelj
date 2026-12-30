@@ -275,6 +275,25 @@ const SearchSyntax = (() => {
     return { paths: [...paths], unknown };
   }
 
+  /**
+   * A folder with everything below it, for the list that shows them together: the
+   * path itself, then its subfolders.
+   *
+   * On many servers every folder is below the Inbox (INBOX.Trash). So what has a job
+   * of its own is left out, with its subfolders: Archive, Trash, Spam, Sent, Drafts and
+   * Snoozed. Not when the folder asked about is that one or lies in it.
+   */
+  function withSubfolders(root, folders, account) {
+    const delimiter = folders.find((f) => f.path === root)?.delimiter || account?.delimiter || '/';
+    const inside = (path, top) => path === top || path.startsWith(top + delimiter);
+    const own = new Set(['trashFolder', 'junkFolder', 'draftsFolder', 'sentFolder', 'archiveFolder', 'snoozeFolder'].map((k) => account?.[k]));
+    for (const f of folders) if (['\\Trash', '\\Junk', '\\Drafts', '\\Sent', '\\Archive'].includes(f.specialUse)) own.add(f.path);
+    const apart = [...own].filter((p) => p && p.toUpperCase() !== 'INBOX' && !inside(root, p));
+    const hidden = new Set(account?.hiddenFolders || []);
+    return [root, ...folders.filter((f) => f.path !== root && inside(f.path, root) && !f.hidden && !hidden.has(f.path)
+      && !VIRTUAL.has(f.specialUse) && !apart.some((p) => inside(f.path, p))).map((f) => f.path)];
+  }
+
   /* ---------- matching one message ---------- */
 
   const people = (list) => (list || []).map((p) => `${p?.name || ''} ${p?.address || ''}`).join(' ');
@@ -320,7 +339,7 @@ const SearchSyntax = (() => {
     && excluded.every((t) => matchTerm(msg, t, opts) === false);
 
   return {
-    tokens, parse, rewrite, splitFolderTerms, resolveDates, resolveFolders, folderKeyword,
+    tokens, parse, rewrite, splitFolderTerms, resolveDates, resolveFolders, withSubfolders, folderKeyword,
     parseSize, parseDay, parseSpan, dateWindow, fold, matchTerm, matches,
     DATE_FIELDS, SIZE_FIELDS,
   };

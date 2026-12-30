@@ -2322,6 +2322,14 @@ label:has(> .set-help) .set-help { margin-left: auto; }
 /* Filters tab, list level (settings.js's filterRow) — the whole row opens the
    filter, so it has to look like it does. The Remove button inside it stops
    the click itself; this is only about the affordance. */
+/* The heading of an account's filters folds them away. */
+.f-group-toggle { width: 100%; padding: 8px 6px; margin: 0 0 4px; background: none; border: none; border-radius: 8px; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.f-group-toggle:hover { background: var(--hover); }
+.f-group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.f-group-chev { flex: 0 0 auto; color: var(--text-dim); transition: transform .15s; }
+.f-group-toggle[aria-expanded="true"] .f-group-chev { transform: rotate(90deg); }
+.f-group-count { margin-left: auto; flex: 0 0 auto; color: var(--text-dim); font-size: calc(13px * var(--ui-scale)); }
+.f-group { margin-bottom: 10px; }
 .f-row { cursor: pointer; }
 .f-row:hover { background: var(--hover); }
 .f-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -3373,6 +3381,9 @@ label:has(> .set-help) .set-help { margin-left: auto; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; position: relative; top: -1px;
 }
 
+.m-folder .app-icon { font-size: 1em; margin-right: 4px; vertical-align: -.1em; }
+@media (max-width: 900px) { .m-folder-in { display: none; } }
+
 /* Contacts list pager, above and below the rows. */
 .ct-pager { gap: 8px; align-items: center; margin-bottom: 10px; }
 .ct-pager .btn-sm:disabled { opacity: .4; cursor: default; }
@@ -4349,6 +4360,9 @@ body.calendar-mode #account-list, body.calendar-mode .saved-section { display: n
   font-size: calc(13px * var(--ui-scale)); font-weight: 500; white-space: nowrap;
 }
 .list-chip:hover { background: var(--hover); color: var(--text); }
+/* It adds to the list where the chips before it take away, so it stands a little apart. */
+.chip-sub { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; }
+.chip-sub .app-icon { width: 16px; height: 16px; }
 .list-chip.active { background: var(--accent); color: var(--on-accent); }
 .list-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 

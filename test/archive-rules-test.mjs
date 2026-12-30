@@ -155,9 +155,9 @@ try {
   await sync();
   const all = box('INBOX').filter((m) => /Subject: (Rechnung|Notiz) \d/.test(String(m.raw))).map((m) => m.uid);
   const finish = async (job) => { for (let i = 0; i < 400; i++) { const j = (await call('GET', `/api/jobs/${job.id}`)).body; if (!['queued', 'running'].includes(j.status)) return j; await sleep(50); } throw new Error('job did not finish'); };
-  const started = await call('POST', `/api/jobs?${q}`, { op: 'move', box: 'archive', target: 'Work', groups: [{ folder: 'INBOX', uids: all }] });
+  const started = await call('POST', `/api/jobs?${q}`, { op: 'move', box: 'archive', target: 'Work', already: 7, groups: [{ folder: 'INBOX', uids: all }] });
   const job = await finish(started.body);
-  eq([job.status, job.done, job.undoable, job.params.archive], ['done', 110, 110, true], 'a task for all of them');
+  eq([job.status, job.done, job.undoable, job.params.archive, job.params.already], ['done', 110, 110, true, 7], 'a task for all of them, that knows how many were archived before');
   eq([subjects('Archive.Bills').length, subjects('Archive').length - before, subjects('Work').filter((s) => /Notiz/.test(s)).length], [55, 55, 0], 'sorted the same way, whatever target the request names');
   await finish((await call('POST', `/api/jobs/${job.id}/undo`)).body);
   eq([box('INBOX').filter((m) => all.length && /Subject: (Rechnung|Notiz) \d/.test(String(m.raw))).length, subjects('Archive.Bills').length], [110, 0], 'its undo brings them back from both folders');

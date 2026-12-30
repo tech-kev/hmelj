@@ -2504,20 +2504,31 @@ const Settings = (() => {
     const known = new Set(accounts.map((a) => a.id));
     const groups = [];
     const global = filters.filter((f) => !f.accountId);
-    if (global.length) groups.push({ label: I18n.t('All accounts'), color: '', email: '', items: global });
+    if (global.length) groups.push({ key: 'all', label: I18n.t('All accounts'), color: '', email: '', items: global });
     for (const a of accounts) {
       const items = filters.filter((f) => f.accountId === a.id);
-      if (items.length) groups.push({ label: a.label, color: a.color, email: a.email, items });
+      if (items.length) groups.push({ key: a.id, label: a.label, color: a.color, email: a.email, items });
     }
     const orphans = filters.filter((f) => f.accountId && !known.has(f.accountId));
-    if (orphans.length) groups.push({ label: I18n.t('Account no longer exists'), color: '', email: '', items: orphans });
+    if (orphans.length) groups.push({ key: 'gone', label: I18n.t('Account no longer exists'), color: '', email: '', items: orphans });
     return groups;
+  }
+
+  /* Each group folds away under its heading, remembered on this device. Until somebody
+     has folded or unfolded one, a short list is open and a long one is not. */
+  const FILTERS_OPEN_KEY = 'hmelj-filters-open';
+  const FILTERS_SHORT = 6;
+  function filtersOpen() { try { return JSON.parse(localStorage.getItem(FILTERS_OPEN_KEY)) || {}; } catch { return {}; } }
+  const filterGroupOpen = (key) => filtersOpen()[key] ?? filters.length <= FILTERS_SHORT;
+  function setFilterGroupOpen(key, open) {
+    try { localStorage.setItem(FILTERS_OPEN_KEY, JSON.stringify({ ...filtersOpen(), [key]: open })); } catch { /* private mode: until the list is drawn again */ }
   }
 
   /** Rebuilds `filters` from what is on screen, after a drag or a keyboard
    * move. Group order is fixed (all-accounts, then accounts, then orphans),
    * so document order IS the array order — which is the order the server runs
-   * them in, and the whole point of being able to arrange them by hand. */
+   * them in, and the whole point of being able to arrange them by hand. Which is
+   * why a folded group is only hidden and stays in the page. */
   function readFilterOrderFromDom() {
     const byId = new Map(filters.map((f) => [f.id, f]));
     const seen = [...body().querySelectorAll('.f-row')].map((el) => byId.get(el.dataset.fid)).filter(Boolean);
@@ -2564,15 +2575,20 @@ const Settings = (() => {
     }
     const groups = filterGroups();
     body().innerHTML = `
-      ${groups.map((g) => `
-        <div class="id-group">
-          <div class="id-group-header">
+      ${groups.map((g) => {
+        const open = filterGroupOpen(g.key);
+        return `
+        <div class="id-group f-group">
+          <button type="button" class="id-group-header f-group-toggle" data-group="${escAttr(g.key)}" aria-expanded="${open}">
+            ${iconHtml('chevron-right', 'f-group-chev')}
             ${g.color ? `<span class="acct-dot" style="background:${escAttr(g.color)}"></span>` : ''}
             <b data-no-i18n>${esc(g.label)}</b>
             ${g.email ? `<span class="set-hint" style="margin:0" data-no-i18n>${esc(g.email)}</span>` : ''}
-          </div>
-          <div class="card-list">${g.items.map(filterRow).join('')}</div>
-        </div>`).join('')}
+            <span class="f-group-count" data-no-i18n>${g.items.length}</span>
+          </button>
+          <div class="card-list"${open ? '' : ' hidden'}>${g.items.map(filterRow).join('')}</div>
+        </div>`;
+      }).join('')}
       ${groups.length ? '' : `<p class="set-hint" style="grid-column:auto">${I18n.t('No filters yet.')}</p>`}
       <p style="margin:6px 0 0"><button class="link-btn" id="f-add">+ Add filter</button>
         ${suggestAccounts().length ? `<button class="link-btn" id="f-suggest">${iconHtml('archive')}${esc(I18n.t('Suggest folders for the Archive'))}</button>` : ''}</p>
@@ -2608,6 +2624,9 @@ const Settings = (() => {
   }
 
   function closeFilterEditor() {
+    // Back in the list, the filter just worked on is to be seen.
+    const f = filters.find((x) => x.id === editingFilterId);
+    if (f) setFilterGroupOpen(!f.accountId ? 'all' : state.accounts.some((a) => a.id === f.accountId) ? f.accountId : 'gone', true);
     editorPristine = null;
     editorIsNew = false;
     editingFilterId = null;
@@ -2795,6 +2814,12 @@ const Settings = (() => {
 
   function bindFiltersList() {
     const openEditor = (fid) => openFilterEditor(fid);
+    body().querySelectorAll('.f-group-toggle').forEach((b) => b.addEventListener('click', () => {
+      const open = b.getAttribute('aria-expanded') !== 'true';
+      b.setAttribute('aria-expanded', String(open));
+      b.nextElementSibling.hidden = !open;
+      setFilterGroupOpen(b.dataset.group, open);
+    }));
     body().querySelectorAll('.f-row').forEach((row) => {
       // The whole row opens the filter — the Edit button is there to make that
       // discoverable, not because it's the only way in.

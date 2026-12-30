@@ -99,7 +99,8 @@ const SEEN = '\\Seen', FLAGGED = '\\Flagged';
 /**
  * A list route's answer as it will look once the running jobs are through.
  * `scope` names the mailbox for a single-folder listing, whose rows carry
- * neither account nor folder. Adds `pending` — how many messages were left out
+ * neither account nor folder; `folders` instead of one when the list shows a
+ * folder with its subfolders. Adds `pending` — how many messages were left out
  * — so an empty page can say that work is still going on.
  */
 export function overlayList(body, scope = {}) {
@@ -133,7 +134,11 @@ export function overlayList(body, scope = {}) {
   // The total covers every page, this answer one of them: take off everything
   // pending in the mailboxes listed, and never claim less than is on screen.
   let all = gone;
-  if (scope.folder) {
+  if (scope.folders) {
+    const whole = pendingFolders.get(scope.accountId);
+    all = (body.messages || []).filter((m) => whole?.has(m.folder)).length;
+    for (const f of scope.folders) if (!whole?.has(f)) for (const h of pending.get(scope.accountId)?.get(f)?.values() || []) if (h.gone) all++;
+  } else if (scope.folder) {
     all = pendingFolders.get(scope.accountId)?.has(scope.folder) ? body.total
       : [...(pending.get(scope.accountId)?.get(scope.folder)?.values() || [])].filter((h) => h.gone).length;
   } else {

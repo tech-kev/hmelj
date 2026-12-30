@@ -7,6 +7,16 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.12.0 — 2026-12-30
+
+### A folder can show the mail of all its subfolders in one list: "With subfolders" above the list. For an Archive sorted into folders, that is everything in it at a glance, each message with the folder it is in. The filters, sorting, the search limited to this folder and selecting all work on the whole of it. It is there for every folder that has subfolders, and this device remembers it for each folder. Such a list shows single messages, not conversations. Trash, Spam, Sent, Drafts and the Archive stay out of it where they lie below the Inbox
+
+### Settings › Filters: the filters of each account fold away under its name, with their number beside it. With more than six filters they start out folded; this device remembers what was opened
+
+### A search result that is in the Archive says so: "Archive › PayPal" with an icon, where only "PayPal" stood before
+
+### Archiving a selection from a search says how many of the messages were in the Archive already. Before, it reported "Archive 3 messages — Done" for a selection of 2,000 and left open what had become of the rest
+
 ## 1.11.0 — 2026-12-30
 
 ### Mail saved in the browser is on screen at once, also while the server is slow: a list, a message or a conversation first appears as this device has it, and is brought in line when the server answers. The refresh button turns until then. What was deleted, moved or read here in the meantime does not come back. Drafts, searches and anything not saved on the device still wait for the server

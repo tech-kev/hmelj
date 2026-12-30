@@ -123,6 +123,19 @@ for (const q of ['hallo welt', '+pflicht -raus', 'from:a from:b to:"c d" subject
   if (!/pflicht|subject:"x|newer_than/.test(q)) ok(ident(once) === ident(q), 'verliert nichts: ' + q, once);
 }
 
+console.log('Ein Ordner mit seinen Unterordnern');
+{
+  const f = (path, specialUse, more) => ({ path, specialUse, delimiter: '.', ...more });
+  const tree = [f('INBOX'), f('INBOX.Rechnungen'), f('INBOX.Rechnungen.2026'), f('INBOX.Archiv'), f('INBOX.Archiv.Kunden'), f('INBOX.Archiv.Kunden.Meyer'),
+    f('INBOX.Papierkorb', '\\Trash'), f('INBOX.Papierkorb.alt'), f('INBOX.Gesendet'), f('INBOX.Weg', null, { hidden: true }), f('INBOX.Rechnungen-alt')];
+  const own = { archiveFolder: 'INBOX.Archiv', sentFolder: 'INBOX.Gesendet' };
+  eq(S.withSubfolders('INBOX.Archiv', tree, own), ['INBOX.Archiv', 'INBOX.Archiv.Kunden', 'INBOX.Archiv.Kunden.Meyer'], 'das Archiv');
+  eq(S.withSubfolders('INBOX.Rechnungen', tree, own), ['INBOX.Rechnungen', 'INBOX.Rechnungen.2026'], 'ein ähnlicher Name gehört nicht dazu');
+  eq(S.withSubfolders('INBOX', tree, own), ['INBOX', 'INBOX.Rechnungen', 'INBOX.Rechnungen.2026', 'INBOX.Rechnungen-alt'], 'der Posteingang ohne Archiv, Papierkorb, Gesendet und Ausgeblendetes');
+  eq(S.withSubfolders('INBOX.Papierkorb', tree, own), ['INBOX.Papierkorb', 'INBOX.Papierkorb.alt'], 'der Papierkorb selbst');
+  eq(S.withSubfolders('Unbekannt', [], undefined), ['Unbekannt'], 'ohne Ordnerliste nur er selbst');
+}
+
 console.log('Panel → Filter');
 eq(formToRules({ from: 'a', words: 'b filetype:pdf', not: 'c subject:d', size: '2', sizeUnit: 'M', attachment: true, period: '1w', where: 'in:sent' }), {
   rules: [{ field: 'from', op: 'contains', value: 'a' }, { field: 'content', op: 'contains', value: 'b' }, { field: 'content', op: 'notContains', value: 'c' },
