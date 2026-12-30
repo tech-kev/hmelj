@@ -7,6 +7,14 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.16.0 — 2026-12-30
+
+### "Mark all as read" can take the subfolders along. A folded Archive shows the unread mail of all its subfolders, but the action only did the folder itself, which often had none, and so nothing happened. The menu of such a folder now has "Mark all as read, with subfolders" with the number it will mark, and so does the View menu while the list shows subfolders
+
+### "Mark all as read" shows that it is working. The numbers in the sidebar go to zero at the click, the task is listed with its progress like emptying a folder, and it goes on when Hmelj is closed. If the mail server refuses, the numbers come back and the task says why
+
+### On the desktop, "All inboxes" is at the top of the folder column, above the first account, and stays there when the views are folded
+
 ## 1.15.1 — 2026-12-30
 
 ### Fixed: marking a folder with thousands of unread messages as read failed with "Offline". Hmelj named all of them to the mail server in one command, which some servers refuse as too long. It now goes in parts, and so does emptying a folder

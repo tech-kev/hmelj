@@ -628,7 +628,9 @@ const API = {
   deleteSubfolders: (path, accountId, { folders, keepMail = true }) => API._noting('job', API._acctId(accountId), { folders: [path, ...folders] },
     () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/delete-subfolders', accountId), { folders, keepMail })),
   emptyFolder: (path, accountId) => API._noting('job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/empty', accountId), { background: true })),
-  markFolderRead: (path, accountId) => API._noting('job', API._acctId(accountId), { folders: [path] }, () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId))),
+  /** Answers with a background task. `below`: the subfolders to be marked with it. */
+  markFolderRead: (path, accountId, below = null) => API._noting('job', API._acctId(accountId), { folders: [path, ...(below || [])] },
+    () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId), { background: true, subfolders: !!below })),
   markAccountRead: (accountId) => API._noting('job', API._acctId(accountId), {}, () => API.post(API._acct('/api/account/mark-read', accountId))),
   markAllAccountsRead: () => API._noting('job', '', {}, () => API.post('/api/unified/mark-read')),
   syncFolderNow: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/sync-now', accountId)),

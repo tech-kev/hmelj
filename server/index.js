@@ -3894,6 +3894,15 @@ app.post('/api/folders/:path/archive-before', wrap(async (req, res) => {
 
 app.post('/api/folders/:path/mark-read', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
+  // The web app always asks for this. `subfolders`: everything below it as well,
+  // the same folders the list shows "with subfolders".
+  if (req.body?.background) {
+    const acc = accounts.currentAccount();
+    const folders = await foldersFor(acc, currentUser().userKey, (fn) => fn());
+    return res.status(202).json(bulkJobs.startRead({
+      folder: path, folders, below: req.body.subfolders ? withSubfolders(path, folders, acc) : null,
+    }));
+  }
   const result = await imap.markAllRead(path);
   // Same reasoning as /empty above — without this the folder-list/account
   // unread badges and any already-cached rows for these uids stay stale

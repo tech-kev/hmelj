@@ -58,6 +58,7 @@ const Tasks = (() => {
     }
     if (job.type === 'filters') return tr('Run filters over “{folder}”', { folder: nameIn(job.accountId, p.folder) });
     if (job.type === 'folders') return tr('Delete the subfolders of “{folder}”', { folder: nameIn(job.accountId, p.folder) });
+    if (job.type === 'read') return tr(p.below ? 'Mark “{folder}” and its subfolders as read' : 'Mark “{folder}” as read', { folder: nameIn(job.accountId, p.folder) });
     if (p.undo) return tr('Put {n} messages back', { n });
     if (p.whole) return tr('Empty the folder “{folder}”', { folder: box(p.folder) });
     if (p.senders === 1 && p.name) return tr(p.op === 'move' ? 'Archive the mail of {name}' : 'Delete the mail of {name}', { name: p.name });
@@ -143,6 +144,7 @@ const Tasks = (() => {
     if (job.type === 'filters' && !tail) return toast(`${title(job)} — ${subline(job)}`, 9000, ...(job.undoable ? [() => undo(job.id), I18n.t('Undo')] : []));
     if (job.undoable && !tail) return toast([`${title(job)} — ${I18n.t('Done')}`, already(job)].filter(Boolean).join(' · '), 9000, () => undo(job.id), I18n.t('Undo'));
     if (job.type === 'unsubscribe') return toast(subline(job), 9000, () => open(job.id), I18n.t('Show'));
+    if (job.type === 'read' && !tail) return toast(`${title(job)} — ${job.done ? tr('{n} messages marked', { n: num(job.done) }) : I18n.t('Nothing to do')}`, 5000);
     if (tail) return toast(`${title(job)} — ${subline(job)}`, 9000, () => open(job.id), I18n.t('Show'));
     toast([`${title(job)} — ${I18n.t('Done')}`, already(job)].filter(Boolean).join(' · '), 5000);
   }
@@ -153,6 +155,7 @@ const Tasks = (() => {
     if (was && ACTIVE.has(was.status) && !ACTIVE.has(job.status)) {
       finished(job);
       if (job.type === 'folders') subfoldersDeleted(job).catch(() => {});
+      if (job.type === 'read') folderReadSettled(job);
     }
     Analytics.onJob?.(job, was);
     if (expanded.has(job.id)) loadDetails(job.id);

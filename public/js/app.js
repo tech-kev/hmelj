@@ -949,7 +949,7 @@ function renderNoAccountState() {
 }
 
 /* ---------- sidebar: fixed views, account stacks, folder tree ----------
- * Three parts, top to bottom:
+ * Its parts, top to bottom, but for All inboxes, which leads:
  *   #account-list  one stack per account: the account's avatar, name and
  *                  address and, opened, its folders as a tree drawn to any
  *                  depth from f.parent (server/folderTree.js).
@@ -959,6 +959,8 @@ function renderNoAccountState() {
  *                  their data-path, which is how their own badge painters find
  *                  them. Starred is not among them: it is one of the filters
  *                  over the list, and works in every folder there.
+ *   #inbox-list    All inboxes, on its own above the first account. Phones have
+ *                  it among the views instead.
  *   #saved-list    the saved searches, in a section that folds away.
  *
  * Only the CURRENT account's folders are state.folders, which is what the rest
@@ -1216,17 +1218,22 @@ function renderSmartRows() {
   const ul = $('#folder-list');
   if (!ul) return;
   ul.innerHTML = '';
+  $('#inbox-list').innerHTML = '';
   // The calendar is on the rail, reachable with no mailbox at all.
   if (hasNoAccounts()) return;
   // With one account its Inbox is the first folder of its tree already; with
   // several, All inboxes can be switched off (Settings › Mail accounts).
   if (AccountSwitcher.allOn()) {
-    const inbox = smartRow('inbox', 'all-inboxes', 'All inboxes', () => openSmartInbox(), { count: unreadTotal() });
-    // "Mark all as read" for every account.
-    const inboxMenu = (x, y) => showAccountMenu('all', x, y);
-    inbox.addEventListener('contextmenu', (e) => { e.preventDefault(); inboxMenu(e.clientX, e.clientY); });
-    bindLongPress(inbox, inboxMenu);
-    ul.appendChild(inbox);
+    // Twice, and the style sheet shows one of them: above the first account, or on
+    // a phone as the first tile of the views.
+    for (const to of [$('#inbox-list'), ul]) {
+      const inbox = smartRow('inbox', 'all-inboxes', 'All inboxes', () => openSmartInbox(), { count: unreadTotal() });
+      // "Mark all as read" for every account.
+      const inboxMenu = (x, y) => showAccountMenu('all', x, y);
+      inbox.addEventListener('contextmenu', (e) => { e.preventDefault(); inboxMenu(e.clientX, e.clientY); });
+      bindLongPress(inbox, inboxMenu);
+      to.appendChild(inbox);
+    }
   }
   appendSnoozedRow(ul);
   appendScheduledRow(ul);
@@ -1253,7 +1260,8 @@ function paintViewsSection() {
   paintSidebarActive();
 }
 
-/** Folded, its header carries what "All inboxes" would show. */
+/** Folded, its header carries what "All inboxes" would show (on a phone, where
+ *  that is one of the views). */
 function paintViewsCount() {
   setCount($('#btn-views-toggle'), $('#folder-list').hidden && AccountSwitcher.allOn() ? unreadTotal() : 0, { roll: true });
 }
@@ -1451,7 +1459,7 @@ const viewingFolder = (accountId, path) => state.currentAccount === accountId &&
 
 /** Numbers only, on what is already drawn. */
 function paintSidebarCounts() {
-  setCount($('#folder-list li[data-smart="inbox"]'), unreadTotal());
+  for (const li of $$('#inbox-list > li, #folder-list > li[data-smart="inbox"]')) setCount(li, unreadTotal());
   paintViewsCount();
   paintListTitle();
   for (const head of $$('#account-list .acct-head[data-acct]')) {
@@ -1481,7 +1489,7 @@ function paintSidebarActive() {
     const b = li.querySelector(':scope > .tree-main');
     if (b) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   };
-  for (const li of $$('#folder-list > li')) {
+  for (const li of $$('#inbox-list > li, #folder-list > li')) {
     const k = li.dataset.smart;
     if (k === 'inbox') mark(li, !saved && cur === 'all' && folder === 'INBOX');
     else if (k === 'sent') mark(li, !saved && cur === 'all' && folder === '__SENT__');
@@ -1660,7 +1668,7 @@ function showViewMenu(anchor) {
     if (state.currentAccount === 'all') items.push({ label: 'Show muted', icon: 'mute', checked: !!state.showMuted, onClick: toggleShowMuted });
     items.push({ divider: true });
     const markRead = markListReadAction();
-    if (markRead) items.push({ label: 'Mark all as read', icon: 'mail-open', onClick: markRead });
+    if (markRead) items.push({ label: showsSubfolders() ? 'Mark all as read, with subfolders' : 'Mark all as read', icon: 'mail-open', onClick: markRead });
     items.push({ label: 'Select messages', icon: 'select', checked: !!state.selectMode,
       onClick: () => { if (requireAccount()) setSelectMode(!state.selectMode); } });
   }
@@ -1689,20 +1697,63 @@ function markListReadAction() {
   // would mark everything else as well, and there is no undo. (Unread only is
   // fine: the read ones are already read.)
   if (state.starredOnly || state.attachOnly || showsUnarchived()) return null;
-  // The call below is for one folder; the list shows several.
-  if (showsSubfolders()) return null;
   if (state.currentAccount === 'all') {
     if (state.currentFolder !== 'INBOX') return null;
     return () => markAllReadOptimistic(() => true, () => API.markAllAccountsRead());
   }
-  const path = state.currentFolder;
-  return () => markAllReadOptimistic(
-    (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === state.currentAccount,
-    async () => {
-      const res = await API.markFolderRead(path);
-      return { marked: res.marked, failedFolders: [], failedAccounts: [] };
-    }
-  );
+  const { currentAccount: accountId, currentFolder: path } = state;
+  const below = showsSubfolders();
+  return () => markFolderReadTask(accountId, path, { below });
+}
+
+/** What is unread in a folder itself and in the ones below it. */
+function unreadIn(accountId, path) {
+  const folders = foldersOf(accountId) || [];
+  const count = new Map(folders.map((f) => [f.path, f.unseen || 0]));
+  const below = SearchSyntax.withSubfolders(path, folders, acctById(accountId)).filter((p) => p !== path);
+  return { own: count.get(path) || 0, below: below.reduce((n, p) => n + (count.get(p) || 0), 0), paths: below };
+}
+
+/**
+ * "Mark all as read" for one folder, or for it and everything below it: a
+ * background task (js/tasks.js) that says it is running and how it went. The rows
+ * and the counts on screen change at the click; the server's own numbers are zero
+ * from the moment it has the task, so a refresh meanwhile does not bring them back.
+ */
+async function markFolderReadTask(accountId, path, { below = false } = {}) {
+  const paths = new Set([path, ...(below ? unreadIn(accountId, path).paths : [])]);
+  const rows = state.messages.filter((m) => !m.seen && paths.has(rowCtx(m).folder) && (m.account?.id ?? state.currentAccount) === accountId);
+  const boxes = (foldersOf(accountId) || []).filter((f) => paths.has(f.path) && f.unseen);
+  const before = boxes.map((f) => [f, f.unseen]);
+  // Not a single message's nudge (adjustUnreadCounts): all of the folder goes.
+  const total = (sign) => {
+    const a = acctById(accountId);
+    const n = before.reduce((sum, [f, unseen]) => sum + (f.countsUnread === false ? 0 : unseen), 0) * sign;
+    if (a) a.unseen = Math.max(0, (a.unseen || 0) + n);
+    if (a && state.unreadTotal != null) state.unreadTotal = Math.max(0, state.unreadTotal + n);
+    paintSidebarCounts();
+    renderAccounts();
+  };
+  for (const m of rows) m.seen = true;
+  for (const f of boxes) f.unseen = 0;
+  total(-1);
+  if (rows.length) renderList();
+  try {
+    await trackMutation((async () => Tasks.add(await API.markFolderRead(path, accountId, below ? [...paths].filter((p) => p !== path) : null)))());
+  } catch (e) {
+    for (const m of rows) m.seen = false;
+    for (const [f, unseen] of before) f.unseen = unseen;
+    total(1);
+    if (rows.length) renderList();
+    toast('Mark as read failed: ' + I18n.t(e.message), 6000);
+  }
+}
+
+/** Such a task is through (js/tasks.js). Where it did not get everything, what the
+ *  click had already shown as read is unread again. */
+function folderReadSettled(job) {
+  reloadFoldersOf(job.accountId).catch(() => {});
+  if ((job.failed || job.status !== 'done') && [job.accountId, 'all'].includes(state.currentAccount)) loadMessages();
 }
 
 /** Is anything folded open — the question the "collapse/expand everything"
@@ -2485,7 +2536,7 @@ function fmtWhenShort(at) {
 }
 
 /**
- * "Mark all as read" (a folder, an account, or every account) used to wait
+ * "Mark all as read" (an account, or every account) used to wait
  * on the full server round trip before anything visibly changed — fine for
  * a handful of messages, but a genuinely long wait for an inbox with
  * hundreds/thousands unread, since server/index.js's markAccountRead has to
@@ -2498,17 +2549,18 @@ function fmtWhenShort(at) {
  * (see server/index.js's mark-read routes) — failedFolders/failedAccounts
  * is what lets this revert exactly the messages that didn't actually get
  * marked server-side back to unread, rather than either lying about the
- * result or reverting everything over one folder's failure. A single-folder
- * call (API.markFolderRead) has no such partial-failure mode — it's either
- * fully marked or the whole promise rejects — so its caller below just
- * passes empty arrays for those two.
+ * result or reverting everything over one folder's failure. One folder on its
+ * own is a background task instead: markFolderReadTask.
  */
 async function markAllReadOptimistic(matches, apiCall) {
   const targets = state.messages.filter((m) => !m.seen && matches(m));
   for (const m of targets) { m.seen = true; adjustUnreadCounts(m, -1); }
   if (targets.length) renderList();
+  const busy = Tasks.local(I18n.t('Marking everything as read…'));
   try {
-    const r = await apiCall();
+    // Held like any other change of ours: the first account being through would
+    // otherwise bring back the numbers of those still waiting.
+    const r = await trackMutation(apiCall()).finally(() => busy.end());
     // NUL-joined, not a plain space — folder paths routinely contain spaces
     // themselves (same reasoning as schedule.js's pairKey), which a space
     // separator could collide on. Built at runtime, not typed as an escape
@@ -2789,18 +2841,19 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
   const own = account && !account.shared;
   const f = (foldersOf(accountId) || []).find((it) => it.path === path);
   const unseen = f?.unseen || 0;
-  const items = [{
-    icon: 'mail-open',
-    label: 'Mark all as read',
-    onClick: () => markAllReadOptimistic(
-      (m) => m.folder === path && (m.account?.id ?? state.currentAccount) === accountId,
-      async () => {
-        const r = await API.markFolderRead(path, accountId);
-        if (accountId !== state.currentAccount) reloadFoldersOf(accountId);
-        return { marked: r.marked, failedFolders: [], failedAccounts: [] };
-      }
-    ),
-  }];
+  const unread = unreadIn(accountId, path);
+  const items = [];
+  // A folded folder shows the unread mail below it as its own number. Where all of
+  // it is below, marking just the folder would do nothing at all.
+  if (unread.own || !unread.below) {
+    items.push({ icon: 'mail-open', label: 'Mark all as read', onClick: () => markFolderReadTask(accountId, path) });
+  }
+  if (unread.below) {
+    items.push({
+      icon: 'mail-open', label: 'Mark all as read, with subfolders', hint: (unread.own + unread.below).toLocaleString(I18n.lang()),
+      onClick: () => markFolderReadTask(accountId, path, { below: true }),
+    });
+  }
   // Folder management. Only on an account of your own: a shared-in account's
   // folders belong to whoever shared it, and the server would refuse anyway —
   // the same reasoning the Mute entry below uses.
@@ -2940,7 +2993,8 @@ function showFolderMenu(path, x, y, accountId = state.currentAccount) {
   }
   if (danger.length) items.push({ divider: true }, ...danger);
   const where = account?.label || '';
-  const count = unseen ? I18n.t('{n} unread').replace('{n}', unseen) : I18n.t('all read');
+  const count = unseen ? I18n.t('{n} unread').replace('{n}', unseen)
+    : unread.below ? I18n.t('{n} unread in subfolders').replace('{n}', unread.below) : I18n.t('all read');
   openCtxMenu(items, x, y, {
     title: f ? folderLabel(f) : splitFolderPath(path, accountId).leaf,
     subtitle: where ? `${where}, ${count}` : count,

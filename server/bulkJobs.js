@@ -1,4 +1,4 @@
-// Hmelj — what the background jobs of server/jobs.js actually do. Four kinds:
+// Hmelj — what the background jobs of server/jobs.js actually do. Five kinds:
 //
 //   mail         one operation (delete, move, flags, expunge) over many
 //                messages of one account, in chunks;
@@ -6,7 +6,8 @@
 //                their mail;
 //   filters      the person's filters over everything in one folder;
 //   folders      deletes the folders inside one folder, and puts their mail
-//                there first if asked.
+//                there first if asked;
+//   read         marks everything in one folder read, or in it and below it.
 //
 // ── What the list shows meanwhile ────────────────────────────────────────────
 // The moment a job is started, its messages count as gone (or read, or unread),
@@ -1146,6 +1147,97 @@ export function startSubfolderDelete({ folder, folders, wanted, keepMail = true 
   return jobs.create({
     userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'folders', total: paths.length,
     params: { folder, count: paths.length, keepMail }, payload: { folder, paths, delimiter, keepMail },
+  });
+}
+
+/* ---------------------------------------------------------------------------
+ * read
+ *
+ * payload: { folders: [{ path, unseen }] } — `unseen` as the sidebar had it
+ * state:   { read: [path…] } — done, and not looked at again after a restart
+ *
+ * The counts drop to zero when the job is queued, not when the mail server is
+ * through: that is what the person sees of their click. Whatever then does not
+ * get read has its number put back.
+ * ------------------------------------------------------------------------- */
+
+const zeroed = new Map(); // jobId -> Map(path -> unseen): counts to put back unless it works out
+
+jobs.register('read', {
+  summary: ({ state }) => ({ errors: state.errors || [], cancelling: !!state.cancelling }),
+
+  onQueued(job) {
+    const ownerKey = jobs.accessFor(job.userId, job.accountId)?.ownerKey;
+    if (!ownerKey || !config.cacheEnabled) return;
+    const read = new Set(job.state.read || []);
+    const left = job.payload.folders.filter((f) => !read.has(f.path));
+    zeroed.set(job.id, new Map(left.map((f) => [f.path, f.unseen])));
+    for (const { path } of left) {
+      sync.noteLocalWrite(ownerKey, job.accountId, path);
+      cache.clearFolderUnseen(ownerKey, job.accountId, path);
+    }
+  },
+
+  onSettled(job) {
+    const ownerKey = jobs.accessFor(job.userId, job.accountId)?.ownerKey;
+    const back = zeroed.get(job.id);
+    zeroed.delete(job.id);
+    if (!ownerKey) return;
+    for (const [path, unseen] of back || []) {
+      const f = cache.getFolders(ownerKey, job.accountId).find((x) => x.path === path);
+      if (f && !f.unseen) cache.adjustFolderCounts(ownerKey, job.accountId, path, { unseenDelta: unseen });
+    }
+    events.broadcastForAccount(ownerKey, job.accountId);
+  },
+
+  async run(ctx) {
+    const { payload, state, job } = ctx;
+    const tick = mailTicker(() => jobs.accessFor(job.userId, job.accountId)?.ownerKey, job.accountId);
+    state.read ??= [];
+    let { done } = job, failed = 0, inARow = 0;
+    for (const { path, unseen } of payload.folders) {
+      if (ctx.cancelled) return;
+      if (state.read.includes(path)) continue;
+      try {
+        done += await ctx.inAccount(async ({ ownerKey }) => {
+          const { marked, uids } = await imap.markAllRead(path);
+          if (config.cacheEnabled) {
+            sync.noteLocalWrite(ownerKey, job.accountId, path);
+            if (uids?.length) cache.applyFlags(ownerKey, job.accountId, path, uids, { add: [SEEN] });
+            cache.clearFolderUnseen(ownerKey, job.accountId, path);
+          }
+          return marked || 0;
+        });
+        zeroed.get(job.id)?.delete(path);
+        state.read.push(path);
+        inARow = 0;
+      } catch (e) {
+        if (e.fatal) throw e;
+        if (ctx.cancelled) return;
+        failed += unseen || 1;
+        ctx.noteError(e.responseText || e.message, path);
+        if (answered(e)) inARow = 0;
+        else if (++inARow >= GIVE_UP_AFTER) { ctx.save({ done, failed }); throw Object.assign(new Error(e.message), { fatal: true }); }
+      }
+      // The sidebar's numbers were an estimate; never "120 of 98".
+      ctx.save({ done, failed, total: Math.max(job.total, done + failed) });
+      tick();
+    }
+    ctx.save({ total: done + failed });
+  },
+});
+
+/** "Mark all as read" for one folder, or for it and `below`, the folders under it.
+ *  Of those only the ones with something unread: an archive has hundreds. */
+export function startRead({ folder, folders, below = null }) {
+  const acc = accounts.currentAccount();
+  const unseen = new Map(folders.map((f) => [f.path, f.unseen]));
+  const list = [folder, ...(below || []).filter((p) => p !== folder && unseen.get(p) !== 0)]
+    .map((path) => ({ path, unseen: unseen.get(path) || 0 }));
+  const total = list.reduce((n, f) => n + f.unseen, 0);
+  return jobs.create({
+    userId: currentUser().userId, accountId: acc.id, accountLabel: acc.label, type: 'read', total,
+    params: { folder, below: !!below, count: total }, payload: { folders: list },
   });
 }
 

@@ -4166,6 +4166,13 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar .tree-row:hover > .f-count:has(+ .row-more), .sidebar .acct-head:hover > .f-count,
 .sidebar .f-count:has(+ .row-more:focus-visible) { display: none; }
 
+/* All inboxes above the first account; on a phone it is one of the views' tiles. */
+#inbox-list:not(:empty) { margin-top: 14px; }
+#inbox-list:not(:empty) + .accounts-head { margin-top: 10px; }
+@media (min-width: 901px) {
+  #folder-list > li[data-smart="inbox"], #btn-views-toggle > .f-count { display: none; }
+}
+
 /* "Accounts" heading with the fold-everything button. */
 .accounts-head { display: flex; align-items: center; margin: 18px 0 4px 10px; flex: 0 0 auto; }
 .accounts-head-label { flex: 1; font-size: calc(13px * var(--ui-scale)); font-weight: 600; color: var(--text-dim); }
@@ -4289,7 +4296,7 @@ body.calendar-mode .calendar-pane { display: flex; }
 .sidebar-scroll { gap: 0; padding: 0 4px 16px 0; }
 /* The calendar's own list takes the column while the calendar is open; the
    mail rows step aside (body.calendar-mode, set by calendar.js). */
-body.calendar-mode #folder-list, body.calendar-mode #accounts-head,
+body.calendar-mode #folder-list, body.calendar-mode #inbox-list, body.calendar-mode #accounts-head,
 body.calendar-mode #account-list, body.calendar-mode .saved-section { display: none; }
 
 /* --- the two cards --- */
@@ -4525,7 +4532,7 @@ body.no-accounts #list-title-row, body.no-accounts #list-chips { display: none !
   .sheet-link-btn .app-icon { font-size: calc(18px * var(--ui-scale)); }
   .sheet-link-btn:hover { background: var(--hover); }
   /* The composer is the floating button's; the fold switch sits in the head. */
-  .sidebar-actions, #accounts-head { display: none; }
+  .sidebar-actions, #inbox-list, #accounts-head { display: none; }
   .sidebar-scroll { padding: 0 0 calc(28px + var(--sab)); overscroll-behavior: contain; }
 
   /* The fixed views as tiles, two by two, under the accounts. */
