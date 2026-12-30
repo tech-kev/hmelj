@@ -364,6 +364,15 @@ app.use((req, res, next) => {
   next();
 });
 
+// 502 and 504 are what a proxy says about a server it cannot reach. Cloudflare replaces
+// such an answer with a page of its own, so a mail server's refusal arrived in the browser
+// as "Hmelj is offline". What Hmelj itself has to report never goes out under them.
+app.use((req, res, next) => {
+  const status = res.status.bind(res);
+  res.status = (code) => status(code === 502 || code === 504 ? 500 : code);
+  next();
+});
+
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
   if (e.abandoned) return; // a search whose browser has hung up: no failure, and nobody to tell
   if (!e.status || e.status >= 500) {

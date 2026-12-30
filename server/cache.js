@@ -2082,6 +2082,8 @@ function moveLabels(userKey, accountId, folder, keys, target) {
   setLabels(userKey, accountId, all, rows);
 }
 
+const UIDS_PER_STATEMENT = 10000; // SQLite takes 32766 values at most
+
 /**
  * Mirror a flag change made through Hmelj (flags/delete routes in index.js)
  * into the cache immediately, so the very next read of this folder — a
@@ -2092,6 +2094,11 @@ function moveLabels(userKey, accountId, folder, keys, target) {
  */
 export function applyFlags(userKey, accountId, folder, uids, { add = [], remove = [] } = {}) {
   if (!uids.length) return { unseenDelta: 0 };
+  if (uids.length > UIDS_PER_STATEMENT) {
+    let unseenDelta = 0;
+    for (let i = 0; i < uids.length; i += UIDS_PER_STATEMENT) unseenDelta += applyFlags(userKey, accountId, folder, uids.slice(i, i + UIDS_PER_STATEMENT), { add, remove }).unseenDelta;
+    return { unseenDelta };
+  }
   const assignments = [];
   const col = (f) => FLAG_COLUMN[String(f).toLowerCase()];
   for (const f of add) if (col(f)) assignments.push(`${col(f)}=1`);

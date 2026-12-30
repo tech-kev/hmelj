@@ -247,6 +247,13 @@ async function newImapConnection(acc, ownerKey) {
 const SILENT = Object.fromEntries(['trace', 'debug', 'info', 'warn', 'error', 'fatal'].map((l) => [l, () => {}]));
 const refusals = new WeakMap(); // ImapFlow -> { err }: the last command it saw fail
 
+/** A long list of messages in parts: a mail server limits the length of a command, and
+ *  thirteen thousand uids in one were refused outright ("Too long argument"). */
+const UIDS_PER_COMMAND = 1000;
+async function inParts(uids, fn) {
+  for (let i = 0; i < uids.length; i += UIDS_PER_COMMAND) await fn(uids.slice(i, i + UIDS_PER_COMMAND));
+}
+
 /**
  * Runs one step that must not fail unnoticed.
  *
@@ -686,7 +693,7 @@ export async function emptyFolder(path) {
   return withMailbox(path, async (c) => {
     const uids = await c.search({ all: true }, { uid: true });
     if (!uids || !uids.length) return { deleted: 0 };
-    await withLongTimeout(c, EMPTY_FOLDER_TIMEOUT_MS, () => changing(c, () => c.messageDelete(uids, { uid: true }))); // flags \Deleted + expunge
+    await withLongTimeout(c, EMPTY_FOLDER_TIMEOUT_MS, () => inParts(uids, (part) => changing(c, () => c.messageDelete(part, { uid: true })))); // flags \Deleted + expunge
     return { deleted: uids.length };
   });
 }
@@ -744,7 +751,7 @@ export async function markAllRead(path) {
   return withMailbox(path, async (c) => {
     const uids = await changing(c, () => c.search({ seen: false }, { uid: true }));
     if (!uids || !uids.length) return { marked: 0, uids: [] };
-    await changing(c, () => c.messageFlagsAdd(uids, ['\\Seen'], { uid: true }));
+    await inParts(uids, (part) => changing(c, () => c.messageFlagsAdd(part, ['\\Seen'], { uid: true })));
     return { marked: uids.length, uids };
   });
 }
@@ -1373,12 +1380,12 @@ async function purge(c, uids) {
     const ours = new Set(uids.map(Number));
     others = ((await changing(c, () => c.search({ deleted: true }, { uid: true }))) || []).filter((u) => !ours.has(u));
   }
-  if (others.length) await changing(c, () => c.messageFlagsRemove(others, ['\\Deleted'], { uid: true }));
+  await inParts(others, (part) => changing(c, () => c.messageFlagsRemove(part, ['\\Deleted'], { uid: true })));
   try {
     await changing(c, () => c.messageDelete(uids, { uid: true }));
   } finally {
     if (others.length) {
-      await changing(c, () => c.messageFlagsAdd(others, ['\\Deleted'], { uid: true }))
+      await inParts(others, (part) => changing(c, () => c.messageFlagsAdd(part, ['\\Deleted'], { uid: true })))
         .catch((e) => ilog.warn(`Could not mark ${others.length} message(s) as deleted again:`, e.message));
     }
   }

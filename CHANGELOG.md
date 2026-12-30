@@ -7,6 +7,12 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.15.1 — 2026-12-30
+
+### Fixed: marking a folder with thousands of unread messages as read failed with "Offline". Hmelj named all of them to the mail server in one command, which some servers refuse as too long. It now goes in parts, and so does emptying a folder
+
+### Fixed: behind Cloudflare, a mail server's refusal looked as if Hmelj itself were offline. The message now says what the mail server said
+
 ## 1.15.0 — 2026-12-30
 
 ### Gmail: in All Mail, every message says where in the Archive it is. Gmail keeps every message in that folder whatever you do with it, so archiving never made the list shorter and there was no telling what had been archived already. A new filter, "Not archived", shows only the rest. Hmelj reads Gmail's labels for this once after the update; the filter appears when it has them
