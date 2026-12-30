@@ -7,6 +7,12 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.14.1 — 2026-12-30
+
+### Fixed: an archived message came back into the Inbox, and the same went for deleting, moving and marking. When Hmelj itself was held up for more than a quarter of a second while connecting to the mail server, it took the server for unreachable and undid the action. It now waits longer and tries again before it gives up
+
+### If the mail server really cannot be reached, the message says so. Until now it ended after "Move failed:"
+
 ## 1.14.0 — 2026-12-30
 
 ### Archive by swiping: on a phone, what a swipe to the left and one to the right does can now be chosen for each (Settings › General): read/unread, archive, delete or nothing. Archiving can be undone, as deleting can. Nothing changes until you choose: left is read/unread and right is delete, or the other way round if you had swapped them

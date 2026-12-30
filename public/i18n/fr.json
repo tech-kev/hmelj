@@ -2255,6 +2255,7 @@
     "Too large for the server": "Trop volumineux pour le serveur",
     "The invitation names no organizer to answer": "L’invitation ne nomme aucun organisateur à qui répondre",
     "The connection to the mail server was lost": "La connexion au serveur de messagerie a été perdue",
+    "The mail server could not be reached": "Le serveur de messagerie n'a pas pu être joint",
     "Choose a folder": "Choisir un dossier",
     "Fill in at least one rule, or choose “All messages”.": "Remplissez au moins une règle ou choisissez « Tous les messages ».",
     "Add at least one action.": "Ajoutez au moins une action.",

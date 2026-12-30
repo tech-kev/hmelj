@@ -2255,6 +2255,7 @@
     "Too large for the server": "Preveliko za strežnik",
     "The invitation names no organizer to answer": "Vabilo ne navaja organizatorja, ki bi mu lahko odgovorili",
     "The connection to the mail server was lost": "Povezava s poštnim strežnikom je bila prekinjena",
+    "The mail server could not be reached": "Poštni strežnik ni bil dosegljiv",
     "Choose a folder": "Izberite mapo",
     "Fill in at least one rule, or choose “All messages”.": "Izpolnite vsaj eno pravilo ali izberite »Vsa sporočila«.",
     "Add at least one action.": "Dodajte vsaj eno dejanje.",

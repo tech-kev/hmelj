@@ -14,6 +14,7 @@ import { sortFolderTree } from './folderTree.js';
 import { splitBySupport, dateWindow, parseSize } from './searchQuery.js';
 import * as uidValidity from './uidValidity.js';
 import { isLabelOverlapProne } from './scope.js';
+import { dial } from './dial.js';
 
 const ilog = log.scope('imap');
 
@@ -314,10 +315,14 @@ async function getClient() {
   if (entry.connecting) return entry.connecting;
   entry.connecting = (async () => {
     ilog.debug(`Connecting ${key} (${acc.imap.host}:${acc.imap.port}${acc.oauth ? ', xoauth2' : ''})`);
-    const c = await newImapConnection(acc, userKey);
-    c.on('error', (e) => { ilog.warn(`Connection error ${key}:`, e.message); if (entry.client === c) entry.client = null; });
-    c.on('close', () => { ilog.debug(`Connection closed ${key}`); if (entry.client === c) entry.client = null; });
-    await c.connect();
+    // An ImapFlow connects once only, so every try gets its own.
+    const c = await dial(async () => {
+      const fresh = await newImapConnection(acc, userKey);
+      fresh.on('error', (e) => { ilog.warn(`Connection error ${key}:`, e.message); if (entry.client === fresh) entry.client = null; });
+      fresh.on('close', () => { ilog.debug(`Connection closed ${key}`); if (entry.client === fresh) entry.client = null; });
+      await fresh.connect();
+      return fresh;
+    }, { onRetry: (e) => ilog.debug(`Connecting ${key} failed (${e.code}), trying again`) });
     ilog.debug(`Connected ${key}`);
     entry.client = c;
     entry.connecting = null;
@@ -526,7 +531,8 @@ async function withMailbox(path, fn, readOnly = false, { given = false } = {}) {
 }
 
 async function withMailboxLocked(path, fn, readOnly = false) {
-  // One retry on a fresh connection, and ONLY for a read-only operation.
+  // One retry on a fresh connection, and ONLY for a read-only operation or one
+  // that had not begun yet.
   //
   // Why this exists: every caller queues on the account's single shared
   // connection via getMailboxLock, and when that connection dies, ImapFlow
@@ -542,17 +548,20 @@ async function withMailboxLocked(path, fn, readOnly = false) {
   // mutating command that lost its connection must NOT be blind-retried —
   // there is no way to tell from here whether the server applied it before the
   // socket died, and "delete/move it twice" is worse than one honest error.
+  // One that was still waiting for the mailbox has sent nothing, so it may.
   const { signal } = currentUser();
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted) throw abandoned();
     const own = !!searchLane();
     const c = await getClient();
+    let begun = false;
     try {
       const lock = await c.getMailboxLock(path, { readOnly });
       const cut = () => { dropPooled(c); c.close(); };
       try {
         if (signal?.aborted) throw abandoned();
         if (own) signal?.addEventListener('abort', cut, { once: true });
+        begun = true;
         return await fn(c);
       } finally {
         signal?.removeEventListener('abort', cut);
@@ -560,7 +569,7 @@ async function withMailboxLocked(path, fn, readOnly = false) {
       }
     } catch (e) {
       if (signal?.aborted) throw abandoned();
-      if (attempt === 0 && readOnly && isConnectionGone(e)) {
+      if (attempt === 0 && (readOnly || !begun) && isConnectionGone(e)) {
         ilog.debug(`${path}: connection went away (${e.message}) — retrying on a fresh one`);
         dropPooled(c);
         continue;

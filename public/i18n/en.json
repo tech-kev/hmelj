@@ -2255,6 +2255,7 @@
     "Too large for the server": "Too large for the server",
     "The invitation names no organizer to answer": "The invitation names no organizer to answer",
     "The connection to the mail server was lost": "The connection to the mail server was lost",
+    "The mail server could not be reached": "The mail server could not be reached",
     "Choose a folder": "Choose a folder",
     "Fill in at least one rule, or choose “All messages”.": "Fill in at least one rule, or choose “All messages”.",
     "Add at least one action.": "Add at least one action.",

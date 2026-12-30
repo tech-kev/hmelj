@@ -3329,7 +3329,7 @@ async function quickRefile(m, box) {
     // 'Move failed: ' is an existing translated PREFIX (i18n.js#prefixes), so
     // the server's own sentence — "No Junk folder is set for this account" —
     // still reads as itself after it.
-    toast('Move failed: ' + e.message, 5000);
+    toast('Move failed: ' + e.message, 8000);
     return;
   }
   scheduleReconcile();
