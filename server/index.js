@@ -3747,12 +3747,12 @@ app.get('/api/unread', wrap(async (req, res) => {
  * Only ever called from a deliberate, rare folder mutation, so the extra
  * round-trip costs nothing that matters.
  */
-async function refreshFolderCache() {
+async function refreshFolderCache({ renamed = [] } = {}) {
   if (!config.cacheEnabled) return;
   const uKey = currentUser().userKey;
   const acctId = currentUserAccountId();
   try {
-    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path));
+    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path).filter((p) => !renamed.includes(p)));
     const folders = await imap.listFolders();
     cache.upsertFolders(uKey, acctId, folders);
     // Into the search index right away, not only after the next sync.
@@ -3844,13 +3844,10 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
   // The same goes for every folder below it.
-  if (config.cacheEnabled) {
-    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
-      cache.changes.renamed(currentUser().userKey, currentUserAccountId(), p, req.body.newPath + p.slice(path.length));
-      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
-    }
-  }
-  await refreshFolderCache();
+  const moves = [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]
+    .map((from) => ({ from, to: req.body.newPath + from.slice(path.length) }));
+  if (config.cacheEnabled) cache.renameFolders(currentUser().userKey, currentUserAccountId(), moves);
+  await refreshFolderCache({ renamed: moves.map((m) => m.to) });
   if (config.cacheEnabled) mailIndex.labelsChanged(currentUserAccountId());
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
   res.json({ ...result, account });

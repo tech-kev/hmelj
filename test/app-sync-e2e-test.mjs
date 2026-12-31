@@ -118,7 +118,15 @@ try {
   await kevin('POST', `/api/messages/INBOX/move?${q}`, { uids: [uid], target: 'Leer' });
   const mid = phone.mails.get(`INBOX\0${uid}`).messageId;
   ok(await pulled(() => phone.in('Leer').some((m) => m.messageId === mid) && !phone.mails.has(`INBOX\0${uid}`)), 'verschoben: im neuen Ordner an der Message-ID zu erkennen');
-  await kevin('POST', `/api/folders/Ablage/rename?${q}`, { newPath: 'Archiv' });
+  // Die Ordnerliste kommt langsam. Fragt die App dazwischen, darf sie nichts wegwerfen.
+  const lists = ['LIST', 'LSUB'].map((c) => [c, server.getCommandHandler(c)]);
+  for (const [c, real] of lists) if (real) server.setCommandHandler(c, (...a) => { setTimeout(() => real(...a), 1500); });
+  const naming = kevin('POST', `/api/folders/Ablage/rename?${q}`, { newPath: 'Archiv' });
+  let early = 0;
+  ok(await until(async () => { await phone.pull(); early++; return phone.folders.has('Archiv'); }, 10000), 'umbenannt: der neue Name kommt vor der Ordnerliste', `${early} Abrufe`);
+  same([subjects('Archiv').length, subjects('Archiv/2026')], [5, ['Darunter']], 'und in diesem Moment fehlt der App keine Mail');
+  await naming;
+  for (const [c, real] of lists) if (real) server.setCommandHandler(c, real);
   await phone.pull();
   same([subjects('Archiv').length, subjects('Archiv/2026'), phone.folders.has('Ablage'), phone.folders.has('Archiv/2026')], [5, ['Darunter'], false, true], 'umbenannt: Mails und Unterordner sind sofort unter dem neuen Namen da');
   ok(await pulled(() => !phone.pending.length && phone.in('Archiv').length === 5 && [...phone.mails.values()].every((m) => m.sure)), 'und werden bestätigt', JSON.stringify(phone.pending));
@@ -174,12 +182,13 @@ try {
   for (const u of ['css.png?a=1&b=2', 'set.png', 'a.png?x=1&y=2', 'a2.png', 'c.png', 'bg.png', 'td.png'].map((x) => `https://img.example/${x}`).concat('https://ohne.example/x.png', 'https://ohne.example/b.png')) ok(marked.includes(u), `gesperrt und vollständig: ${u}`, JSON.stringify(marked));
   const loads = h.replace(/hmelj-remote:https?:\/\/[^"\s]*/g, '').replace(/<a [^>]*>/g, '');
   ok(!/https?:|\/\/[a-z]+\.example/i.test(loads), 'keine Adresse im Netz ohne Kennzeichen', loads.match(/.{30}(https?:|\/\/).{30}/)?.[0]);
-  ok(!marked.some((u) => /fremd/.test(u)) || !/hmelj-remote:javascript|src="javascript/.test(h), 'ein Kennzeichen aus der Mail selbst schleust nichts ein');
+  same(marked.filter((u) => /fremd/.test(u)), ['https://fremd.example/m.png'], 'ein Kennzeichen aus der Mail selbst zählt nicht: Dahinter steht eine Adresse wie jede andere, oder nichts Brauchbares');
+  ok(!/javascript/i.test(h.replace(/<a [^>]*>/g, '')), 'und sie schleusen nichts ein', h.match(/.{20}javascript.{20}/i)?.[0]);
   ok(!/hmelj-remote:(?!https?:\/\/)/.test(h), 'hinter jedem Kennzeichen steht eine Adresse im Netz', h.match(/hmelj-remote:.{20}/)?.[0]);
   ok(!/<script|onload|onerror|javascript:|@import/i.test(h), 'gegen Skripte so streng wie immer', h.match(/<script|onload|onerror|javascript:|@import/i)?.[0]);
   ok(h.includes('src="cid:bild@x"') && !h.includes('/api/message/'), 'eingebettete Bilder behalten ihre Kennung');
   ok(/<img[^>]*class="logo"/.test(h) && /<img[^>]*alt="Logo"/.test(h) && h.includes('data:image/png;base64,AAAA'), 'Klasse, Text und eingebettete Daten bleiben');
-  ok(h.includes('url("hmelj-remote:https://img.example/q?x=//")'), 'ein Schrägstrich am Ende beendet keine Zeichenkette');
+  ok(h.includes('url("hmelj-remote:https://img.example/q?x=/")'), 'ein Schrägstrich am Ende beendet keine Zeichenkette');
   ok(neutral.blockedRemote > 8 && neutral.messageId === '<' + n + '@test.local>', 'gezählt, mit Message-ID', `${neutral.blockedRemote} ${neutral.messageId}`);
   same(phone.in('INBOX').find((m) => m.uid === html).messageId, neutral.messageId.slice(1, -1), 'die ist dieselbe wie in der Zeile, dort ohne Klammern');
   // So schaltet die App einen Host frei: reine Textersetzung.

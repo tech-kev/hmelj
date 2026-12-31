@@ -145,14 +145,38 @@ try {
   await phone.pull();
   ok(!phone.in('Trash').length && phone.folders.has('Trash'), 'die Mails sind weg, der Ordner nicht');
 
-  cache.changes.renamed(U, A, 'Archiv', 'Ablage'); cache.removeFolder(U, A, 'Archiv');
-  cache.upsertFolders(U, A, [FOLDERS[0], folder('Ablage'), FOLDERS[2], FOLDERS[3]]);
-  const moved = await phone.pull();
-  same([moved.renamed, moved.foldersGone], [[{ from: 'Archiv', to: 'Ablage' }], ['Archiv']], 'umbenannt: alter und neuer Name');
+  cache.renameFolders(U, A, [{ from: 'Archiv', to: 'Ablage' }, { from: 'Archiv/2026', to: 'Ablage/2026' }]);
+  const moved = await phone.pull(); // die Ordnerliste vom Mailserver ist noch nicht da
+  same([moved.renamed[0], moved.foldersGone.sort(), moved.pending], [{ from: 'Archiv', to: 'Ablage' }, ['Archiv', 'Archiv/2026'], ['Ablage', 'Ablage/2026']], 'umbenannt: alter und neuer Name, und der neue wird noch gelesen');
+  same(cache.getFolders(U, A).filter((f) => /^Ablage/.test(f.path)).map((f) => [f.path, f.name, f.parent]), [['Ablage', 'Ablage', ''], ['Ablage/2026', '2026', 'Ablage']], 'der neue steht sofort in der Ordnerliste');
   ok(phone.in('Ablage').length === 2 && !phone.in('Archiv').length, 'die Mails liegen gleich im neuen, bevor der Server ihn gelesen hat');
+  const LIST = [FOLDERS[0], folder('Ablage'), folder('Ablage/2026', { parent: 'Ablage' }), FOLDERS[3]];
+  cache.upsertFolders(U, A, LIST);
+  await phone.pull();
+  ok(phone.in('Ablage').length === 2, 'und bleiben es mit der Liste vom Mailserver');
   fill(A, 'Ablage', [mail(1, { messageId: '<100@x.example>' })]);
   await phone.pull();
   ok(matches(phone, A), 'danach bestätigt', difference(phone, A));
+
+  console.log('\nein Ordner fehlt nur kurz in der Liste');
+  const held = phone.mails.size;
+  same(N(() => cache.upsertFolders(U, A, [])), [], 'eine leere Liste ist keine Antwort: nichts geschieht');
+  same(cache.getFolders(U, A).length, 4, 'die Ordner bleiben');
+  cache.upsertFolders(U, A, [LIST[0], LIST[2], LIST[3]]);
+  let gap = await phone.pull();
+  ok(!gap.foldersGone.length && phone.mails.size === held && matches(phone, A), 'solange sein Verzeichnis da ist, gilt er nicht als weg', difference(phone, A));
+  const fresh = new Phone(ask); await fresh.full();
+  ok(!fresh.folders.has('Ablage'), 'ein ganzer Vergleich in diesem Moment kennt ihn nicht');
+  cache.upsertFolders(U, A, LIST);
+  await Promise.all([phone.pull(), fresh.pull({ limit: 1 })]);
+  ok(matches(phone, A) && matches(fresh, A) && fresh.in('Ablage').length === 1, 'wieder in der Liste: beide haben seine Mails', difference(fresh, A));
+  cache.upsertFolders(U, A, [LIST[0], LIST[2], LIST[3]]); await phone.pull();
+  cache.pruneMissingFolders(U, A, [LIST[0], LIST[2], LIST[3]].map((f) => f.path));
+  gap = await phone.pull();
+  ok(gap.foldersGone.includes('Ablage') && !phone.folders.has('Ablage') && !phone.in('Ablage').length, 'wirklich weg: der nächste Abgleich räumt ihn ab, und die App erfährt es', JSON.stringify(gap));
+  cache.upsertFolders(U, A, LIST); fill(A, 'Ablage', [mail(1, { messageId: '<100@x.example>' })]);
+  await phone.pull();
+  ok(matches(phone, A), 'und wieder angelegt kommt er neu', difference(phone, A));
 
   console.log('\nein Stand, der nicht mehr gilt');
   same(await refused(ask.changes({ since: 'quatsch' })), [400], 'unlesbar');
@@ -261,8 +285,9 @@ try {
       umbenannt: (p) => {
         if (p === 'INBOX') return;
         const to = pick(['A', 'B', 'D', 'E', 'B/C'].filter((x) => !paths.includes(x)).concat(`N${next++}`));
-        cache.changes.renamed(U, C, p, to); cache.removeFolder(U, C, p); paths = paths.map((x) => (x === p ? to : x)); write();
+        cache.renameFolders(U, C, [{ from: p, to }]); paths = paths.map((x) => (x === p ? to : x)); if (rnd(2)) write();
       },
+      kurzWeg: (p) => cache.upsertFolders(U, C, paths.filter((x) => x !== p).map((x) => folder(x))),
       gelöscht: (p) => { if (p === 'INBOX' || paths.length < 3) return; cache.removeFolder(U, C, p); paths = paths.filter((x) => x !== p); },
       ordner: write,
       labels: (p) => cache.setLabels(U, C, p, some(p).map((uid) => ({ uid, labels: rnd(2) ? ['X'] : ['X', 'Y'] }))),
@@ -280,6 +305,8 @@ try {
         dev.ask.rows = async (b) => { const a = await plain(b); if (rnd(2)) ops[pick(Object.keys(ops))](pick(paths)); return a; };
         await dev.full(opts); dev.ask.rows = plain;
       }
+      if (!rnd(3)) await dev.pull(opts); // auch mit einer unvollständigen Ordnerliste
+      write();
       await dev.pull(opts);
       // Was der Server selbst gerade neu liest, darf das Handy noch von vorher zeigen.
       const settled = (list) => list.filter((x) => !dev.pending.includes(x.split('|')[0]));

@@ -6,7 +6,7 @@
 // `ask` stellt die Anfragen: { changes(query), rows(body) }, beide werfen bei „resync“
 // einen Fehler mit `code`.
 export class Phone {
-  constructor(ask) { Object.assign(this, { ask, mails: new Map(), folders: new Map(), cursor: null, resyncs: 0, pages: 0 }); }
+  constructor(ask) { Object.assign(this, { ask, mails: new Map(), folders: new Map(), cursor: null, resyncs: 0, pages: 0, fetch: new Set() }); }
 
   /** Der erste Bezug, und der ganze Vergleich, wenn der Stand nicht mehr gilt. */
   async full({ order = (paths) => paths, limit, lose = () => false } = {}) {
@@ -16,7 +16,15 @@ export class Phone {
     if (!start.ready) { this.ready = false; return; }
     for (const m of this.mails.values()) m.sure = false;
     this.folders = new Map(start.folders.map((f) => [f.path, f]));
-    let left = order(start.folders.map((f) => f.path)), after = null;
+    this.fetch.clear();
+    await this.load(order(start.folders.map((f) => f.path)), { limit, lose });
+    this.cursor = start.cursor;
+    await this.pull({ limit, lose });
+  }
+
+  /** Alle Zeilen dieser Ordner. */
+  async load(left, { limit, lose }) {
+    let after = null;
     while (left.length) {
       const page = await this.ask.rows({ folders: left, after, limit });
       this.pages++;
@@ -25,8 +33,6 @@ export class Phone {
       left = left.filter((p) => !page.done.includes(p));
       after = page.after;
     }
-    this.cursor = start.cursor;
-    await this.pull({ limit, lose });
   }
 
   /** Was sich seither geändert hat. */
@@ -44,6 +50,7 @@ export class Phone {
       if (lose()) this.apply(page); // doppelt angewendet: ändert nichts
       this.cursor = page.cursor;
       if (page.more) continue;
+      if (this.fetch.size) { await this.load([...this.fetch], { limit, lose }); this.fetch.clear(); }
       this.pending = page.pending; this.ready = page.ready;
       for (const [k, m] of this.mails) if (!m.sure && !page.pending.includes(m.folder)) this.mails.delete(k);
       return page;
@@ -58,8 +65,13 @@ export class Phone {
     for (const p of page.reset) for (const m of this.mails.values()) if (m.folder === p) m.sure = false;
     for (const { folder, uid } of page.removed) this.mails.delete(`${folder}\0${uid}`);
     for (const r of page.rows) this.put(r);
-    for (const f of page.folders) this.folders.set(f.path, f);
-    for (const p of page.foldersGone) { this.folders.delete(p); this.drop(p); }
+    for (const f of page.folders) {
+      // Ein Ordner, den es hier noch nicht gab, und schon vollständig: Er stand beim Server
+      // eine Weile nicht in der Liste, seine Zeilen kommen nicht noch einmal von selbst.
+      if (!this.folders.has(f.path) && f.rows === 'complete') this.fetch.add(f.path);
+      this.folders.set(f.path, f);
+    }
+    if (page.ready !== false) for (const p of page.foldersGone) { this.folders.delete(p); this.drop(p); this.fetch.delete(p); }
   }
 
   put(row, sure = true) { this.mails.set(`${row.folder}\0${row.uid}`, { ...row, sure }); }

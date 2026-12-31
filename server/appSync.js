@@ -93,7 +93,7 @@ export async function changes({ since, limit }, { folderView, shortenSubjects })
     ['SELECT 1 FROM change_log WHERE log=? AND seq=?', [log.id, at?.seq ?? -1]],
     [CHANGES_SQL, [log.id, at?.seq ?? 0, at ? size + 1 : 0, ...own]],
     [cache.FOLDERS_SQL, own],
-    ['SELECT folder FROM mail_index_state WHERE user_key=? AND account_id=? AND complete=1', own],
+    ['SELECT folder, complete FROM mail_index_state WHERE user_key=? AND account_id=?', own],
     ['SELECT folder, value FROM folder_validity WHERE user_key=? AND account_id=?', own],
   ]);
   if (!state) throw resync('database'); // Konto währenddessen gelöscht
@@ -104,7 +104,7 @@ export async function changes({ since, limit }, { folderView, shortenSubjects })
 
   const list = folderRows.map(cache.rowToFolder);
   const scope = new Set(mailIndex.indexScope(account, list).map((f) => f.path));
-  const complete = new Set(indexed.map((r) => r.folder));
+  const complete = new Set(indexed.filter((r) => r.complete === 1).map((r) => r.folder));
   const uidv = new Map(validity.map((r) => [r.folder, r.value]));
   const viewed = (wanted) => folderView(account)(list)
     .map((f, order) => ({ ...f, order, uidv: uidv.get(f.path) ?? null, rows: !scope.has(f.path) ? 'none' : complete.has(f.path) ? 'complete' : 'pending' }))
@@ -127,7 +127,9 @@ export async function changes({ since, limit }, { folderView, shortenSubjects })
     if (m.uid == null) removed.push({ folder: m.c_folder, uid: cache.uidOut(m.c_uid) });
     else rows.push(toMessage(m));
   }
-  const here = new Set(list.map((f) => f.path));
+  // Steht er nur gerade nicht in der Liste, ist sein Verzeichnis noch da: Die Liste war
+  // unvollständig, oder der nächste Abgleich räumt es ab und meldet ihn dann noch einmal.
+  const here = new Set([...list, ...indexed.map((r) => ({ path: r.folder }))].map((f) => f.path));
   return {
     cursor: cursorOf(log, at ? (entries.at(-1)?.seq ?? at.seq) : (top[0].seq ?? state.floor)),
     more,

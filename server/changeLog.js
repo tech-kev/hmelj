@@ -126,7 +126,7 @@ export function changeLog(db, { max = MAX_ENTRIES } = {}) {
     quiet.run(null, userKey, accountId);
   });
 
-  /** Ein Ordner heißt jetzt anders. Vor removeFolder() für den alten Pfad aufzurufen. */
+  /** Ein Ordner heißt jetzt anders, siehe cache.js#renameFolders. */
   const renamed = (userKey, accountId, from, to) => add(userKey, accountId, 'n', from, to);
 
   /** Kein Protokoll mehr für dieses Konto, ohne `accountId` für alle dieses Nutzers. */

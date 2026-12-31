@@ -125,6 +125,11 @@ console.log('\nBestand von vor dieser Version');
 cache.db.exec("UPDATE messages SET sort_sender=NULL, sort_to=NULL, sort_subject=NULL WHERE account_id='A'");
 ok(await cache.fillSortKeys() === 271 && await cache.fillSortKeys() === 0, 'bekommt seine Schlüssel einmal nachgetragen');
 ok(inOrder(cache.queryFolder(U, 'A', 'INBOX', { pageSize: 300, sort: asc }).messages, asc), 'und sortiert danach richtig');
+cache.db.exec("UPDATE messages SET sort_sender=NULL, sort_to=NULL, sort_subject=NULL WHERE account_id='A'; DELETE FROM mail_index WHERE account_id='A'; DELETE FROM mail_index_state WHERE account_id='A'");
+cache.indexBegin(U, 'A', 'INBOX'); // hat die leeren Schlüssel übernommen
+await cache.fillSortKeys();
+same(cache.db.prepare(`SELECT COUNT(*) AS n, SUM(i.sort_subject IS m.sort_subject AND i.sort_sender IS m.sort_sender AND i.sort_to IS m.sort_to AND i.sort_subject IS NOT NULL) AS filled
+  FROM mail_index i JOIN messages m USING (user_key, account_id, folder, uid) WHERE account_id='A'`).get(), { n: 231, filled: 231 }, 'auch in einem Verzeichnis, das vor dem Nachtragen begonnen wurde');
 
 if (process.argv.includes('--bench')) {
   cache.upsertMessages(U, 'C', 'INBOX', '\\Inbox', mails(20000, 0, 'c').map((m, i) => ({ ...m, subject: `${m.subject} ${(i * 7919) % 20011}`, threadKey: `c${i % 12000}` })));

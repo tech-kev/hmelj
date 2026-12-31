@@ -530,12 +530,17 @@ const upsertKeepFlagsStmt = db.prepare(`
  *  none, so that is done beside the main thread; here they are only written, a few at a time. */
 export async function fillSortKeys() {
   const write = db.prepare('UPDATE messages SET sort_sender=?, sort_to=?, sort_subject=? WHERE rowid=? AND sort_subject IS NULL');
+  // An index begun since the start has copied the row as it was.
+  const copy = db.prepare(`UPDATE mail_index SET sort_sender=?, sort_to=?, sort_subject=? WHERE sort_subject IS NULL
+    AND (user_key, account_id, folder, uid) = (SELECT user_key, account_id, folder, uid FROM messages WHERE rowid=?)`);
   const run = db.transaction((rows) => {
     let n = 0;
     for (const r of rows) {
       let to = [];
       try { to = JSON.parse(r.to_json || '[]'); } catch { /* sorted as if it named nobody */ }
-      n += write.run(ListSort.senderKey({ name: r.from_name, address: r.from_addr }), ListSort.recipientKey(to), ListSort.subjectKey(r.subject), r.id).changes;
+      const keys = [ListSort.senderKey({ name: r.from_name, address: r.from_addr }), ListSort.recipientKey(to), ListSort.subjectKey(r.subject), r.id];
+      n += write.run(...keys).changes;
+      copy.run(...keys);
     }
     return n;
   });
@@ -2415,6 +2420,26 @@ export function removeFolder(userKey, accountId, path) {
 }
 
 /**
+ * A folder has a new path (`moves`: [{ from, to }], the folders below it included). Its
+ * messages are read again under the new one; the folder itself is there at once, in one
+ * step with the entry that says so. An app that asks in between must find the new folder
+ * among those still to be read, or it takes the messages it has moved there for gone.
+ */
+export const renameFolders = db.transaction((userKey, accountId, moves) => {
+  for (const { from, to } of moves) {
+    changes.renamed(userKey, accountId, from, to);
+    const row = db.prepare('SELECT * FROM folders WHERE user_key=? AND account_id=? AND path=?').get(userKey, accountId, from);
+    removeFolder(userKey, accountId, from);
+    if (!row) continue;
+    const at = row.delimiter ? to.lastIndexOf(row.delimiter) : -1;
+    upsertFolderStmt.run({
+      userKey, accountId, path: to, name: at < 0 ? to : to.slice(at + 1), delimiter: row.delimiter, parent: at < 0 ? '' : to.slice(0, at),
+      specialUse: row.special_use, subscribed: row.subscribed, hidden: row.hidden, total: row.total, unseen: row.unseen, sortRank: row.sort_rank,
+    });
+  }
+});
+
+/**
  * Drops everything cached under folder paths the server no longer lists.
  *
  * A folder deleted or renamed in another client leaves its rows behind: nothing
@@ -2670,8 +2695,12 @@ const upsertFolderStmt = db.prepare(`
  *
  * Passing null relies on the UPSERT's COALESCE, which already means exactly
  * this: "I did not find out", never "zero".
+ *
+ * An empty list is a failed answer, not an account without folders: every one
+ * has an Inbox.
  */
 export function upsertFolders(userKey, accountId, folders, { skipCountsFor = null } = {}) {
+  if (!folders.length) return;
   const tx = db.transaction((rows) => {
     // Delete only folders the server no longer reports — NOT "delete
     // everything, then re-insert". The wholesale version dropped and
