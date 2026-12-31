@@ -22,6 +22,10 @@
 //   notify  the notification payload; `id:` is its number (the new cursor)
 //   cursor  {cursor}   everything up to here is dealt with
 //   badge   {unreadTotal}
+//   changed {account, cursor}   there is something to fetch for this account, whatever
+//           is muted (server/appSync.js). Silent, not in the journal, without an `id:`.
+//           What changed is only told to a session. Sent for every account on connecting,
+//           so nothing is missed in between
 // A comment line every PING_MS keeps the path open and is how the app notices a
 // connection that died without a word. 45 s stays below the 60 s after which
 // nginx gives up on a silent upstream, and is what ntfy uses for the same job.
@@ -79,7 +83,7 @@ export function authenticate(token) {
 
 /* ---------------- open connections ---------------- */
 
-const streams = new Map(); // device id -> { res, close() }
+const streams = new Map(); // device id -> { uKey, res, close() }
 
 export const isConnected = (deviceId) => streams.has(deviceId);
 
@@ -100,6 +104,13 @@ export function sendBadge(deviceId, unreadTotal) {
   return write(deviceId, frame('badge', { unreadTotal }));
 }
 
+export const anyConnected = () => streams.size > 0;
+
+/** Tells every connected device of this user that an account has changed. */
+export function sendChanged(uKey, data) {
+  for (const [id, s] of [...streams]) if (s.uKey === uKey) write(id, frame('changed', data));
+}
+
 /** Ends a device's connection — it was removed, or its login was. */
 export function disconnect(deviceId) { streams.get(deviceId)?.close(); }
 
@@ -116,7 +127,7 @@ function touch(uKey, deviceId, force = false) {
   store.savePushSubscriptionsFor(uKey, list);
 }
 
-let hooks = { onAck() {} };
+let hooks = { onAck() {}, standing: () => [] };
 export function setHooks(h) { hooks = { ...hooks, ...h }; }
 
 /* ---------------- routes ---------------- */
@@ -152,7 +163,7 @@ export function mount(app, { remove }) {
     res.flushHeaders();
     const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* 'close' below cleans up */ } }, PING_MS);
     const entry = {
-      res,
+      uKey, res,
       close() {
         clearInterval(ping);
         if (streams.get(device.id) === entry) streams.delete(device.id);
@@ -175,6 +186,7 @@ export function mount(app, { remove }) {
     res.write(frame('hello', { cursor: since, unreadTotal, pingSeconds: PING_MS / 1000 }));
     for (const e of events) res.write(frame('notify', e.payload, e.seq));
     res.write(frame('cursor', { cursor }, cursor));
+    for (const c of hooks.standing(uKey)) res.write(frame('changed', c));
   });
 
   app.get('/api/device/pull', (req, res) => {

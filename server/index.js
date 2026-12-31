@@ -99,6 +99,7 @@ import * as holidays from './holidays.js';
 import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as mailIndex from './mailIndex.js';
+import * as appSync from './appSync.js';
 import * as archiveSuggestions from './archiveSuggestions.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
@@ -392,7 +393,7 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
       });
     } catch { /* no session context (an unauthenticated route) — nothing to attribute it to */ }
   }
-  res.status(failStatus(e)).json({ error: e.message });
+  res.status(failStatus(e)).json({ error: e.message, ...e.answer });
 });
 
 /** The status a failed request answers with. Never 401: to the browser that means
@@ -3626,6 +3627,20 @@ app.get('/api/folders', wrap(async (req, res) => {
   // immediately instead of waiting for the next background sync tick.
   const live = req.query.live === '1';
   const acc = accounts.currentAccount();
+  const decorate = folderView(acc);
+  if (config.cacheEnabled && !live) {
+    const uKey = currentUser().userKey;
+    if (cache.hasSyncedBefore(uKey, acc.id, 'INBOX')) {
+      return res.json(decorate(cache.getFolders(uKey, acc.id)));
+    }
+  }
+  const folders = await imap.listFolders();
+  if (config.cacheEnabled) cache.upsertFolders(currentUser().userKey, acc.id, folders);
+  res.json(decorate(folders));
+}));
+
+/** The folders of an account as whoever is asking gets to see them. */
+function folderView(acc) {
   // A grantee's own additional hidden folders (server/accountOverrides.js)
   // never touch the owner's cached `hidden` flag (that stays whatever the
   // owner's own hiddenFolders says — see cache.js#setFoldersHidden) — they're
@@ -3665,7 +3680,7 @@ app.get('/api/folders', wrap(async (req, res) => {
   // Not where All Mail itself is the Archive: then everything is in it.
   const known = config.cacheEnabled ? cache.labelledFolder(acc.id)?.path : null;
   const labelled = known && refileFolderFor(acc, 'archive', currentUser().userKey) !== known ? known : null;
-  const decorate = (list, copied = scope.deviceCopyScope(list, acc)) => list.map((f) => {
+  return (list, copied = scope.deviceCopyScope(list, acc)) => list.map((f) => {
     const hidden = f.hidden || myHiddenSet.has(f.path);
     const system = systemFolders.has(f.path);
     return {
@@ -3687,16 +3702,7 @@ app.get('/api/folders', wrap(async (req, res) => {
         && !(muteCtx && schedule.isFolderMutedNow(acc, f.path, muteCtx)),
     };
   });
-  if (config.cacheEnabled && !live) {
-    const uKey = currentUser().userKey;
-    if (cache.hasSyncedBefore(uKey, acc.id, 'INBOX')) {
-      return res.json(decorate(cache.getFolders(uKey, acc.id)));
-    }
-  }
-  const folders = await imap.listFolders();
-  if (config.cacheEnabled) cache.upsertFolders(currentUser().userKey, acc.id, folders);
-  res.json(decorate(folders));
-}));
+}
 // The one authoritative unread number — per account and summed across all of
 // them ("All inboxes"). Everything that displays a count now reads this
 // instead of re-deriving its own: the sidebar, the tab title, the PWA app
@@ -3741,12 +3747,12 @@ app.get('/api/unread', wrap(async (req, res) => {
  * Only ever called from a deliberate, rare folder mutation, so the extra
  * round-trip costs nothing that matters.
  */
-async function refreshFolderCache() {
+async function refreshFolderCache({ renamed = [] } = {}) {
   if (!config.cacheEnabled) return;
   const uKey = currentUser().userKey;
   const acctId = currentUserAccountId();
   try {
-    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path));
+    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path).filter((p) => !renamed.includes(p)));
     const folders = await imap.listFolders();
     cache.upsertFolders(uKey, acctId, folders);
     // Into the search index right away, not only after the next sync.
@@ -3838,12 +3844,10 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
   // The same goes for every folder below it.
-  if (config.cacheEnabled) {
-    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
-      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
-    }
-  }
-  await refreshFolderCache();
+  const moves = [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]
+    .map((from) => ({ from, to: req.body.newPath + from.slice(path.length) }));
+  if (config.cacheEnabled) cache.renameFolders(currentUser().userKey, currentUserAccountId(), moves);
+  await refreshFolderCache({ renamed: moves.map((m) => m.to) });
   if (config.cacheEnabled) mailIndex.labelsChanged(currentUserAccountId());
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
   res.json({ ...result, account });
@@ -4740,6 +4744,28 @@ function hostAllowed(host, allowRemote) {
   return !!host && Array.isArray(allowRemote) && allowRemote.some((d) => host === d || host.endsWith('.' + d));
 }
 
+/* The neutral version of a message, for an app that keeps it on the device and decides
+ * itself, each time it is shown, which images may be loaded (`neutral` of /bodies). Every
+ * address on the internet stays where it was, with REMOTE_MARK in front: no browser can
+ * load that, the app can tell what was held back, and taking the mark away is all it
+ * takes to allow it. Whatever is marked was found and written by remoteTarget() and
+ * neutralUrl(). A mark that came with the mail itself is taken out before anything is
+ * checked (dropMarks), and leaves a space, so that the text around it does not grow
+ * together, neither here nor when the app takes the marks away. */
+const REMOTE_MARK = 'hmelj-remote:';
+const NEUTRAL = 'neutral'; // as `allowRemote`: neither load nor drop
+const dropMarks = (text) => String(text).replace(/hmelj-remote:/gi, ' ');
+/** A remote address (remoteTarget's) as the browser would request it, so that the app finds
+ *  the same host in it as this server does. Written like that it has no quote, space or
+ *  backslash that could end a CSS string. '' for one nobody can parse. */
+function neutralUrl(url) {
+  try {
+    const u = new URL(url);
+    u.username = ''; u.password = '';
+    return REMOTE_MARK + u.href;
+  } catch { return ''; }
+}
+
 /* CSS escapes that spell out ordinary URL/identifier characters — `\75 rl(`
  * is `url(` to a browser and `h\74tps\3a //` is `https://`. Decoded before any
  * check runs, so obfuscation cannot hide a URL from it. Only these characters:
@@ -4759,39 +4785,50 @@ function decodeCssEscapes(css) {
  * scriptable constructs are stripped. This closes the "tracking pixel as a
  * CSS background" bypass while keeping newsletter styling intact.
  *
- * Two passes. url(...) — every spelling: quoted, unquoted, and a quoted one
- * with a `)` inside it, which the old pattern could not match and so let
- * through. Then any quoted string that IS a remote URL, wherever it stands —
- * image-set("…"), -webkit-image-set, src("…"), and whatever else CSS grows
- * that takes a bare string, without having to list them. Comments go first,
- * because `url(/∗∗/"https://…")` is still a url() to a browser.
+ * What may load something is found by reading the text the way a browser does: strings,
+ * which end at an unescaped line break, and unquoted url(…), which ends at the first `)`
+ * whatever stands before it. Two patterns that did not know that could be brought out of
+ * step by one stray quote, and took the address after it for something between strings.
+ * A string that IS a remote URL counts wherever it stands — image-set("…"),
+ * -webkit-image-set, src("…"), and whatever else CSS grows that takes a bare string.
+ *
+ * What is taken out leaves a space behind. Without one, the text around it grew together
+ * after it had been checked: `</sty/∗∗/le>` became the end of the <style> element, and
+ * whatever followed was in the message unsanitized. So that nothing else can ever end it
+ * either, `</` is written as an escape, which means the same to CSS.
  */
+const CSS_LOADS = /url\(\s*(?:"((?:[^"\\\n\r\f]|\\[\s\S])*)"|'((?:[^'\\\n\r\f]|\\[\s\S])*)')\s*\)|url\((?!\s*["'])((?:[^)\\]|\\[\s\S])*)(?:\)|$)|"((?:[^"\\\n\r\f]|\\[\s\S])*)(?:"|$)|'((?:[^'\\\n\r\f]|\\[\s\S])*)(?:'|$)/gi;
+/** What a string or address in a stylesheet says, its escapes resolved. */
+const cssValue = (raw) => raw.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|(\r\n|[\s\S]))/gi, (m, hex, ch) => {
+  if (hex) return String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd);
+  return /^[\n\r\f]/.test(ch) ? '' : ch;
+});
 function sanitizeCssText(css, allowRemote, onBlocked) {
-  let out = decodeCssEscapes(String(css))
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
-    .replace(/@import[^;]*(;|$)/gi, '')
+  const neutral = allowRemote === NEUTRAL;
+  const decoded = decodeCssEscapes(String(css));
+  return (neutral ? dropMarks(decoded) : decoded)
+    .replace(/\/\*[\s\S]*?(\*\/|$)/g, ' ')
+    .replace(/@import[^;]*(;|$)/gi, ' ')
     .replace(/expression\s*\(/gi, 'blocked(')
-    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, '')
-    .replace(/behavior\s*:[^;]*(;|$)/gi, '');
-  out = out.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]*))\s*\)/gi, (m, dq, sq, bare) => {
-    const t = (dq ?? sq ?? bare ?? '').trim();
-    if (/^data:image\//i.test(t)) return m;           // embedded images are fine
-    if (/^cid:/i.test(t)) return m;                    // inert in CSS, harmless
-    const r = remoteTarget(t);
-    if (r) {
-      if (hostAllowed(r.host, allowRemote)) return m;
-      onBlocked();
-      return 'none';
-    }
-    return 'none'; // javascript:, relative, anything odd → drop
-  });
-  out = out.replace(/"([^"]*)"|'([^']*)'/g, (m, dq, sq) => {
-    const r = remoteTarget(dq ?? sq);
-    if (!r || hostAllowed(r.host, allowRemote)) return m;
-    onBlocked();
-    return '""';
-  });
-  return out;
+    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, ' ')
+    .replace(/behavior\s*:[^;]*(;|$)/gi, ' ')
+    .replace(CSS_LOADS, (m, dq, sq, bare, dqText, sqText) => {
+      const text = dqText ?? sqText;
+      const value = cssValue(text ?? dq ?? sq ?? bare);
+      const t = (neutral ? dropMarks(value) : value).trim(); // an escaped line break can hold a mark apart
+      const r = remoteTarget(t);
+      if (r && !hostAllowed(r.host, allowRemote)) {
+        onBlocked();
+        const kept = neutral && !/["'(\s]/.test((bare ?? '').trim()) ? neutralUrl(r.url) : '';
+        if (text !== undefined) return `"${kept}"`;
+        return kept ? `url("${kept}")` : 'none';
+      }
+      if (text !== undefined || (r && !/["'(\s]/.test((bare ?? '').trim()))) return m;
+      if (bare !== undefined && /["'(\s]/.test(bare.trim())) return 'none'; // not an address to a browser either
+      // Embedded images are fine, cid: is inert in CSS. javascript:, relative, anything odd → drop
+      return /^(?:data:image\/|cid:)/i.test(t) ? m : 'none';
+    })
+    .replace(/<(?=\/)/g, '\\3c ');
 }
 
 /**
@@ -4817,6 +4854,7 @@ function sanitizeSrcset(srcset, allowRemote, onBlocked) {
       kept.push(descriptor ? `${url} ${descriptor}` : url);
     } else {
       onBlocked();
+      if (allowRemote === NEUTRAL) kept.push([neutralUrl(r.url), descriptor].filter(Boolean).join(' '));
     }
   }
   return kept.join(', ');
@@ -4847,8 +4885,11 @@ function extractSizeStyle(style) {
 }
 
 function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
+  const neutral = allowRemote === NEUTRAL;
   let blockedRemote = 0;
   const onBlocked = () => { blockedRemote++; };
+  /** Before the transforms below look at them. A background on these two is never drawn. */
+  const unmarked = ({ background, ...attribs }) => Object.fromEntries(Object.entries(attribs).map(([k, v]) => [k, dropMarks(v)]));
   let clean = sanitizeHtml(html, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'style', 'center', 'font', 'u']),
     // We deliberately keep <style> for HTML e-mail fidelity and account for the
@@ -4863,6 +4904,11 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       font: ['face', 'size', 'color'],
     },
     allowedSchemes: ['http', 'https', 'mailto', 'tel', 'cid', 'data'],
+    // Nothing but a link may still name an address on the internet as it is.
+    ...(neutral ? {
+      allowedSchemes: ['cid', 'data', REMOTE_MARK.slice(0, -1)],
+      allowedSchemesByTag: { a: ['http', 'https', 'mailto', 'tel', 'cid', 'data'] },
+    } : {}),
     // A disallowed tag normally has its TEXT kept and only the tag itself
     // dropped — right for <div>/<span>, wrong for <title>. Nearly every HTML
     // mail carries <head><title>Your order is on the way</title></head>, and
@@ -4892,20 +4938,27 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       // image loaded" rather than "the image was never even considered."
       // `'*'` here only ever runs for tags with no MORE specific transform
       // of their own (a and img keep their existing ones below, untouched).
-      '*': (tag, attribs) => {
+      '*': (tag, given) => {
+        const attribs = neutral && given.background ? { ...given, background: dropMarks(given.background) } : given;
         const bg = attribs.background;
         const r = bg ? remoteTarget(bg) : null;
         if (!r) return { tagName: tag, attribs };
         if (hostAllowed(r.host, allowRemote)) return { tagName: tag, attribs };
         blockedRemote++;
+        if (neutral) return { tagName: tag, attribs: { ...attribs, background: neutralUrl(r.url) } };
         const { background, ...rest } = attribs; // the element's own bgcolor/style (if any) stays as a reasonable placeholder look — same spirit as the <img> blocked-image placeholder
         return { tagName: tag, attribs: { ...rest, 'data-blocked-src': bg } };
       },
-      a: (tag, attribs) => ({ tagName: 'a', attribs: { ...attribs, target: '_blank', rel: 'noopener noreferrer' } }),
-      img: (tag, attribs) => {
+      a: (tag, attribs) => ({ tagName: 'a', attribs: { ...(neutral ? unmarked(attribs) : attribs), target: '_blank', rel: 'noopener noreferrer' } }),
+      img: (tag, given) => {
+        const attribs = neutral ? unmarked(given) : given;
         const src = attribs.src || '';
         if (src.startsWith('cid:')) {
           const cid = src.slice(4).replace(/[<>]/g, '');
+          if (neutral) { // by its own name: the message may be somewhere else by then
+            const { srcset, ...rest } = attribs;
+            return { tagName: 'img', attribs: { ...rest, src: `cid:${cid}` } };
+          }
           const acct = encodeURIComponent(currentUserAccountId());
           const out = { ...attribs, src: `/api/message/${encodeURIComponent(folder)}/${encodeURIComponent(uid)}/cid/${encodeURIComponent(cid)}?account=${acct}` };
           delete out.srcset; // its entries are original remote/cid refs we haven't rewritten — drop rather than serve a broken one
@@ -4919,6 +4972,10 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
             return { tagName: 'img', attribs: out };
           }
           blockedRemote++;
+          if (neutral) {
+            const { srcset, ...rest } = attribs;
+            return { tagName: 'img', attribs: { ...rest, src: neutralUrl(remote.url), ...(srcset ? { srcset: sanitizeSrcset(srcset, allowRemote, onBlocked) } : {}) } };
+          }
           // Carry the original width/height/style over onto the placeholder
           // — some templates (AliExpress's promotional emails, confirmed
           // from real samples) use images as actual structural layout
@@ -4995,7 +5052,7 @@ function invitationView(msg) {
  * ordinary outcome here (moved, deleted, or an invitation consumed by answering
  * it), not an exceptional one.
  */
-async function readMessage(folder, uid, { allowImages = false, keep = true } = {}) {
+async function readMessage(folder, uid, { allowImages = false, keep = true, neutral = false } = {}) {
   const settings = store.getSettings();
   let msg;
   try {
@@ -5019,7 +5076,8 @@ async function readMessage(folder, uid, { allowImages = false, keep = true } = {
 
   let allowRemote;
   const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
-  if (allowImages || settings.externalImages === 'always') allowRemote = true;
+  if (neutral) allowRemote = NEUTRAL;
+  else if (allowImages || settings.externalImages === 'always') allowRemote = true;
   else if (['never', 'ask'].includes(settings.externalImages)) allowRemote = false;
   else {
     // 'trusted' mode: a trusted entry can be a SENDER domain
@@ -5141,9 +5199,11 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
   // A device copying a whole account (public/js/offlineAll.js): the mail server is
   // asked behind whoever is waiting at a screen, and nothing of it is cached here.
   const whole = req.body?.whole === true;
+  // Without the reader's image settings, see REMOTE_MARK.
+  const neutral = req.body?.neutral === true;
   const read = (uid) => (whole
-    ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false }), { purpose: 'sync' })
-    : readMessage(folder, uid));
+    ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false, neutral }), { purpose: 'sync' })
+    : readMessage(folder, uid, { neutral }));
   const messages = [];
   // Tried and not readable, unlike a uid the deadline cut off.
   const failed = [];
@@ -5199,6 +5259,15 @@ app.post('/api/messages/:folder/rows', wrap(async (req, res) => {
   const uids = Array.isArray(req.body?.uids) ? req.body.uids.slice(0, idsOnly ? ROW_IDS_MAX : ROWS_MAX) : [];
   const messages = await runWithAccount(accountId, () => imap.getEnvelopes(folder, uids, { whole: true, idsOnly }), { purpose: 'sync' });
   res.json({ messages: idsOnly ? messages : shortenSubjects(messages, accountId) });
+}));
+
+/** What an app that keeps every message of an account on the device asks for: the
+ *  folders, all rows once, and from then on only what has changed. See server/appSync.js. */
+app.get('/api/changes', wrap(async (req, res) => {
+  res.json(await appSync.changes({ since: req.query.since, limit: req.query.limit }, { folderView, shortenSubjects }));
+}));
+app.post('/api/changes/rows', wrap(async (req, res) => {
+  res.json(await appSync.rows(req.body || {}, { shortenSubjects }));
 }));
 
 /** The address that identifies "this newsletter" — see store.getUnsubscribes. */
@@ -6918,6 +6987,7 @@ app.listen(config.port, config.host, () => {
 });
 
 sync.start();
+appSync.start();
 // Carries on with whatever a restart interrupted (server/jobs.js).
 jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is
