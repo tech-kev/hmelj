@@ -1,0 +1,83 @@
+name: Native Android-App bauen
+
+# Prüft die neue App unter android-native/ und legt eine Test-APK als Artefakt ab.
+# Veröffentlicht nichts. Die bisherige App unter Android/ hat eigene Workflows.
+
+on:
+  push:
+    branches: [ main, 'feat/native-android' ]
+    paths:
+      - 'android-native/**'
+      - '.github/workflows/build-android-native.yml'
+  pull_request:
+    paths:
+      - 'android-native/**'
+      - '.github/workflows/build-android-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android-native
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Unit-Tests und Lint
+        run: ./gradlew testDebugUnitTest lintDebug
+
+      # Verkleinert der Release-Build etwas weg, das zur Laufzeit fehlt, fällt es hier auf und nicht erst beim Veröffentlichen.
+      - name: Release-Build ohne Signatur
+        run: ./gradlew assembleRelease
+
+      # Dieselben Secrets wie in release-android.yml. Nur mit immer gleichem Schlüssel lässt
+      # sich eine neue Test-APK über die alte installieren. Ohne Secrets (Forks, fremde PRs)
+      # gilt der Debug-Schlüssel des Runners. Der Schlüssel gilt nur in diesem Schritt, und ohne
+      # Konfigurationscache, denn darin stünde das Passwort.
+      - name: Test-APK
+        env:
+          KEYSTORE_B64: ${{ secrets.DEV_KEYSTORE_FILE }}
+          DEV_KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
+          DEV_KEY_ALIAS: ${{ secrets.DEV_KEY_ALIAS }}
+          DEV_KEY_PASSWORD: ${{ secrets.DEV_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            trap 'rm -f "$RUNNER_TEMP/dev.jks"' EXIT
+            echo "$KEYSTORE_B64" | grep -v '^-' | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/dev.jks"
+            export DEV_KEYSTORE_FILE="$RUNNER_TEMP/dev.jks"
+          else
+            echo "::warning::Ohne DEV_KEYSTORE_FILE signiert: Diese APK lässt sich nicht über eine frühere installieren."
+          fi
+          ./gradlew assembleDebug --no-configuration-cache
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hmelj-native-test
+          path: android-native/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Testberichte bei Fehlern
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hmelj-native-berichte
+          path: android-native/app/build/reports
+          retention-days: 14

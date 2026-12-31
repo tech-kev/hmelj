@@ -54,7 +54,12 @@ class MailWebViewTest {
             load(view)
         }
         val paths = mutableSetOf<String>()
-        while (true) paths += server.takeRequest(4, TimeUnit.SECONDS)?.url?.encodedPath?.removePrefix("/") ?: break
+        while (true) {
+            val request = server.takeRequest(4, TimeUnit.SECONDS) ?: break
+            paths += request.url.encodedPath.removePrefix("/")
+            // Weder welche App noch wer: Der Absender soll nur sehen, dass das Bild geladen wurde.
+            for (header in listOf("X-Requested-With", "Cookie", "Referer")) assertEquals(header, null, request.headers[header])
+        }
         return paths
     }
 

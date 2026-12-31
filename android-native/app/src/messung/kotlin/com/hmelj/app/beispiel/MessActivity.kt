@@ -74,12 +74,12 @@ class MessActivity : ComponentActivity() {
             val before = System.nanoTime()
             // Bei Gmail liegt jede Mail zusätzlich unter „Alle“.
             val places = if (account == "P") batch.flatMap { listOf(it.remote, it.remote.copy(folderPath = "Alle", uid = "a" + it.remote.uid)) } else batch.map { it.remote }
-            applier.apply(account, ChangeBatch(mails = places, epoch = "messung", cursor = done.toLong()), 0)
+            applier.apply(account, ChangeBatch(mails = places, cursor = "$done"), 0)
             val middle = System.nanoTime()
             db.useWriterConnection { connection ->
                 connection.immediateTransaction {
                     for (mail in batch) {
-                        val id = db.mails().byMessageId(account, mail.remote.messageId!!).single().id
+                        val id = db.mails().byMessageId(account, mail.remote.messageId!!.trim('<', '>')).single().id
                         app.mails.storeBody(id, mail.html, mail.text, emptyList(), 0)
                     }
                 }

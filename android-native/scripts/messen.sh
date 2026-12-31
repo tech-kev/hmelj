@@ -18,10 +18,8 @@ export ANDROID_SERIAL
 task() {
   adb logcat -c
   adb shell am start -W -n "$APP/com.hmelj.app.beispiel.MessActivity" --es was "$1" --ei zahl "$COUNT" >/dev/null
-  adb logcat -s HmeljMessung:I -v raw | while IFS= read -r line; do
-    echo "$line"
-    case $line in FERTIG*) break ;; esac
-  done || true
+  until adb logcat -d -s HmeljMessung:I -v raw | grep -q '^FERTIG'; do sleep 3; done
+  adb logcat -d -s HmeljMessung:I -v raw | grep -vE '^[0-9]+ Mails|^-'
 }
 
 installed=$(adb shell pm list packages "$APP")

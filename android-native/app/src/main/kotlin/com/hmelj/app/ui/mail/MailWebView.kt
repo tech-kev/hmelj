@@ -59,10 +59,6 @@ class MailWebView(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
         }
-        // Sonst schickt Android bei jedem Bild den Paketnamen der App mit.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
-        }
         CookieManager.getInstance().setAcceptCookie(false)
         webViewClient = Client()
     }

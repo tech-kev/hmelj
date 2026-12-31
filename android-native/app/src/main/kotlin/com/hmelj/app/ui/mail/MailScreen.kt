@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -138,7 +139,7 @@ private fun MailContent(mail: MailEntity, body: Loaded<String?>?, attachments: L
     val colors = MaterialTheme.colorScheme
     var showImages by rememberSaveable { mutableStateOf(false) }
     val html = body?.value
-    val hasRemoteImages = remember(html) { html != null && REMOTE_IMAGE.containsMatchIn(html) }
+    val hasRemoteImages = remember(html) { html != null && MailDocument.REMOTE in html }
     val dates = remember { MailDates(LocalDate.now(), ZoneId.systemDefault()) }
     val sender = mail.fromName.ifBlank { mail.fromAddress }
 
@@ -185,7 +186,8 @@ fun MailBody(html: String, allowImages: Boolean, inlineImage: (String) -> Inline
     var generation by remember { mutableIntStateOf(0) }
     key(generation) {
         AndroidView(
-            modifier = Modifier.fillMaxWidth(),
+            // Die Webansicht malt den Hintergrund einer Mail sonst über Betreff und Rand hinaus.
+            modifier = Modifier.fillMaxWidth().clipToBounds(),
             factory = { context -> MailWebView(context, { openLink(context, it) }, inlineImage, onGone = { generation++ }) },
             update = { view ->
                 val wanted = Triple(html, style, allowImages)
@@ -251,5 +253,3 @@ private fun Attachments(attachments: List<AttachmentEntity>, onNotYet: (String) 
         }
     }
 }
-
-private val REMOTE_IMAGE = Regex("(?:src|background)\\s*=\\s*[\"']?https?:|url\\(\\s*[\"']?https?:", RegexOption.IGNORE_CASE)

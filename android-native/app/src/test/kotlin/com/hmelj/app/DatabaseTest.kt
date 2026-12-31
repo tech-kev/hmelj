@@ -13,16 +13,17 @@ import com.hmelj.app.data.db.ListKey
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.OutboxEntity
 import com.hmelj.app.data.db.OutboxState
+import com.hmelj.app.data.db.OutboxTargetEntity
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ChangeBatch
 import com.hmelj.app.sync.RemoteMail
 import com.hmelj.app.sync.RemovedMail
+import com.hmelj.app.sync.RenamedFolder
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,7 +44,7 @@ class DatabaseTest {
     fun setUp() = runBlocking {
         db.accounts().upsert(listOf(account("I", AccountKind.IMAP), account("G", AccountKind.GMAIL)))
         folders = listOf("I", "G").flatMap { id -> listOf("INBOX", "Archiv").map { id to it } }.associateWith { (id, path) ->
-            db.folders().insert(FolderEntity(accountId = id, path = path, name = path, parentPath = null, role = null, uidValidity = "1"))
+            db.folders().insert(FolderEntity(accountId = id, path = path, name = path, parentPath = null, role = null))
         }
     }
 
@@ -58,8 +59,9 @@ class DatabaseTest {
         seen: Boolean = true, flagged: Boolean = false, thread: String? = null, files: List<String> = emptyList(),
     ) = RemoteMail(path, uid, messageId, thread, subject, "Nora Stein", "nora@post.example", "[]", date, seen = seen, flagged = flagged, attachmentNames = files)
 
-    private suspend fun apply(account: String, vararg new: RemoteMail, removed: List<RemovedMail> = emptyList(), renumbered: Map<String, String> = emptyMap(), cursor: Long? = null) =
-        applier.apply(account, ChangeBatch(renumbered, removed, new.toList(), "e", cursor), NOW)
+    private suspend fun apply(account: String, vararg new: RemoteMail, removed: List<RemovedMail> = emptyList(), reset: List<String> = emptyList(), cursor: String? = null) =
+        applier.apply(account, ChangeBatch(reset = reset, removed = removed, mails = new.toList(), cursor = cursor), NOW)
+    private suspend fun idOf(account: String, messageId: String) = db.mails().byMessageId(account, messageId).single().id
 
     private suspend fun list(spec: MailListSpec, key: ListKey? = null, size: Int = 50, newer: Boolean = false) = mails.page(spec, key, size, newer)
     private suspend fun subjects(account: String, path: String = "INBOX") = list(MailListSpec(listOf(folder(account, path)))).map { it.subject }
@@ -111,7 +113,7 @@ class DatabaseTest {
     @Test
     fun `Wieder da steht nur oben`() = runBlocking {
         apply("I", mail("1"), mail("2"))
-        val id = db.mails().byMessageId("I", "<1>").single().id
+        val id = db.mails().byMessageId("I", "1").single().id
         db.mails().update(db.mails().byId(id)!!.copy(returnedAt = NOW))
         assertEquals(listOf("Mail 2"), subjects("I"))
         assertEquals(listOf("Mail 1"), mails.returned(MailListSpec(listOf(folder("I")))).first().map { it.subject })
@@ -123,7 +125,7 @@ class DatabaseTest {
     @Test
     fun `Suche findet Wortteile im Kopf und Wortanfänge im Text`() = runBlocking {
         apply("I", mail("1", subject = "Ihre Jahresabrechnung"), mail("2", subject = "Grüße", files = listOf("Preisblatt.pdf")), mail("3", subject = "Leer"))
-        val id = db.mails().byMessageId("I", "<3>").single().id
+        val id = db.mails().byMessageId("I", "3").single().id
         mails.storeBody(id, "<p>x</p>", "Der Schornsteinfeger kommt am Übergang", emptyList(), NOW)
         suspend fun search(input: String, account: String? = null) = mails.search(input, account, 10).map { it.subject }
         assertEquals(listOf("Ihre Jahresabrechnung"), search("rechnung"))
@@ -146,22 +148,22 @@ class DatabaseTest {
     @Test
     fun `Verschieben behält Kennung und Text`() = runBlocking {
         apply("I", mail("7", "<a>"))
-        val id = db.mails().byMessageId("I", "<a>").single().id
+        val id = db.mails().byMessageId("I", "a").single().id
         mails.storeBody(id, "<p>Text</p>", "Text", emptyList(), NOW)
         // Erst weg, dann da.
         apply("I", removed = listOf(RemovedMail("INBOX", "7")))
         assertEquals(emptyList<String>(), subjects("I"))
         assertNotNull(db.mails().byId(id)?.orphanedAt)
         apply("I", mail("9", "<a>", path = "Archiv"))
-        assertEquals(id, db.mails().byMessageId("I", "<a>").single().id)
+        assertEquals(id, db.mails().byMessageId("I", "a").single().id)
         assertNull(db.mails().byId(id)!!.orphanedAt)
         assertEquals("<p>Text</p>", mails.body(id).first())
 
         // Erst da, dann weg: Zwilling wird zusammengeführt.
         apply("I", mail("8", "<a>"))
-        assertEquals(2, db.mails().byMessageId("I", "<a>").size)
+        assertEquals(2, db.mails().byMessageId("I", "a").size)
         apply("I", removed = listOf(RemovedMail("Archiv", "9")))
-        assertEquals(id, db.mails().byMessageId("I", "<a>").single().id)
+        assertEquals(id, db.mails().byMessageId("I", "a").single().id)
         assertEquals(listOf("Mail 8"), subjects("I"))
         assertEquals(1, mails.search("mail", null, 10).size)
     }
@@ -169,8 +171,8 @@ class DatabaseTest {
     @Test
     fun `Kopien bleiben ohne Gmail eigene Mails, bei Gmail sind es Labels`() = runBlocking {
         for (id in listOf("I", "G")) apply(id, mail("1", "<a>"), mail("5", "<a>", path = "Archiv"))
-        assertEquals(2, db.mails().byMessageId("I", "<a>").size)
-        val gmail = db.mails().byMessageId("G", "<a>").single().id
+        assertEquals(2, db.mails().byMessageId("I", "a").size)
+        val gmail = db.mails().byMessageId("G", "a").single().id
         assertEquals(2, db.mails().addressesOf(gmail).size)
         assertEquals(1, list(MailListSpec(listOf(folder("G"), folder("G", "Archiv")))).size)
         apply("G", removed = listOf(RemovedMail("INBOX", "1")))
@@ -180,23 +182,77 @@ class DatabaseTest {
 
     @Test
     fun `Neue Nummerierung verwechselt keine Mails`() = runBlocking {
-        apply("I", mail("1", "<a>", subject = "A"), mail("2", "<b>", subject = "B"))
-        val a = db.mails().byMessageId("I", "<a>").single().id
+        apply("I", mail("1", "<a>", subject = "A"), mail("2", "<b>", subject = "B"), mail("3", "<d>", subject = "D"))
+        val (a, b) = idOf("I", "a") to idOf("I", "b")
         mails.storeBody(a, "<p>A</p>", "A", emptyList(), NOW)
+        apply("I", reset = listOf("INBOX"))
+        assertEquals(3, subjects("I").size)
         // Dieselben Nummern gehören jetzt anderen Mails.
-        apply("I", mail("2", "<a>", subject = "A"), mail("1", "<c>", subject = "C"), renumbered = mapOf("INBOX" to "2"))
+        apply("I", mail("2", "<a>", subject = "A"), mail("1", "<c>", subject = "C"), mail("7", "<b>", subject = "B"))
         assertEquals(a, db.mails().addressByUid(folders.getValue("I" to "INBOX"), "2")!!.mailId)
         assertEquals("<p>A</p>", mails.body(a).first())
-        assertNotEquals(a, db.mails().byMessageId("I", "<c>").single().id)
-        assertEquals(BodyState.MISSING, db.mails().byMessageId("I", "<c>").single().bodyState)
-        assertEquals("2", db.folders().ofAccount("I").first { it.path == "INBOX" }.uidValidity)
+        assertEquals(b, idOf("I", "b"))
+        assertEquals(BodyState.MISSING, db.mails().byMessageId("I", "c").single().bodyState)
+
+        // Solange der Server den Ordner einliest, bleibt Unbestätigtes stehen.
+        applier.removeUnconfirmed("I", listOf("INBOX"), NOW)
+        assertEquals(setOf("A", "B", "C", "D"), subjects("I").toSet())
+        applier.removeUnconfirmed("I", emptyList(), NOW)
+        assertEquals(setOf("A", "B", "C"), subjects("I").toSet())
+    }
+
+    @Test
+    fun `Ganzer Vergleich erkennt verschobene Mails`() = runBlocking {
+        apply("I", mail("1", "<a>"), mail("2", "<b>"))
+        val a = idOf("I", "a")
+        mails.storeBody(a, "A", "A", emptyList(), NOW)
+        applier.beginFull("I")
+        apply("I", mail("2", "<b>"), mail("5", "<a>", path = "Archiv"))
+        applier.removeUnconfirmed("I", emptyList(), NOW)
+        assertEquals(a, idOf("I", "a"))
+        assertEquals("A", mails.body(a).first())
+        assertEquals(listOf("Mail 2"), subjects("I"))
+        assertEquals(listOf("Mail 5"), subjects("I", "Archiv"))
+    }
+
+    @Test
+    fun `Umbenannter Ordner behält seine Mails und verdrängt das Ziel`() = runBlocking {
+        apply("I", mail("1", "<a>"), mail("1", "<x>", path = "Archiv", subject = "Alt"))
+        applier.apply("I", ChangeBatch(renamed = listOf(RenamedFolder("INBOX", "Archiv")), mails = listOf(mail("1", "<a>", path = "Archiv")), cursor = "k.2"), NOW)
+        assertEquals(listOf("Archiv"), db.folders().ofAccount("I").map { it.path })
+        assertEquals(listOf("Mail 1"), list(MailListSpec(listOf(folder("I", "INBOX")))).map { it.subject })
+        assertNotNull(db.mails().byMessageId("I", "x").single().orphanedAt)
+        applier.apply("I", ChangeBatch(foldersGone = listOf("Archiv")), NOW)
+        assertEquals(0, db.folders().ofAccount("I").size)
+        assertNotNull(db.mails().byMessageId("I", "a").single().orphanedAt)
+    }
+
+    @Test
+    fun `Bei Gmail zählt der Ordner, der etwas Neues meldet`() = runBlocking {
+        apply("G", mail("1", "<a>", seen = false), mail("9", "<a>", path = "Archiv", seen = false))
+        apply("G", mail("1", "<a>", seen = true))
+        // Der andere Ordner weiß es noch nicht.
+        apply("G", mail("9", "<a>", path = "Archiv", seen = false))
+        assertTrue(db.mails().byId(idOf("G", "a"))!!.seen)
+        apply("G", mail("9", "<a>", path = "Archiv", seen = true))
+        apply("G", mail("9", "<a>", path = "Archiv", seen = false))
+        assertEquals(false, db.mails().byId(idOf("G", "a"))!!.seen)
+    }
+
+    @Test
+    fun `Gelöscht vorgemerkte Mails sind unsichtbar`() = runBlocking {
+        apply("I", mail("1", "<a>"))
+        apply("I", mail("1", "<a>").copy(deleted = true))
+        assertEquals(emptyList<String>(), subjects("I"))
+        apply("I", mail("1", "<a>"))
+        assertEquals(listOf("Mail 1"), subjects("I"))
     }
 
     @Test
     fun `Dasselbe zweimal ändert nichts, geänderter Betreff wird neu gefunden`() = runBlocking {
-        repeat(2) { apply("I", mail("1", subject = "Angebot"), cursor = 5) }
+        repeat(2) { apply("I", mail("1", subject = "Angebot"), cursor = "k.5") }
         assertEquals(listOf("Angebot"), subjects("I"))
-        assertEquals(5L, db.accounts().sync("I")!!.cursor)
+        assertEquals("k.5", db.accounts().sync("I")!!.cursor)
         apply("I", mail("1", subject = "Rechnung"))
         assertEquals(0, mails.search("angebot", null, 10).size)
         assertEquals(1, mails.search("rechnung", null, 10).size)
@@ -205,7 +261,7 @@ class DatabaseTest {
     @Test
     fun `Verwaiste Mails verschwinden samt Suche`() = runBlocking {
         apply("I", mail("1"))
-        val id = db.mails().byMessageId("I", "<1>").single().id
+        val id = db.mails().byMessageId("I", "1").single().id
         mails.storeBody(id, "x", "Kessel", emptyList(), NOW)
         apply("I", removed = listOf(RemovedMail("INBOX", "1")))
         assertEquals(0, mails.search("kessel", null, 10).size)
@@ -219,32 +275,84 @@ class DatabaseTest {
 
     // Ausgang
 
+    private fun action(key: String, notBefore: Long = 0) = OutboxEntity(operationId = key, accountId = "I", kind = "move", payload = "{}", createdAt = NOW, notBefore = notBefore)
+    private fun touch(vararg mails: Long) = mails.map { OutboxTargetEntity(0, it) }
+
     @Test
     fun `Ausgang hält die Reihenfolge je Mail, nicht insgesamt`() = runBlocking {
         apply("I", mail("1"), mail("2"))
-        val (a, b) = listOf("<1>", "<2>").map { db.mails().byMessageId("I", it).single().id }
+        val (a, b) = idOf("I", "1") to idOf("I", "2")
         val outbox = db.outbox()
-        fun action(key: String, notBefore: Long = 0) = OutboxEntity(operationId = key, accountId = "I", kind = "move", payload = "{}", createdAt = NOW, notBefore = notBefore)
-        val first = outbox.enqueue(action("1", notBefore = NOW + 100), mapOf(a to "{}"))
-        val second = outbox.enqueue(action("2"), mapOf(a to "{}", b to "{}"))
-        val third = outbox.enqueue(action("3"), mapOf(b to "{}"))
+        val first = outbox.enqueue(action("1", notBefore = NOW + 100), touch(a))
+        val second = outbox.enqueue(action("2"), touch(a, b))
+        val third = outbox.enqueue(action("3"), touch(b))
         // Die erste wartet noch, die zweite auf sie und die dritte auf die zweite.
         assertNull(outbox.nextReady(NOW))
         assertEquals(first, outbox.nextReady(NOW + 100)!!.id)
-        outbox.setState(first, OutboxState.RUNNING, 1, null, 0)
+        outbox.setState(first, OutboxState.RUNNING)
         assertNull(outbox.nextReady(NOW + 100))
-        outbox.setState(first, OutboxState.FAILED, 1, "weg", 0)
+        outbox.setState(first, OutboxState.FAILED, 1, "weg")
         assertEquals(second, outbox.nextReady(NOW)!!.id)
-        outbox.delete(second)
+        outbox.remove(second)
         assertEquals(third, outbox.nextReady(NOW)!!.id)
         assertTrue(outbox.targets(second).isEmpty())
+    }
+
+    @Test
+    fun `Offene Aktionen liegen über dem Serverstand`() = runBlocking {
+        apply("I", mail("1", seen = false, thread = "t"), mail("2", seen = false, thread = "t"), mail("3", seen = false))
+        val (inbox, archive) = folder("I") to folder("I", "Archiv")
+        val id = idOf("I", "2")
+        val outbox = db.outbox()
+        val read = outbox.enqueue(action("1"), listOf(OutboxTargetEntity(0, id, seen = true)))
+        val move = outbox.enqueue(action("2"), listOf(OutboxTargetEntity(0, id, toFolderId = archive.folderId)))
+        suspend fun show(folder: ListFolder, vararg filters: ListFilter, threaded: Boolean = false) =
+            list(MailListSpec(listOf(folder), filters.toSet(), threaded)).map { Triple(it.subject, it.seen, it.threadCount) }
+
+        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 1", false, 1)), show(inbox))
+        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 1", false, 1)), show(inbox, threaded = true))
+        assertEquals(listOf(Triple("Mail 2", true, 1)), show(archive, threaded = true))
+        assertEquals(emptyList<Any>(), show(archive, ListFilter.UNREAD))
+        assertEquals(3, list(MailListSpec(listOf(inbox, archive))).size)
+        assertEquals(false, db.mails().byId(id)!!.seen)
+
+        // Gescheitert: Sie liegt wieder am alten Platz, das Gelesen bleibt.
+        outbox.setState(move, OutboxState.FAILED, 1, "weg")
+        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 2", true, 2)), show(inbox, threaded = true))
+        assertEquals(listOf("Mail 3", "Mail 1"), show(inbox, ListFilter.UNREAD).map { it.first })
+        outbox.remove(read)
+        assertEquals(listOf("Mail 3", "Mail 2", "Mail 1"), show(inbox, ListFilter.UNREAD).map { it.first })
+    }
+
+    @Test
+    fun `Der Abgleich bestätigt eine Aktion ohne Flackern`() = runBlocking {
+        apply("I", mail("1", "<a>"))
+        val id = idOf("I", "a")
+        mails.storeBody(id, "A", "A", emptyList(), NOW)
+        val move = db.outbox().enqueue(action("1"), listOf(OutboxTargetEntity(0, id, toFolderId = folder("I", "Archiv").folderId)))
+        db.outbox().setState(move, OutboxState.ACCEPTED)
+        assertNull(db.outbox().nextReady(NOW))
+        suspend fun check() {
+            assertEquals(emptyList<String>(), subjects("I"))
+            assertEquals(1, subjects("I", "Archiv").size)
+        }
+        check()
+        apply("I", removed = listOf(RemovedMail("INBOX", "1")))
+        check()
+        // Bis zum Aufräumen darf eine Mail mit Aktion nicht verschwinden.
+        applier.deleteOrphans(NOW + 1)
+        apply("I", mail("4", "<a>", path = "Archiv"))
+        check()
+        db.outbox().remove(move)
+        check()
+        assertEquals(id, idOf("I", "a"))
     }
 
     @Test
     fun `Konto entfernen nimmt alles mit`() = runBlocking {
         apply("I", mail("1"))
         db.accounts().delete("I")
-        assertEquals(0, db.mails().byMessageId("I", "<1>").size)
+        assertEquals(0, db.mails().byMessageId("I", "1").size)
         assertEquals(0, db.folders().ofAccount("I").size)
     }
 

@@ -43,7 +43,6 @@ class RichEditText(context: Context, private val look: BlockMark.Look) : EditTex
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-        // Der Text einer Mail soll nicht in das Wörterbuch eines anderen Kontos gelangen: bleibt Sache der Tastatur.
         setBackgroundColor(Color.TRANSPARENT)
         setPadding(0, 0, 0, 0)
         isSaveEnabled = false

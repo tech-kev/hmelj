@@ -6,6 +6,7 @@ import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.FolderRole
+import com.hmelj.app.data.db.FolderRows
 import com.hmelj.app.data.mail.MailText
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ChangeBatch
@@ -29,9 +30,9 @@ class BeispielDaten(private val app: HmeljApplication) {
         val applier = ChangeApplier(db)
         for (account in ACCOUNTS) {
             val own = mails.filter { it.first == account.id }
-            applier.apply(account.id, ChangeBatch(mails = own.map { it.second }, epoch = "beispiel", cursor = 1), now)
+            applier.apply(account.id, ChangeBatch(mails = own.map { it.second }, cursor = "beispiel"), now)
             for ((_, mail, html, returnedAt) in own) {
-                val id = db.mails().byMessageId(account.id, mail.messageId!!).single().id
+                val id = db.mails().byMessageId(account.id, mail.messageId!!.trim('<', '>')).single().id
                 app.mails.storeBody(id, html, MailText.of(html), mail.attachmentNames.mapIndexed { i, name ->
                     AttachmentEntity(id, i, name, "application/pdf", 412_000L + i * 1_400_000, null, inline = false, storedPath = null, openedAt = null)
                 }, now)
@@ -75,14 +76,14 @@ class BeispielDaten(private val app: HmeljApplication) {
 
     private fun foldersOf(account: String): List<FolderEntity> {
         fun folder(path: String, role: String? = null, unread: Int = 0, hidden: Boolean = false, name: String = path.substringAfterLast('/')) =
-            FolderEntity(accountId = account, path = path, name = name, parentPath = path.substringBeforeLast('/', "").ifEmpty { null }, role = role, unread = unread, hidden = hidden, uidValidity = "1")
+            FolderEntity(accountId = account, path = path, name = name, parentPath = path.substringBeforeLast('/', "").ifEmpty { null }, role = role, unread = unread, hidden = hidden, uidValidity = "1", rows = FolderRows.COMPLETE)
         val unread = SAMPLES.count { it.account == account && it.unread && it.folder == "INBOX" }
         val own = when (account) {
             "P" -> listOf(
                 folder("INBOX/Verträge"), folder("INBOX/Rechnungen", unread = 1), folder("INBOX/Rechnungen/Strom und Wasser"),
                 folder("INBOX/Rechnungen/Versicherungen", unread = 1), folder("INBOX/Reisen"), folder("Alte Listen", hidden = true),
             )
-            "H" -> listOf(folder("Proben"))
+            "H" -> listOf(folder("Proben", unread = 7))
             else -> emptyList()
         }
         return listOf(folder("INBOX", FolderRole.INBOX, unread, name = "Posteingang")) + own + listOf(

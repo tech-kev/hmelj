@@ -25,6 +25,9 @@ class MailDocumentTest {
     fun `Bilder nur mit Erlaubnis`() {
         assertTrue("img-src data: ${MailDocument.INLINE_BASE};" in build("x"))
         assertTrue("img-src data: https: http:;" in build("x", images = true))
+        val marked = "<img src=\"hmelj-remote:https://a.example/b.png?a=1&amp;b=2\"><p style=\"background:url(&quot;hmelj-remote:https://a.example/c&quot;)\">x</p>"
+        assertTrue("src=\"hmelj-remote:https://a.example/b.png" in build(marked))
+        assertFalse(MailDocument.REMOTE in build(marked, images = true))
         assertTrue("src=\"${MailDocument.INLINE_BASE}logo@a\"" in build("<img src='cid:logo@a'>"))
     }
 

@@ -18,8 +18,11 @@ object MailDocument {
     /** Unter dieser Adresse liefert die App eingebettete Bilder. Es gibt sie im Netz nicht. */
     const val INLINE_BASE = "https://inline.hmelj.invalid/"
 
+    /** Davor setzt der Server jede Adresse, die beim Anzeigen etwas laden würde. */
+    const val REMOTE = "hmelj-remote:"
+
     fun build(html: String, style: MailStyle, allowImages: Boolean): String {
-        val mail = Jsoup.parse(html)
+        val mail = Jsoup.parse(if (allowImages) html.replace(REMOTE, "") else html)
         clean(mail)
         collapseQuotes(mail.body())
         val styles = mail.select("style").joinToString("") { it.outerHtml() }
@@ -33,7 +36,8 @@ object MailDocument {
             "<meta name=\"referrer\" content=\"no-referrer\">" +
             // Sonst fragt Chromium die Namen aller Linkziele schon beim Anzeigen ab.
             "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">" +
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+            // Ohne initial-scale: Mit ihm verkleinert Android zu breite Mails nicht mehr (loadWithOverviewMode).
+            "<meta name=\"viewport\" content=\"width=device-width\">" +
             "<style>${baseCss(style)}</style>$styles<style>$FIT_CSS</style></head><body>${body.outerHtml()}</body></html>"
     }
 
@@ -66,7 +70,9 @@ object MailDocument {
         val own = body.text().length - quote.text().length
         if (own < MIN_OWN_TEXT) return
         val details = Element("details").addClass("hmelj-quote")
-        details.appendElement("summary").attr("aria-label", "Zitierten Text zeigen").text("•••")
+        val label = details.appendElement("summary")
+        label.appendElement("span").text("Zitat zeigen")
+        label.appendElement("span").text("Zitat ausblenden")
         quote.replaceWith(details)
         details.appendChild(quote)
     }
@@ -77,7 +83,8 @@ object MailDocument {
             "a{color:${style.link}}pre{white-space:pre-wrap;font-family:inherit}pre a{overflow-wrap:anywhere}" +
             "blockquote{margin:8px 0;padding-left:12px;border-left:3px solid ${style.line}}" +
             ".hmelj-quote>summary{display:inline-block;list-style:none;margin:8px 0;padding:6px 16px;border-radius:12px;" +
-            "background:rgba(128,128,128,.28);color:${style.text};font-size:15px;line-height:1.5}"
+            "background:rgba(128,128,128,.28);color:${style.text};font-size:14px;font-weight:500;line-height:28px}" +
+            ".hmelj-quote:not([open])>summary>span+span,.hmelj-quote[open]>summary>span:first-child{display:none}"
 
     // Nach den Regeln der Mail: Feste Breiten fügen sich, was trotzdem breiter ist, verkleinert die Webansicht.
     private const val FIT_CSS =
