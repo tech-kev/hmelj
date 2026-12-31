@@ -177,6 +177,22 @@ try {
   cache.upsertFolders(U, A, LIST); fill(A, 'Ablage', [mail(1, { messageId: '<100@x.example>' })]);
   await phone.pull();
   ok(matches(phone, A), 'und wieder angelegt kommt er neu', difference(phone, A));
+  // Das Ziel gab es schon einmal: in einem anderen Programm gelöscht, hier noch verzeichnet.
+  cache.upsertFolders(U, A, [...LIST, folder('Neu')]); fill(A, 'Neu', [mail(7), mail(8)]);
+  await phone.pull();
+  cache.renameFolders(U, A, [{ from: 'Ablage', to: 'Neu' }]);
+  gap = await phone.pull();
+  ok(gap.pending.includes('Neu') && phone.in('Neu').length === 1 && phone.in('Neu')[0].messageId === '<100@x.example>', 'auf einen Namen umbenannt, dessen altes Verzeichnis noch da war: Es gelten die umgezogenen Mails', JSON.stringify([gap.pending, onPhone(phone)]));
+  fill(A, 'Neu', [mail(1, { messageId: '<100@x.example>' })]);
+  await phone.pull();
+  ok(matches(phone, A), 'und werden bestätigt', difference(phone, A));
+  cache.renameFolders(U, A, [{ from: 'Neu', to: 'Ablage' }]); fill(A, 'Ablage', [mail(1, { messageId: '<100@x.example>' })]); cache.upsertFolders(U, A, LIST);
+  await phone.pull();
+  // Ein Ordner, der bisher nur eine Ansicht war (Gmail), hat auf einmal eigene Zeilen.
+  phone.folders.set('Ablage', { ...phone.folders.get('Ablage'), rows: 'none' }); phone.drop('Ablage');
+  cache.adjustFolderCounts(U, A, 'Ablage', { totalDelta: 1 });
+  await phone.pull();
+  ok(phone.in('Ablage').length === 1 && matches(phone, A), 'bisher nur eine Ansicht, jetzt vollständig: Seine Zeilen werden nachgeholt', difference(phone, A));
 
   console.log('\nein Stand, der nicht mehr gilt');
   same(await refused(ask.changes({ since: 'quatsch' })), [400], 'unlesbar');

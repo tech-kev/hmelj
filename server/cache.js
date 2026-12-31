@@ -2424,12 +2424,14 @@ export function removeFolder(userKey, accountId, path) {
  * messages are read again under the new one; the folder itself is there at once, in one
  * step with the entry that says so. An app that asks in between must find the new folder
  * among those still to be read, or it takes the messages it has moved there for gone.
+ * So anything kept from an earlier folder of that name goes first.
  */
 export const renameFolders = db.transaction((userKey, accountId, moves) => {
   for (const { from, to } of moves) {
     changes.renamed(userKey, accountId, from, to);
     const row = db.prepare('SELECT * FROM folders WHERE user_key=? AND account_id=? AND path=?').get(userKey, accountId, from);
     removeFolder(userKey, accountId, from);
+    forgetFolderRows(userKey, accountId, to);
     if (!row) continue;
     const at = row.delimiter ? to.lastIndexOf(row.delimiter) : -1;
     upsertFolderStmt.run({
