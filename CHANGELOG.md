@@ -7,6 +7,10 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.16.2 — 2026-12-31
+
+### Fixed: Hmelj could stand still for seconds and show "Offline". To list a folder with less than a page of messages, such as a tidy Inbox, it read every message of every account, and it did so for each folder whenever it looked for new mail. It now reads only the folder it is asked for. The first start after the update takes a little longer, as an index is built once
+
 ## 1.16.1 — 2026-12-31
 
 ### Fixed: when an Inbox had been cleared, the next mail could be missing from "All inboxes" for twenty minutes or more, and its notification and filters came just as late. Hmelj asked the mail server only for what was newer than the newest message it knew, and with none left it did not ask at all

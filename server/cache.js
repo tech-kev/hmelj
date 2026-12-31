@@ -59,6 +59,9 @@ function openCache() {
 
 const db = openCache();
 db.pragma('journal_mode = WAL');
+// 64 MB of the file kept in memory instead of 16. Every read here holds up the whole
+// server, and on a busy disk one that is not in memory takes as long as a round trip.
+db.pragma('cache_size = -65536');
 // Shared with analytics.js, which keeps its own tables in this same file (one
 // SQLite connection per process, so it must not open a second handle to it).
 // Nothing else should reach in here — the rest of the app goes through the
@@ -142,7 +145,12 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (user_key, account_id, folder, uid)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_date ON messages (user_key, date DESC);
-CREATE INDEX IF NOT EXISTS idx_messages_scope ON messages (user_key, account_id, folder);
+-- One folder, newest first. Without the date in it SQLite took idx_messages_date for
+-- that and read every message of every account until it had a page together: always all
+-- of them in a folder with less than a page, and once per folder in every sync. The
+-- columns after it answer counts and "which are the newest" from the index alone.
+CREATE INDEX IF NOT EXISTS idx_messages_list ON messages (user_key, account_id, folder, date, uid, deleted, special_use, seen);
+DROP INDEX IF EXISTS idx_messages_scope;
 -- idx_messages_thread is NOT here: this whole block is a no-op on a database
 -- that already exists, whose messages table has no thread_id column yet, and
 -- CREATE INDEX over a missing column throws. It is created just below instead,
@@ -2802,7 +2810,8 @@ function pageThreads({ where, params, page, pageSize, tidExpr = TID_EXPR, homeSq
 
   const holes = heads.map(() => '?').join(',');
   const members = db.prepare(
-    `${scoped} SELECT * FROM scoped WHERE tid IN (${holes}) ORDER BY date ASC`
+    // +date: sorted afterwards. Taken from an index, it would be idx_messages_date again.
+    `${scoped} SELECT * FROM scoped WHERE tid IN (${holes}) ORDER BY +date ASC`
   ).all(...params, ...heads.map((h) => h.tid));
 
   const byTid = new Map();
