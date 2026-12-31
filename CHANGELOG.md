@@ -17,6 +17,10 @@ set when the release is tagged — entries are never given one in advance.
 
 ### The large answers an app reads the mailbox from are compressed when it asks for that, beside the server's main work
 
+### Fixed: a mail server that does not answer no longer holds up the scheduled and undoable messages of everybody else
+
+### Fixed: when Hmelj was stopped in the very moment it put a message with undo or a later time on disk, the draft counted as already sent although nothing had gone out
+
 ## 1.17.1 — 2026-12-31
 
 ### Fixed: four more kinds of oversized mail could each stop Hmelj for everybody, for ten seconds and far longer, one of them as soon as it arrived: a very long word in the headers about the sender check, very many `<` in the unsubscribe header, very many unfinished images, and a lot of text inside hundreds of nested boxes
