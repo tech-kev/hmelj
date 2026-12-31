@@ -17,6 +17,12 @@ set when the release is tagged — entries are never given one in advance.
 
 ### Fixed: right after a start, Hmelj read its whole message table for messages that a very old version had stored without sort keys, and stood still meanwhile, for eleven seconds on a slow disk. It now looks for them half a minute later and beside the server, which goes on answering
 
+## 1.16.6 — 2026-12-31
+
+### Security: a prepared message could smuggle content past the cleaning of its HTML, by way of its stylesheet. Opened, it loaded images from the internet although they were switched off, and a script in it ran inside the sealed-off message frame. Printed, that script ran with the rights of the signed-in user. Messages already stored, on the server and on devices, are covered as well. The document made for printing no longer allows scripts at all
+
+### Fixed: a few unusual spellings of an address in a stylesheet were not recognised as external images
+
 ## 1.16.5 — 2026-12-31
 
 ### Fixed: on a slow disk, Settings › Storage and Settings › Accounts could stop Hmelj for a minute and more and show "Offline", and so could storing a large message. What has to be added up over all stored mail is now worked out beside the server, which goes on answering, and the page fills in the figures when they are there

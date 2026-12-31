@@ -3750,12 +3750,12 @@ app.get('/api/unread', wrap(async (req, res) => {
  * Only ever called from a deliberate, rare folder mutation, so the extra
  * round-trip costs nothing that matters.
  */
-async function refreshFolderCache() {
+async function refreshFolderCache({ renamed = [] } = {}) {
   if (!config.cacheEnabled) return;
   const uKey = currentUser().userKey;
   const acctId = currentUserAccountId();
   try {
-    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path));
+    const before = new Set(cache.getFolders(uKey, acctId).map((f) => f.path).filter((p) => !renamed.includes(p)));
     const folders = await imap.listFolders();
     cache.upsertFolders(uKey, acctId, folders);
     // Into the search index right away, not only after the next sync.
@@ -3847,13 +3847,10 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   // otherwise leave rows nothing can ever reach or clean up. Dropping them
   // first means the renamed folder simply re-syncs, which it has to do anyway.
   // The same goes for every folder below it.
-  if (config.cacheEnabled) {
-    for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
-      cache.changes.renamed(currentUser().userKey, currentUserAccountId(), p, req.body.newPath + p.slice(path.length));
-      cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
-    }
-  }
-  await refreshFolderCache();
+  const moves = [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]
+    .map((from) => ({ from, to: req.body.newPath + from.slice(path.length) }));
+  if (config.cacheEnabled) cache.renameFolders(currentUser().userKey, currentUserAccountId(), moves);
+  await refreshFolderCache({ renamed: moves.map((m) => m.to) });
   if (config.cacheEnabled) mailIndex.labelsChanged(currentUserAccountId());
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
   res.json({ ...result, account });
@@ -4755,14 +4752,12 @@ function hostAllowed(host, allowRemote) {
  * address on the internet stays where it was, with REMOTE_MARK in front: no browser can
  * load that, the app can tell what was held back, and taking the mark away is all it
  * takes to allow it. Whatever is marked was found and written by remoteTarget() and
- * neutralUrl(); a mark that came with the mail itself is taken out (dropMarks). */
+ * neutralUrl(). A mark that came with the mail itself is taken out before anything is
+ * checked (dropMarks), and leaves a space, so that the text around it does not grow
+ * together, neither here nor when the app takes the marks away. */
 const REMOTE_MARK = 'hmelj-remote:';
 const NEUTRAL = 'neutral'; // as `allowRemote`: neither load nor drop
-const dropMarks = (text) => {
-  let out = String(text);
-  for (let was; was !== out;) { was = out; out = out.replace(/hmelj-remote:/gi, ''); }
-  return out;
-};
+const dropMarks = (text) => String(text).replace(/hmelj-remote:/gi, ' ');
 /** A remote address (remoteTarget's) as the browser would request it, so that the app finds
  *  the same host in it as this server does. Written like that it has no quote, space or
  *  backslash that could end a CSS string. '' for one nobody can parse. */
@@ -4793,41 +4788,50 @@ function decodeCssEscapes(css) {
  * scriptable constructs are stripped. This closes the "tracking pixel as a
  * CSS background" bypass while keeping newsletter styling intact.
  *
- * Two passes. url(...) — every spelling: quoted, unquoted, and a quoted one
- * with a `)` inside it, which the old pattern could not match and so let
- * through. Then any quoted string that IS a remote URL, wherever it stands —
- * image-set("…"), -webkit-image-set, src("…"), and whatever else CSS grows
- * that takes a bare string, without having to list them. Comments go first,
- * because `url(/∗∗/"https://…")` is still a url() to a browser.
+ * What may load something is found by reading the text the way a browser does: strings,
+ * which end at an unescaped line break, and unquoted url(…), which ends at the first `)`
+ * whatever stands before it. Two patterns that did not know that could be brought out of
+ * step by one stray quote, and took the address after it for something between strings.
+ * A string that IS a remote URL counts wherever it stands — image-set("…"),
+ * -webkit-image-set, src("…"), and whatever else CSS grows that takes a bare string.
+ *
+ * What is taken out leaves a space behind. Without one, the text around it grew together
+ * after it had been checked: `</sty/∗∗/le>` became the end of the <style> element, and
+ * whatever followed was in the message unsanitized. So that nothing else can ever end it
+ * either, `</` is written as an escape, which means the same to CSS.
  */
+const CSS_LOADS = /url\(\s*(?:"((?:[^"\\\n\r\f]|\\[\s\S])*)"|'((?:[^'\\\n\r\f]|\\[\s\S])*)')\s*\)|url\((?!\s*["'])((?:[^)\\]|\\[\s\S])*)(?:\)|$)|"((?:[^"\\\n\r\f]|\\[\s\S])*)(?:"|$)|'((?:[^'\\\n\r\f]|\\[\s\S])*)(?:'|$)/gi;
+/** What a string or address in a stylesheet says, its escapes resolved. */
+const cssValue = (raw) => raw.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|(\r\n|[\s\S]))/gi, (m, hex, ch) => {
+  if (hex) return String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd);
+  return /^[\n\r\f]/.test(ch) ? '' : ch;
+});
 function sanitizeCssText(css, allowRemote, onBlocked) {
-  let out = decodeCssEscapes(String(css))
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
-    .replace(/@import[^;]*(;|$)/gi, '')
+  const neutral = allowRemote === NEUTRAL;
+  const decoded = decodeCssEscapes(String(css));
+  return (neutral ? dropMarks(decoded) : decoded)
+    .replace(/\/\*[\s\S]*?(\*\/|$)/g, ' ')
+    .replace(/@import[^;]*(;|$)/gi, ' ')
     .replace(/expression\s*\(/gi, 'blocked(')
-    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, '')
-    .replace(/behavior\s*:[^;]*(;|$)/gi, '');
-  if (allowRemote === NEUTRAL) out = dropMarks(out);
-  out = out.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]*))\s*\)/gi, (m, dq, sq, bare) => {
-    const t = (dq ?? sq ?? bare ?? '').trim();
-    if (/^data:image\//i.test(t)) return m;           // embedded images are fine
-    if (/^cid:/i.test(t)) return m;                    // inert in CSS, harmless
-    const r = remoteTarget(t);
-    if (r) {
-      if (hostAllowed(r.host, allowRemote)) return m;
-      onBlocked();
-      const kept = allowRemote === NEUTRAL && neutralUrl(r.url);
-      return kept ? `url("${kept}")` : 'none';
-    }
-    return 'none'; // javascript:, relative, anything odd → drop
-  });
-  out = out.replace(/"([^"]*)"|'([^']*)'/g, (m, dq, sq) => {
-    const r = remoteTarget(dq ?? sq);
-    if (!r || hostAllowed(r.host, allowRemote)) return m;
-    onBlocked();
-    return `"${allowRemote === NEUTRAL ? neutralUrl(r.url) : ''}"`;
-  });
-  return out;
+    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, ' ')
+    .replace(/behavior\s*:[^;]*(;|$)/gi, ' ')
+    .replace(CSS_LOADS, (m, dq, sq, bare, dqText, sqText) => {
+      const text = dqText ?? sqText;
+      const value = cssValue(text ?? dq ?? sq ?? bare);
+      const t = (neutral ? dropMarks(value) : value).trim(); // an escaped line break can hold a mark apart
+      const r = remoteTarget(t);
+      if (r && !hostAllowed(r.host, allowRemote)) {
+        onBlocked();
+        const kept = neutral && !/["'(\s]/.test((bare ?? '').trim()) ? neutralUrl(r.url) : '';
+        if (text !== undefined) return `"${kept}"`;
+        return kept ? `url("${kept}")` : 'none';
+      }
+      if (text !== undefined || (r && !/["'(\s]/.test((bare ?? '').trim()))) return m;
+      if (bare !== undefined && /["'(\s]/.test(bare.trim())) return 'none'; // not an address to a browser either
+      // Embedded images are fine, cid: is inert in CSS. javascript:, relative, anything odd → drop
+      return /^(?:data:image\/|cid:)/i.test(t) ? m : 'none';
+    })
+    .replace(/<(?=\/)/g, '\\3c ');
 }
 
 /**
@@ -4887,6 +4891,8 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
   const neutral = allowRemote === NEUTRAL;
   let blockedRemote = 0;
   const onBlocked = () => { blockedRemote++; };
+  /** Before the transforms below look at them. A background on these two is never drawn. */
+  const unmarked = ({ background, ...attribs }) => Object.fromEntries(Object.entries(attribs).map(([k, v]) => [k, dropMarks(v)]));
   let clean = sanitizeHtml(html, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'style', 'center', 'font', 'u']),
     // We deliberately keep <style> for HTML e-mail fidelity and account for the
@@ -4935,18 +4941,20 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       // image loaded" rather than "the image was never even considered."
       // `'*'` here only ever runs for tags with no MORE specific transform
       // of their own (a and img keep their existing ones below, untouched).
-      '*': (tag, attribs) => {
+      '*': (tag, given) => {
+        const attribs = neutral && given.background ? { ...given, background: dropMarks(given.background) } : given;
         const bg = attribs.background;
         const r = bg ? remoteTarget(bg) : null;
-        if (!r) return { tagName: tag, attribs: neutral && bg ? { ...attribs, background: dropMarks(bg) } : attribs };
+        if (!r) return { tagName: tag, attribs };
         if (hostAllowed(r.host, allowRemote)) return { tagName: tag, attribs };
         blockedRemote++;
         if (neutral) return { tagName: tag, attribs: { ...attribs, background: neutralUrl(r.url) } };
         const { background, ...rest } = attribs; // the element's own bgcolor/style (if any) stays as a reasonable placeholder look — same spirit as the <img> blocked-image placeholder
         return { tagName: tag, attribs: { ...rest, 'data-blocked-src': bg } };
       },
-      a: (tag, attribs) => ({ tagName: 'a', attribs: { ...attribs, target: '_blank', rel: 'noopener noreferrer' } }),
-      img: (tag, attribs) => {
+      a: (tag, attribs) => ({ tagName: 'a', attribs: { ...(neutral ? unmarked(attribs) : attribs), target: '_blank', rel: 'noopener noreferrer' } }),
+      img: (tag, given) => {
+        const attribs = neutral ? unmarked(given) : given;
         const src = attribs.src || '';
         if (src.startsWith('cid:')) {
           const cid = src.slice(4).replace(/[<>]/g, '');
@@ -4990,7 +4998,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
           if (sizeStyle) preserved.style = sizeStyle;
           return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || pushI18n.t(store.getSettings().language, '[blocked image]'), 'data-blocked-src': src, class: 'blocked-image' } };
         }
-        const out = { ...attribs, ...(neutral && src ? { src: dropMarks(src) } : {}) };
+        const out = { ...attribs };
         delete out.srcset; // src has no http(s) scheme to anchor trust on — don't trust an unrelated srcset either
         return { tagName: 'img', attribs: out };
       },

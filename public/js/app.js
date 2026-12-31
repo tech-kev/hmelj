@@ -11318,7 +11318,10 @@ function printMessage(msg) {
   // applies here, and modern Chromium-based WebView (what both the APK and
   // PWA use) natively wires an iframe's window.print() to the system print
   // dialog with no app-side support needed.
+  // Sandboxed without allow-scripts: this document has the app's own origin (the code
+  // below reaches into it, and it has to print), so nothing in a mail may ever run in it.
   const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
   iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
   iframe.setAttribute('aria-hidden', 'true');
   const cleanup = () => iframe.remove();
