@@ -48,8 +48,14 @@ echo "== Blättern, 40 schnelle Wischer"
 read -r width height < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /' | tr -d '\r')
 adb shell dumpsys gfxinfo "$APP" reset >/dev/null
 for _ in $(seq 40); do
-  adb shell input swipe $((width / 2)) $((height * 7 / 10)) $((width / 2)) $((height * 3 / 10)) 60
+  adb shell input swipe $((width / 2)) $((height * 7 / 10)) $((width / 2)) $((height * 3 / 10)) 150
 done
-adb shell dumpsys gfxinfo "$APP" | grep -E "Total frames|Janky frames|percentile" | sort -u
+frames=$(adb shell dumpsys gfxinfo "$APP")
+# Auf langsamen Geräten wird aus einem Wischer ein Antippen. Dann wäre eine Mail gemessen und nicht die Liste.
+if adb exec-out uiautomator dump /dev/tty | grep -q 'resource-id="mailliste"'; then
+  grep -E "Total frames|Janky frames:|[0-9]th percentile" <<<"$frames" | sort -u
+else
+  echo "UNGÜLTIG: Die Liste ist nicht mehr zu sehen"
+fi
 echo "== Speicher"
 adb shell dumpsys meminfo "$APP" | grep -E "TOTAL PSS" || true

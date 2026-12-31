@@ -111,6 +111,9 @@ class MessActivity : ComponentActivity() {
     }
 
     private suspend fun measure() {
+        val opening = System.nanoTime()
+        db.accounts().count()
+        Log.i(TAG, "ERGEBNIS Datenbank öffnen: ${(System.nanoTime() - opening) / 1_000_000} ms")
         val folders = ACCOUNTS.associateWith { id -> db.folders().ofAccount(id).associate { it.path to ListFolder(id, it.id) } }
         fun spec(vararg places: Pair<String, String>, filters: Set<ListFilter> = emptySet(), threaded: Boolean = false) =
             MailListSpec(places.map { (account, path) -> folders.getValue(account).getValue(path) }, filters, threaded)

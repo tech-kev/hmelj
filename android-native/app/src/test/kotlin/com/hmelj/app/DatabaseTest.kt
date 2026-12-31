@@ -6,6 +6,7 @@ import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.FolderEntity
+import com.hmelj.app.data.db.FolderRows
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.ListFilter
 import com.hmelj.app.data.db.ListFolder
@@ -225,6 +226,20 @@ class DatabaseTest {
         applier.apply("I", ChangeBatch(foldersGone = listOf("Archiv")), NOW)
         assertEquals(0, db.folders().ofAccount("I").size)
         assertNotNull(db.mails().byMessageId("I", "a").single().orphanedAt)
+    }
+
+    @Test
+    fun `Neuer vollständiger Ordner bleibt zum Nachholen vorgemerkt`() = runBlocking {
+        fun remote(path: String, rows: String, unread: Int = 0) = FolderEntity(accountId = "I", path = path, name = path, parentPath = null, role = null, rows = rows, unread = unread)
+        suspend fun marked() = db.folders().ofAccount("I").filter { it.fetchRows }.map { it.path }
+        applier.apply("I", ChangeBatch(folders = listOf(remote("Erster Bezug", FolderRows.COMPLETE))), NOW)
+        assertEquals(emptyList<String>(), marked())
+        applier.apply("I", ChangeBatch(folders = listOf(remote("Neu", FolderRows.COMPLETE), remote("Liest noch", FolderRows.PENDING), remote("INBOX", FolderRows.COMPLETE)), cursor = "k.1"), NOW)
+        assertEquals(listOf("Neu"), marked())
+        applier.apply("I", ChangeBatch(folders = listOf(remote("Neu", FolderRows.COMPLETE, 3)), foldersGone = listOf("Neu"), cursor = "k.2", ready = false), NOW)
+        assertEquals(listOf("Neu"), marked())
+        db.folders().rowsFetched("I", listOf("Neu"))
+        assertEquals(emptyList<String>(), marked())
     }
 
     @Test

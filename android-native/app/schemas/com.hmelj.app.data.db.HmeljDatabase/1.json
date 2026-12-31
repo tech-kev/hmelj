@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "49c47e5cd881c48005d525249936447e",
+    "identityHash": "7b6dfb51df2d17380be73a5c8425ada1",
     "entities": [
       {
         "tableName": "account",
@@ -122,7 +122,7 @@
       },
       {
         "tableName": "folder",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `path` TEXT NOT NULL, `name` TEXT NOT NULL, `parentPath` TEXT, `role` TEXT, `hidden` INTEGER NOT NULL, `system` INTEGER NOT NULL, `countsUnread` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `sortRank` INTEGER NOT NULL, `uidValidity` TEXT, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, `rows` TEXT NOT NULL, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `path` TEXT NOT NULL, `name` TEXT NOT NULL, `parentPath` TEXT, `role` TEXT, `hidden` INTEGER NOT NULL, `system` INTEGER NOT NULL, `countsUnread` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `sortRank` INTEGER NOT NULL, `uidValidity` TEXT, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, `rows` TEXT NOT NULL, `fetchRows` INTEGER NOT NULL, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -209,6 +209,12 @@
             "fieldPath": "rows",
             "columnName": "rows",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fetchRows",
+            "columnName": "fetchRows",
+            "affinity": "INTEGER",
             "notNull": true
           }
         ],
@@ -1385,7 +1391,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '49c47e5cd881c48005d525249936447e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7b6dfb51df2d17380be73a5c8425ada1')"
     ]
   }
 }

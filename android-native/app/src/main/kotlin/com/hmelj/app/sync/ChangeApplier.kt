@@ -7,6 +7,7 @@ import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.AccountSyncEntity
 import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.FolderEntity
+import com.hmelj.app.data.db.FolderRows
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.KnownMail
 import com.hmelj.app.data.db.MailAddressEntity
@@ -57,6 +58,8 @@ data class ChangeBatch(
     val foldersGone: List<String> = emptyList(),
     /** Stand nach dieser Seite. Null beim ersten Bezug: Dort gilt der Stand erst am Ende. */
     val cursor: String? = null,
+    /** Falsch, wenn der Server seine Ordner selbst noch nicht kennt. Dann verschwindet keiner. */
+    val ready: Boolean = true,
 )
 
 /**
@@ -89,9 +92,14 @@ class ChangeApplier(private val db: HmeljDatabase) {
             db.mails().addressByUid(folder.id, gone.uid)?.let { release(account, it, now) }
         }
         // Zeilen können ihrem Ordner vorausgehen, deshalb neue Ordner zuerst anlegen.
-        for (folder in batch.folders) folders[folder.path] = put(account, folder, folders[folder.path])
+        for (folder in batch.folders) {
+            val old = folders[folder.path]
+            // Beim ersten Bezug (ohne Stand) werden ohnehin alle Ordner geholt.
+            val fetch = old?.fetchRows ?: (batch.cursor != null && folder.rows == FolderRows.COMPLETE)
+            folders[folder.path] = put(account, folder.copy(fetchRows = fetch), old)
+        }
         for (remote in batch.mails) folders[remote.folderPath]?.let { put(account, it, remote, now) }
-        for (path in batch.foldersGone) folders.remove(path)?.let { drop(account, it, now) }
+        if (batch.ready) for (path in batch.foldersGone) folders.remove(path)?.let { drop(account, it, now) }
 
         if (batch.cursor != null) {
             val old = db.accounts().sync(accountId) ?: AccountSyncEntity(accountId)

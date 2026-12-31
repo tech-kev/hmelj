@@ -132,7 +132,7 @@ class MailListViewModel(
         val inboxes = folders.filter { it.role == FolderRole.INBOX }
         // Ohne Auswahl immer das erste Konto. Ebenso, wenn das gewählte nicht mehr da ist.
         val account = if (place.account == ALL) null else accounts.firstOrNull { it.id == place.account } ?: accounts.firstOrNull()
-        val own = if (account == null) emptyList() else folders.filter { it.accountId == account.id }
+        val own = if (account == null) emptyList() else folders.filter { it.accountId == account.id && !it.system }
         val folder = account?.let { own.firstOrNull { it.id == place.folder } ?: inboxes.firstOrNull { it.accountId == account.id } }
         val shown = when {
             account == null -> folders.filter { it.role == place.allRole }
