@@ -9,6 +9,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.18.0 — 2027-01-01
+
 ### What an app asks for without a connection happens exactly once, however often it has to ask: marking, moving, archiving, spam, deleting, snoozing and everything around it, each with its undo. The server remembers what became of every message and where it lies now, also when it was stopped in the middle, and finishes what was left open. For IMAP, Exchange, Microsoft and JMAP. The web app works as before
 
 ### A message sent with a key of its own, as the app and the browser's outbox do, is written to disk before the server says yes, and how it ended can be asked for later. If the server stops or the line breaks at the very moment the mail server has the message but has not confirmed it, Hmelj does not send it a second time but says that it does not know, and looks for the copy in Sent where the mail server files that itself. New in the web app: a message from its outbox that cannot be sent for the moment is tried again by the server, as undo-send already did, instead of going back to Drafts at once
