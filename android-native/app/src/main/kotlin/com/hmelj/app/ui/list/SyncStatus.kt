@@ -50,9 +50,9 @@ fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
     ) { status, waiting, download, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL, question = asked) }
 }
 
-/** Ob „Alle Eingänge“ angeboten wird, laut Einstellung am Server. */
-fun unifiedInbox(app: HmeljApplication): Flow<Boolean> = app.database.accounts().observeDocument(MailSync.SETTINGS)
-    .map { json -> json?.let { ServerJson.decodeFromString(ServerSettings.serializer(), it).unifiedInbox } != false }
+/** Die Einstellungen am Server. Null: noch nie geholt. */
+fun serverSettings(app: HmeljApplication): Flow<ServerSettings?> = app.database.accounts().observeDocument(MailSync.SETTINGS)
+    .map { json -> json?.let { ServerJson.decodeFromString(ServerSettings.serializer(), it) } }
     .distinctUntilChanged()
 
 private const val OFFLINE_AFTER_MS = 5_000L

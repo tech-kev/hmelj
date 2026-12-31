@@ -22,6 +22,7 @@ import com.hmelj.app.data.db.ListFolder
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.data.net.ServerSettings
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +65,8 @@ data class ListState(
     val showAll: Boolean,
     /** „Nicht archiviert“ gibt es nur in Gmails „Alle Nachrichten“. */
     val unarchivedPossible: Boolean,
+    /** Der Server kennt für diesen Benutzer kein Konto. */
+    val noAccounts: Boolean,
     /** Vom gezeigten Konto ist noch nicht alles da. */
     val firstLoad: Boolean,
 ) {
@@ -91,7 +94,7 @@ class MailListViewModel(
     ) { place, names, subfolders, open -> Choice(place, names.mapTo(LinkedHashSet(), ListFilter::valueOf), subfolders, open) }
 
     /** Null, bis die Datenbank zum ersten Mal geantwortet hat. */
-    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), db.folders().observeAll(), db.accounts().observeSync(), choice, unifiedInbox(app), ::stateOf)
+    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), db.folders().observeAll(), db.accounts().observeSync(), choice, serverSettings(app), ::stateOf)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val status: StateFlow<SyncStatus> = syncStatus(app).stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatus())
@@ -157,11 +160,11 @@ class MailListViewModel(
 
     private data class Choice(val place: Place, val filters: Set<ListFilter>, val withSubfolders: Boolean, val filterOpen: Boolean)
 
-    private fun stateOf(accounts: List<AccountEntity>, folders: List<FolderEntity>, syncs: List<AccountSyncEntity>, choice: Choice, unified: Boolean): ListState {
+    private fun stateOf(accounts: List<AccountEntity>, folders: List<FolderEntity>, syncs: List<AccountSyncEntity>, choice: Choice, settings: ServerSettings?): ListState {
         val place = choice.place
         val inboxes = folders.filter { it.role == FolderRole.INBOX }
         // Ohne Auswahl immer das erste Konto. Ebenso, wenn das gewählte nicht mehr da ist.
-        val showAll = unified && accounts.size > 1
+        val showAll = settings?.unifiedInbox != false && accounts.size > 1
         val account = if (place.account == ALL && showAll) null else accounts.firstOrNull { it.id == place.account } ?: accounts.firstOrNull()
         val own = if (account == null) emptyList() else folders.filter { it.accountId == account.id && !it.system }
         val folder = account?.let { own.firstOrNull { it.id == place.folder } ?: inboxes.firstOrNull { it.accountId == account.id } }
@@ -195,7 +198,8 @@ class MailListViewModel(
             ),
             showAll = showAll,
             unarchivedPossible = unarchivedPossible,
-            firstLoad = accounts.isEmpty() || if (account == null) accounts.any { it.id !in synced } else account.id !in synced,
+            noAccounts = accounts.isEmpty() && settings != null,
+            firstLoad = if (accounts.isEmpty()) settings == null else if (account == null) accounts.any { it.id !in synced } else account.id !in synced,
         )
     }
 

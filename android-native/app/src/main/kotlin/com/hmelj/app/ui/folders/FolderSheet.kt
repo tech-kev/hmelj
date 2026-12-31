@@ -96,7 +96,7 @@ fun FolderSheet(
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(state.account?.name ?: "Alle Konten", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
                 Text(
-                    state.account?.address ?: "${state.accounts.size} Konten",
+                    state.account?.address ?: if (state.accounts.isEmpty()) "Noch kein Postfach" else "${state.accounts.size} Konten",
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -122,7 +122,7 @@ fun FolderSheet(
                     HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = colors.outlineVariant)
                 }
             }
-            if (state.account == null) {
+            if (state.account == null && state.accounts.isNotEmpty()) {
                 item(key = "alle") {
                     Column {
                         SheetLine("Alle Eingänge", { onOpenAll(FolderRole.INBOX) }) { SheetIcon(R.drawable.ic_all_inboxes) }

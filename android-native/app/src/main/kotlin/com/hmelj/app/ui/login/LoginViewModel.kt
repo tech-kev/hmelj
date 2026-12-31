@@ -34,6 +34,8 @@ data class LoginState(
     /** Unter der Adresse antwortet kein hmelj. */
     val notFound: Boolean = false,
     val busy: Boolean = false,
+    /** Der Browser ist zurück, die Anmeldung wird abgeschlossen. */
+    val ssoBusy: Boolean = false,
     val error: SignInError? = null,
     /** Der zweite Faktor fehlt noch. */
     val codeNeeded: Boolean = false,
@@ -55,7 +57,7 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
         private set
 
     val state: StateFlow<LoginState> = combine(local, app.ssoState) { state, sso ->
-        state.copy(busy = state.busy || sso == SsoState.Working, error = (sso as? SsoState.Failed)?.reason ?: state.error)
+        state.copy(ssoBusy = sso == SsoState.Working, error = (sso as? SsoState.Failed)?.reason ?: state.error)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LoginState())
 
     init {

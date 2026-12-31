@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -68,6 +71,8 @@ import com.hmelj.app.ui.theme.HmeljTheme
 @Composable
 fun LoginScreen(viewModel: LoginViewModel, onBack: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val keyboard = LocalSoftwareKeyboardController.current
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.TopCenter,
@@ -81,7 +86,7 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
     val colors = MaterialTheme.colorScheme
     val activity = LocalActivity.current
     var showPassword by rememberSaveable { mutableStateOf(false) }
-    val ready = state.server != null && !state.busy
+    val ready = state.server != null && !state.busy && !state.ssoBusy
     val sso = state.server?.info?.oidc != null
     val passwordAllowed = state.server?.info?.passwordLogin != false
 
@@ -89,7 +94,7 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
         Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (onBack != null) IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
+        if (onBack != null) IconAction(R.drawable.ic_arrow_left, "Zurück", onBack, Modifier.offset(x = (-12).dp))
         // Vom App-Symbol ist nur die Mitte sichtbar, der Rand gehört dem Launcher.
         Box(Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(colorResource(R.color.ic_launcher_background))) {
             Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, Modifier.fillMaxSize().scale(1.5f))
@@ -119,7 +124,7 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
         }
 
         if (state.server == null || sso) {
-            ActionButton("Mit SSO anmelden", { activity?.let(viewModel::signInWithSso) }, Modifier.padding(top = 8.dp).fillMaxWidth(), enabled = ready && sso)
+            ActionButton("Mit SSO anmelden", { activity?.let(viewModel::signInWithSso) }, Modifier.padding(top = 8.dp).fillMaxWidth(), enabled = ready && sso, busy = state.ssoBusy)
         }
         if (state.server == null || (sso && passwordAllowed)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -163,7 +168,7 @@ private fun CodePage(viewModel: LoginViewModel, state: LoginState) {
     LaunchedEffect(Unit) { focus.requestFocus() }
     BackHandler { viewModel.leaveCode() }
     Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconAction(R.drawable.ic_arrow_left, "Zurück", viewModel::leaveCode, Modifier.padding(top = 4.dp))
+        IconAction(R.drawable.ic_arrow_left, "Zurück", viewModel::leaveCode, Modifier.offset(x = (-12).dp))
         Text("Code eingeben", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, color = colors.onSurface)
         Text("Er steht in deiner Authenticator-App und wechselt alle 30 Sekunden.", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))

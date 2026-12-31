@@ -56,9 +56,10 @@ class MailSync(private val db: HmeljDatabase, private val client: () -> ServerCl
             is ServerResult.Success -> result.value
             is ServerResult.Failure -> return outcomeOf(result)
         }
-        db.accounts().putDocument(ServerDocumentEntity(SETTINGS, settings.toString(), System.currentTimeMillis()))
         val order = ServerJson.decodeFromJsonElement(ServerSettings.serializer(), settings).accountOrder
         store(listed.sortedBy { account -> order.indexOf(account.id).let { if (it < 0) order.size else it } })
+        // Erst danach: Einstellungen ohne Konten heißt, dass der Server keine hat.
+        db.accounts().putDocument(ServerDocumentEntity(SETTINGS, settings.toString(), System.currentTimeMillis()))
         return coroutineScope { db.accounts().all().map { async { refreshFolders(it.id) } }.awaitAll().firstOrNull { it != null } }
     }
 

@@ -249,7 +249,7 @@ private fun MailList(
     val colors = MaterialTheme.colorScheme
     val dates = remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }
     val accounts = remember(state.accounts) { state.accounts.associateBy { it.id } }
-    val loaded = items.loadState.refresh is LoadState.NotLoading
+    val loaded = items.loadState.refresh is LoadState.NotLoading || state.accounts.isEmpty()
     // Jede Ansicht hat ihre eigene Stelle in der Liste.
     key(state.spec) {
         val list: LazyListState = rememberLazyListState()
@@ -437,13 +437,19 @@ private fun EmptyList(state: ListState, onClearFilters: () -> Unit, behind: Colo
             Icon(painterResource(if (state.inInbox) R.drawable.ic_inbox else R.drawable.ic_folder), null, Modifier.size(40.dp), tint = colors.onSurfaceVariant)
             Text(
                 when {
+                    state.noAccounts -> "Auf dem Server ist noch kein Postfach"
                     state.filtered -> "Keine Mail passt zum Filter"
                     state.inInbox -> "Nichts mehr offen"
                     else -> "Dieser Ordner ist leer"
                 },
                 style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center,
             )
-            if (state.filtered) {
+            if (state.noAccounts) {
+                Text(
+                    "Richte es in hmelj im Browser ein. Danach erscheinen die Mails hier von selbst.",
+                    style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+            } else if (state.filtered) {
                 TextButton(onClick = onClearFilters) { Text("Filter ausschalten", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) }
             }
         }

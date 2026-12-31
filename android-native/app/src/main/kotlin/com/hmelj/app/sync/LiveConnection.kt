@@ -188,7 +188,7 @@ class LiveConnection(
 
     private companion object {
         const val FIRST_PAUSE_MS = 2_000L
-        const val LONGEST_PAUSE_MS = 60_000L
+        const val LONGEST_PAUSE_MS = 30_000L
         const val STABLE_MS = 30_000L
         const val NOT_READY_MS = 60_000L
     }
