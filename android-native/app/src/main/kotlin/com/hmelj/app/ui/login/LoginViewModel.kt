@@ -27,9 +27,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class LoginState(
     val server: FoundServer? = null,
+    /** Gefunden, aber ohne Verschlüsselung. Erst mit Zustimmung wird er zu [server]. */
+    val unencrypted: FoundServer? = null,
     val searching: Boolean = false,
     /** Unter der Adresse antwortet kein hmelj. */
     val notFound: Boolean = false,
@@ -46,7 +49,7 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
     private var attempt: CodeAttempt? = null
 
     /** Beim erneuten Anmelden stehen Adresse und Name schon da. */
-    var address by mutableStateOf(saved[ADDRESS] ?: app.sessions.session.value?.server?.removePrefix("https://")?.trimEnd('/').orEmpty())
+    var address by mutableStateOf(saved[ADDRESS] ?: app.sessions.session.value?.server?.trimEnd('/').orEmpty())
         private set
     var username by mutableStateOf(saved[USERNAME] ?: app.sessions.session.value?.username.orEmpty())
         private set
@@ -76,12 +79,21 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
 
     /** Sucht den Server, sobald kurz nicht getippt wurde. */
     private suspend fun search(address: String) {
-        local.update { it.copy(server = null, notFound = false, error = null, searching = false) }
+        local.update { it.copy(server = null, unencrypted = null, notFound = false, error = null, searching = false) }
         if (address.isBlank()) return
         delay(TYPING_PAUSE_MS)
         local.update { it.copy(searching = true) }
-        val found = app.signIn.find(address)
-        local.update { it.copy(server = found, notFound = found == null, searching = false) }
+        val session = app.sessions.session.value?.server?.toHttpUrlOrNull()
+        val found = app.signIn.find(address, known = session)
+        // Wer schon zugestimmt hat, wird bei derselben Adresse nicht noch einmal gefragt.
+        val agreed = found == null || !found.unencrypted || found.base == session || found.base.toString() == saved.get<String>(AGREED)
+        local.update { it.copy(server = found.takeIf { agreed }, unencrypted = found.takeIf { !agreed }, notFound = found == null, searching = false) }
+    }
+
+    fun useUnencrypted() {
+        val found = local.value.unencrypted ?: return
+        saved[AGREED] = found.base.toString()
+        local.update { it.copy(server = found, unencrypted = null) }
     }
 
     fun searchAgain() {
@@ -143,6 +155,7 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
     companion object {
         private const val ADDRESS = "address"
         private const val USERNAME = "username"
+        private const val AGREED = "agreed"
         private const val TYPING_PAUSE_MS = 600L
 
         val Factory = viewModelFactory {

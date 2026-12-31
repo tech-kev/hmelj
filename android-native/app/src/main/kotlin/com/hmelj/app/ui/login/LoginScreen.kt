@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.R
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.IconAction
+import com.hmelj.app.ui.components.NoticeBlock
 import com.hmelj.app.ui.theme.HmeljTheme
 
 /** [onBack] nur, wenn schon Mails auf dem Handy liegen und die Sitzung bloß abgelaufen ist. */
@@ -120,6 +122,10 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
                 "hmelj gefunden", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = HmeljTheme.colors.ok,
             )
+            state.unencrypted != null -> NoticeBlock(
+                R.drawable.ic_alert, "Verbindung ist nicht verschlüsselt",
+                "hmelj antwortet dort nur über http. Wer im selben Netz ist, kann dein Passwort und deine Mails mitlesen.", urgent = true,
+            ) { TextButton(onClick = viewModel::useUnencrypted) { Text("Trotzdem verbinden", style = MaterialTheme.typography.labelLarge, color = colors.onSurface) } }
             state.notFound -> ErrorText("Unter dieser Adresse antwortet kein hmelj. Prüfe die Schreibweise.")
         }
 

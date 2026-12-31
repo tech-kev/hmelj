@@ -15,7 +15,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Ein hmelj, das unter der eingegebenen Adresse geantwortet hat. */
-data class FoundServer(val base: HttpUrl, val info: SessionInfo)
+data class FoundServer(val base: HttpUrl, val info: SessionInfo) {
+    /** Passwort und Mails gingen lesbar durchs Netz. Ohne ausdrückliche Zustimmung sendet die App dorthin nichts. */
+    val unencrypted: Boolean get() = !base.isHttps
+}
 
 sealed interface SignInResult {
     data class Done(val session: Session) : SignInResult
@@ -43,9 +46,13 @@ class CodeAttempt(val base: HttpUrl, val username: String, internal val password
 /** Die Wege zu einer Sitzung. Speichert nichts, das macht der Aufrufer mit dem Ergebnis. */
 class SignIn(private val connect: (HttpUrl, SessionCookies) -> ServerClient = { base, cookies -> ServerClient(base, cookies) }) {
 
-    /** Sucht hmelj unter der Adresse, wie sie getippt wurde. Ohne Vorsatz zuerst mit HTTPS. */
-    suspend fun find(input: String): FoundServer? {
+    /**
+     * Sucht hmelj unter der Adresse, wie sie getippt wurde. Ohne Vorsatz zuerst mit HTTPS. Ein
+     * Server, bei dem es schon einmal verschlüsselt ging ([known]), wird nie ohne gesucht.
+     */
+    suspend fun find(input: String, known: HttpUrl? = null): FoundServer? {
         for (base in candidates(input)) {
+            if (!base.isHttps && "://" !in input && known?.isHttps == true && known.host == base.host) continue
             val info = (connect(base, SessionCookies(base)).get("api/session", SessionInfo.serializer()) as? ServerResult.Success)?.value
             if (info?.loggedIn != null) return FoundServer(base, info)
         }

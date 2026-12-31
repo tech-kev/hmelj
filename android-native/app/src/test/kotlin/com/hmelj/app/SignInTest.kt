@@ -52,6 +52,17 @@ class SignInTest {
     }
 
     @Test
+    fun `Ohne Verschlüsselung nur mit Zustimmung, und nie als Rückfall`() = runBlocking {
+        answer(200, loggedIn)
+        val address = "127.0.0.1:${web.port}"
+        val found = signIn.find(address)!!
+        assertTrue(found.unencrypted)
+        // Bei diesem Server ging es schon einmal mit https.
+        answer(200, loggedIn)
+        assertNull(signIn.find(address, known = "https://127.0.0.1/".toHttpUrl()))
+    }
+
+    @Test
     fun `Passwort und zweiter Faktor, ein falscher Code kostet nur den Code`() = runBlocking {
         answer(200, """{"totpRequired":true,"ticket":"eins"}""")
         val needed = signIn.withPassword(web.url("/"), "demo", "geheim") as SignInResult.CodeNeeded
@@ -123,7 +134,7 @@ class SignInTest {
     @Test
     fun `Ereignisse der laufenden Verbindung`() {
         val seen = ArrayList<Pair<String, String>>()
-        EventReader(Buffer().writeUtf8(": lebt\n\nevent: changed\r\ndata: {\"a\":1}\r\n\r\nid: 4\ndata: eins\ndata: zwei\n\nevent: changed\ndata: abgeschnitten")).forEach { event, data -> seen += event to data }
+        EventReader(Buffer().writeUtf8(": lebt\n\nevent: changed\r\ndata: {\"a\":1}\r\n\r\nid: 4\ndata: eins\ndata: zwei\n\nevent: changed\ndata: abgeschnitten")).forEach { event, _, data -> seen += event to data }
         assertEquals(listOf("changed" to "{\"a\":1}", "message" to "eins\nzwei"), seen)
     }
 }
