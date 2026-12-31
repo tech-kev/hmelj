@@ -24,6 +24,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -64,11 +65,14 @@ class LiveConnection(
     }
 
     /** Läuft, bis der Aufrufer abbricht (App im Hintergrund). */
-    suspend fun run() = coroutineScope {
-        launch { networks().collectLatest { retry() } }
+    suspend fun run() {
         // Nach dem Abmelden oder Ablaufen Ruhe, nach neuer Anmeldung von vorn.
-        sessions.session.map { it?.takeIf { session -> !session.expired }?.server }.distinctUntilChanged().collectLatest { server ->
-            if (server != null) stayConnected()
+        val server = sessions.session.map { it?.takeIf { session -> !session.expired }?.server }.distinctUntilChanged()
+        // Im neuen Netz ist die alte Verbindung tot, auch wenn sie es selbst noch nicht gemerkt hat.
+        combine(server, networks(), ::Pair).collectLatest { (address, network) ->
+            if (address == null) return@collectLatest
+            if (network == null) link.setReachable(false)
+            stayConnected()
         }
     }
 
@@ -166,15 +170,21 @@ class LiveConnection(
         return token
     }
 
+    /** Das Netz, über das die App gerade geht. Null: keins. */
     private fun networks() = callbackFlow {
+        trySend(connectivity.activeNetwork)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 trySend(network)
             }
+
+            override fun onLost(network: Network) {
+                trySend(null)
+            }
         }
         connectivity.registerDefaultNetworkCallback(callback)
         awaitClose { connectivity.unregisterNetworkCallback(callback) }
-    }
+    }.distinctUntilChanged()
 
     private companion object {
         const val FIRST_PAUSE_MS = 2_000L

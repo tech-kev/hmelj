@@ -18,9 +18,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
-        // Nur ein echter Start zählt, nicht das Zurückkommen in die laufende App.
+        // Nur ein echter Start in die Liste zählt, nicht das Zurückkommen in die laufende App und nicht die Anmeldung.
         val started = Process.getStartElapsedRealtime()
-        val cold = savedInstanceState == null && SystemClock.elapsedRealtime() - started < COLD_START_MS
+        val cold = savedInstanceState == null && app.sessions.session.value != null && SystemClock.elapsedRealtime() - started < COLD_START_MS
         setContent {
             HmeljTheme {
                 HmeljApp(
