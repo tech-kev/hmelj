@@ -187,6 +187,7 @@ class ContentLoader(
             ServerResult.Offline -> return LoadOutcome.OFFLINE
             ServerResult.SignedOut -> return LoadOutcome.SIGNED_OUT
             is ServerResult.Rejected -> {
+                if (result.code == TRY_AGAIN) return LoadOutcome.OFFLINE
                 // Zum Beispiel neu nummeriert: Der nächste Abgleich bringt die richtigen Nummern.
                 db.mails().bodiesFailed(group.map { it.id })
                 return LoadOutcome.DONE
@@ -262,7 +263,7 @@ class ContentLoader(
         val part = files.partial(file.mailId, file.position)
         val message = "api/message/${encodePath(file.folder)}/${encodePath(file.uid)}"
         val which = if (file.contentId != null) "cid/${encodePath(file.contentId)}?" else "attachment/${file.position}?download=1&"
-        return when (client.download("$message/${which}account=${encodePath(file.accountId)}", part)) {
+        return when (val result = client.download("$message/${which}account=${encodePath(file.accountId)}", part)) {
             is ServerResult.Success -> {
                 val target = files.target(file.mailId, file.position)
                 if (part.renameTo(target)) db.mails().attachmentStored(file.mailId, file.position, target.path)
@@ -278,6 +279,7 @@ class ContentLoader(
             ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT
             is ServerResult.Rejected -> {
                 part.delete()
+                if (result.code == TRY_AGAIN) return LoadOutcome.OFFLINE
                 db.mails().attachmentFailed(file.mailId, file.position)
                 LoadOutcome.DONE
             }
@@ -287,6 +289,9 @@ class ContentLoader(
     companion object {
         /** Darunter hört das Laden auf. Android selbst wird unter 500 MB unzuverlässig. */
         const val MIN_FREE_BYTES = 1_000_000_000L
+
+        /** Der Server ist da, aber der Mailserver dahinter gerade nicht. */
+        private const val TRY_AGAIN = "try-again"
 
         private const val RECENT_DAYS = 14
         private const val CHUNK = 100

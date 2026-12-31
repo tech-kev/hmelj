@@ -276,16 +276,19 @@ class AccountSyncTest {
         server.folder("INBOX", specialUse = "\\Inbox")
         server.folder("[Gmail]/Alle Nachrichten", specialUse = "\\All")
         server.folder("[Gmail]/Markiert", rows = "none", specialUse = "\\Flagged")
+        server.folder("[Gmail]/Wichtig", rows = "none", specialUse = "\\Important")
         server.folder("Projekte", rows = "none")
         val all = "[Gmail]/Alle Nachrichten"
         server.put(Row("INBOX", 1, "m1", "Eins"))
-        server.put(Row(all, 11, "m1", "Eins", labels = listOf("\\Inbox", "\\Starred", "Projekte")))
-        server.put(Row(all, 12, "m2", "Zwei", labels = listOf("Projekte", "Später angelegt")))
+        server.put(Row(all, 11, "m1", "Eins", labels = listOf("\\Inbox", "\\Important", "Projekte"), flagged = true))
+        server.put(Row(all, 12, "m2", "Zwei", labels = listOf("\\Starred", "Projekte", "Später angelegt")))
         sync()
         suspend fun inFolder(path: String) = db.folders().ofAccount("K").single { it.path == path }.let { f -> db.mails().addressesIn(f.id).map { db.mails().byId(it.mailId)!!.subject }.toSet() }
         assertEquals(1, db.mails().byMessageId("K", "m1").size)
         assertEquals(setOf("Eins", "Zwei"), inFolder("Projekte"))
+        // Es zählt der Stern der Mail, nicht das Label „Starred“.
         assertEquals(setOf("Eins"), inFolder("[Gmail]/Markiert"))
+        assertEquals(setOf("Eins"), inFolder("[Gmail]/Wichtig"))
         assertEquals(setOf("Zwei"), inFolder("Später angelegt"))
 
         // Label weg, Labels unbekannt, Mail weg.
@@ -300,6 +303,24 @@ class AccountSyncTest {
         server.remove(all, 12)
         sync()
         assertEquals(emptySet<String>(), inFolder("Projekte"))
+    }
+
+    @Test
+    fun `Ein Ordner, der bisher nur ein Label war, wird nachgeholt`() = runBlocking {
+        fresh(AccountKind.GMAIL)
+        server.folder("Alle", specialUse = "\\All")
+        server.folder("Projekte", rows = "none")
+        server.put(Row("Alle", 1, "m1", "Eins", labels = listOf("Projekte")))
+        server.put(Row("Alle", 2, "m2", "Zwei", labels = listOf("Projekte")))
+        sync()
+        // Seine Zeilen stehen nicht im Protokoll. „Zwei“ gehört nicht mehr dazu.
+        server.folders["Projekte"]!!.rows = "complete"
+        server.mails["Projekte" to 7] = Row("Projekte", 7, "m1", "Eins")
+        server.changed("Projekte")
+        assertEquals(SyncOutcome.DONE, sync())
+        val folder = db.folders().ofAccount("K").single { it.path == "Projekte" }
+        assertEquals(listOf("7"), db.mails().addressesIn(folder.id).map { it.uid })
+        assertEquals(1, db.mails().byMessageId("K", "m1").size)
     }
 
     private companion object {

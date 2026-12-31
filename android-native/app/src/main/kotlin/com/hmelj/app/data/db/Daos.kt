@@ -137,10 +137,6 @@ interface MailDao {
     @Query("DELETE FROM mail_address WHERE folderId = :folderId AND mailId = :mailId")
     suspend fun deleteAddress(folderId: Long, mailId: Long)
 
-    /** Der Server weiß die Labels gerade nicht: Die bekannten gelten weiter. */
-    @Query("UPDATE mail_address SET confirmed = 1 WHERE mailId = :mailId AND uid IS NULL AND confirmed = 0")
-    suspend fun confirmLabels(mailId: Long)
-
     @Query(
         "DELETE FROM mail_address WHERE mailId = :mailId AND uid IS NULL AND NOT EXISTS (SELECT 1 FROM mail_address a " +
             "JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND a.uid IS NOT NULL AND f.role = 'all')",

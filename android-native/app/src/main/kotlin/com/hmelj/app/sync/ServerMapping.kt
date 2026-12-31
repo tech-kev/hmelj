@@ -124,13 +124,10 @@ fun assignRoles(boxesJson: String, folders: Collection<FolderEntity>): Map<Strin
     return roles
 }
 
-/** Der Ordner zu einem Gmail-Label. Gmails eigene beginnen mit `\`, alle anderen heißen wie ihr Ordner. */
-fun folderOfLabel(label: String, folders: Map<String, FolderEntity>): FolderEntity? {
-    if (!label.startsWith("\\")) return folders[label]
-    if (label.equals("\\Inbox", ignoreCase = true)) return folders.values.firstOrNull { it.role == FolderRole.INBOX }
-    val use = GMAIL_LABELS[label.lowercase()] ?: return null
-    return folders.values.firstOrNull { it.specialUse.equals(use, ignoreCase = true) }
-}
+/** Der Ordner zu einem Gmail-Label. Eigene heißen genau wie ihr Ordner. Von Gmails Labels zählt nur
+ *  „Wichtig“: Posteingang, Gesendet und Entwürfe haben eigene Zeilen, „Markiert“ folgt dem Stern. */
+fun folderOfLabel(label: String, folders: Map<String, FolderEntity>): FolderEntity? =
+    if (label == "\\Important") folders.values.firstOrNull { it.specialUse == label } else folders[label]
 
 /** Wie folderLabel im Web: Der Posteingang und englische Standardnamen werden übersetzt, eigene Namen bleiben. */
 fun folderName(path: String, name: String, specialUse: String?): String {
@@ -144,10 +141,6 @@ private val SPECIAL_USE = listOf(
     FolderRole.ARCHIVE to "\\Archive", FolderRole.ALL to "\\All", FolderRole.FLAGGED to "\\Flagged", FolderRole.IMPORTANT to "\\Important",
 )
 private val SWITCHABLE = setOf(FolderRole.SPAM, FolderRole.ARCHIVE)
-
-private val GMAIL_LABELS = mapOf(
-    "\\sent" to "\\Sent", "\\draft" to "\\Drafts", "\\drafts" to "\\Drafts", "\\starred" to "\\Flagged", "\\important" to "\\Important",
-)
 
 private val DEFAULT_NAMES = mapOf(
     "\\Drafts" to ("Entwürfe" to Regex("drafts?", RegexOption.IGNORE_CASE)),

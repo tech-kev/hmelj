@@ -120,6 +120,15 @@ class ContentLoaderTest {
     }
 
     @Test
+    fun `Ist nur der Mailserver weg, gilt kein Text als unladbar`() = runBlocking {
+        server.fault = { MockResponse(code = 503, body = """{"error":"x","code":"try-again"}""") }
+        repeat(6) { assertEquals(LoadOutcome.OFFLINE, loader().loadAll()) }
+        server.fault = { null }
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(0, status().missing)
+    }
+
+    @Test
     fun `Umfang je Konto`() = runBlocking {
         db.accounts().setOfflineScope("K", OfflineScope.YEAR)
         assertEquals(4, status().total)

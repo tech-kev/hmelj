@@ -24,7 +24,7 @@ import mockwebserver3.SocketEffect
  * ein Protokoll mit fortlaufenden Nummern, dazu der heutige Stand jeder Zeile.
  */
 class FakeServer : Dispatcher() {
-    data class Row(val folder: String, val uid: Int, val messageId: String, val subject: String, val seen: Boolean = true, val date: Long = uid.toLong(), val labels: List<String>? = null)
+    data class Row(val folder: String, val uid: Int, val messageId: String, val subject: String, val seen: Boolean = true, val date: Long = uid.toLong(), val labels: List<String>? = null, val flagged: Boolean = false)
 
     class Folder(var rows: String = "complete", val specialUse: String? = null, val order: Int)
 
@@ -217,7 +217,7 @@ class FakeServer : Dispatcher() {
 
     private fun rowOf(row: Row) = buildJsonObject {
         put("folder", row.folder); put("uid", row.uid); put("messageId", row.messageId); put("subject", row.subject); put("size", 100)
-        put("seen", row.seen); put("date", java.time.Instant.ofEpochMilli(row.date).toString()); put("preview", null as String?)
+        put("seen", row.seen); put("flagged", row.flagged); put("date", java.time.Instant.ofEpochMilli(row.date).toString()); put("preview", null as String?)
         put("from", buildJsonObject { put("name", "Nora"); put("address", "nora@post.example") })
         row.labels?.let { put("labels", JsonArray(it.map(::JsonPrimitive))) }
     }

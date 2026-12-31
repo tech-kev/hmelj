@@ -102,8 +102,12 @@ class ChangeApplier(private val db: HmeljDatabase) {
         // Zeilen können ihrem Ordner vorausgehen, deshalb neue Ordner zuerst anlegen.
         for (folder in batch.folders) {
             val old = folders[folder.path]
+            // Neu, oder bisher nur eine andere Ansicht: Seine Zeilen stehen dann vielleicht in keiner Änderung.
+            val unseen = old == null || old.rows == FolderRows.NONE
             // Beim ersten Bezug (ohne Stand) werden ohnehin alle Ordner geholt.
-            val fetch = old?.fetchRows ?: (batch.cursor != null && folder.rows == FolderRows.COMPLETE)
+            val fetch = old?.fetchRows == true || (unseen && batch.cursor != null && folder.rows == FolderRows.COMPLETE)
+            // Was bisher über Labels hier lag, müssen die eigenen Zeilen erst bestätigen.
+            if (old?.rows == FolderRows.NONE && folder.rows != FolderRows.NONE) db.mails().unconfirm(old.id)
             folders[folder.path] = put(account, folder.copy(role = old?.role ?: folder.role, fetchRows = fetch), old)
         }
         if (batch.folders.isNotEmpty()) updateRoles(account, folders)
@@ -260,18 +264,24 @@ class ChangeApplier(private val db: HmeljDatabase) {
         }
         val address = MailAddressEntity(folder.id, mailId, remote.uid, confirmed = true, flags, new.date, new.threadKey)
         if (address != place) mails.upsertAddress(address)
-        if (folder.role == FolderRole.ALL) putLabels(account, mailId, remote.labels, address, folders)
+        if (folder.role == FolderRole.ALL) putLabels(account, mailId, remote, address, folders)
     }
 
-    /** Gmail: Ordner ohne eigene Zeilen (`rows: none`) sind nur Labels der Mails unter „Alle Nachrichten“. */
-    private suspend fun putLabels(account: AccountEntity, mailId: Long, labels: List<String>?, own: MailAddressEntity, folders: MutableMap<String, FolderEntity>) {
+    /**
+     * Gmail: Ordner ohne eigene Zeilen (`rows: none`) zeigen nur Mails aus „Alle Nachrichten“,
+     * nach ihren Labels. „Markiert“ folgt dem Stern der Zeile, denn sein Label hinkt hinterher.
+     */
+    private suspend fun putLabels(account: AccountEntity, mailId: Long, remote: RemoteMail, own: MailAddressEntity, folders: MutableMap<String, FolderEntity>) {
         val mails = db.mails()
-        if (labels == null) return mails.confirmLabels(mailId)
-        val wanted = labels.mapNotNull { label ->
+        val known = mails.addressesOf(mailId).filter { it.folderId != own.folderId }.associateBy { it.folderId }
+        val flagged = folders.values.firstOrNull { it.role == FolderRole.FLAGGED && it.rows == FolderRows.NONE }
+        val wanted = remote.labels?.mapNotNull { label ->
             folderOfLabel(label, folders)
                 ?: if (label.startsWith("\\")) null else unknownFolder(account, label, fetch = false, rows = FolderRows.NONE).also { folders[it.path] = it }
-        }.filter { it.rows == FolderRows.NONE }.mapTo(HashSet()) { it.id }
-        val known = mails.addressesOf(mailId).filter { it.folderId != own.folderId }.associateBy { it.folderId }
+        }?.filter { it.rows == FolderRows.NONE }?.mapTo(HashSet()) { it.id }
+            // Der Server weiß die Labels gerade nicht: Die bekannten gelten weiter.
+            ?: known.values.filter { it.uid == null }.mapTo(HashSet()) { it.folderId }
+        if (flagged != null) if (remote.flagged) wanted += flagged.id else wanted -= flagged.id
         for (place in known.values) if (place.uid == null && place.folderId !in wanted) mails.deleteAddress(place.folderId, mailId)
         for (id in wanted) {
             val label = MailAddressEntity(id, mailId, uid = null, confirmed = true, own.flags, own.date, own.threadKey)
