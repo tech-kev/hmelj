@@ -14,10 +14,11 @@ await run(async () => {
   /** Beendet hmelj, während es die Datei der Warteschlange schreibt. */
   const dieWriting = async (m) => {
     const files = queueDir();
+    const before = new Set(fs.readdirSync(files)); // auch Reste früherer Abbrüche
     let over = false;
     const sending = send(m).catch(() => null).then((x) => { over = true; return x; });
     while (!over) {
-      const now = fs.readdirSync(files);
+      const now = fs.readdirSync(files).filter((f) => !before.has(f));
       if (now.some((f) => f.endsWith('.tmp'))) { t.app.child.kill('SIGKILL'); break; }
       if (now.some((f) => f.endsWith('.json'))) break;
       await new Promise((r) => setImmediate(r));
