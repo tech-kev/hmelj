@@ -74,7 +74,7 @@ export function startMockEws({ user = 'chef', tls = null } = {}) {
       const cond = /<m:Restriction>([\s\S]*)<\/m:Restriction>/.exec(xml)?.[1] || '';
       if (/message:IsRead/.test(cond)) l = l.filter((i) => !i.read);
       if (/0x1090/.test(cond)) l = l.filter((i) => i.flag === 'Flagged');
-      const words = [...cond.matchAll(/<t:Contains[\s\S]*?<t:Constant Value="([^"]*)"/g)].map((m) => m[1].toLowerCase());
+      const words = [...cond.matchAll(/<t:Contains[\s\S]*?<t:Constant Value="([^"]*)"/g)].map((m) => m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').toLowerCase());
       if (words.length) l = l.filter((i) => words.some((w) => i.raw.toLowerCase().includes(w)));
       l.sort((a, b) => (a.date < b.date ? 1 : -1));
       const v = r.IndexedPageItemView || {}; const from = Number(v['@_Offset'] || 0); const page = l.slice(from, from + Number(v['@_MaxEntriesReturned'] || 1000));
@@ -86,6 +86,7 @@ export function startMockEws({ user = 'chef', tls = null } = {}) {
     CopyItem: (r) => reply('CopyItem', touch(r.ItemIds.ItemId, (i) => { addItem(folderOf(r.ToFolderId), i.raw, { read: i.read, flag: i.flag, date: i.date }); return ''; })),
     DeleteItem: (r) => reply('DeleteItem', touch(r.ItemIds.ItemId, (i) => { items.delete(i.id); return ''; })),
     CreateItem: (r) => { const raw = Buffer.from(String(r.Items.Message.MimeContent), 'base64').toString('utf8'); if (r['@_MessageDisposition'] !== 'SaveOnly') state.sent.push({ raw, to: r.Items.Message.ToRecipients }); const id = addItem(folderOf(r.SavedItemFolderId) || ids.sent, raw, { read: r.Items.Message.IsRead !== 'false' }); return reply('CreateItem', [`<m:Items><t:Message><t:ItemId Id="${esc(id)}" ChangeKey="1"/></t:Message></m:Items>`]); },
+    CreateFolder: (r, xml) => { const id = addFolder(/<t:DisplayName>([^<]*)</.exec(xml)[1], folders.has(folderOf(r.ParentFolderId)) ? folderOf(r.ParentFolderId) : 'root'); return reply('CreateFolder', [`<m:Folders><t:Folder><t:FolderId Id="${esc(id)}" ChangeKey="1"/></t:Folder></m:Folders>`]); },
     Subscribe: () => reply('Subscribe', ['<m:SubscriptionId>S1</m:SubscriptionId><m:Watermark>1</m:Watermark>']),
     GetEvents: () => reply('GetEvents', ['<m:Notification><t:StatusEvent><t:Watermark>1</t:Watermark></t:StatusEvent></m:Notification>']),
     GetUserOofSettings: () => `<m:GetUserOofSettingsResponse><m:ResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode></m:ResponseMessage><t:OofSettings><t:OofState>${state.oof.state}</t:OofState><t:Duration><t:StartTime>${state.oof.start}</t:StartTime><t:EndTime>${state.oof.end}</t:EndTime></t:Duration><t:InternalReply><t:Message>${esc(state.oof.html)}</t:Message></t:InternalReply><t:ExternalReply><t:Message>${esc(state.oof.html)}</t:Message></t:ExternalReply></t:OofSettings></m:GetUserOofSettingsResponse>`,

@@ -305,7 +305,7 @@ async function pass(ctx, open, single) {
       catch (e) {
         if (!refused(e)) throw e;
         if (rec.step) await settle(ctx);
-        if (!item.m.status && !item.m.stage) failed(item.m, 'refused', e.message);
+        if (!item.m.status && !item.m.stage) failed(item.m, 'refused', e.message, place(item.here));
       }
     }
   }

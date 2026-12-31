@@ -18,7 +18,7 @@ const ok = (c, m, e = '') => { if (c) { pass++; console.log('  ✓ ' + m); } els
 const same = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m, `erwartet ${JSON.stringify(b)}, bekommen ${JSON.stringify(a)}`);
 const until = async (fn, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const r = await fn(); if (r) return r; } return null; };
 const uuid = () => crypto.randomUUID();
-const HOUR = 3600e3;
+const HOUR = 3600e3, DAY = 24 * HOUR;
 
 const USER = 'me@test.local', PASS = 'geheim';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-actions-'));
@@ -62,9 +62,9 @@ function tap(server, isChange) {
 const flagsOf = (seen, flagged) => `${seen ? 'S' : ''}${flagged ? 'F' : ''}`;
 let n = 0;
 const rfc = (subject, id = `Mail-${++n}@Test.local`) => [
-  'From: Absender <a@b.example>', `To: ${USER}`, `Subject: ${subject}`, `Date: ${new Date(Date.now() - HOUR).toUTCString()}`, `Message-ID: <${id}>`,
+  'From: Absender <a@b.example>', `To: ${USER}`, `Subject: ${/^[ -~]*$/.test(subject) ? subject : `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`}`, `Date: ${new Date(Date.now() - HOUR).toUTCString()}`, `Message-ID: <${id}>`,
   'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', 'Hallo', ''].join('\r\n');
-const subjectOf = (raw) => /^Subject: (.*)$/m.exec(String(raw))[1].trim();
+const subjectOf = (raw) => /^Subject: (.*)$/m.exec(String(raw))[1].trim().replace(/^=\?utf-8\?B\?(.*)\?=$/, (m, b) => Buffer.from(b, 'base64').toString());
 
 const BACKENDS = {
   async imap() {
@@ -88,6 +88,10 @@ const BACKENDS = {
         if (f === 'slow') await sleep(500);
         return real(conn, parsed, data, cb);
       });
+    }
+    for (const command of ['LOGIN', 'AUTHENTICATE PLAIN', 'SELECT', 'EXAMINE', 'LIST', 'NOOP', 'UID FETCH', 'UID SEARCH']) {
+      const real = server.getCommandHandler(command);
+      if (real) server.setCommandHandler(command, (conn, ...rest) => { if (!offline) return real(conn, ...rest); conn.socket?.destroy(); });
     }
     return {
       input: {
@@ -193,6 +197,7 @@ try {
       return right;
     };
 
+    const sleeping = async () => (await call('GET', '/api/snoozed')).filter((x) => x.accountId === acc.id);
     console.log('jede Art von Aktion, und ihre Rücknahme');
     let m = await fresh('Eins');
     let a = await act('flags', [m], { add: ['\\Seen', '\\Flagged'] });
@@ -237,21 +242,21 @@ try {
 
     const wakeAt = Date.now() + 2 * HOUR;
     a = await act('snooze', [m], { wakeAt });
-    const asleep = await call('GET', '/api/snoozed');
+    const asleep = await sleeping();
     ok(states(a)[0] === 'done' && asleep.length === 1 && asleep[0].id === a.mails[0].snoozeId && asleep[0].wakeAt === wakeAt && !box.see('Eins')[0].startsWith('INBOX:'), 'zurückgestellt, und die Antwort nennt den Eintrag', JSON.stringify([a, asleep]));
     const slept = box.see('Eins');
     b = await act('resnooze', [{ snoozeId: a.mails[0].snoozeId }], { wakeAt: wakeAt + HOUR });
-    same([states(b), (await call('GET', '/api/snoozed'))[0].wakeAt], [['done'], wakeAt + HOUR], 'andere Zeit');
+    same([states(b), (await sleeping())[0].wakeAt], [['done'], wakeAt + HOUR], 'andere Zeit');
     await undo(b);
-    same((await call('GET', '/api/snoozed'))[0].wakeAt, wakeAt, 'doch die alte');
+    same((await sleeping())[0].wakeAt, wakeAt, 'doch die alte');
     b = await act('wake', [{ snoozeId: a.mails[0].snoozeId }]);
-    same([states(b), box.see('Eins'), (await call('GET', '/api/snoozed')).length], [['done'], ['INBOX:'], 0], 'zurückgeholt');
+    same([states(b), box.see('Eins'), (await sleeping()).length], [['done'], ['INBOX:'], 0], 'zurückgeholt');
     ok(await pointsRight(b, 'Eins', 'INBOX'), 'mit ihrer Adresse');
     same(states(await act('wake', [{ snoozeId: a.mails[0].snoozeId }])), ['already'], 'schon zurück');
     b = await undo(b);
-    same([box.see('Eins'), (await call('GET', '/api/snoozed'))[0]?.id], [slept, a.mails[0].snoozeId], 'das Zurückholen zurückgenommen: sie schläft wieder, unter demselben Eintrag');
+    same([box.see('Eins'), (await sleeping())[0]?.id], [slept, a.mails[0].snoozeId], 'das Zurückholen zurückgenommen: sie schläft wieder, unter demselben Eintrag');
     b = await undo(a);
-    same([states(b), box.see('Eins'), (await call('GET', '/api/snoozed')).length], [['done'], ['INBOX:'], 0], 'das Zurückstellen zurückgenommen');
+    same([states(b), box.see('Eins'), (await sleeping()).length], [['done'], ['INBOX:'], 0], 'das Zurückstellen zurückgenommen');
 
     console.log('„Wieder da“');
     m = await fresh('Wieder');
@@ -302,30 +307,30 @@ try {
         const wanted = kind === 'delete' ? box.see(subject)[0]?.startsWith(where) : box.see(subject)[0] === where;
         ok(r.status === 200 && box.see(subject).length === 1 && box.see(`${subject} 2`).length === 1 && wanted && states(r.body).every((s) => s === 'done'), `${kind}: beide genau einmal, am richtigen Ort`, JSON.stringify([r, box.see(subject), box.see(`${subject} 2`)]));
         if (kind !== 'delete' && kind !== 'flags') ok(await pointsRight(r.body, subject, where.slice(0, where.indexOf(':'))), `${kind}: mit der richtigen Adresse`, JSON.stringify(r.body.mails));
-        if (kind === 'snooze') ok((await call('GET', '/api/snoozed')).filter((s) => s.subject?.startsWith(subject)).length === 2, 'snooze: ein Eintrag je Mail');
+        if (kind === 'snooze') ok((await sleeping()).filter((s) => s.subject?.startsWith(subject)).length === 2, 'snooze: ein Eintrag je Mail');
         const u = await undo(r.body);
         same([states(u), box.see(subject), box.see(`${subject} 2`)], [['done', 'done'], ['INBOX:'], ['INBOX:']], `${kind}: und die Rücknahme stellt alles wieder her`);
       }
     }
-    same((await call('GET', '/api/snoozed')).length, 0, 'nichts schläft mehr');
+    same((await sleeping()).length, 0, 'nichts schläft mehr');
 
     console.log('auch die Rücknahme und das Zurückholen überstehen es');
-    m = await fresh('Zurück');
+    m = await fresh('Retour');
     a = await act('refile', [m], { box: 'junk' });
     let req = { id: uuid(), kind: 'undo', of: a.id, at: Date.now() };
     fault = 'kill-after';
     ok(await raw(req).catch(() => null) === null, 'die Rücknahme bricht ab');
     await kill(); await boot(); await login();
     b = await raw(req);
-    same([b.body.mails.map((x) => x.status), box.see('Zurück')], [['done'], ['INBOX:']], 'und ist einmal geschehen');
+    same([b.body.mails.map((x) => x.status), box.see('Retour')], [['done'], ['INBOX:']], 'und ist einmal geschehen');
     a = await act('snooze', [m], { wakeAt });
     req = { id: uuid(), kind: 'wake', mails: [{ snoozeId: a.mails[0].snoozeId }], at: Date.now() };
     fault = 'kill-after';
     await raw(req).catch(() => null);
     await kill(); await boot(); await login();
     b = await raw(req);
-    same([b.body.mails.map((x) => x.status), box.see('Zurück').length, box.see('Zurück')[0].split(':')[0], (await call('GET', '/api/snoozed')).length], [['done'], 1, 'INBOX', 0], 'das Zurückholen auch');
-    ok(await pointsRight(b.body, 'Zurück', 'INBOX'), 'mit der richtigen Adresse', JSON.stringify(b.body));
+    same([b.body.mails.map((x) => x.status), box.see('Retour').length, box.see('Retour')[0].split(':')[0], (await sleeping()).length], [['done'], 1, 'INBOX', 0], 'das Zurückholen auch');
+    ok(await pointsRight(b.body, 'Retour', 'INBOX'), 'mit der richtigen Adresse', JSON.stringify(b.body));
 
     console.log('der Mailserver sagt nein');
     m = await fresh('Nein');
@@ -349,4 +354,157 @@ try {
 console.log(`\n${pass} bestanden, ${fail} fehlgeschlagen`);
 process.exit(fail ? 1 : 0);
 
-async function onlyImap() {}
+/* ---------- was sich nur an einem Mailserver zu prüfen lohnt ---------- */
+
+async function onlyImap({ box, q, acc, raw, act, undo, fresh, states, login, call }) {
+  const { server } = box;
+  const sync = () => call('POST', `/api/sync-now?${q}`);
+  const mark = (path, subject) => server.getMailbox(path).messages.find((m) => subjectOf(m.raw) === subject);
+
+  console.log('\nwas der Server nicht annimmt');
+  const m = await fresh('Prüfung');
+  const bad = async (body, more) => { const r = await raw({ id: uuid(), kind: 'flags', mails: [m], add: ['\\Seen'], ...body }, more); return [r.status, r.body.code].filter((x) => x !== undefined); };
+  for (const [what, body] of [
+    ['ohne Kennung', { id: undefined }], ['mit einer, die keine ist', { id: '../../etc/passwd' }], ['unbekannte Art', { kind: 'constructor' }], ['keine Mails', { mails: [] }],
+    ['mehr als hundert', { mails: Array.from({ length: 101 }, (_, i) => ({ folder: 'INBOX', uid: i + 1 })) }], ['dieselbe Mail doppelt', { mails: [m, m] }], ['eine uid, die keine ist', { mails: [{ folder: 'INBOX', uid: { $gt: 1 } }] }],
+    ['eine andere Markierung', { add: ['\\Deleted'] }], ['setzen und entfernen zugleich', { remove: ['\\Seen'] }], ['nichts zu ändern', { add: [] }], ['kein Ziel', { kind: 'move' }], ['ein anderes Fach', { kind: 'refile', box: 'trash' }],
+    ['Zurückstellen ohne Zeit', { kind: 'snooze' }], ['Zurückstellen bis zu keiner Zeit', { kind: 'snooze', wakeAt: 'morgen' }], ['Rücknahme ohne Kennung', { kind: 'undo' }],
+  ]) same(await bad(body), [400], what);
+  same(await bad({}, { query: 'account=gibt-es-nicht' }), [404, 'account-gone'], 'ein unbekanntes Konto');
+  same((await raw({ id: uuid(), kind: 'flags', mails: [m], add: ['\\Seen'] }, { cookie: '' })).status, 401, 'nicht angemeldet');
+  same(await bad({ at: Date.now() - 31 * DAY }), [410, 'action-expired'], 'älter als 30 Tage und unbekannt');
+  let a = await act('flags', [m], { add: ['\\Seen'] });
+  same(await bad({ id: a.id, add: ['\\Flagged'] }), [409, 'action-conflict'], 'dieselbe Kennung für etwas anderes');
+  same((await raw({ id: a.id, kind: 'flags', mails: [{ ...m, uid: 99999 }], add: ['\\Seen'], at: Date.now() - 40 * DAY })).body, a, 'mit inzwischen anderer Adresse und nach 40 Tagen ist es noch dieselbe');
+  same(box.see('Prüfung'), ['INBOX:S'], 'geändert hat das alles nichts');
+
+  console.log('\ndie Rücknahme überholt die Aktion');
+  const late = uuid(), n1 = await fresh('Überholt');
+  a = await raw({ id: uuid(), kind: 'undo', of: late });
+  same([a.status, a.body.cancelled, a.body.mails], [200, true, []], 'eine unbekannte Aktion zurückzunehmen gelingt');
+  a = await raw({ id: late, kind: 'delete', mails: [n1], at: Date.now() });
+  same([a.body.cancelled, states(a.body), box.see('Überholt')], [true, ['cancelled'], ['INBOX:']], 'kommt sie danach doch noch an, geschieht nichts');
+  const both = uuid(), n2 = await fresh('Gleichzeitig');
+  fault = 'slow';
+  const [run, back] = await Promise.all([raw({ id: both, kind: 'move', mails: [n2], target: 'Projekte' }), sleep(50).then(() => raw({ id: uuid(), kind: 'undo', of: both }))]);
+  same([states(run.body), states(back.body), box.see('Gleichzeitig')], [['done'], ['done'], ['INBOX:']], 'läuft sie noch, wartet die Rücknahme');
+
+  console.log('\ndie Mail ist nicht mehr dort');
+  let x = await fresh('Umgezogen');
+  const inbox = server.getMailbox('INBOX'), gone = mark('INBOX', 'Umgezogen');
+  server.appendMessage('Projekte', [], new Date(), String(gone.raw));
+  inbox.messages.splice(inbox.messages.indexOf(gone), 1);
+  await sync(); await call('GET', `/api/messages/Projekte?${q}&live=1`);
+  a = await act('flags', [x], { add: ['\\Flagged'] });
+  same([states(a), a.mails[0].now?.folder, box.see('Umgezogen')], [['done'], 'Projekte', ['Projekte:F']], 'in einem anderen Programm verschoben: dort gefunden');
+  same(states(await act('delete', [{ ...x, uid: 4242, messageId: 'gibt-es-nicht@x' }])), ['gone'], 'gibt es nirgends mehr');
+  x = await fresh('Nummern');
+  const old = { ...x, uid: x.uid };
+  inbox.uidvalidity = 777; inbox.messages.forEach((y) => { y.uid += 500; }); inbox.uidnext += 500;
+  a = await act('refile', [old], { box: 'archive' });
+  same([states(a), box.see('Nummern')], [['done'], ['Archiv:']], 'der Ordner ist neu nummeriert: an der Message-ID gefunden');
+  same(states(await act('delete', [{ ...old, messageId: null }])), ['gone'], 'ohne Message-ID rührt er nichts an, was jetzt diese Nummer hat');
+  await undo(a);
+  await sync();
+
+  console.log('\nendgültig löschen');
+  x = await fresh('Endgültig');
+  a = await act('delete', [x]);
+  a = await act('delete', [{ ...a.mails[0].now, messageId: x.messageId }]);
+  same([states(a), a.mails[0].now, box.see('Endgültig')], [['done'], null, []], 'im Papierkorb gelöscht: weg');
+  const u = await undo(a);
+  same([states(u), u.mails[0].reason], [['failed'], 'deleted-for-good'], 'und das lässt sich nicht zurücknehmen');
+
+  console.log('\nFilter beim Archivieren');
+  await call('PUT', '/api/filters', [{ id: 'r', name: 'r', enabled: true, when: 'archive', match: 'all', accountId: acc.id, rules: [{ field: 'subject', op: 'contains', value: 'Rechnung' }], actions: [{ type: 'move', value: 'Archiv/Rechnungen' }, { type: 'markRead' }] }]);
+  for (const how of [null, 'drop', 'kill-before', 'kill-after']) {
+    const s = `Rechnung ${how || 'einfach'}`, two = [await fresh(s), await fresh(`Hallo ${how || 'einfach'}`)];
+    const req = { id: uuid(), kind: 'refile', mails: two, box: 'archive' };
+    // Der erste Befehl ist die Markierung, erst der zweite verschiebt.
+    if (how) { const now = changes; fault = null; until(() => changes > now, 5000).then(() => { fault = how; }); }
+    let r = await raw(req).catch(() => null);
+    if (how?.startsWith('kill')) { ok(r === null, `${how}: ohne Antwort`); await kill(); await boot(); await login(); r = await raw(req); }
+    fault = null;
+    same([states(r.body), r.body.mails.map((y) => y.now.folder), box.see(s), box.see(two[1] && `Hallo ${how || 'einfach'}`)], [['done', 'done'], ['Archiv/Rechnungen', 'Archiv'], ['Archiv/Rechnungen:S'], ['Archiv:']], `${how || 'ungestört'}: jede in ihrem Ordner, und die Antwort nennt ihn`);
+    await undo(r.body);
+    same([box.see(s), box.see(`Hallo ${how || 'einfach'}`)], [['INBOX:'], ['INBOX:']], 'zurückgenommen, auch die Markierung des Filters');
+  }
+  await call('PUT', '/api/filters', []);
+
+  console.log('\neine von mehreren wird abgelehnt');
+  const three = [await fresh('Drei A'), await fresh('Drei B'), await fresh('Drei C')];
+  const real = server.getCommandHandler('UID MOVE');
+  server.setCommandHandler('UID MOVE', (conn, parsed, data, cb) => {
+    const hit = server.getMessageRange(conn.selectedMailbox, parsed.attributes[0].value, true).some(([, y]) => subjectOf(y.raw) === 'Drei B');
+    if (!hit) return real(conn, parsed, data, cb);
+    conn.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'TEXT', value: 'Darf nicht' }] }, 'FAIL', parsed, data); return cb();
+  });
+  a = await act('move', three, { target: 'Projekte' });
+  server.setCommandHandler('UID MOVE', real);
+  same([states(a), a.mails[1].reason, a.mails[1].now?.folder, box.see('Drei B')], [['done', 'failed', 'done'], 'refused', 'INBOX', ['INBOX:']], 'die anderen gehen durch, sie bleibt liegen, mit Grund');
+
+  console.log('\nder Mailserver ist nicht erreichbar');
+  x = await fresh('Später');
+  const wait = { id: uuid(), kind: 'move', mails: [x], target: 'Projekte', at: Date.now() };
+  offline = true;
+  a = await raw(wait);
+  same([a.status, a.body.code], [503, 'try-again'], 'später noch einmal');
+  offline = false;
+  await until(async () => { a = await raw(wait); return a.status === 200; });
+  same([states(a.body), box.see('Später')], [['done'], ['Projekte:']], 'mit derselben Kennung gelingt es dann');
+
+  console.log('\nHmelj bringt nach dem Start selbst zu Ende, was offen war');
+  x = await fresh('Allein');
+  fault = 'kill-after';
+  await raw({ id: uuid(), kind: 'snooze', mails: [x], wakeAt: Date.now() + 5 * HOUR }).catch(() => null);
+  await kill(); await boot(); await login();
+  ok(await until(async () => (await call('GET', '/api/snoozed')).some((s) => s.subject === 'Allein')), 'die App fragt nicht mehr, die Mail schläft trotzdem nicht für immer');
+
+  console.log('\nbeendet zu irgendeinem Zeitpunkt');
+  let wrong = [];
+  for (let i = 0; i < 16; i++) {
+    const s = `Irgendwann ${i}`, two = [await fresh(s), await fresh(`${s} b`)];
+    const [kind, more, where] = [['snooze', { wakeAt: Date.now() + 6 * HOUR }, 'Snoozed:'], ['refile', { box: 'junk' }, 'Junk:'], ['delete', {}, 'Trash:S']][i % 3];
+    const req = { id: uuid(), kind, mails: two, ...more };
+    const sent = raw(req).catch(() => null);
+    await sleep(i * 6);
+    await kill(); await sent; await boot(); await login();
+    const r = await raw(req);
+    const entries = (await call('GET', '/api/snoozed')).filter((y) => y.subject.startsWith(s)).length;
+    if (r.status !== 200 || !states(r.body).every((y) => y === 'done') || box.see(s).join() !== where || box.see(`${s} b`).join() !== where || entries !== (kind === 'snooze' ? 2 : 0)) wrong.push([i, kind, r, box.see(s), box.see(`${s} b`), entries]);
+  }
+  same(wrong, [], 'sechzehnmal nach 0 bis 90 ms: immer genau einmal, mit vollständigem Eintrag');
+
+  console.log('\nein Mailserver ohne MOVE');
+  const plain = await startImap({ user: USER, pass: PASS });
+  servers.push({ close: () => plain.close() });
+  delete plain.server.capabilities.MOVE; delete plain.server.commandHandlers['UID MOVE'];
+  const acc2 = await call('POST', '/api/accounts', { ...box.input, label: 'ohne', senderName: 'Ich', archiveFolder: '', junkFolder: '', imap: { ...box.input.imap, port: plain.port } });
+  const store = plain.server.getCommandHandler('UID STORE'), q2 = { query: `account=${acc2.id}` };
+  for (const when of ['nach dem Kopieren', 'ungestört']) {
+    plain.server.appendMessage('INBOX', [], new Date(), rfc(`Kopie ${when}`));
+    await call('POST', `/api/sync-now?account=${acc2.id}`);
+    const uid = plain.server.getMailbox('INBOX').messages.find((y) => subjectOf(y.raw) === `Kopie ${when}`).uid;
+    if (when !== 'ungestört') plain.server.setCommandHandler('UID STORE', async (conn) => { plain.server.setCommandHandler('UID STORE', store); await kill(); conn.socket?.destroy(); });
+    const req = { id: uuid(), kind: 'move', mails: [{ folder: 'INBOX', uid }], target: 'Trash' };
+    let r = await raw(req, q2).catch(() => null);
+    if (when !== 'ungestört') { ok(r === null, 'beendet zwischen Kopieren und Löschen'); await kill(); await boot(); await login(); r = await raw(req, q2); }
+    const copies = (f) => plain.server.getMailbox(f).messages.filter((y) => subjectOf(y.raw) === `Kopie ${when}` && !y.flags.includes('\\Deleted')).length;
+    same([states(r.body), copies('INBOX'), copies('Trash')], [['done'], 0, 1], `${when}: einmal am Ziel, nicht mehr im alten Ordner`);
+  }
+
+  console.log('\ngeteiltes Konto');
+  const guest = api(app.base);
+  await guest('POST', '/api/signup', { username: 'gast', password: 'ein-passwort' });
+  x = await fresh('Geteilt');
+  const mine = { id: uuid(), kind: 'move', mails: [x], target: 'Projekte' };
+  same((await raw(mine, { cookie: guest.cookie() })).status, 404, 'ohne Freigabe nichts');
+  await call('POST', `/api/accounts/${acc.id}/share`, { username: 'gast' });
+  a = await raw(mine, { cookie: guest.cookie() });
+  same([a.status, box.see('Geteilt')], [200, ['Projekte:']], 'mit Freigabe geht es');
+  same((await raw({ id: uuid(), kind: 'undo', of: mine.id })).body.cancelled, true, 'die Kennung gehört dem Gast: Für den Eigentümer ist sie unbekannt');
+  same(box.see('Geteilt'), ['Projekte:'], 'und er kann sie so nicht zurücknehmen');
+  const gid = (await call('GET', '/api/admin/users')).find((y) => y.username === 'gast').id;
+  await call('DELETE', `/api/accounts/${acc.id}/share/${gid}`);
+  same([(await raw(mine, { cookie: guest.cookie() })).body.code, (await raw({ id: uuid(), kind: 'undo', of: mine.id }, { cookie: guest.cookie() })).body.code, box.see('Geteilt')], ['account-gone', 'account-gone', ['Projekte:']], 'entzogen: weder das Ergebnis noch die Rücknahme');
+}
