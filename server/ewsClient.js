@@ -1751,6 +1751,27 @@ export async function getEnvelopes(path, uids) {
   return answers.flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
 }
 
+/** imapClient.js#uidsWithMessageId's contract. */
+export async function uidsWithMessageId(path, messageId) {
+  const acc = currentAccount();
+  const { id } = await resolveFolderId(path);
+  // Contains rather than IsEqualTo: only that one can be told to ignore case, and
+  // the ids Hmelj compares by are in lower case.
+  const xml = await soapRequest(acc.ews, 'FindItem', `<m:FindItem Traversal="Shallow">
+    <m:ItemShape>
+      <t:BaseShape>IdOnly</t:BaseShape>
+      <t:AdditionalProperties><t:FieldURI FieldURI="message:InternetMessageId"/></t:AdditionalProperties>
+    </m:ItemShape>
+    <m:IndexedPageItemView MaxEntriesReturned="25" Offset="0" BasePoint="Beginning"/>
+    <m:Restriction><t:Contains ContainmentMode="FullString" ContainmentComparison="IgnoreCase"><t:FieldURI FieldURI="message:InternetMessageId"/><t:Constant Value="${escXml(`<${messageId}>`)}"/></t:Contains></m:Restriction>
+    <m:ParentFolderIds><t:FolderId Id="${escXml(id)}"/></m:ParentFolderIds>
+  </m:FindItem>`);
+  const msg = asArray(xmlParser.parse(xml)?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
+  checkResponseCode(msg, 'FindItem');
+  return itemsOf(msg?.RootFolder?.Items).filter((it) => normalizeId(it.InternetMessageId) === messageId)
+    .map((it) => it.ItemId?.['@_Id']).filter(Boolean);
+}
+
 /** Neither Move nor Copy nor Delete need a ChangeKey — that's only for
  * UpdateItem's "which version am I editing" optimistic-concurrency check;
  * relocating or removing an object has no equivalent ambiguity. */

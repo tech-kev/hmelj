@@ -100,6 +100,9 @@ import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as mailIndex from './mailIndex.js';
 import * as appSync from './appSync.js';
+import * as appActions from './appActions.js';
+import { sendJson } from './gzip.js';
+import { sweepLoop } from './ledger.js';
 import * as archiveSuggestions from './archiveSuggestions.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
@@ -5225,7 +5228,7 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
     // nothing at all teaches the client nothing and it would simply ask again.
     if (Date.now() > deadline) break;
   }
-  res.json({ messages, gone, failed });
+  await sendJson(req, res, { messages, gone, failed });
 }));
 
 /**
@@ -5256,11 +5259,35 @@ app.post('/api/messages/:folder/rows', wrap(async (req, res) => {
 /** What an app that keeps every message of an account on the device asks for: the
  *  folders, all rows once, and from then on only what has changed. See server/appSync.js. */
 app.get('/api/changes', wrap(async (req, res) => {
-  res.json(await appSync.changes({ since: req.query.since, limit: req.query.limit }, { folderView, shortenSubjects }));
+  await sendJson(req, res, await appSync.changes({ since: req.query.since, limit: req.query.limit }, { folderView, shortenSubjects }));
 }));
 app.post('/api/changes/rows', wrap(async (req, res) => {
-  res.json(await appSync.rows(req.body || {}, { shortenSubjects }));
+  await sendJson(req, res, await appSync.rows(req.body || {}, { shortenSubjects }));
 }));
+
+/** What the app did while it was offline, each thing exactly once (server/appActions.js).
+ *  "Later" is not an error of this server: no entry in anybody's log. */
+app.post('/api/actions', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await appActions.perform(req.body)); }
+  catch (e) {
+    if (!e.later) throw e;
+    log.info(`Action ${String(req.body?.id).slice(0, 8)} has to be tried again: ${e.message}`);
+    res.status(503).json({ error: e.message, code: 'try-again' });
+  }
+}));
+appActions.setHooks({
+  flags: flagsAndMirror, mirrorFlags, move: moveAndMirror, mirrorMove, remove: deleteAndMirror, mirrorDelete,
+  boxFolder: refileFolderFor, snoozeFolder: ensureSnoozeFolder,
+  addReminder: addSnoozeReminderEvent, dropReminder: dropSnoozeCalendarEvent,
+  wakeMove: (rec) => {
+    const owner = listUsers().find((u) => u.username === rec.ownerUsername);
+    if (!owner) throw Object.assign(new Error('The owner of that mailbox no longer exists'), { status: 410 });
+    const { viewerKey } = currentUser();
+    return runAsAccount({ id: owner.id, username: owner.username }, rec.accountId,
+      () => snoozeWakeMove(viewerKey, rec, { markUnread: false }), { purpose: 'snooze' });
+  },
+});
 
 /** The address that identifies "this newsletter" — see store.getUnsubscribes. */
 function senderKeyOf(msg) {
@@ -5795,16 +5822,13 @@ async function whereIsNow(folder, uid, messageId) {
 // making writes look reverted/ignored in the UI even though they landed on
 // the server. The poller remains authoritative for drift from OTHER clients
 // (Roundcube, phone apps, etc.) — this is only for writes made through here.
-app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
-  let folder = decodeURIComponent(req.params.folder);
-  const { add = [], remove = [] } = req.body;
-  let { uids } = req.body;
-  if (req.body.messageId) {
-    const at = await whereIsNow(folder, uids?.[0], req.body.messageId);
-    if (!at) return res.json({ ok: true, gone: true });
-    folder = at.folder; uids = [at.uid];
-  }
+async function flagsAndMirror(folder, uids, { add = [], remove = [] }) {
   const result = await imap.setFlags(folder, uids, { add, remove });
+  mirrorFlags(folder, uids, { add, remove });
+  return result;
+}
+/** What setFlags has done, in the cache. */
+function mirrorFlags(folder, uids, { add = [], remove = [] }) {
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     // Before anything else: this folder now has a change of OURS in it, which
@@ -5823,6 +5847,18 @@ app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
     const fixed = cache.reconcileFolderCounts(uKey, acctId, folder);
     if (fixed) log.debug(`Unread counter for ${folder} disagreed with the cached rows (${fixed.from} → ${fixed.to}) — corrected`);
   }
+}
+
+app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
+  let folder = decodeURIComponent(req.params.folder);
+  const { add = [], remove = [] } = req.body;
+  let { uids } = req.body;
+  if (req.body.messageId) {
+    const at = await whereIsNow(folder, uids?.[0], req.body.messageId);
+    if (!at) return res.json({ ok: true, gone: true });
+    folder = at.folder; uids = [at.uid];
+  }
+  const result = await flagsAndMirror(folder, uids, { add, remove });
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId()); // tells this user's (and every shared-account grantee's) other open tabs/devices to reconcile now, instead of waiting on their own next poll
   res.json(result);
 }));
@@ -5865,6 +5901,11 @@ function noteDraftsDiscarded(folder, uids) {
 
 async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
   const result = await imap.moveMessages(folder, uids, target);
+  await mirrorMove(folder, uids, target, result, { filed });
+  return result;
+}
+/** What a move has done, in everything Hmelj keeps about the two folders. */
+async function mirrorMove(folder, uids, target, result, { filed = false } = {}) {
   if (filed) noteFiled(target, result?.uidMap);
   if (target === accounts.getAccount(currentUserAccountId())?.trashFolder) noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
@@ -5885,7 +5926,6 @@ async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
       await sync.syncFolderNow(uKey, accounts.currentAccount(), target);
     } catch (e) { log.warn(`Could not sync destination folder "${target}" after move:`, e.message); }
   }
-  return result;
 }
 
 app.post('/api/messages/:folder/move', wrap(async (req, res) => {
@@ -6375,26 +6415,37 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
   }
   // Which of them were unread, for the undo: deleting may mark them read.
   const unread = config.cacheEnabled ? cache.unseenAmong(currentUser().userKey, currentUserAccountId(), folder, req.body.uids || []) : [];
-  const result = { ...await imap.deleteMessages(folder, req.body.uids), ...(config.cacheEnabled ? { unread } : {}) };
+  const result = { ...await deleteAndMirror(folder, req.body.uids), ...(config.cacheEnabled ? { unread } : {}) };
+  events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
+  res.json(result);
+}));
+
+async function deleteAndMirror(folder, uids) {
+  const result = await imap.deleteMessages(folder, uids);
+  await mirrorDelete(folder, uids, result);
+  return result;
+}
+/** What a delete has done (`action`, see deleteMessages), in everything Hmelj keeps. */
+async function mirrorDelete(folder, uids, result) {
   // Discarding a draft — the composer's own "delete this draft" goes through
   // here — must also retire its "unfinished answer to X" marker, or the message
   // list keeps offering to open something that is gone. Cheap and unconditional
   // rather than guarded on the folder being Drafts: unlinkDraft only matches a
   // uid the table actually holds.
   forgetDraftLink((table) => {
-    for (const uid of req.body.uids || []) draftLinks.unlinkDraft(table, currentUserAccountId(), uid);
+    for (const uid of uids || []) draftLinks.unlinkDraft(table, currentUserAccountId(), uid);
   });
-  noteDraftsDiscarded(folder, req.body.uids);
+  noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
     // A \Deleted-flagged message is still IN the folder (and still unread if
     // it was) — only the "gone from this folder" branch shifts the counts.
-    if (result.action === 'flagged') cache.applyFlags(uKey, acctId, folder, req.body.uids, { add: ['\\Deleted'] });
+    if (result.action === 'flagged') cache.applyFlags(uKey, acctId, folder, uids, { add: ['\\Deleted'] });
     else {
       // moved to trash or expunged — either way, gone from this folder
       mailIndex.soon(acctId, result.destination || accounts.getAccount(acctId)?.trashFolder);
-      const removed = cache.removeMessages(uKey, acctId, folder, req.body.uids);
+      const removed = cache.removeMessages(uKey, acctId, folder, uids);
       // removeMessages measures the delta from the rows it actually holds, and
       // for the Drafts folder it holds none: that folder is never synced
       // (scope.js#EXCLUDED_SPECIAL_USE), so its cached total is maintained by
@@ -6402,13 +6453,11 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
       // draft left the count where it was — "Open drafts (1)" pointing at an
       // empty folder.
       const acc = accounts.getAccount(acctId);
-      if (!removed.totalDelta && folder === acc?.draftsFolder) removed.totalDelta = -(req.body.uids?.length || 0);
-      await settleSourceCounts(uKey, acctId, folder, req.body.uids, removed);
+      if (!removed.totalDelta && folder === acc?.draftsFolder) removed.totalDelta = -(uids?.length || 0);
+      await settleSourceCounts(uKey, acctId, folder, uids, removed);
     }
   }
-  events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
-}));
+}
 
 // ---------- send & drafts ----------
 
@@ -6993,6 +7042,10 @@ scheduledSend.start();
 snooze.setHooks({ wakeMove: snoozeWakeMove });
 returned.setHooks({ isStillThere: returnedIsStillThere });
 snooze.start();
+// What the app had asked for when the server stopped is finished without it
+// having to ask again (server/appActions.js).
+appActions.start().catch((e) => log.warn('Resuming actions of the app failed:', e.message));
+sweepLoop([appActions.results]);
 // Same reasoning again: contact sync writes to DATA_DIR, not to the message
 // cache, so it has nothing to do with whether the cache is on.
 contactSyncRunner.start();

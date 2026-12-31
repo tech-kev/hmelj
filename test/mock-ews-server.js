@@ -115,7 +115,7 @@ export function startMockEws({ user = 'chef', tls = null } = {}) {
   };
   const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-    base: `${tls ? 'https' : 'http'}://127.0.0.1:${server.address().port}/EWS/Exchange.asmx`, state, folders, items, ids, mail,
+    base: `${tls ? 'https' : 'http'}://127.0.0.1:${server.address().port}/EWS/Exchange.asmx`, state, folders, items, ids, mail, server,
     close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }),
   })));
 }

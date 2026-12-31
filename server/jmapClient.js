@@ -731,6 +731,17 @@ export async function getEnvelopes(path, uids, { idsOnly = false } = {}) {
     .map((m) => ({ ...(idsOnly ? { uid: m.id } : toJmapEnvelope(m)), ...(draft ? { draft } : {}), mid: m.id }));
 }
 
+/** imapClient.js#uidsWithMessageId's contract. */
+export async function uidsWithMessageId(path, messageId) {
+  const inMailbox = await resolveFolderId(path);
+  const [, g] = await jcall([
+    ['Email/query', { filter: { operator: 'AND', conditions: [{ inMailbox }, { header: ['Message-ID', messageId] }] }, limit: 25 }, 'q'],
+    ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['id', 'messageId'] }, 'g'],
+  ]);
+  // The filter matches a part of the header; the message has to be that one.
+  return (g.args.list || []).filter((m) => normalizeId((m.messageId || [])[0]) === messageId).map((m) => m.id);
+}
+
 // How many of the newest messages listNewMessages re-reads — the same window,
 // and the same reasoning, as graphClient.js and ewsClient.js.
 const RECENT_WINDOW_SIZE = 50;

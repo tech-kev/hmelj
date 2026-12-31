@@ -109,15 +109,21 @@ export function restore(uKey, ids) {
   return recs.length;
 }
 
+/** Which of these records there are: Map id -> { accountId, done }. */
+export function states(uKey, ids) {
+  return new Map(byIds(uKey, ids).map((r) => [r.id, { accountId: r.accountId, done: !isActive(r) }]));
+}
+
 /** These messages are being snoozed again. Returns when each of them had come
- *  back, by uid, for the Undo of that snooze (index.js, the snooze route). */
-export function takeFor(uKey, accountId, folder, uids) {
+ *  back, by uid, for the Undo of that snooze (index.js, the snooze route).
+ *  `peek` only looks. */
+export function takeFor(uKey, accountId, folder, uids, { peek = false } = {}) {
   const wanted = new Set(uids.map(String));
   const since = new Map();
   for (const rec of all(uKey)) {
     if (rec.accountId !== accountId || rec.folder !== folder || !wanted.has(String(rec.uid))) continue;
     if (isActive(rec)) since.set(String(rec.uid), rec.since);
-    remove(uKey, rec.id);
+    if (!peek) remove(uKey, rec.id);
   }
   return since;
 }

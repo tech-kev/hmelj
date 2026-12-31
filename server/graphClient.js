@@ -82,6 +82,10 @@ const eid = (id) => encodeURIComponent(String(id));
 function graphError(status, json, text, url) {
   const detail = json?.error?.message || text?.slice(0, 300) || `HTTP ${status}`;
   const code = json?.error?.code || '';
+  return Object.assign(graphFailure(status, detail, code), { graphStatus: status });
+}
+
+function graphFailure(status, detail, code) {
   if (status === 403) {
     const e = new Error(
       `Microsoft refused this request (${detail}). That is almost always a missing permission rather than a bad sign-in: in Azure → your app registration → API permissions, add the Microsoft Graph DELEGATED permissions Mail.ReadWrite, Mail.Send and Contacts.Read, then sign in again from Settings → Accounts so the new permissions are consented to. Live contact sync additionally needs Contacts.ReadWrite, which is requested only for accounts where you turn it on.`
@@ -755,6 +759,14 @@ export async function getEnvelopes(path, uids) {
   const rows = await gbatch(uids.map((uid) => ({ url: `/me/messages/${eid(uid)}?$select=${MESSAGE_SELECT}` })), { tolerate: [404] });
   const draft = path === currentAccount().draftsFolder;
   return rows.filter(Boolean).map((m) => ({ ...toGraphEnvelope(m), ...(draft ? { draft } : {}) }));
+}
+
+/** imapClient.js#uidsWithMessageId's contract. */
+export async function uidsWithMessageId(path, messageId) {
+  const id = await resolveFolderId(path);
+  const filter = encodeURIComponent(`internetMessageId eq '<${messageId.replace(/'/g, "''")}>'`);
+  const res = await gfetch(`/me/mailFolders/${eid(id)}/messages?$filter=${filter}&$select=id,internetMessageId&$top=25`);
+  return (res?.value || []).filter((m) => normalizeId(m.internetMessageId) === messageId).map((m) => m.id);
 }
 
 // ---------- single message ----------
