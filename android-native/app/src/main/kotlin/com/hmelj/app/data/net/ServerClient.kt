@@ -11,6 +11,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -71,10 +72,31 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
     suspend fun <T, B> post(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>): ServerResult<T> =
         call(request(path).post(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
 
+    suspend fun <T, B> put(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>): ServerResult<T> =
+        call(request(path).put(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
+
     /** Lädt eine Datei nach [target]. Bricht es ab, bleibt höchstens ein Rest, der überschrieben wird. */
-    suspend fun download(path: String, target: File): ServerResult<Unit> = call(request(path).build()) { response ->
-        target.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+    suspend fun download(path: String, target: File, onBytes: (Long) -> Unit = {}): ServerResult<Unit> = call(request(path).build()) { response ->
+        target.outputStream().use { out ->
+            val source = response.body.byteStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val count = source.read(buffer)
+                if (count < 0) break
+                out.write(buffer, 0, count)
+                total += count
+                onBytes(total)
+            }
+        }
     }
+
+    /** Mit dem Schlüssel des Geräts statt der Sitzung. Eine Ablehnung sagt deshalb nichts über die Sitzung. */
+    suspend fun <T> getAsDevice(path: String, token: String, type: KSerializer<T>): ServerResult<T> =
+        exchange(request(path).header("Authorization", "Bearer $token").build()) { decode(it, type) }
+
+    suspend fun postAsDevice(path: String, token: String, body: JsonObject): ServerResult<Unit> =
+        exchange(request(path).header("Authorization", "Bearer $token").post(body.toString().toRequestBody(JSON_TYPE)).build()) { }
 
     /** Meldet das Gerät ab. Dafür gilt sein eigener Schlüssel, nicht die Sitzung. */
     suspend fun forgetDevice(token: String): ServerResult<Unit> =
@@ -84,7 +106,9 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
 
     private fun <T> decode(response: Response, type: KSerializer<T>): T = ServerJson.decodeFromString(type, response.body.string())
 
-    private suspend fun <T> call(request: Request, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
+    private suspend fun <T> call(request: Request, read: (Response) -> T): ServerResult<T> = exchange(request, read).also(onResult)
+
+    private suspend fun <T> exchange(request: Request, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
         try {
             http.newCall(request).executeAsync().use { response ->
                 when {
@@ -105,7 +129,7 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
         } catch (_: IOException) {
             ServerResult.Offline
         }
-    }.also(onResult)
+    }
 
     private companion object {
         val JSON_TYPE = "application/json".toMediaType()

@@ -156,6 +156,18 @@ data class WireAttachment(
     val inlineUsed: Boolean = false,
 )
 
-/** Die Einstellungen des Nutzers am Server, soweit die App sie liest. */
+/** Die Einstellungen des Nutzers am Server, soweit die App sie liest. Vorgaben wie dort. */
 @Serializable
-data class ServerSettings(val unifiedInbox: Boolean = true, val accountOrder: List<String> = emptyList())
+data class ServerSettings(
+    val unifiedInbox: Boolean = true,
+    val accountOrder: List<String> = emptyList(),
+    val conversationView: Boolean = false,
+    /** Beim Öffnen einer Unterhaltung alle Mails aufklappen. */
+    val conversationExpandAll: Boolean = false,
+    /** always, trusted, ask oder never. */
+    val externalImages: String = "trusted",
+    val trustedDomains: List<String> = emptyList(),
+    val senderAuthBadge: Boolean = true,
+    val unsubscribeButton: Boolean = true,
+    val listGroupByDay: Boolean = true,
+)

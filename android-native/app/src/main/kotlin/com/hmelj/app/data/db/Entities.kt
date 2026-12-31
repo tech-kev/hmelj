@@ -144,6 +144,8 @@ object FolderRole {
         Index("accountId", "flagged", "date"),
         // Was noch zu laden ist, neueste zuerst.
         Index("bodyState", "accountId", "date"),
+        // Mails einer Unterhaltung.
+        Index("threadKey", "date"),
         Index("returnedAt"),
         Index("snoozedUntil"),
         Index("orphanedAt"),

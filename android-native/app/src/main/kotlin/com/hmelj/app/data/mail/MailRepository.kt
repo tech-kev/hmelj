@@ -18,6 +18,7 @@ import com.hmelj.app.data.db.MailEntity
 import com.hmelj.app.data.db.MailListQuery
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.SearchIndex
+import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.db.SqlQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -29,20 +30,32 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Der einzige Weg der Oberfläche zu den Mails. Er kennt nur die Datenbank, nie das Netz. */
 class MailRepository(private val db: HmeljDatabase) {
 
-    fun list(spec: MailListSpec): Flow<PagingData<MailRow>> {
-        if (spec.folders.isEmpty()) return flowOf(PagingData.empty())
+    fun list(spec: MailListSpec): Flow<PagingData<MailRow>> =
+        if (spec.folders.isEmpty()) flowOf(PagingData.empty()) else paged(REFRESH_PAUSE_MS) { key, size, newer -> page(spec, key, size, newer) }
+
+    /** Alle Treffer, neueste zuerst. */
+    fun search(spec: SearchSpec): Flow<PagingData<MailRow>> =
+        if (spec.terms.isEmpty()) flowOf(PagingData.empty()) else paged(SEARCH_PAUSE_MS) { key, size, newer -> searchPage(spec, key, size, newer) }
+
+    suspend fun searchPage(spec: SearchSpec, key: ListKey?, limit: Int, newer: Boolean = false): List<MailRow> =
+        query(MailListQuery.search(spec, limit, key, newer)) { it.toRow() }
+
+    suspend fun searchCount(spec: SearchSpec, limit: Int): Int = query(MailListQuery.searchCount(spec, limit)) { it.getLong(0).toInt() }.first()
+
+    private fun paged(pause: Long, load: suspend (key: ListKey?, size: Int, newer: Boolean) -> List<MailRow>): Flow<PagingData<MailRow>> {
         return channelFlow {
-            val factory = InvalidatingPagingSourceFactory { MailPagingSource { key, size, newer -> page(spec, key, size, newer) } }
+            val factory = InvalidatingPagingSourceFactory { MailPagingSource(load) }
             launch {
-                // Beim Abgleich ändern sich Mails im Sekundentakt. Die Liste folgt höchstens
-                // zweimal pro Sekunde, die erste Änderung zeigt sie sofort.
+                // Beim Abgleich ändern sich Mails im Sekundentakt. Die Liste folgt nur
+                // mit Pausen, die erste Änderung zeigt sie sofort.
                 db.invalidationTracker.createFlow("mail", "mail_address", "overlay", "overlay_place", emitInitialState = false).conflate().collect {
                     factory.invalidate()
-                    delay(REFRESH_PAUSE_MS)
+                    delay(pause)
                 }
             }
             Pager(PAGING, pagingSourceFactory = factory).flow.collect { send(it) }
@@ -63,11 +76,12 @@ class MailRepository(private val db: HmeljDatabase) {
         return query(query) { it.toRow() }
     }
 
-    suspend fun search(input: String, accountId: String?, limit: Int, from: ListKey? = null): List<MailRow> {
-        val terms = SearchIndex.terms(input)
-        if (terms.isEmpty()) return emptyList()
-        return query(MailListQuery.search(terms, accountId, limit, from)) { it.toRow() }
-    }
+    /** Die Mails der Unterhaltung von [mailId], älteste zuerst. Ohne [threaded] nur sie selbst. */
+    fun conversation(mailId: Long, threaded: Boolean): Flow<List<MailRow>> =
+        db.invalidationTracker.createFlow("mail", "mail_address", "overlay", "overlay_place").conflate()
+            .map { query(if (threaded) MailListQuery.conversation(mailId) else MailListQuery.single(mailId)) { it.toRow() } }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.IO)
 
     fun mail(id: Long): Flow<MailEntity?> = db.mails().observe(id)
 
@@ -75,6 +89,11 @@ class MailRepository(private val db: HmeljDatabase) {
     fun body(id: Long): Flow<String?> = db.mails().observeBody(id)
         .map { stored -> stored?.let { BodyCodec.unpack(it.html) } }
         .flowOn(Dispatchers.IO)
+
+    fun details(id: Long): Flow<MailDetails?> = db.mails().observeBody(id).map { stored -> stored?.let { MailDetails.parse(it.details) } }.flowOn(Dispatchers.IO)
+
+    /** Der lesbare Text, für die Fundstelle in einem Suchtreffer. */
+    suspend fun plainText(id: Long): String? = db.mails().body(id)?.let { stored -> withContext(Dispatchers.Default) { MailText.of(BodyCodec.unpack(stored.html)) } }
 
     fun attachments(id: Long): Flow<List<AttachmentEntity>> = db.mails().observeAttachments(id)
 
@@ -148,6 +167,7 @@ class MailRepository(private val db: HmeljDatabase) {
 
     private companion object {
         const val REFRESH_PAUSE_MS = 500L
+        const val SEARCH_PAUSE_MS = 2_000L
 
         // Ohne Platzhalter: Die Gesamtzahl zu zählen, hieße bei jeder Änderung den ganzen Ordner lesen.
         val PAGING = PagingConfig(pageSize = 60, prefetchDistance = 60, initialLoadSize = 60, enablePlaceholders = false, maxSize = 600)

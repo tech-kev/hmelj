@@ -37,6 +37,7 @@ import com.hmelj.app.ui.editor.ComposeHtml
 import com.hmelj.app.ui.editor.Inline
 import com.hmelj.app.ui.editor.RichEditText
 import com.hmelj.app.ui.editor.RichHtml
+import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.ui.mail.MailBody
 import com.hmelj.app.ui.theme.HmeljTheme
 
@@ -74,8 +75,8 @@ class EditorProbeActivity : ComponentActivity() {
                                 }
                             },
                         )
-                        parts.signature?.let { MailBody(it, allowImages = false) }
-                        parts.quote?.let { MailBody(it, allowImages = false) }
+                        parts.signature?.let { MailBody(it, ImagePermission.NONE) }
+                        parts.quote?.let { MailBody(it, ImagePermission.NONE) }
                         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = colors.outlineVariant)
                         Text(active, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                         Text(html, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)

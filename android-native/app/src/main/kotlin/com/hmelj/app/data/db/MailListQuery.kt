@@ -37,9 +37,13 @@ class SqlQuery(val sql: String, val args: List<Any>)
  * Abfrage ausgenommen und mit ihrem sichtbaren Zustand einzeln dazugegeben.
  */
 object MailListQuery {
-    private const val COLUMNS =
-        "m.id, m.accountId, m.fromName, m.fromAddress, m.subject, m.preview, m.date, COALESCE(o.seen, m.seen), " +
-            "COALESCE(o.flagged, m.flagged), m.draft, m.attachmentCount, m.recipients"
+    private const val SEEN = "COALESCE(o.seen, m.seen)"
+    private const val FLAGGED = "COALESCE(o.flagged, m.flagged)"
+    private const val COLUMNS_BEFORE = "m.id, m.accountId, m.fromName, m.fromAddress, m.subject, m.preview, m.date, "
+    private const val COLUMNS = "$COLUMNS_BEFORE$SEEN, $FLAGGED, m.draft, m.attachmentCount, m.recipients"
+
+    /** Aus diesen Ordnern kommt eine Unterhaltung zusammen, wie am Server. */
+    private const val CONVERSATION = "((f.role IS NULL OR f.role NOT IN ('trash', 'junk', 'drafts')) AND f.hidden = 0 AND f.system = 0)"
     private const val OVERLAY = "LEFT JOIN overlay o ON o.mailId = m.id"
     private const val RETURNED = "(SELECT id FROM mail WHERE returnedAt IS NOT NULL)"
 
@@ -55,14 +59,9 @@ object MailListQuery {
         val parts = spec.folders.flatMap { folder ->
             listOf(untouched(spec, folder, from, limit, newer, order, args), touched(spec, folder, from, limit, newer, order, args))
         }.joinToString(" UNION ALL ") { "SELECT * FROM ($it)" }
-        val threadCount = if (spec.threaded) {
-            "(SELECT COUNT(*) FROM (${inThread("k.folderId", "k.threadKey", "")}))"
-        } else {
-            "1"
-        }
         args += limit
         return SqlQuery(
-            "SELECT $COLUMNS, $threadCount AS threadCount FROM " +
+            "SELECT ${if (spec.threaded) threadColumns(spec) else "$COLUMNS, 1"} FROM " +
                 "(SELECT date, mailId, MIN(folderId) AS folderId, threadKey FROM ($parts) " +
                 "GROUP BY date, mailId ORDER BY date $order, mailId $order LIMIT ?) k " +
                 "JOIN mail m ON m.id = k.mailId $OVERLAY ORDER BY k.date DESC, k.mailId DESC",
@@ -138,20 +137,56 @@ object MailListQuery {
         }
         // „Wieder da“ steht abgesetzt über der Liste, nicht noch einmal darin.
         sql.append(" AND $id NOT IN $RETURNED")
-        if (spec.threaded) sql.append(" AND NOT EXISTS (${inThread(folderId, threadKey, "($date, $id)")})")
+        // Eine neuere derselben Unterhaltung in den gezeigten Ordnern steht für alle.
+        if (spec.threaded) {
+            sql.append(
+                " AND NOT EXISTS (SELECT 1 FROM mail n LEFT JOIN overlay no ON no.mailId = n.id WHERE n.threadKey = $threadKey AND (n.date, n.id) > ($date, $id) " +
+                    "AND n.id NOT IN $RETURNED AND ${visible("n.id", shown(spec))}${passes(spec)})",
+            )
+        }
         sql.append(" ORDER BY $date $order, $id $order LIMIT ?")
         args += limit
         return sql.toString()
     }
 
-    /** Die im Ordner sichtbaren Mails einer Unterhaltung, mit [after] nur die neueren. */
-    private fun inThread(folderId: String, threadKey: String, after: String): String {
-        fun newer(key: String) = if (after.isEmpty()) "" else " AND $key > $after"
-        return "SELECT n.mailId FROM mail_address n WHERE n.folderId = $folderId AND n.threadKey = $threadKey${newer("(n.date, n.mailId)")} " +
-            "AND n.mailId NOT IN (SELECT p.mailId FROM overlay_place p WHERE p.folderId = $folderId) " +
-            "UNION ALL SELECT p.mailId FROM overlay_place p CROSS JOIN mail pm ON pm.id = p.mailId " +
-            "WHERE p.folderId = $folderId AND p.shown = 1 AND pm.threadKey = $threadKey${newer("(pm.date, pm.id)")}"
+    /** Die Zeile der neuesten Mail, dazu wie viele es insgesamt sind und ob irgendeine davon ungelesen, markiert oder mit Anhang ist. */
+    private fun threadColumns(spec: MailListSpec): String {
+        val member = "FROM mail t LEFT JOIN overlay t2 ON t2.mailId = t.id WHERE t.threadKey = m.threadKey AND "
+        val shown = visible("t.id", shown(spec))
+        return "$COLUMNS_BEFORE$SEEN AND NOT EXISTS (SELECT 1 ${member}COALESCE(t2.seen, t.seen) = 0 AND $shown), " +
+            "$FLAGGED OR EXISTS (SELECT 1 ${member}COALESCE(t2.flagged, t.flagged) = 1 AND $shown), m.draft, " +
+            "MAX(m.attachmentCount, (SELECT COALESCE(MAX(t.attachmentCount), 0) $member$shown)), m.recipients, " +
+            "(SELECT COUNT(*) $member${visible("t.id", "($CONVERSATION OR ${shown(spec)})")})"
     }
+
+    private fun shown(spec: MailListSpec) = "f.id IN (${spec.folders.joinToString { "${it.folderId}" }})"
+
+    /** Liegt die Mail für den Nutzer in einem Ordner f, auf den [where] zutrifft? Offene Aktionen zählen mit. */
+    private fun visible(mail: String, where: String) =
+        "(EXISTS (SELECT 1 FROM mail_address va CROSS JOIN folder f ON f.id = va.folderId WHERE va.mailId = $mail AND $where AND NOT EXISTS " +
+            "(SELECT 1 FROM overlay_place vp WHERE vp.folderId = va.folderId AND vp.mailId = va.mailId AND vp.shown = 0)) OR EXISTS " +
+            "(SELECT 1 FROM overlay_place vp CROSS JOIN folder f ON f.id = vp.folderId WHERE vp.mailId = $mail AND vp.shown = 1 AND $where))"
+
+    /** Die Filter der Liste für die Mail n. */
+    private fun passes(spec: MailListSpec) = buildString {
+        if (ListFilter.UNREAD in spec.filters) append(" AND COALESCE(no.seen, n.seen) = 0")
+        if (ListFilter.FLAGGED in spec.filters) append(" AND COALESCE(no.flagged, n.flagged) = 1")
+        if (ListFilter.ATTACHMENT in spec.filters) append(" AND n.attachmentCount > 0")
+        if (ListFilter.UNARCHIVED in spec.filters) append(" AND NOT ${visible("n.id", "f.id IN (${spec.archive.joinToString()})")}")
+    }
+
+    /**
+     * Alle Mails der Unterhaltung, zu der [mailId] gehört, älteste zuerst. Aus Papierkorb,
+     * Spam und Entwürfen nur, wenn die Mail selbst dort liegt.
+     */
+    fun conversation(mailId: Long): SqlQuery = SqlQuery(
+        "SELECT * FROM (SELECT $COLUMNS, 1 FROM mail m $OVERLAY WHERE m.threadKey = (SELECT threadKey FROM mail WHERE id = $mailId) AND (m.id = $mailId OR " +
+            "${visible("m.id", "($CONVERSATION OR f.id IN (SELECT folderId FROM mail_address WHERE mailId = $mailId))")}) " +
+            "ORDER BY m.date DESC, m.id DESC LIMIT $LONGEST_CONVERSATION) ORDER BY 7, 1",
+        emptyList(),
+    )
+
+    fun single(mailId: Long): SqlQuery = SqlQuery("SELECT $COLUMNS, 1 FROM mail m $OVERLAY WHERE m.id = $mailId", emptyList())
 
     /** Zurückgekehrte Mails der gezeigten Ordner. */
     fun returned(spec: MailListSpec): SqlQuery = SqlQuery(
@@ -166,35 +201,60 @@ object MailListQuery {
      * Suche im Bestand, neueste zuerst. Geht die Mails nach Datum durch und prüft sie gegen
      * die Treffer: So kostet auch ein Wort, das in jeder zweiten Mail steht, wenig.
      */
-    fun search(terms: List<SearchIndex.Term>, accountId: String?, limit: Int, from: ListKey? = null): SqlQuery {
-        require(terms.isNotEmpty())
+    fun search(spec: SearchSpec, limit: Int, from: ListKey? = null, newer: Boolean = false): SqlQuery {
         val args = mutableListOf<Any>()
-        // Mails, die gerade in keinem Ordner liegen, lassen sich nicht zeigen.
-        val where = mutableListOf("d.id NOT IN (SELECT id FROM mail WHERE orphanedAt IS NOT NULL)")
-        for (term in terms) {
-            val head = if (term.head != null) {
-                args += term.head
-                "SELECT rowid FROM mail_head_fts WHERE mail_head_fts MATCH ? UNION ALL "
-            } else {
-                ""
-            }
-            args += term.text
-            where += "d.id IN (${head}SELECT rowid FROM mail_text_fts WHERE mail_text_fts MATCH ?)"
-        }
-        if (accountId != null) {
-            where += "d.accountId = ?"
-            args += accountId
-        }
+        val where = matches(spec, args)
+        val order = if (newer) "ASC" else "DESC"
         if (from != null) {
-            where += "(d.date, d.id) < (?, ?)"
+            where += "(d.date, d.id) ${if (newer) ">" else "<"} (?, ?)"
             args += from.date
             args += from.mailId
         }
         args += limit
         return SqlQuery(
-            "SELECT $COLUMNS, 1 AS threadCount FROM (SELECT d.id, d.date FROM mail d WHERE ${where.joinToString(" AND ")} " +
-                "ORDER BY d.date DESC, d.id DESC LIMIT ?) k JOIN mail m ON m.id = k.id $OVERLAY ORDER BY k.date DESC, k.id DESC",
+            "SELECT $COLUMNS, 1 FROM (SELECT d.id, d.date FROM mail d WHERE ${where.joinToString(" AND ")} " +
+                "ORDER BY d.date $order, d.id $order LIMIT ?) k JOIN mail m ON m.id = k.id $OVERLAY ORDER BY k.date DESC, k.id DESC",
             args,
         )
     }
+
+    /** Zahl der Treffer, höchstens [limit]. */
+    fun searchCount(spec: SearchSpec, limit: Int): SqlQuery {
+        val args = mutableListOf<Any>()
+        val where = matches(spec, args)
+        args += limit
+        return SqlQuery("SELECT COUNT(*) FROM (SELECT 1 FROM mail d WHERE ${where.joinToString(" AND ")} LIMIT ?)", args)
+    }
+
+    private fun matches(spec: SearchSpec, args: MutableList<Any>): MutableList<String> {
+        require(spec.terms.isNotEmpty())
+        // Mails, die gerade in keinem Ordner liegen, lassen sich nicht zeigen.
+        val where = mutableListOf("d.id NOT IN (SELECT id FROM mail WHERE orphanedAt IS NOT NULL)")
+        for (term in spec.terms) {
+            args += term.head
+            args += term.text
+            where += "d.id IN (SELECT rowid FROM ${term.headTable} WHERE ${term.headTable} MATCH ? UNION ALL SELECT rowid FROM mail_text_fts WHERE mail_text_fts MATCH ?)"
+        }
+        if (spec.accountId != null) {
+            where += "d.accountId = ?"
+            args += spec.accountId
+        }
+        if (spec.folderIds.isNotEmpty()) where += visible("d.id", "f.id IN (${spec.folderIds.joinToString()})")
+        if (spec.unread) where += "COALESCE((SELECT x.seen FROM overlay x WHERE x.mailId = d.id), d.seen) = 0"
+        if (spec.withAttachment) where += "d.attachmentCount > 0"
+        return where
+    }
+
+    private const val LONGEST_CONVERSATION = 300
 }
+
+/** Was gesucht wird und wo. */
+data class SearchSpec(
+    val terms: List<SearchIndex.Term>,
+    /** Null: in allen Konten. */
+    val accountId: String? = null,
+    /** Leer: in allen Ordnern. */
+    val folderIds: List<Long> = emptyList(),
+    val unread: Boolean = false,
+    val withAttachment: Boolean = false,
+)

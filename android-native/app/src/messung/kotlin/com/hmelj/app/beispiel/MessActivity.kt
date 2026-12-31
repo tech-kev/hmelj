@@ -18,6 +18,8 @@ import com.hmelj.app.data.db.ListFilter
 import com.hmelj.app.data.db.ListFolder
 import com.hmelj.app.data.db.ListKey
 import com.hmelj.app.data.db.MailListSpec
+import com.hmelj.app.data.db.SearchIndex
+import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.session.Session
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ChangeBatch
@@ -112,6 +114,7 @@ class MessActivity : ComponentActivity() {
         for ((name, sql) in listOf(
             "Texte gepackt" to "SELECT SUM(LENGTH(html)) FROM mail_body",
             "Suche Text" to "SELECT SUM(LENGTH(block)) FROM mail_text_fts_data",
+            "Suche Anfänge" to "SELECT SUM(LENGTH(block)) FROM mail_start_fts_data",
             "Suche Kopf" to "SELECT SUM(LENGTH(block)) FROM mail_head_fts_data",
         )) {
             val bytes = db.useReaderConnection { c -> c.usePrepared(sql) { it.step(); it.getLong(0) } }
@@ -144,12 +147,18 @@ class MessActivity : ComponentActivity() {
         list("Mit Anhang", spec(all, filters = setOf(ListFilter.ATTACHMENT)))
 
         val words = Generator().words
-        suspend fun search(name: String, input: String, account: String? = null) = time("Suche $name") { app.mails.search(input, account, 60).size }
+        suspend fun search(name: String, input: String, account: String? = null) {
+            val spec = SearchSpec(SearchIndex.terms(input), account)
+            time("Suche $name") { app.mails.searchPage(spec, null, 60).size }
+            time("Zahl $name") { app.mails.searchCount(spec, 1_000) }
+        }
         search("sehr häufiges Wort", words[3])
         search("mittleres Wort", words[2_000])
         search("seltenes Wort", words[50_000])
         search("zwei häufige Wörter", "${words[5]} ${words[40]}")
         search("ein Buchstabe", words[3].take(1))
+        search("zwei Buchstaben", words[3].take(2))
+        search("drei Buchstaben", words[3].take(3))
         search("Wortanfang", words[2_000].take(4))
         search("häufig, ein Konto", words[3], "C")
         search("häufig und selten", "${words[3]} ${words[50_000]}")

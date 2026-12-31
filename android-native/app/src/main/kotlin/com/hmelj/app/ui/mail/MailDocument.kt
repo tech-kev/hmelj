@@ -1,8 +1,11 @@
 package com.hmelj.app.ui.mail
 
+import com.hmelj.app.data.mail.ImagePermission
+import com.hmelj.app.data.mail.PlainText
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.TextNode
 
 /** Farben und Schrift, mit denen eine Mail gezeigt wird, als CSS-Werte. */
 data class MailStyle(val text: String, val dim: String, val link: String, val line: String)
@@ -21,17 +24,18 @@ object MailDocument {
     /** Davor setzt der Server jede Adresse, die beim Anzeigen etwas laden würde. */
     const val REMOTE = "hmelj-remote:"
 
-    fun build(html: String, style: MailStyle, allowImages: Boolean): String {
-        val mail = Jsoup.parse(if (allowImages) html.replace(REMOTE, "") else html)
+    /** @param openQuotes Zitate gleich aufklappen, für die Suche in der Mail. */
+    fun build(html: String, style: MailStyle, images: ImagePermission, openQuotes: Boolean = false): String {
+        val mail = Jsoup.parse(release(html, images))
         clean(mail)
-        collapseQuotes(mail.body())
+        linkBareAddresses(mail.body())
+        foldQuotes(mail.body(), openQuotes)
         val styles = mail.select("style").joinToString("") { it.outerHtml() }
         mail.select("style").remove()
         // Hintergrund und Schrift stehen oft am <body> der Mail, deshalb wird er ein <div>.
         val body = mail.body().tagName("div").attr("id", "hmelj-mail")
-        val images = if (allowImages) "data: https: http:" else "data: $INLINE_BASE"
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src $images; " +
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src ${sources(images)}; " +
             "form-action 'none'; base-uri 'none'\">" +
             "<meta name=\"referrer\" content=\"no-referrer\">" +
             // Sonst fragt Chromium die Namen aller Linkziele schon beim Anzeigen ab.
@@ -40,6 +44,26 @@ object MailDocument {
             "<meta name=\"viewport\" content=\"width=device-width\">" +
             "<style>${baseCss(style)}</style>$styles<style>$FIT_CSS</style></head><body>${body.outerHtml()}</body></html>"
     }
+
+    /** Wie viele Bilder diese Erlaubnis nicht lädt. */
+    fun blocked(html: String, images: ImagePermission): Int =
+        ADDRESS.findAll(html).filterNot { allowed(it, images) }.mapTo(HashSet()) { it.value }.size
+
+    /** Nimmt die Sperre von den Adressen, die laden dürfen. Alle anderen behalten sie. */
+    private fun release(html: String, images: ImagePermission): String = when {
+        images.all -> html.replace(REMOTE, "")
+        images.domains.isEmpty() || REMOTE !in html -> html
+        else -> ADDRESS.replace(html) { if (allowed(it, images)) it.value.removePrefix(REMOTE) else it.value }
+    }
+
+    private fun allowed(address: MatchResult, images: ImagePermission): Boolean {
+        val authority = address.groupValues[1]
+        // Zugangsdaten vor dem Rechner („vertraut.de@boese.de“) entfernt der Server. Steht hier doch ein @, stimmt etwas nicht.
+        return images.all || ('@' !in authority && images.allows(authority.substringBefore(':')))
+    }
+
+    private fun sources(images: ImagePermission): String =
+        if (images.all) "data: https: http:" else "data: $INLINE_BASE" + images.domains.joinToString("") { " https://$it:* https://*.$it:* http://$it:* http://*.$it:*" }
 
     private fun clean(mail: Document) {
         mail.select("script, noscript, iframe, frame, frameset, object, embed, applet, base, link, meta, template, audio, video, svg script, dialog").remove()
@@ -60,37 +84,66 @@ object MailDocument {
         }
     }
 
+    /** Eine Webadresse, die nur als Text dasteht, wird zum Link. */
+    private fun linkBareAddresses(body: Element) {
+        val texts = mutableListOf<TextNode>()
+        body.traverse { node, _ -> if (node is TextNode && PlainText.WEB_ADDRESS.containsMatchIn(node.wholeText)) texts += node }
+        for (node in texts) {
+            if (generateSequence(node.parent()) { it.parent() }.any { it.normalName() in NOT_LINKED }) continue
+            val text = node.wholeText
+            var at = 0
+            for (match in PlainText.WEB_ADDRESS.findAll(text)) {
+                if (match.range.first > at) node.before(TextNode(text.substring(at, match.range.first)))
+                node.before(Element("a").attr("href", PlainText.linkTarget(match.value)).text(match.value))
+                at = match.range.last + 1
+            }
+            if (at < text.length) node.before(TextNode(text.substring(at)))
+            node.remove()
+        }
+    }
+
     /**
-     * Den Verlauf am Ende einer Antwort zuklappen. `<details>` kann das ohne Skript.
-     * Steht außer dem Zitat nichts in der Mail (Weiterleitung), bleibt es offen.
+     * Den Verlauf am Ende einer Antwort zuklappen. Welche Teile das sind, hat der Server
+     * gekennzeichnet (server/quoteCollapse.js). Auf- und zuklappen geht ohne Skript über
+     * ein verstecktes Ankreuzfeld.
      */
-    private fun collapseQuotes(body: Element) {
-        val quote = body.select(QUOTES).firstOrNull() ?: return
-        if (quote.text().isBlank()) return
-        val own = body.text().length - quote.text().length
-        if (own < MIN_OWN_TEXT) return
-        val details = Element("details").addClass("hmelj-quote")
-        val label = details.appendElement("summary")
-        label.appendElement("span").text("Zitat zeigen")
-        label.appendElement("span").text("Zitat ausblenden")
-        quote.replaceWith(details)
-        details.appendChild(quote)
+    private fun foldQuotes(body: Element, open: Boolean) {
+        val toggles = body.select(".$TOGGLE")
+        val quoted = body.select(".$QUOTED")
+        for (element in quoted) {
+            val kept = element.attr("style").split(';').filterNot { it.substringBefore(':').trim().equals("display", ignoreCase = true) }.joinToString(";")
+            if (kept.isBlank()) element.removeAttr("style") else element.attr("style", kept)
+        }
+        val place = toggles.firstOrNull() ?: quoted.firstOrNull()
+        if (place != null && quoted.any { it.text().isNotBlank() || it.select("img").isNotEmpty() }) {
+            val label = Element("label").addClass("hmelj-quote")
+            label.appendElement("input").attr("type", "checkbox").attr("id", "hmelj-quotes").also { if (open) it.attr("checked", "") }
+            label.appendElement("span").text("Zitat zeigen")
+            label.appendElement("span").text("Zitat ausblenden")
+            place.before(label)
+        }
+        toggles.remove()
     }
 
     private fun baseCss(style: MailStyle) =
         "html{-webkit-text-size-adjust:100%}" +
             "body{margin:0;color:${style.text};background:transparent;font:16px/1.5 system-ui,sans-serif;overflow-wrap:break-word}" +
-            "a{color:${style.link}}pre{white-space:pre-wrap;font-family:inherit}pre a{overflow-wrap:anywhere}" +
+            "a{color:${style.link}}pre{white-space:pre-wrap;font-family:inherit;margin:0}pre a{overflow-wrap:anywhere}" +
             "blockquote{margin:8px 0;padding-left:12px;border-left:3px solid ${style.line}}" +
-            ".hmelj-quote>summary{display:inline-block;list-style:none;margin:8px 0;padding:6px 16px;border-radius:12px;" +
-            "background:rgba(128,128,128,.28);color:${style.text};font-size:14px;font-weight:500;line-height:28px}" +
-            ".hmelj-quote:not([open])>summary>span+span,.hmelj-quote[open]>summary>span:first-child{display:none}"
+            ".hmelj-quote{display:table;margin:12px 0!important;padding:6px 16px;border-radius:12px;" +
+            "background:rgba(128,128,128,.28);color:${style.text};font:500 14px/28px system-ui,sans-serif}" +
+            ".hmelj-quote>input{position:absolute;opacity:0;width:1px;height:1px;margin:0}.hmelj-quote:focus-within{outline:2px solid ${style.link}}" +
+            ".hmelj-quote>input:not(:checked)~span+span,.hmelj-quote>input:checked+span{display:none}" +
+            // Kennt die Webansicht :has nicht, bleiben Zitate offen.
+            "body:has(#hmelj-quotes:not(:checked)) .$QUOTED{display:none!important}"
 
     // Nach den Regeln der Mail: Feste Breiten fügen sich, was trotzdem breiter ist, verkleinert die Webansicht.
     private const val FIT_CSS =
         "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}#hmelj-mail{margin:0!important;min-width:0!important}"
 
+    private const val QUOTED = "hmelj-quoted"
+    private const val TOGGLE = "hmelj-quote-toggle"
+    private val ADDRESS = Regex(REMOTE + "https?://([^/?#\\\\\"'<>()&\\s]+)[^\"'<>()\\s]*")
     private val LINKS = setOf("href", "src", "action", "formaction", "xlink:href", "background", "poster")
-    private const val QUOTES = ".quoted-block, .gmail_quote, blockquote[type=cite], #divRplyFwdMsg ~ div, .moz-cite-prefix + blockquote"
-    private const val MIN_OWN_TEXT = 2
+    private val NOT_LINKED = setOf("a", "style", "textarea", "button", "title")
 }

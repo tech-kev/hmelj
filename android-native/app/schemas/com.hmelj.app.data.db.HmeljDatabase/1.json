@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "a665bd27cc8aa13ff6a48d529e48a432",
+    "identityHash": "3ad9e7bde7b219dccd400deff631b3d5",
     "entities": [
       {
         "tableName": "account",
@@ -483,6 +483,16 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_mail_bodyState_accountId_date` ON `${TABLE_NAME}` (`bodyState`, `accountId`, `date`)"
+          },
+          {
+            "name": "index_mail_threadKey_date",
+            "unique": false,
+            "columnNames": [
+              "threadKey",
+              "date"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mail_threadKey_date` ON `${TABLE_NAME}` (`threadKey`, `date`)"
           },
           {
             "name": "index_mail_returnedAt",
@@ -1430,7 +1440,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a665bd27cc8aa13ff6a48d529e48a432')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3ad9e7bde7b219dccd400deff631b3d5')"
     ]
   }
 }

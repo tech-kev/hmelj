@@ -59,6 +59,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Gibt einzelne Anhänge an andere Apps, je Datei und nur zum Lesen. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.dateien"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/geteilte_dateien" />
+        </provider>
+
         <service
             android:name=".sync.DownloadJobService"
             android:exported="false"

@@ -71,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.hmelj.app.R
 import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.MailEntity
+import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.list.MailDates
@@ -206,7 +207,7 @@ private fun MailContent(
             when {
                 body == null -> Unit
                 html == null -> MissingBody()
-                else -> MailBody(html, showImages, inlineImage)
+                else -> MailBody(html, if (showImages) ImagePermission.ALL else ImagePermission.NONE, inlineImage = inlineImage)
             }
         }
     }
@@ -214,7 +215,8 @@ private fun MailContent(
 
 /** Der Text der Mail in der abgeschotteten Webansicht. */
 @Composable
-fun MailBody(html: String, allowImages: Boolean, inlineImage: (String) -> InlineImage? = { null }) {
+fun MailBody(html: String, images: ImagePermission, inlineImage: (String) -> InlineImage? = { null }) {
+    val remote = (LocalContext.current.applicationContext as HmeljApplication).remoteImages
     val colors = MaterialTheme.colorScheme
     val style = remember(colors) { MailStyle(colors.onSurface.css(), colors.onSurfaceVariant.css(), colors.primary.css(), colors.outlineVariant.css()) }
     var generation by remember { mutableIntStateOf(0) }
@@ -222,12 +224,12 @@ fun MailBody(html: String, allowImages: Boolean, inlineImage: (String) -> Inline
         AndroidView(
             // Die Webansicht malt den Hintergrund einer Mail sonst über Betreff und Rand hinaus.
             modifier = Modifier.fillMaxWidth().clipToBounds(),
-            factory = { context -> MailWebView(context, { openLink(context, it) }, inlineImage, onGone = { generation++ }) },
+            factory = { context -> MailWebView(context, { openLink(context, it) }, inlineImage, remote::open, onGone = { generation++ }) },
             update = { view ->
-                val wanted = Triple(html, style, allowImages)
+                val wanted = Triple(html, style, images)
                 if (view.tag != wanted) {
                     view.tag = wanted
-                    view.show(html, style, allowImages)
+                    view.show(html, style, images)
                 }
             },
             onRelease = WebView::destroy,

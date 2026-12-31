@@ -7,6 +7,7 @@ import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.mail.MailText
+import com.hmelj.app.data.mail.PlainText
 import com.hmelj.app.data.net.BodiesAnswer
 import com.hmelj.app.data.net.BodiesRequest
 import com.hmelj.app.data.net.ServerClient
@@ -26,6 +27,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -75,6 +77,11 @@ class ContentLoader(
 
     /** Texte je Sekunde, solange [loadAll] läuft. Null: Es läuft nicht oder ist noch nicht bekannt. */
     val perSecond: StateFlow<Double?> = speed
+
+    private val active = MutableStateFlow<Map<Pair<Long, Int>, Float>>(emptyMap())
+
+    /** Wie weit Anhänge gerade geladen sind (Mail und Stelle), von 0 bis 1. */
+    val progress: StateFlow<Map<Pair<Long, Int>, Float>> = active
 
     /** Neue Mails sollen sofort lesbar sein, auch ohne WLAN. Anhänge und alles andere warten darauf. */
     suspend fun loadRecent() {
@@ -203,7 +210,7 @@ class ContentLoader(
     private suspend fun store(mail: Wanted, message: JsonObject) = withContext(Dispatchers.Default) {
         val html = message["html"]?.jsonPrimitive?.contentOrNull
         val text = message["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val shown = html ?: textAsHtml(text)
+        val shown = html ?: PlainText.toHtml(text)
         val listed = message["attachments"]?.jsonArray.orEmpty().map { ServerJson.decodeFromJsonElement(WireAttachment.serializer(), it) }
         val attachments = listed.mapIndexed { i, file ->
             AttachmentEntity(
@@ -262,8 +269,20 @@ class ContentLoader(
         val client = client() ?: return LoadOutcome.SIGNED_OUT
         val part = files.partial(file.mailId, file.position)
         val message = "api/message/${encodePath(file.folder)}/${encodePath(file.uid)}"
+        val size = db.mails().attachment(file.mailId, file.position)?.size?.coerceAtLeast(1) ?: 1
+        val key = file.mailId to file.position
         val which = if (file.contentId != null) "cid/${encodePath(file.contentId)}?" else "attachment/${file.position}?download=1&"
-        return when (val result = client.download("$message/${which}account=${encodePath(file.accountId)}", part)) {
+        val result = try {
+            active.update { it + (key to 0f) }
+            client.download("$message/${which}account=${encodePath(file.accountId)}", part) { bytes ->
+                val now = (bytes.toFloat() / size).coerceAtMost(1f)
+                // Nicht jedes Stück einer großen Datei ist eine neue Zeichnung wert.
+                active.update { if (now - (it[key] ?: 0f) >= .02f) it + (key to now) else it }
+            }
+        } finally {
+            active.update { it - key }
+        }
+        return when (result) {
             is ServerResult.Success -> {
                 val target = files.target(file.mailId, file.position)
                 if (part.renameTo(target)) db.mails().attachmentStored(file.mailId, file.position, target.path)
@@ -313,19 +332,3 @@ class ContentLoader(
 /** IMAP und Gmail zählen Mails, die übrigen Anbieter benennen sie. */
 fun uidForServer(uid: String, accountKind: String): JsonPrimitive =
     if (accountKind == AccountKind.IMAP || accountKind == AccountKind.GMAIL) JsonPrimitive(uid.toLongOrNull()) else JsonPrimitive(uid)
-
-private val WEB_ADDRESS = Regex("https?://[^\\s<>\"]+[^\\s<>\".,;:!?)\\]']")
-
-/** Reiner Text als HTML: Zeilen bleiben, Adressen lassen sich antippen. */
-fun textAsHtml(text: String): String {
-    val out = StringBuilder("<pre>")
-    var at = 0
-    for (match in WEB_ADDRESS.findAll(text)) {
-        out.append(escape(text.substring(at, match.range.first)))
-        out.append("<a href=\"").append(escape(match.value)).append("\">").append(escape(match.value)).append("</a>")
-        at = match.range.last + 1
-    }
-    return out.append(escape(text.substring(at))).append("</pre>").toString()
-}
-
-private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

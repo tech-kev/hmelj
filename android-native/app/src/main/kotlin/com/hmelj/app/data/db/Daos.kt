@@ -52,6 +52,9 @@ interface AccountDao {
 
     @Query("SELECT json FROM server_document WHERE `key` = :key")
     fun observeDocument(key: String): Flow<String?>
+
+    @Query("SELECT * FROM server_document WHERE `key` = :key")
+    suspend fun document(key: String): ServerDocumentEntity?
 }
 
 @Dao
@@ -198,7 +201,7 @@ interface MailDao {
     @Query("UPDATE attachment SET attempts = attempts + 1 WHERE mailId = :mailId AND position = :position")
     suspend fun attachmentFailed(mailId: Long, position: Int)
 
-    @Query("SELECT * FROM attachment WHERE mailId = :mailId AND contentId = :contentId AND storedPath IS NOT NULL LIMIT 1")
+    @Query("SELECT * FROM attachment WHERE mailId = :mailId AND contentId = :contentId ORDER BY storedPath IS NULL LIMIT 1")
     suspend fun inlineImage(mailId: Long, contentId: String): AttachmentEntity?
 
     @Query("SELECT DISTINCT mailId FROM attachment WHERE storedPath IS NOT NULL AND mailId IN (:mailIds)")

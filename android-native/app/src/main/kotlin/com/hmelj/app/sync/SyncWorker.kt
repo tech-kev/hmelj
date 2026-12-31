@@ -22,6 +22,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         app.content.loadRecent()
         ChangeApplier(app.database).deleteOrphans(System.currentTimeMillis() - KEPT_DAYS.days.inWholeMilliseconds)
         app.files.deleteUnused(app.database)
+        app.sharedFiles.deleteOld()
         // Der nächste Lauf kommt ohnehin, ein eigener Versuch dazwischen lohnt nur ohne Verbindung.
         return if (outcome == SyncOutcome.OFFLINE && runAttemptCount < 3) Result.retry() else Result.success()
     }

@@ -28,6 +28,29 @@ class DevicePrefs(context: Context) {
     /** Dauer der letzten Starts bis zur sichtbaren Liste, in Millisekunden. */
     val startTimes: StateFlow<List<Int>> = starts
 
+    private val mailText = MutableStateFlow(prefs.getInt(TEXT_SIZE, NORMAL_TEXT))
+
+    /** Schriftgröße in Mails in sp, eine aus [TEXT_SIZES]. */
+    val textSize: StateFlow<Int> = mailText
+
+    fun setTextSize(value: Int) {
+        prefs.edit { putInt(TEXT_SIZE, value) }
+        mailText.value = value
+    }
+
+    private val searches = MutableStateFlow(prefs.getString(SEARCHES, "").orEmpty().split('\n').filter { it.isNotBlank() })
+
+    /** „Zuletzt gesucht“, die neueste zuerst. */
+    val recentSearches: StateFlow<List<String>> = searches
+
+    fun addSearch(text: String) {
+        val clean = text.replace('\n', ' ').trim()
+        if (clean.isEmpty()) return
+        val now = (listOf(clean) + searches.value.filterNot { it.equals(clean, ignoreCase = true) }).take(SEARCHES_KEPT)
+        prefs.edit { putString(SEARCHES, now.joinToString("\n")) }
+        searches.value = now
+    }
+
     fun setDownload(value: DownloadChoice) {
         prefs.edit(commit = true) { putString(DOWNLOAD, value.name) }
         choice.value = value
@@ -39,9 +62,14 @@ class DevicePrefs(context: Context) {
         starts.value = times
     }
 
-    private companion object {
-        const val DOWNLOAD = "laden"
-        const val STARTS = "starts"
-        const val STARTS_KEPT = 10
+    companion object {
+        val TEXT_SIZES = listOf(14 to "Klein", 16 to "Normal", 19 to "Groß", 22 to "Sehr groß")
+        const val NORMAL_TEXT = 16
+        private const val TEXT_SIZE = "textgroesse"
+        private const val SEARCHES = "suchen"
+        private const val SEARCHES_KEPT = 8
+        private const val DOWNLOAD = "laden"
+        private const val STARTS = "starts"
+        private const val STARTS_KEPT = 10
     }
 }

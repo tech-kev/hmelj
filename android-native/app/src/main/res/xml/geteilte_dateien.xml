@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nur Kopien einzelner Anhänge, die der Nutzer gerade öffnet oder teilt. Nie der Bestand selbst. -->
+<paths>
+    <cache-path
+        name="anhang"
+        path="geoeffnet/" />
+</paths>

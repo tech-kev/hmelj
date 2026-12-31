@@ -22,6 +22,7 @@ import com.hmelj.app.data.session.SessionStore
 import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.data.storage.LocalData
 import com.hmelj.app.data.storage.OfflineStatusReader
+import com.hmelj.app.data.storage.SharedFiles
 import com.hmelj.app.data.storage.offlineSince
 import com.hmelj.app.login.SignIn
 import com.hmelj.app.login.SignInError
@@ -32,6 +33,7 @@ import com.hmelj.app.sync.Downloads
 import com.hmelj.app.sync.LiveConnection
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.sync.SyncWorker
+import com.hmelj.app.ui.mail.RemoteImages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +52,8 @@ class HmeljApplication : Application() {
     val sessions by lazy { SessionStore(this) }
     val prefs by lazy { DevicePrefs(this) }
     val files by lazy { FileStore(this) }
+    val sharedFiles by lazy { SharedFiles(this) }
+    val remoteImages by lazy { RemoteImages(cacheDir) }
     val link by lazy { ServerLink(sessions) }
     val sync by lazy { MailSync(database, link::client) }
     val content by lazy {

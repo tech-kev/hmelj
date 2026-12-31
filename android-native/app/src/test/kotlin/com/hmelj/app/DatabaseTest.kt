@@ -6,6 +6,7 @@ import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.FolderEntity
+import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.FolderRows
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.ListFilter
@@ -15,6 +16,8 @@ import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.OutboxEntity
 import com.hmelj.app.data.db.OutboxState
 import com.hmelj.app.data.db.OutboxTargetEntity
+import com.hmelj.app.data.db.SearchIndex
+import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ChangeBatch
@@ -65,6 +68,7 @@ class DatabaseTest {
     private suspend fun idOf(account: String, messageId: String) = db.mails().byMessageId(account, messageId).single().id
 
     private suspend fun list(spec: MailListSpec, key: ListKey? = null, size: Int = 50, newer: Boolean = false) = mails.page(spec, key, size, newer)
+    private suspend fun find(input: String, account: String? = null) = SearchIndex.terms(input).let { if (it.isEmpty()) emptyList() else mails.searchPage(SearchSpec(it, account), null, 10) }
     private suspend fun subjects(account: String, path: String = "INBOX") = list(MailListSpec(listOf(folder(account, path)))).map { it.subject }
 
     // Liste
@@ -112,6 +116,27 @@ class DatabaseTest {
     }
 
     @Test
+    fun `Eine Unterhaltung kommt aus allen Ordnern außer Papierkorb zusammen`() = runBlocking {
+        val trash = db.folders().insert(FolderEntity(accountId = "I", path = "Trash", name = "Papierkorb", parentPath = null, role = FolderRole.TRASH))
+        apply(
+            "I", mail("1", thread = "a", seen = false), mail("2", thread = "a", path = "Archiv"), mail("3", thread = "a", path = "Trash"), mail("4", thread = "a", flagged = true),
+            mail("5", thread = "b", path = "Archiv"),
+        )
+        // Ungelesen und markiert ist die Zeile, sobald es eine der gezeigten Mails ist.
+        val row = list(MailListSpec(listOf(folder("I")), threaded = true)).single()
+        assertEquals(listOf("Mail 4", 3, false, true), listOf(row.subject, row.threadCount, row.seen, row.flagged))
+        assertEquals(listOf("Mail 1", "Mail 2", "Mail 4"), mails.conversation(row.id, threaded = true).first().map { it.subject })
+        assertEquals(listOf("Mail 4"), mails.conversation(row.id, threaded = false).first().map { it.subject })
+        // Aus dem Papierkorb geöffnet gehört auch die gelöschte dazu.
+        assertEquals(4, mails.conversation(idOf("I", "3"), threaded = true).first().size)
+        assertEquals(4, list(MailListSpec(listOf(ListFolder("I", trash)), threaded = true)).single().threadCount)
+        // Mit Unterordnern steht nicht je Ordner eine Zeile.
+        assertEquals(listOf("Mail 5", "Mail 4"), list(MailListSpec(listOf(folder("I"), folder("I", "Archiv")), threaded = true)).map { it.subject })
+        // Ein Filter gilt vor dem Zusammenfassen: Die ungelesene ältere steht allein da.
+        assertEquals(listOf("Mail 1"), list(MailListSpec(listOf(folder("I")), setOf(ListFilter.UNREAD), threaded = true)).map { it.subject })
+    }
+
+    @Test
     fun `Wieder da steht nur oben`() = runBlocking {
         apply("I", mail("1"), mail("2"))
         val id = db.mails().byMessageId("I", "1").single().id
@@ -128,7 +153,7 @@ class DatabaseTest {
         apply("I", mail("1", subject = "Ihre Jahresabrechnung"), mail("2", subject = "Grüße", files = listOf("Preisblatt.pdf")), mail("3", subject = "Leer"))
         val id = db.mails().byMessageId("I", "3").single().id
         mails.storeBody(id, "<p>x</p>", "Der Schornsteinfeger kommt am Übergang", emptyList(), NOW)
-        suspend fun search(input: String, account: String? = null) = mails.search(input, account, 10).map { it.subject }
+        suspend fun search(input: String, account: String? = null) = find(input, account).map { it.subject }
         assertEquals(listOf("Ihre Jahresabrechnung"), search("rechnung"))
         assertEquals(listOf("Grüße"), search("preisbl"))
         assertEquals(listOf("Grüße"), search("GRUSS").ifEmpty { search("grüß") })
@@ -142,6 +167,40 @@ class DatabaseTest {
         // Zeichen der Suchsprache sind nur Text.
         assertEquals(emptyList<String>(), search("\"* AND ( OR -"))
         assertEquals(listOf("Leer"), search("\"schornsteinfeger\" *"))
+    }
+
+    @Test
+    fun `Suche nimmt jede Eingabe hin`() = runBlocking {
+        apply("I", mail("1", subject = "EU-Förderung für Ä. Übel"), mail("2", subject = "Pferd"))
+        assertEquals(listOf("EU-Förderung für Ä. Übel"), find("eu").map { it.subject })
+        assertEquals(1, find("ä").size)
+        // Zusammengesetzt getippt (a und Punkte einzeln), wie es manche Tastaturen liefern.
+        assertEquals(1, find("U\u0308bel").size)
+        assertEquals(1, find("fö").size)
+        val odd = listOf(
+            "'", "\"", "\"\"", "*", "a*", "NEAR(a b)", "a OR", "-a", "a:b", "subject:x", "()", "{}", "^a", "\u0000", "\u0308", "😀", "👨‍👩‍👧", "日本語", "ı", "ß", "%", "_", "\\", ";--",
+            "\uD83D", "𞤀𞤁", "ꟸ", "\u1ACF\u1AD0", "x".repeat(5_000), "a ".repeat(500), "\u202Egpj",
+        )
+        for (input in odd) find(input)
+        for (first in 0..0xFFFF step 97) find("${first.toChar()}${(first + 1).toChar()} a${first.toChar()}")
+    }
+
+    @Test
+    fun `Suche kennt Konto, Ordner und Filter`() = runBlocking {
+        apply("I", mail("1", seen = false), mail("2", path = "Archiv", files = listOf("a.pdf")), mail("3", path = "Archiv"))
+        apply("G", mail("4"))
+        val terms = SearchIndex.terms("mail")
+        suspend fun hits(spec: SearchSpec) = mails.searchPage(spec, null, 10).map { it.subject.last() }.joinToString("").also { assertEquals(it.length, mails.searchCount(spec, 100)) }
+        assertEquals("4321", hits(SearchSpec(terms)))
+        assertEquals("321", hits(SearchSpec(terms, "I")))
+        assertEquals("32", hits(SearchSpec(terms, "I", listOf(folder("I", "Archiv").folderId))))
+        assertEquals("2", hits(SearchSpec(terms, withAttachment = true)))
+        assertEquals("1", hits(SearchSpec(terms, unread = true)))
+        assertEquals(2, mails.searchCount(SearchSpec(terms), 2))
+        // Weiterblättern in beide Richtungen.
+        val second = mails.searchPage(SearchSpec(terms), null, 10)[1]
+        assertEquals(listOf("Mail 2", "Mail 1"), mails.searchPage(SearchSpec(terms), ListKey(second.date, second.id), 10).map { it.subject })
+        assertEquals(listOf("Mail 4"), mails.searchPage(SearchSpec(terms), ListKey(second.date, second.id), 10, newer = true).map { it.subject })
     }
 
     // Abgleich
@@ -166,7 +225,7 @@ class DatabaseTest {
         apply("I", removed = listOf(RemovedMail("Archiv", "9")))
         assertEquals(id, db.mails().byMessageId("I", "a").single().id)
         assertEquals(listOf("Mail 8"), subjects("I"))
-        assertEquals(1, mails.search("mail", null, 10).size)
+        assertEquals(1, find("mail", null).size)
     }
 
     @Test
@@ -269,8 +328,8 @@ class DatabaseTest {
         assertEquals(listOf("Angebot"), subjects("I"))
         assertEquals("k.5", db.accounts().sync("I")!!.cursor)
         apply("I", mail("1", subject = "Rechnung"))
-        assertEquals(0, mails.search("angebot", null, 10).size)
-        assertEquals(1, mails.search("rechnung", null, 10).size)
+        assertEquals(0, find("angebot", null).size)
+        assertEquals(1, find("rechnung", null).size)
     }
 
     @Test
@@ -279,7 +338,7 @@ class DatabaseTest {
         val id = db.mails().byMessageId("I", "1").single().id
         mails.storeBody(id, "x", "Kessel", emptyList(), NOW)
         apply("I", removed = listOf(RemovedMail("INBOX", "1")))
-        assertEquals(0, mails.search("kessel", null, 10).size)
+        assertEquals(0, find("kessel", null).size)
         applier.deleteOrphans(NOW)
         assertNotNull(db.mails().byId(id))
         applier.deleteOrphans(NOW + 1)
@@ -325,15 +384,15 @@ class DatabaseTest {
             list(MailListSpec(listOf(folder), filters.toSet(), threaded)).map { Triple(it.subject, it.seen, it.threadCount) }
 
         assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 1", false, 1)), show(inbox))
-        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 1", false, 1)), show(inbox, threaded = true))
-        assertEquals(listOf(Triple("Mail 2", true, 1)), show(archive, threaded = true))
+        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 1", false, 2)), show(inbox, threaded = true))
+        assertEquals(listOf(Triple("Mail 2", true, 2)), show(archive, threaded = true))
         assertEquals(emptyList<Any>(), show(archive, ListFilter.UNREAD))
         assertEquals(3, list(MailListSpec(listOf(inbox, archive))).size)
         assertEquals(false, db.mails().byId(id)!!.seen)
 
         // Gescheitert: Sie liegt wieder am alten Platz, das Gelesen bleibt.
         outbox.setState(move, OutboxState.FAILED, 1, "weg")
-        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 2", true, 2)), show(inbox, threaded = true))
+        assertEquals(listOf(Triple("Mail 3", false, 1), Triple("Mail 2", false, 2)), show(inbox, threaded = true))
         assertEquals(listOf("Mail 3", "Mail 1"), show(inbox, ListFilter.UNREAD).map { it.first })
         outbox.remove(read)
         assertEquals(listOf("Mail 3", "Mail 2", "Mail 1"), show(inbox, ListFilter.UNREAD).map { it.first })

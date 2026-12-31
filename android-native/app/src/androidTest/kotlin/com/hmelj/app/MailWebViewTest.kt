@@ -3,8 +3,10 @@ package com.hmelj.app
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hmelj.app.beispiel.EditorProbeActivity
+import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.ui.mail.MailStyle
 import com.hmelj.app.ui.mail.MailWebView
+import com.hmelj.app.ui.mail.RemoteImages
 import java.util.concurrent.TimeUnit
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -48,7 +50,7 @@ class MailWebViewTest {
 
     private fun requests(prepare: (MailWebView) -> Unit = {}, load: (MailWebView) -> Unit): Set<String> {
         scenario.onActivity { activity ->
-            val view = MailWebView(activity, onLink = {}, inlineImage = { null }, onGone = {})
+            val view = MailWebView(activity, onLink = {}, inlineImage = { null }, remoteImage = RemoteImages(activity.cacheDir.resolve("probe").apply { deleteRecursively() })::open, onGone = {})
             prepare(view)
             activity.setContentView(view)
             load(view)
@@ -67,12 +69,12 @@ class MailWebViewTest {
 
     @Test
     fun ohneErlaubnisGehtNichtsInsNetz() {
-        assertEquals(emptySet<String>(), requests { it.show(attack(), style, allowImages = false) })
+        assertEquals(emptySet<String>(), requests { it.show(attack(), style, ImagePermission.NONE) })
     }
 
     @Test
     fun mitErlaubnisNurBilder() {
-        val seen = requests { it.show(attack(), style, allowImages = true) }
+        val seen = requests { it.show(attack(), style, ImagePermission.ALL) }
         assertEquals(emptySet<String>(), seen - IMAGES)
         assertEquals(true, "image" in seen || "srcset" in seen)
     }
@@ -80,12 +82,12 @@ class MailWebViewTest {
     /** Ohne Reinigung und ohne Regel im Kopf: Die Webansicht allein muss halten. */
     @Test
     fun webansichtAlleinHaeltOhneErlaubnis() {
-        assertEquals(emptySet<String>(), requests { it.showDocument(attack(), allowImages = false) })
+        assertEquals(emptySet<String>(), requests { it.showDocument(attack(), ImagePermission.NONE) })
     }
 
     @Test
     fun webansichtAlleinFuehrtNieSkripteAus() {
-        val seen = requests { it.showDocument(attack(), allowImages = true) }
+        val seen = requests { it.showDocument(attack(), ImagePermission.ALL) }
         assertEquals(emptySet<String>(), seen.filter { it.startsWith("js-") }.toSet())
         assertEquals(emptySet<String>(), seen - IMAGES)
     }
@@ -93,7 +95,7 @@ class MailWebViewTest {
     /** Gegenprobe: Mit eingeschaltetem JavaScript schlägt der Angriff an, der Test misst also wirklich etwas. */
     @Test
     fun gegenprobeMitJavaScript() {
-        val seen = requests({ it.settings.javaScriptEnabled = true }) { it.showDocument(attack(), allowImages = true) }
+        val seen = requests({ it.settings.javaScriptEnabled = true }) { it.showDocument(attack(), ImagePermission.ALL) }
         assertEquals(setOf("js-onload", "js-script", "js-onerror", "js-svg"), seen.filter { it.startsWith("js-") && it != "js-srcdoc" }.toSet())
     }
 
