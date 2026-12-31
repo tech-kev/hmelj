@@ -16,6 +16,8 @@ data class MailRow(
     val flagged: Boolean,
     val draft: Boolean,
     val attachmentCount: Int,
+    /** JSON-Liste aus name und address. */
+    val recipients: String,
     val threadCount: Int,
     val returnedAt: Long? = null,
 ) {

@@ -1,0 +1,58 @@
+package com.hmelj.app.ui.list
+
+import com.hmelj.app.HmeljApplication
+import com.hmelj.app.data.net.ServerJson
+import com.hmelj.app.data.net.ServerSettings
+import com.hmelj.app.data.session.DownloadChoice
+import com.hmelj.app.data.storage.OfflineStatus
+import com.hmelj.app.sync.MailSync
+import com.hmelj.app.sync.SyncError
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
+
+/** Wie es um die Verbindung zum Server steht, für Zustandszeile und Hinweise über der Liste. */
+data class SyncStatus(
+    /** Der Server antwortet seit mindestens fünf Sekunden nicht. */
+    val offline: Boolean = false,
+    val expired: Boolean = false,
+    /** Server zu alt oder ohne Zwischenspeicher. */
+    val unsupported: Boolean = false,
+    /** Aktionen im Postausgang. */
+    val waiting: Int = 0,
+    val full: Boolean = false,
+    /** Die Frage „Alle Mails aufs Handy laden?“ steht an, mit den Zahlen dazu. */
+    val question: OfflineStatus? = null,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
+    val offline = app.link.offlineSince.transformLatest { since ->
+        if (since != null) delay(since + OFFLINE_AFTER_MS - System.currentTimeMillis())
+        emit(since != null)
+    }
+    val syncs = app.database.accounts().observeSync()
+    // Erst fragen, wenn alle Zeilen da sind: Vorher wären Zahl und Größe geraten.
+    val complete = syncs.map { states -> states.isNotEmpty() && states.all { it.cursor != null } }.distinctUntilChanged()
+    val question = combine(app.prefs.download, complete) { choice, ready -> choice == DownloadChoice.ASK && ready }.distinctUntilChanged()
+        .flatMapLatest { ask -> if (ask) app.offline.observe().map { status -> status.takeIf { it.missing > 0 } } else flowOf(null) }
+    return combine(
+        combine(offline, app.sessions.session, syncs) { away, session, states ->
+            SyncStatus(offline = away, expired = session?.expired == true, unsupported = states.any { it.error == SyncError.UNSUPPORTED })
+        },
+        app.database.outbox().observeCount(), app.prefs.download, question,
+    ) { status, waiting, download, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL, question = asked) }
+}
+
+/** Ob „Alle Eingänge“ angeboten wird, laut Einstellung am Server. */
+fun unifiedInbox(app: HmeljApplication): Flow<Boolean> = app.database.accounts().observeDocument(MailSync.SETTINGS)
+    .map { json -> json?.let { ServerJson.decodeFromString(ServerSettings.serializer(), it).unifiedInbox } != false }
+    .distinctUntilChanged()
+
+private const val OFFLINE_AFTER_MS = 5_000L

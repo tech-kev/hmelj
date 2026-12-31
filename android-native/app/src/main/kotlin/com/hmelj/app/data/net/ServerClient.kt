@@ -74,6 +74,10 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
         target.outputStream().use { out -> response.body.byteStream().copyTo(out) }
     }
 
+    /** Meldet das Gerät ab. Dafür gilt sein eigener Schlüssel, nicht die Sitzung. */
+    suspend fun forgetDevice(token: String): ServerResult<Unit> =
+        call(request("api/device").header("Authorization", "Bearer $token").delete().build()) { }
+
     internal fun request(path: String): Request.Builder = Request.Builder().url(requireNotNull(base.resolve(path)) { "Ungültiger Pfad" })
 
     private fun <T> decode(response: Response, type: KSerializer<T>): T = ServerJson.decodeFromString(type, response.body.string())

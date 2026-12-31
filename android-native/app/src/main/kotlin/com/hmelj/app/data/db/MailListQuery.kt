@@ -3,7 +3,14 @@ package com.hmelj.app.data.db
 /** Ein Ordner als Teil einer Liste. */
 data class ListFolder(val accountId: String, val folderId: Long)
 
-enum class ListFilter { UNREAD, FLAGGED, ATTACHMENT }
+enum class ListFilter {
+    UNREAD,
+    FLAGGED,
+    ATTACHMENT,
+
+    /** Nur in Gmails „Alle Nachrichten“: was noch in keinem Archivordner liegt. */
+    UNARCHIVED,
+}
 
 /** Was eine Mailliste zeigt. Mehrere Ordner ergeben „Alle Eingänge“ oder „Mit Unterordnern“. */
 data class MailListSpec(
@@ -12,6 +19,8 @@ data class MailListSpec(
     val filters: Set<ListFilter> = emptySet(),
     /** Unterhaltungen als eine Zeile, die neueste Mail steht für alle. */
     val threaded: Boolean = false,
+    /** Der Archivordner samt Unterordnern, für [ListFilter.UNARCHIVED]. */
+    val archive: List<Long> = emptyList(),
 )
 
 /** Eine Stelle in der Liste. Die Nummer entscheidet, wenn zwei Mails gleich alt sind. */
@@ -30,7 +39,7 @@ class SqlQuery(val sql: String, val args: List<Any>)
 object MailListQuery {
     private const val COLUMNS =
         "m.id, m.accountId, m.fromName, m.fromAddress, m.subject, m.preview, m.date, COALESCE(o.seen, m.seen), " +
-            "COALESCE(o.flagged, m.flagged), m.draft, m.attachmentCount"
+            "COALESCE(o.flagged, m.flagged), m.draft, m.attachmentCount, m.recipients"
     private const val OVERLAY = "LEFT JOIN overlay o ON o.mailId = m.id"
     private const val RETURNED = "(SELECT id FROM mail WHERE returnedAt IS NOT NULL)"
 
@@ -78,13 +87,16 @@ object MailListQuery {
             args += folder.accountId
         } else {
             sql.append("mail_address a ")
-            if (filters.isNotEmpty()) sql.append("CROSS JOIN mail m ON m.id = a.mailId ")
+            if (ListFilter.ATTACHMENT in filters) sql.append("CROSS JOIN mail m ON m.id = a.mailId ")
             sql.append("WHERE a.folderId = ?")
         }
         if (ListFilter.UNREAD in filters) sql.append(" AND m.seen = 0")
         // Das Plus verbietet hier den Index, damit der andere führt.
         if (ListFilter.FLAGGED in filters) sql.append(if (leading == ListFilter.FLAGGED) " AND m.flagged = 1" else " AND +m.flagged = 1")
         if (ListFilter.ATTACHMENT in filters) sql.append(" AND m.attachmentCount > 0")
+        if (ListFilter.UNARCHIVED in filters) {
+            sql.append(" AND NOT EXISTS (SELECT 1 FROM mail_address x WHERE x.mailId = $id AND x.folderId IN (${spec.archive.joinToString()}))")
+        }
         sql.append(" AND $id NOT IN (SELECT mailId FROM overlay)")
         sql.append(rest(spec, date, id, "a.folderId", "a.threadKey", from, newer, order, args, limit))
         return sql.toString()
@@ -103,6 +115,13 @@ object MailListQuery {
         if (ListFilter.UNREAD in spec.filters) sql.append(" AND COALESCE(o.seen, m.seen) = 0")
         if (ListFilter.FLAGGED in spec.filters) sql.append(" AND COALESCE(o.flagged, m.flagged) = 1")
         if (ListFilter.ATTACHMENT in spec.filters) sql.append(" AND m.attachmentCount > 0")
+        if (ListFilter.UNARCHIVED in spec.filters) {
+            sql.append(
+                " AND NOT EXISTS (SELECT 1 FROM folder x WHERE x.id IN (${spec.archive.joinToString()}) AND COALESCE(" +
+                    "(SELECT p.shown FROM overlay_place p WHERE p.folderId = x.id AND p.mailId = m.id), " +
+                    "EXISTS (SELECT 1 FROM mail_address a WHERE a.folderId = x.id AND a.mailId = m.id)))",
+            )
+        }
         sql.append(rest(spec, "m.date", "m.id", "f.id", "m.threadKey", from, newer, order, args, limit))
         return sql.toString()
     }

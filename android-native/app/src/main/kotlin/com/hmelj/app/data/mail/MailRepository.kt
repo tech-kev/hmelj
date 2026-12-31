@@ -19,6 +19,8 @@ import com.hmelj.app.data.db.MailListQuery
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SqlQuery
+import com.hmelj.app.ui.mail.InlineImage
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /** Der einzige Weg der Oberfläche zu den Mails. Er kennt nur die Datenbank, nie das Netz. */
 class MailRepository(private val db: HmeljDatabase) {
@@ -78,6 +81,13 @@ class MailRepository(private val db: HmeljDatabase) {
 
     fun attachments(id: Long): Flow<List<AttachmentEntity>> = db.mails().observeAttachments(id)
 
+    /** Ein eingebettetes Bild der Mail. Ruft die Webansicht auf ihrem eigenen Thread, nie die Oberfläche. */
+    fun inlineImage(mailId: Long, contentId: String): InlineImage? {
+        val file = runBlocking { db.mails().inlineImage(mailId, contentId) } ?: return null
+        val stored = File(file.storedPath ?: return null)
+        return if (stored.exists()) InlineImage(file.mimeType, stored::inputStream) else null
+    }
+
     /** Text und Anhangliste einer Mail ablegen und durchsuchbar machen. */
     suspend fun storeBody(
         mailId: Long, html: String, plainText: String, attachments: List<AttachmentEntity>, now: Long, details: String = "{}", blockedRemote: Int = 0,
@@ -86,12 +96,31 @@ class MailRepository(private val db: HmeljDatabase) {
         db.useWriterConnection { connection ->
             connection.immediateTransaction {
                 val mails = db.mails()
-                if (mails.byId(mailId) == null) return@immediateTransaction
+                // Gelöscht, oder ein anderer Durchgang war schneller.
+                if (mails.byId(mailId)?.bodyState.let { it == null || it == BodyState.STORED }) return@immediateTransaction
                 mails.upsertBody(MailBodyEntity(mailId, packed, details, blockedRemote, now))
                 mails.upsertAttachments(attachments)
                 mails.setBodyState(mailId, BodyState.STORED)
+                // Die Zeile weiß nur, ob es Anhänge gibt.
+                if (attachments.any { !it.inline }) mails.setAttachmentCount(mailId, attachments.count { !it.inline })
                 SearchIndex.removeText(this, mailId)
                 SearchIndex.putText(this, mailId, plainText)
+            }
+        }
+    }
+
+    /** Texte und Anhänge vor [before] vom Handy nehmen. Die Mails bleiben in den Listen, am Server ändert sich nichts. */
+    suspend fun removeBodies(accountId: String, before: Long) {
+        while (true) {
+            val ids = db.mails().storedBefore(accountId, before, 200)
+            if (ids.isEmpty()) return
+            db.useWriterConnection { connection ->
+                connection.immediateTransaction {
+                    db.mails().deleteBodies(ids)
+                    db.mails().deleteAttachments(ids)
+                    db.mails().bodiesRemoved(ids)
+                    ids.forEach { SearchIndex.removeText(this, it) }
+                }
             }
         }
     }
@@ -122,8 +151,9 @@ class MailRepository(private val db: HmeljDatabase) {
         flagged = getLong(8) != 0L,
         draft = getLong(9) != 0L,
         attachmentCount = getLong(10).toInt(),
-        threadCount = getLong(11).toInt(),
-        returnedAt = if (returned) getLong(12) else null,
+        recipients = getText(11),
+        threadCount = getLong(12).toInt(),
+        returnedAt = if (returned) getLong(13) else null,
     )
 
     private companion object {

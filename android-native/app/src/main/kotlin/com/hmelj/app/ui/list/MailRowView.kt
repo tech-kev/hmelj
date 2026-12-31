@@ -37,13 +37,15 @@ import androidx.compose.ui.unit.dp
 import com.hmelj.app.R
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.data.net.WirePerson
+import com.hmelj.app.sync.parsePeople
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.components.readableAccountColor
 import com.hmelj.app.ui.theme.HmeljTheme
 
 /** Drei Zeilen je Mail: Absender, Betreff, Vorschau. [account] nur, wenn mehrere Konten gemischt sind. */
 @Composable
-fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null) {
+fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null, showsRecipients: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val weight = if (row.seen) FontWeight.Normal else FontWeight.Bold
@@ -51,7 +53,10 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
     // Bei großer Schrift bleibt neben dem Namen kein Platz für die Zeit.
     val timeBelow = LocalDensity.current.fontScale >= 1.3f
     val time = remember(row.date, dates) { dates.time(row.date) }
-    val spoken = remember(row, dates, account) { spokenRow(row, dates, account) }
+    // Bei Gesendetem steht dort, wo sonst der Absender steht, an wen sie ging.
+    val people = remember(row.recipients, showsRecipients) { if (showsRecipients) parsePeople(row.recipients) else emptyList() }
+    val title = if (showsRecipients) recipientLine(people) else row.sender
+    val spoken = remember(row, dates, account, title) { spokenRow(row, dates, account, title) }
     Row(Modifier.heightIn(min = 80.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f)
@@ -61,12 +66,12 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
                 .padding(start = 22.dp, top = 10.dp, end = if (onTick == null) 16.dp else 8.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PersonAvatar(row.fromName, row.fromAddress)
+            if (showsRecipients) PersonAvatar(people.firstOrNull()?.name.orEmpty(), people.firstOrNull()?.address.orEmpty()) else PersonAvatar(row.fromName, row.fromAddress)
             Column(Modifier.weight(1f).clearAndSetSemantics {}) {
                 Line {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            row.sender, Modifier.weight(1f, fill = false), style = type.titleMedium, fontWeight = weight, color = colors.onSurface,
+                            title, Modifier.weight(1f, fill = false), style = type.titleMedium, fontWeight = weight, color = colors.onSurface,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         if (row.threadCount > 1) Text("${row.threadCount}", style = type.labelSmall, color = colors.onSurfaceVariant)
@@ -118,10 +123,13 @@ private fun Line(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
+fun recipientLine(people: List<WirePerson>): String =
+    if (people.isEmpty()) "Noch kein Empfänger" else "an " + people.joinToString { it.name.orEmpty().ifBlank { it.address.orEmpty() } }
+
 /** Was TalkBack zu einer Zeile sagt, als ein Satz nach dem anderen. */
-fun spokenRow(row: MailRow, dates: MailDates, account: AccountEntity?): String = listOfNotNull(
+fun spokenRow(row: MailRow, dates: MailDates, account: AccountEntity?, title: String = row.sender): String = listOfNotNull(
     "Ungelesen".takeIf { !row.seen },
-    row.sender,
+    title,
     row.subject.ifBlank { "Kein Betreff" },
     "${row.threadCount} Mails".takeIf { row.threadCount > 1 },
     dates.spoken(row.date),

@@ -26,6 +26,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -34,6 +35,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface ListItem {
     data class Mail(val row: MailRow) : ListItem
@@ -57,14 +60,23 @@ data class ListState(
     val syncedAt: Long?,
     val unreadByAccount: Map<String, Int>,
     val spec: MailListSpec,
+    /** „Alle Eingänge“ und „Alle gesendeten“ gibt es nur ab zwei Konten und wenn der Server sie nicht abschaltet. */
+    val showAll: Boolean,
+    /** „Nicht archiviert“ gibt es nur in Gmails „Alle Nachrichten“. */
+    val unarchivedPossible: Boolean,
+    /** Vom gezeigten Konto ist noch nicht alles da. */
+    val firstLoad: Boolean,
 ) {
     val inInbox: Boolean get() = if (account == null) allRole == FolderRole.INBOX else folder?.role == FolderRole.INBOX
     val filtered: Boolean get() = filters.isNotEmpty() || withSubfolders
-    val title: String get() = folder?.name ?: if (allRole == FolderRole.SENT) "Alle gesendeten" else "Alle Eingänge"
+    /** Hier zählt, an wen eine Mail ging. */
+    val showsRecipients: Boolean get() = (if (account == null) allRole else folder?.role) in setOf(FolderRole.SENT, FolderRole.DRAFTS)
+    val title: String get() = folder?.name ?: if (accounts.isEmpty() || account != null) "Posteingang" else if (allRole == FolderRole.SENT) "Alle gesendeten" else "Alle Eingänge"
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailListViewModel(
+    private val app: HmeljApplication,
     db: HmeljDatabase,
     mails: MailRepository,
     private val saved: SavedStateHandle,
@@ -79,8 +91,26 @@ class MailListViewModel(
     ) { place, names, subfolders, open -> Choice(place, names.mapTo(LinkedHashSet(), ListFilter::valueOf), subfolders, open) }
 
     /** Null, bis die Datenbank zum ersten Mal geantwortet hat. */
-    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), db.folders().observeAll(), db.accounts().observeSync(), choice, ::stateOf)
+    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), db.folders().observeAll(), db.accounts().observeSync(), choice, unifiedInbox(app), ::stateOf)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val status: StateFlow<SyncStatus> = syncStatus(app).stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatus())
+
+    private val busy = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = busy
+
+    /** „Jetzt abgleichen“, auch durch Ziehen. */
+    fun refresh() {
+        if (busy.value) return
+        busy.value = true
+        app.live.retry()
+        viewModelScope.launch {
+            // Der Kreis verschwindet spätestens nach ein paar Sekunden: Der Abgleich geht auch ohne ihn weiter.
+            val sync = app.scope.launch { app.sync.syncAll() }
+            withTimeoutOrNull(REFRESH_SHOWN_MS) { sync.join() }
+            busy.value = false
+        }
+    }
 
     private val spec = state.filterNotNull().map { it.spec }.distinctUntilChanged()
 
@@ -127,11 +157,12 @@ class MailListViewModel(
 
     private data class Choice(val place: Place, val filters: Set<ListFilter>, val withSubfolders: Boolean, val filterOpen: Boolean)
 
-    private fun stateOf(accounts: List<AccountEntity>, folders: List<FolderEntity>, syncs: List<AccountSyncEntity>, choice: Choice): ListState {
+    private fun stateOf(accounts: List<AccountEntity>, folders: List<FolderEntity>, syncs: List<AccountSyncEntity>, choice: Choice, unified: Boolean): ListState {
         val place = choice.place
         val inboxes = folders.filter { it.role == FolderRole.INBOX }
         // Ohne Auswahl immer das erste Konto. Ebenso, wenn das gewählte nicht mehr da ist.
-        val account = if (place.account == ALL) null else accounts.firstOrNull { it.id == place.account } ?: accounts.firstOrNull()
+        val showAll = unified && accounts.size > 1
+        val account = if (place.account == ALL && showAll) null else accounts.firstOrNull { it.id == place.account } ?: accounts.firstOrNull()
         val own = if (account == null) emptyList() else folders.filter { it.accountId == account.id && !it.system }
         val folder = account?.let { own.firstOrNull { it.id == place.folder } ?: inboxes.firstOrNull { it.accountId == account.id } }
         val shown = when {
@@ -140,20 +171,31 @@ class MailListViewModel(
             choice.withSubfolders -> withDescendants(folder, own)
             else -> listOf(folder)
         }
+        val archive = own.firstOrNull { it.role == FolderRole.ARCHIVE }
+        val unarchivedPossible = folder?.archiveKnown == true && archive != null
+        val filters = if (unarchivedPossible) choice.filters else choice.filters - ListFilter.UNARCHIVED
+        // Eine Zeile je Konto gibt es ab dem ersten Bezug, den Stand erst an seinem Ende.
+        val synced = syncs.filter { it.cursor != null }.mapTo(HashSet()) { it.accountId }
         return ListState(
             accounts = accounts,
             folders = own,
             account = account,
             folder = folder,
             allRole = place.allRole,
-            filters = choice.filters,
+            filters = filters,
             withSubfolders = choice.withSubfolders,
             filterOpen = choice.filterOpen,
             unread = shown.sumOf { it.unread },
             // Der älteste Stand zählt: Alles Gezeigte ist mindestens so neu.
             syncedAt = syncs.filter { account == null || it.accountId == account.id }.mapNotNull { it.syncedAt }.minOrNull(),
             unreadByAccount = inboxes.associate { it.accountId to it.unread },
-            spec = MailListSpec(shown.map { ListFolder(it.accountId, it.id) }, choice.filters),
+            spec = MailListSpec(
+                shown.map { ListFolder(it.accountId, it.id) }, filters,
+                archive = if (ListFilter.UNARCHIVED in filters && archive != null) withDescendants(archive, own).map { it.id } else emptyList(),
+            ),
+            showAll = showAll,
+            unarchivedPossible = unarchivedPossible,
+            firstLoad = accounts.isEmpty() || if (account == null) accounts.any { it.id !in synced } else account.id !in synced,
         )
     }
 
@@ -180,11 +222,12 @@ class MailListViewModel(
         private const val SUBFOLDERS = "subfolders"
         private const val FILTER_OPEN = "filterOpen"
         private const val ALL = "*"
+        private const val REFRESH_SHOWN_MS = 10_000L
 
         val Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as HmeljApplication
-                MailListViewModel(app.database, app.mails, createSavedStateHandle())
+                MailListViewModel(app, app.database, app.mails, createSavedStateHandle())
             }
         }
     }

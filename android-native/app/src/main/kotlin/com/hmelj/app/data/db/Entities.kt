@@ -35,6 +35,8 @@ data class AccountEntity(
     @ColumnInfo(defaultValue = "all") val offlineScope: String = OfflineScope.ALL,
     /** Welche Ordner laut Kontoeinstellung Gesendet, Archiv usw. sind, als JSON: Rolle → Pfad. */
     @ColumnInfo(defaultValue = "{}") val boxes: String = "{}",
+    /** Am Server abgeschaltet: Die App zeigt es nicht, behält aber, was sie hat. */
+    @ColumnInfo(defaultValue = "0") val disabled: Boolean = false,
 )
 
 object AccountKind {

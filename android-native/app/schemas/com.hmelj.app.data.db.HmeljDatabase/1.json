@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "0001d717c72ee7ea7ede354e430e6e92",
+    "identityHash": "a665bd27cc8aa13ff6a48d529e48a432",
     "entities": [
       {
         "tableName": "account",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `address` TEXT NOT NULL, `color` INTEGER NOT NULL, `position` INTEGER NOT NULL, `kind` TEXT NOT NULL, `offlineScope` TEXT NOT NULL DEFAULT 'all', `boxes` TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `address` TEXT NOT NULL, `color` INTEGER NOT NULL, `position` INTEGER NOT NULL, `kind` TEXT NOT NULL, `offlineScope` TEXT NOT NULL DEFAULT 'all', `boxes` TEXT NOT NULL DEFAULT '{}', `disabled` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -57,6 +57,13 @@
             "affinity": "TEXT",
             "notNull": true,
             "defaultValue": "'{}'"
+          },
+          {
+            "fieldPath": "disabled",
+            "columnName": "disabled",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1423,7 +1430,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0001d717c72ee7ea7ede354e430e6e92')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a665bd27cc8aa13ff6a48d529e48a432')"
     ]
   }
 }

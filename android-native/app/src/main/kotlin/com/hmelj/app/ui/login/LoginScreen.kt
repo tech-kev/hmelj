@@ -1,0 +1,206 @@
+package com.hmelj.app.ui.login
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmelj.app.R
+import com.hmelj.app.ui.components.ActionButton
+import com.hmelj.app.ui.components.IconAction
+import com.hmelj.app.ui.theme.HmeljTheme
+
+/** [onBack] nur, wenn schon Mails auf dem Handy liegen und die Sitzung bloß abgelaufen ist. */
+@Composable
+fun LoginScreen(viewModel: LoginViewModel, onBack: (() -> Unit)? = null) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        if (state.codeNeeded) CodePage(viewModel, state) else ServerPage(viewModel, state, onBack)
+    }
+}
+
+@Composable
+private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    val activity = LocalActivity.current
+    val address by viewModel.address.collectAsStateWithLifecycle()
+    val username by viewModel.username.collectAsStateWithLifecycle()
+    val password by viewModel.password.collectAsStateWithLifecycle()
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+    val ready = state.server != null && !state.busy
+    val sso = state.server?.info?.oidc != null
+    val passwordAllowed = state.server?.info?.passwordLogin != false
+
+    Column(
+        Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (onBack != null) IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
+        // Vom App-Symbol ist nur die Mitte sichtbar, der Rand gehört dem Launcher.
+        Box(Modifier.size(76.dp).clip(RoundedCornerShape(22.dp))) {
+            for (layer in listOf(R.drawable.ic_launcher_background, R.drawable.ic_launcher_foreground)) {
+                Image(painterResource(layer), contentDescription = null, Modifier.fillMaxSize().scale(1.5f))
+            }
+        }
+        Text(
+            "Mit deinem Server verbinden", Modifier.padding(top = 12.dp).semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium, color = colors.onSurface,
+        )
+        Text("Deine Mails kommen direkt von dort auf das Handy.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+
+        Field(
+            "Serveradresse", address, viewModel::setAddress, error = state.notFound,
+            keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+            actions = KeyboardActions(onNext = { viewModel.searchAgain(); defaultKeyboardAction(ImeAction.Next) }),
+            trailing = when {
+                state.searching -> ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) })
+                state.server != null -> ({ Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(24.dp), tint = HmeljTheme.colors.ok) })
+                else -> null
+            },
+        )
+        when {
+            state.server != null -> Text(
+                "hmelj gefunden", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = HmeljTheme.colors.ok,
+            )
+            state.notFound -> ErrorText("Unter dieser Adresse antwortet kein hmelj. Prüfe die Schreibweise.")
+        }
+
+        if (state.server == null || sso) {
+            ActionButton("Mit SSO anmelden", { activity?.let(viewModel::signInWithSso) }, Modifier.padding(top = 8.dp).fillMaxWidth(), enabled = ready && sso)
+        }
+        if (state.server == null || (sso && passwordAllowed)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
+                Text("oder", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
+            }
+        }
+        if (passwordAllowed) {
+            Field(
+                "Benutzername", username, viewModel::setUsername, contentType = ContentType.Username,
+                keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            )
+            Field(
+                "Passwort", password, { viewModel.password.value = it }, contentType = ContentType.Password,
+                keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                actions = KeyboardActions(onDone = { viewModel.signIn() }),
+                hidden = !showPassword,
+                trailing = {
+                    IconAction(
+                        R.drawable.ic_eye, if (showPassword) "Passwort verbergen" else "Passwort zeigen", { showPassword = !showPassword },
+                        tint = if (showPassword) colors.primary else colors.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+        state.error?.let { ErrorText(it.text) }
+        if (passwordAllowed) {
+            ActionButton(
+                "Mit Passwort anmelden", viewModel::signIn, Modifier.fillMaxWidth(), filled = state.server != null && !sso,
+                enabled = ready && username.isNotBlank() && password.isNotEmpty(), busy = state.busy,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CodePage(viewModel: LoginViewModel, state: LoginState) {
+    val colors = MaterialTheme.colorScheme
+    val code by viewModel.code.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    BackHandler { viewModel.leaveCode() }
+    Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        IconAction(R.drawable.ic_arrow_left, "Zurück", viewModel::leaveCode, Modifier.padding(top = 4.dp))
+        Text("Code eingeben", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, color = colors.onSurface)
+        Text("Er steht in deiner Authenticator-App und wechselt alle 30 Sekunden.", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        Field(
+            "Sechsstelliger Code", code, viewModel::setCode, Modifier.focusRequester(focus), error = state.error != null, contentType = ContentType.SmsOtpCode,
+            keyboard = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), actions = KeyboardActions(onDone = { viewModel.sendCode() }),
+        )
+        state.error?.let { ErrorText(it.text) }
+        ActionButton("Anmelden", viewModel::sendCode, Modifier.fillMaxWidth(), enabled = code.length >= 6, busy = state.busy)
+    }
+}
+
+@Composable
+private fun ErrorText(text: String) = Text(
+    text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+)
+
+@Composable
+private fun Field(
+    label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, error: Boolean = false, contentType: ContentType? = null,
+    keyboard: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default, hidden: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    OutlinedTextField(
+        value, onChange, modifier.fillMaxWidth().then(if (contentType == null) Modifier else Modifier.semantics { this.contentType = contentType }),
+        label = { Text(label) }, isError = error, singleLine = true, shape = MaterialTheme.shapes.medium,
+        textStyle = MaterialTheme.typography.bodyLarge, keyboardOptions = keyboard, keyboardActions = actions, trailingIcon = trailing,
+        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = colors.surfaceContainerLow, unfocusedContainerColor = colors.surfaceContainerLow, errorContainerColor = colors.surfaceContainerLow,
+            unfocusedBorderColor = colors.outline,
+        ),
+    )
+}

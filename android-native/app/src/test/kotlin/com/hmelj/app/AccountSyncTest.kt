@@ -30,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 class AccountSyncTest {
     private val server = FakeServer()
     private lateinit var db: HmeljDatabase
+    private val client by lazy { ServerClient(server.web.url("/")) }
 
     @Before
     fun setUp() {
@@ -50,7 +51,7 @@ class AccountSyncTest {
     }
 
     /** Jeder Aufruf ist wie ein Neustart der App: Nur die Datenbank bleibt. */
-    private suspend fun sync(pageSize: Int = 3) = AccountSync(db, ServerClient(server.web.url("/")), pageSize = pageSize, now = { NOW }).sync("K")
+    private suspend fun sync(pageSize: Int = 3) = AccountSync(db, { client }, pageSize = pageSize, now = { NOW }).sync("K")
 
     private suspend fun untilDone(): Int {
         repeat(200) { if (sync() == SyncOutcome.DONE) return it }

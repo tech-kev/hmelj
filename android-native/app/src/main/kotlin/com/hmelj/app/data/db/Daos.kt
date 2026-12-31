@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface AccountDao {
-    @Query("SELECT * FROM account ORDER BY position, id")
+    @Query("SELECT * FROM account WHERE disabled = 0 ORDER BY position, id")
     fun observeAll(): Flow<List<AccountEntity>>
 
     @Query("SELECT COUNT(*) FROM account")
@@ -31,8 +31,12 @@ interface AccountDao {
     @Query("SELECT * FROM account_sync")
     fun observeSync(): Flow<List<AccountSyncEntity>>
 
-    @Query("SELECT * FROM account ORDER BY position, id")
+    @Query("SELECT * FROM account WHERE disabled = 0 ORDER BY position, id")
     suspend fun all(): List<AccountEntity>
+
+    /** Auch die abgeschalteten. */
+    @Query("SELECT * FROM account")
+    suspend fun everyone(): List<AccountEntity>
 
     @Query("UPDATE account SET offlineScope = :scope WHERE id = :id")
     suspend fun setOfflineScope(id: String, scope: String)
@@ -167,6 +171,25 @@ interface MailDao {
     @Query("UPDATE mail SET bodyState = 0 WHERE bodyState = 2 AND bodyAttempts < :maxAttempts")
     suspend fun retryFailedBodies(maxAttempts: Int)
 
+    @Query("SELECT COUNT(*) FROM mail WHERE id IN (:ids) AND bodyState = 0")
+    suspend fun stillMissing(ids: List<Long>): Int
+
+    @Query("SELECT date FROM mail WHERE accountId = :accountId AND orphanedAt IS NULL ORDER BY date DESC LIMIT 1 OFFSET :offset")
+    suspend fun dateOfNumber(accountId: String, offset: Int): Long?
+
+    /** Texte vor [before], für einen kleineren Umfang. */
+    @Query("SELECT id FROM mail WHERE bodyState = 1 AND accountId = :accountId AND date < :before ORDER BY date LIMIT :limit")
+    suspend fun storedBefore(accountId: String, before: Long, limit: Int): List<Long>
+
+    @Query("DELETE FROM mail_body WHERE mailId IN (:ids)")
+    suspend fun deleteBodies(ids: List<Long>)
+
+    @Query("DELETE FROM attachment WHERE mailId IN (:ids)")
+    suspend fun deleteAttachments(ids: List<Long>)
+
+    @Query("UPDATE mail SET bodyState = 0 WHERE id IN (:ids)")
+    suspend fun bodiesRemoved(ids: List<Long>)
+
     @Query("UPDATE mail SET attachmentCount = :count WHERE id = :id AND attachmentCount != :count")
     suspend fun setAttachmentCount(id: Long, count: Int)
 
@@ -182,8 +205,8 @@ interface MailDao {
     @Query("SELECT * FROM attachment WHERE mailId = :mailId AND contentId = :contentId AND storedPath IS NOT NULL LIMIT 1")
     suspend fun inlineImage(mailId: Long, contentId: String): AttachmentEntity?
 
-    @Query("SELECT id FROM mail WHERE id IN (:ids)")
-    suspend fun existing(ids: List<Long>): List<Long>
+    @Query("SELECT DISTINCT mailId FROM attachment WHERE storedPath IS NOT NULL AND mailId IN (:mailIds)")
+    suspend fun withFiles(mailIds: List<Long>): List<Long>
 }
 
 @Dao

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -31,7 +32,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -39,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
@@ -73,9 +79,15 @@ import androidx.paging.compose.itemKey
 import com.hmelj.app.R
 import com.hmelj.app.data.db.ListFilter
 import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.data.storage.OfflineStatus
+import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.HmeljSnackbar
+import com.hmelj.app.ui.components.NoticeBlock
+import com.hmelj.app.ui.settings.bytes
+import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.folders.FolderSheet
+import com.hmelj.app.sync.Downloads
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -83,8 +95,13 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
 @Composable
-fun MailListScreen(viewModel: MailListViewModel, onOpenMail: (Long) -> Unit, onVisible: () -> Unit) {
+fun MailListScreen(
+    viewModel: MailListViewModel, downloads: Downloads, onOpenMail: (Long) -> Unit, onSettings: () -> Unit, onOffline: () -> Unit, onSignIn: () -> Unit,
+    onVisible: () -> Unit,
+) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val returned by viewModel.returned.collectAsStateWithLifecycle()
     val items = viewModel.items.collectAsLazyPagingItems()
     var foldersOpen by rememberSaveable { mutableStateOf(false) }
@@ -117,9 +134,10 @@ fun MailListScreen(viewModel: MailListViewModel, onOpenMail: (Long) -> Unit, onV
     ) {
         Box(Modifier.weight(1f)) {
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-                Header(state, onFilter = viewModel::toggleFilterBar, onMore = { notYet("Mehr") })
+                Header(state, status, onFilter = viewModel::toggleFilterBar, onSync = viewModel::refresh)
+                Notices(status, onSignIn, onOffline)
                 MailList(
-                    state, items, returned,
+                    state, items, returned, refreshing, viewModel::refresh,
                     onSearch = { notYet("Die Suche") },
                     onFilter = viewModel::toggleFilter,
                     onSubfolders = viewModel::toggleSubfolders,
@@ -140,6 +158,7 @@ fun MailListScreen(viewModel: MailListViewModel, onOpenMail: (Long) -> Unit, onV
                 ) { Icon(painterResource(R.drawable.ic_compose), contentDescription = "Schreiben", Modifier.size(27.dp)) }
                 HmeljSnackbar(snackbar)
             }
+            status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier.align(Alignment.BottomCenter)) }
             ScrimAndSheet(
                 open = foldersOpen,
                 onClose = { foldersOpen = false },
@@ -155,6 +174,7 @@ fun MailListScreen(viewModel: MailListViewModel, onOpenMail: (Long) -> Unit, onV
                         viewModel.openAccount(null, role)
                         foldersOpen = false
                     },
+                    onSettings = onSettings,
                     onNotYet = notYet,
                 )
             }
@@ -182,7 +202,8 @@ private fun ScrimAndSheet(open: Boolean, onClose: () -> Unit, sheet: @Composable
 }
 
 @Composable
-private fun Header(state: ListState, onFilter: () -> Unit, onMore: () -> Unit) {
+private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, onSync: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 20.dp, top = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -190,10 +211,22 @@ private fun Header(state: ListState, onFilter: () -> Unit, onMore: () -> Unit) {
                 style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Text(stateLine(state), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (status.offline) Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stateLine(state, status), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         IconAction(R.drawable.ic_filter, if (state.filterOpen) "Filter schließen" else "Filtern", onFilter, active = state.filterOpen || state.filtered)
-        IconAction(R.drawable.ic_more, "Mehr", onMore, iconModifier = Modifier.rotate(90f))
+        Box {
+            IconAction(R.drawable.ic_more, "Mehr", { menuOpen = true }, iconModifier = Modifier.rotate(90f))
+            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                DropdownMenuItem(
+                    text = { Text("Jetzt abgleichen", style = MaterialTheme.typography.bodyLarge) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, Modifier.size(22.dp)) },
+                    onClick = { menuOpen = false; onSync() },
+                )
+            }
+        }
     }
 }
 
@@ -202,6 +235,8 @@ private fun MailList(
     state: ListState,
     items: LazyPagingItems<ListItem>,
     returned: List<MailRow>,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onSearch: () -> Unit,
     onFilter: (ListFilter) -> Unit,
     onSubfolders: () -> Unit,
@@ -221,48 +256,109 @@ private fun MailList(
         var allReturned by rememberSaveable { mutableStateOf(false) }
         val shownReturned = if (allReturned || returned.size <= RETURNED_FOLDED) returned else returned.take(RETURNED_FOLDED)
         LaunchedEffect(toTop) { if (toTop > 0) list.animateScrollToItem(0) }
-        LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste"), state = list) {
-            item(key = "suche", contentType = "suche") {
-                Column(Modifier.fillMaxWidth().background(colors.background)) {
-                    SearchField(state, onSearch)
-                    if (state.filterOpen) FilterChips(state, onFilter, onSubfolders)
-                }
-            }
-            if (returned.isNotEmpty()) {
-                item(key = "wiederda", contentType = "wiederda") { ReturnedHeading() }
-                items(shownReturned, key = { "r${it.id}" }, contentType = { "zurueck" }) { row ->
-                    Box(Modifier.background(colors.tertiaryContainer)) {
-                        MailRowView(row, dates, accounts[row.accountId].takeIf { state.account == null }, onClick = { onOpenMail(row.id) }, onTick = onTick)
+        PullToRefreshBox(refreshing, onRefresh, Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste"), state = list) {
+                item(key = "suche", contentType = "suche") {
+                    Column(Modifier.fillMaxWidth().background(colors.background)) {
+                        SearchField(state, onSearch)
+                        if (state.filterOpen) FilterChips(state, onFilter, onSubfolders)
                     }
                 }
-            }
-            if (shownReturned.size < returned.size) {
-                item(key = "mehrwiederda") {
-                    Text(
-                        "${returned.size - shownReturned.size} weitere zeigen",
-                        Modifier.fillMaxWidth().background(colors.tertiaryContainer).clickable(role = Role.Button) { allReturned = true }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        style = MaterialTheme.typography.labelLarge, color = colors.onTertiaryContainer,
-                    )
+                if (returned.isNotEmpty()) {
+                    item(key = "wiederda", contentType = "wiederda") { ReturnedHeading() }
+                    items(shownReturned, key = { "r${it.id}" }, contentType = { "zurueck" }) { row ->
+                        Box(Modifier.background(colors.tertiaryContainer)) {
+                            MailRowView(row, dates, accounts[row.accountId].takeIf { state.account == null }, onClick = { onOpenMail(row.id) }, onTick = onTick)
+                        }
+                    }
                 }
-            }
-            if (loaded && items.itemCount == 0) {
-                item(key = "leer") { EmptyList(state, onClearFilters, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer) }
-            }
-            items(
-                count = items.itemCount,
-                key = items.itemKey { if (it is ListItem.Mail) it.row.id else (it as ListItem.Heading).text },
-                contentType = items.itemContentType { if (it is ListItem.Mail) "mail" else "tag" },
-            ) { index ->
-                when (val item = items[index]) {
-                    is ListItem.Mail ->
-                        MailRowView(item.row, dates, accounts[item.row.accountId].takeIf { state.account == null }, onClick = { onOpenMail(item.row.id) })
-                    is ListItem.Heading ->
-                        DayHeading(item, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer)
-                    null -> Unit
+                if (shownReturned.size < returned.size) {
+                    item(key = "mehrwiederda") {
+                        Text(
+                            "${returned.size - shownReturned.size} weitere zeigen",
+                            Modifier.fillMaxWidth().background(colors.tertiaryContainer).clickable(role = Role.Button) { allReturned = true }
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            style = MaterialTheme.typography.labelLarge, color = colors.onTertiaryContainer,
+                        )
+                    }
                 }
+                if (loaded && items.itemCount == 0 && state.firstLoad && !state.filtered) {
+                    items(PLACEHOLDERS, key = { "platz$it" }, contentType = { "platz" }) { PlaceholderRow(it) }
+                } else if (loaded && items.itemCount == 0) {
+                    item(key = "leer") { EmptyList(state, onClearFilters, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer) }
+                }
+                items(
+                    count = items.itemCount,
+                    key = items.itemKey { if (it is ListItem.Mail) it.row.id else (it as ListItem.Heading).text },
+                    contentType = items.itemContentType { if (it is ListItem.Mail) "mail" else "tag" },
+                ) { index ->
+                    when (val item = items[index]) {
+                        is ListItem.Mail ->
+                            MailRowView(item.row, dates, accounts[item.row.accountId].takeIf { state.account == null }, onClick = { onOpenMail(item.row.id) }, showsRecipients = state.showsRecipients)
+                        is ListItem.Heading ->
+                            DayHeading(item, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer)
+                        null -> Unit
+                    }
+                }
+                item(key = "ende") { Spacer(Modifier.size(88.dp)) }
             }
-            item(key = "ende") { Spacer(Modifier.size(88.dp)) }
+        }
+    }
+}
+
+/** Was über der Liste steht, bis es erledigt ist. Höchstens eines davon. */
+@Composable
+private fun Notices(status: SyncStatus, onSignIn: () -> Unit, onOffline: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+    when {
+        status.expired -> NoticeBlock(
+            R.drawable.ic_key, "Bitte neu anmelden", "Neue Mails warten auf dem Server. Alles Gespeicherte bleibt hier.", modifier, urgent = true,
+        ) { ActionButton("Anmelden", onSignIn) }
+        status.unsupported -> NoticeBlock(
+            R.drawable.ic_alert, "Der Server ist zu alt für diese App", "Bringe hmelj auf dem Server auf den neuesten Stand. Danach kommen die Mails von selbst.", modifier, urgent = true,
+        )
+        status.full -> NoticeBlock(R.drawable.ic_alert, "Laden angehalten", "Das Handy ist fast voll. Schon Gespeichertes bleibt.", modifier, urgent = true) {
+            TextButton(onClick = onOffline) { Text("Ansehen", style = MaterialTheme.typography.labelLarge, color = colors.onSurface) }
+        }
+    }
+}
+
+/** Die einmalige Frage nach dem ersten Bezug, als Blatt über der Kontoleiste. */
+@Composable
+private fun DownloadQuestion(status: OfflineStatus, onLoad: () -> Unit, onLater: () -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxWidth().shadow(8.dp, SheetTop).background(colors.surfaceContainerLow, SheetTop).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Alle Mails aufs Handy laden?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+        Text(
+            "${number(status.total)} Mails, etwa ${bytes(status.neededBytes)}. Frei sind ${bytes(status.freeBytes)}. Nur im WLAN" +
+                if (status.missing > MANY) ", dauert mehrere Stunden." else ".",
+            style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant,
+        )
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton("Jetzt laden", onLoad, Modifier.weight(1f))
+            ActionButton("Später", onLater, Modifier.weight(1f), filled = false)
+        }
+    }
+}
+
+/** Beim allerersten Start, solange noch keine Mail da ist. */
+@Composable
+private fun PlaceholderRow(index: Int) {
+    val color = MaterialTheme.colorScheme.surfaceContainerHighest
+    val shape = MaterialTheme.shapes.extraSmall
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).background(MaterialTheme.colorScheme.surfaceContainerLow, if (index == 0) SheetTop else RectangleShape)
+            .padding(start = 22.dp, top = if (index == 0) 20.dp else 12.dp, end = 16.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(44.dp).background(color, CircleShape))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(.45f + index % 3 * .1f).height(12.dp).background(color, shape))
+            Box(Modifier.fillMaxWidth(.9f - index % 2 * .15f).height(12.dp).background(color, shape))
         }
     }
 }
@@ -294,6 +390,7 @@ private fun FilterChips(state: ListState, onFilter: (ListFilter) -> Unit, onSubf
         Chip("Ungelesen", ListFilter.UNREAD in state.filters) { onFilter(ListFilter.UNREAD) }
         Chip("Markiert", ListFilter.FLAGGED in state.filters) { onFilter(ListFilter.FLAGGED) }
         Chip("Mit Anhang", ListFilter.ATTACHMENT in state.filters) { onFilter(ListFilter.ATTACHMENT) }
+        if (state.unarchivedPossible) Chip("Nicht archiviert", ListFilter.UNARCHIVED in state.filters) { onFilter(ListFilter.UNARCHIVED) }
         if (state.account != null) Chip("Mit Unterordnern", state.withSubfolders, onSubfolders)
     }
 }
@@ -353,13 +450,29 @@ private fun EmptyList(state: ListState, onClearFilters: () -> Unit, behind: Colo
     }
 }
 
-private fun stateLine(state: ListState): String = when {
+private fun stateLine(state: ListState, status: SyncStatus): String = when {
+    status.offline -> {
+        val stand = state.syncedAt?.let { ", ${standOf(it)}" }.orEmpty()
+        "Offline$stand" + if (status.waiting > 0) " · ${status.waiting} im Postausgang" else ""
+    }
+    state.firstLoad && !status.expired && !status.unsupported -> "Erste Mails kommen gerade an"
     state.unread > 0 -> "${state.unread} ungelesen"
-    state.syncedAt != null -> "Stand ${STAND.format(Instant.ofEpochMilli(state.syncedAt).atZone(ZoneId.systemDefault()))}"
+    state.syncedAt != null -> standOf(state.syncedAt)
     else -> "0 ungelesen"
 }
 
+/** „Stand 08:12“, an anderen Tagen „Stand 30.12., 08:12“. */
+private fun standOf(millis: Long): String {
+    val at = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
+    return "Stand ${(if (at.toLocalDate() == LocalDate.now()) STAND else STAND_DAY).format(at)}"
+}
+
 private val STAND = DateTimeFormatter.ofPattern("HH:mm")
+private val STAND_DAY = DateTimeFormatter.ofPattern("dd.MM., HH:mm")
+private const val PLACEHOLDERS = 8
+
+/** So viele Texte schafft der Server in einer Stunde etwa. */
+private const val MANY = 20_000
 
 /** Ab vier zurückgekehrten Mails zeigt der Bereich drei, sonst verdrängt er die Liste. */
 private const val RETURNED_FOLDED = 3

@@ -39,6 +39,7 @@ fun WireAccount.toEntity(position: Int, old: AccountEntity?) = AccountEntity(
             FolderRole.SPAM to junkFolder, FolderRole.ARCHIVE to archiveFolder,
         ),
     ),
+    disabled = disabled,
 ).let { if (old == null) it else it.copy(offlineScope = old.offlineScope) }
 
 fun WireFolder.toEntity(accountId: String) = FolderEntity(

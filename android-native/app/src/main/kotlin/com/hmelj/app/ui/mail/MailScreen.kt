@@ -1,5 +1,10 @@
 package com.hmelj.app.ui.mail
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.LaunchedEffect
+import com.hmelj.app.HmeljApplication
+import com.hmelj.app.sync.LoadOutcome
+import kotlinx.coroutines.delay
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -64,7 +69,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.hmelj.app.R
 import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.MailEntity
-import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.list.MailDates
@@ -75,7 +79,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 @Composable
-fun MailScreen(mailId: Long, mails: MailRepository, onBack: () -> Unit) {
+fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
+    val mails = app.mails
     val colors = MaterialTheme.colorScheme
     val mail by remember(mailId) { mails.mail(mailId) }.collectAsNullable()
     val body by remember(mailId) { mails.body(mailId) }.collectAsNullable()
@@ -86,6 +91,24 @@ fun MailScreen(mailId: Long, mails: MailRepository, onBack: () -> Unit) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar("$what kommt in einer späteren Etappe")
+        }
+    }
+
+    // Fehlt der Text, kommt er vor allen anderen dran, und sobald der Server wieder antwortet.
+    val missing = body != null && body?.value == null
+    LaunchedEffect(mailId, missing) {
+        while (missing) {
+            app.content.loadNow(mailId)
+            delay(RETRY_MS)
+        }
+    }
+    val openFile: (AttachmentEntity) -> Unit = { file ->
+        if (file.storedPath != null) notYet("Anhang öffnen")
+        else scope.launch {
+            if (app.content.loadAttachment(file.mailId, file.position) != LoadOutcome.DONE) {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar("Der Anhang ist nicht auf dem Handy und der Server antwortet nicht.")
+            }
         }
     }
 
@@ -104,7 +127,7 @@ fun MailScreen(mailId: Long, mails: MailRepository, onBack: () -> Unit) {
             IconAction(R.drawable.ic_more, "Mehr", { notYet("Mehr") }, iconModifier = Modifier.rotate(90f))
         }
         Box(Modifier.weight(1f)) {
-            mail?.value?.let { MailContent(it, body, attachments?.value.orEmpty(), onNotYet = notYet) }
+            mail?.value?.let { MailContent(it, body, attachments?.value.orEmpty(), onFile = openFile, inlineImage = { id -> mails.inlineImage(mailId, id) }, onNotYet = notYet) }
             HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter))
         }
         HorizontalDivider(color = colors.outlineVariant)
@@ -135,7 +158,10 @@ private fun <T> kotlinx.coroutines.flow.Flow<T>.collectAsNullable() =
     produceState<Loaded<T>?>(null, this) { collect { value = Loaded(it) } }
 
 @Composable
-private fun MailContent(mail: MailEntity, body: Loaded<String?>?, attachments: List<AttachmentEntity>, onNotYet: (String) -> Unit) {
+private fun MailContent(
+    mail: MailEntity, body: Loaded<String?>?, attachments: List<AttachmentEntity>, onFile: (AttachmentEntity) -> Unit, inlineImage: (String) -> InlineImage?,
+    onNotYet: (String) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     var showImages by rememberSaveable { mutableStateOf(false) }
     val html = body?.value
@@ -156,7 +182,7 @@ private fun MailContent(mail: MailEntity, body: Loaded<String?>?, attachments: L
             }
             IconAction(R.drawable.ic_chevron_down, "Empfänger und Prüfung zeigen", { onNotYet("Empfänger und Prüfung") })
         }
-        if (attachments.isNotEmpty()) Attachments(attachments, onNotYet)
+        if (attachments.isNotEmpty()) Attachments(attachments, onFile)
         if (hasRemoteImages && !showImages) {
             Row(
                 Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 48.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.small)
@@ -172,7 +198,7 @@ private fun MailContent(mail: MailEntity, body: Loaded<String?>?, attachments: L
             when {
                 body == null -> Unit
                 html == null -> MissingBody()
-                else -> MailBody(html, showImages)
+                else -> MailBody(html, showImages, inlineImage)
             }
         }
     }
@@ -214,6 +240,18 @@ private fun openLink(context: Context, url: Uri) {
 @Composable
 private fun MissingBody() {
     val colors = MaterialTheme.colorScheme
+    var late by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(HINT_AFTER_MS)
+        late = true
+    }
+    if (!late) {
+        return Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (width in listOf(1f, .92f, .6f)) {
+                Box(Modifier.fillMaxWidth(width).height(14.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.extraSmall))
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(40.dp), tint = colors.onSurfaceVariant)
         Text("Der Text ist noch nicht auf dem Handy", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
@@ -225,14 +263,14 @@ private fun MissingBody() {
 }
 
 @Composable
-private fun Attachments(attachments: List<AttachmentEntity>, onNotYet: (String) -> Unit) {
+private fun Attachments(attachments: List<AttachmentEntity>, onFile: (AttachmentEntity) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     Row(Modifier.padding(top = 14.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (file in attachments) {
             Row(
                 Modifier.widthIn(max = 270.dp).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
-                    .clickable(role = Role.Button) { onNotYet("Anhang öffnen") }.padding(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp),
+                    .clickable(role = Role.Button) { onFile(file) }.padding(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(38.dp, 42.dp).background(colors.errorContainer, MaterialTheme.shapes.extraSmall), contentAlignment = Alignment.Center) {
@@ -253,3 +291,6 @@ private fun Attachments(attachments: List<AttachmentEntity>, onNotYet: (String) 
         }
     }
 }
+
+private const val RETRY_MS = 5_000L
+private const val HINT_AFTER_MS = 10_000L

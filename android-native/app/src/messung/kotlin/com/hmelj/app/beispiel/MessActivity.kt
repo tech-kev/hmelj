@@ -18,6 +18,7 @@ import com.hmelj.app.data.db.ListFilter
 import com.hmelj.app.data.db.ListFolder
 import com.hmelj.app.data.db.ListKey
 import com.hmelj.app.data.db.MailListSpec
+import com.hmelj.app.data.session.Session
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ChangeBatch
 import com.hmelj.app.sync.RemoteMail
@@ -40,7 +41,15 @@ class MessActivity : ComponentActivity() {
         val task = intent.getStringExtra("was")
         val count = intent.getIntExtra("zahl", 200_000)
         lifecycleScope.launch(Dispatchers.Default) {
-            runCatching { if (task == "fuellen") fill(count) else measure() }
+            runCatching {
+                when (task) {
+                    "fuellen" -> fill(count)
+                    "beispiel" -> BeispielDaten(app).fillIfEmpty()
+                    else -> measure()
+                }
+                // Ohne Anmeldung zeigt die App keine Liste. Diese ist abgelaufen, damit nichts ins Netz geht.
+                app.sessions.save(Session("https://post.example/", "messung", emptyList(), expired = true))
+            }
                 .onFailure { Log.e(TAG, "FEHLER", it) }
             Log.i(TAG, "FERTIG $task")
             withContext(Dispatchers.Main) { finish() }

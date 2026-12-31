@@ -74,6 +74,7 @@ fun FolderSheet(
     onOpenAccount: (String) -> Unit,
     /** Dieselbe Ordnerart aus allen Konten. */
     onOpenAll: (role: String) -> Unit,
+    onSettings: () -> Unit,
     onNotYet: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -99,7 +100,7 @@ fun FolderSheet(
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconAction(R.drawable.ic_settings, "Einstellungen", { onNotYet("Einstellungen") })
+            IconAction(R.drawable.ic_settings, "Einstellungen", onSettings)
         }
         LazyColumn(Modifier.weight(1f)) {
             item(key = "ansichten") {
@@ -212,7 +213,9 @@ private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, 
                 node.folder.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Bold else null,
                 color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            if (node.folder.unread > 0) Text("${node.folder.unread}", style = MaterialTheme.typography.labelMedium, color = dim)
+            // Bei Entwürfen zählt, wie viele es sind.
+            val count = if (node.folder.role == FolderRole.DRAFTS) node.folder.total else node.folder.unread
+            if (count > 0) Text("$count", style = MaterialTheme.typography.labelMedium, color = dim)
         }
         IconAction(R.drawable.ic_more, "Mehr zu ${node.folder.name}", onMore, tint = dim)
     }

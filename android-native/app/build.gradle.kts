@@ -62,7 +62,7 @@ android {
             // ließe sich einmal installieren und nie mehr aktualisieren.
             if (devKeystore != null) signingConfig = signingConfigs.getByName("dev")
         }
-        // Wie Release, aber mit erzeugten Mails und messbar. Nur für scripts/messen.sh.
+        // Wie Release, aber mit erzeugten Mails und messbar. Nur für scripts/messen.sh und Proben.
         create("messung") {
             initWith(getByName("release"))
             matchingFallbacks += "release"
@@ -70,14 +70,6 @@ android {
             versionNameSuffix = "-messung"
             resValue("string", "app_name", "hmelj Messung")
             signingConfig = signingConfigs.getByName("debug")
-        }
-    }
-
-    sourceSets {
-        // Beispieldaten gibt es nur in der Test- und der Messversion.
-        for (name in listOf("debug", "messung")) {
-            getByName(name).kotlin.directories.add("src/beispiel/kotlin")
-            getByName(name).assets.directories.add("src/beispiel/assets")
         }
     }
 

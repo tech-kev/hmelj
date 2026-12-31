@@ -68,8 +68,7 @@ fun AccountBar(state: ListState, foldersOpen: Boolean, onAccount: (String?) -> U
     Column(Modifier.background(colors.background)) {
         HorizontalDivider(color = colors.outlineVariant)
         BoxWithConstraints(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
-            // „Alle“ lohnt sich erst ab zwei Konten.
-            val showAll = state.accounts.size > 1
+            val showAll = state.showAll
             val entries = state.accounts.size + if (showAll) 1 else 0
             val width = maxOf((maxWidth - 12.dp) / (entries + 1), MIN_WIDTH)
             Row(Modifier.padding(horizontal = 6.dp).heightIn(min = if (compact) 56.dp else 75.dp).height(IntrinsicSize.Min)) {

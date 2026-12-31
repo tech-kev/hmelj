@@ -40,7 +40,8 @@ enum class SyncOutcome {
  */
 class AccountSync(
     private val db: HmeljDatabase,
-    private val client: ServerClient,
+    /** Null, wenn keine Sitzung gilt. */
+    private val client: () -> ServerClient?,
     private val applier: ChangeApplier = ChangeApplier(db),
     private val pageSize: Int = 500,
     private val now: () -> Long = System::currentTimeMillis,
@@ -59,6 +60,8 @@ class AccountSync(
         if (db.accounts().sync(accountId)?.let { it.error != error } == true) db.accounts().setError(accountId, error)
         outcome
     }
+
+    private fun connected() = client() ?: throw Stop(SyncOutcome.SIGNED_OUT)
 
     private suspend fun run(accountId: String): SyncOutcome {
         // Ein Stand kann verfallen, während der ganze Vergleich noch läuft. Dann beginnt er von vorn, aber nicht endlos.
@@ -118,7 +121,7 @@ class AccountSync(
     /** Null nur mit [since]: Der Stand gilt nicht mehr. */
     private suspend fun changes(accountId: String, since: String?): ChangesPage? {
         val query = since?.let { "&since=${encodePath(it)}&limit=$pageSize" }.orEmpty()
-        return when (val result = client.get("api/changes?account=${encodePath(accountId)}$query", ChangesPage.serializer())) {
+        return when (val result = connected().get("api/changes?account=${encodePath(accountId)}$query", ChangesPage.serializer())) {
             is ServerResult.Success -> result.value
             is ServerResult.Rejected if result.code == "resync" && since != null -> null
             is ServerResult.Failure -> throw Stop(outcomeOf(result))
@@ -127,7 +130,7 @@ class AccountSync(
 
     private suspend fun rows(accountId: String, folders: List<String>, after: String?): RowsPage {
         val request = RowsRequest(folders, after, pageSize)
-        return when (val result = client.post("api/changes/rows?account=${encodePath(accountId)}", request, RowsRequest.serializer(), RowsPage.serializer())) {
+        return when (val result = connected().post("api/changes/rows?account=${encodePath(accountId)}", request, RowsRequest.serializer(), RowsPage.serializer())) {
             is ServerResult.Success -> result.value
             is ServerResult.Failure -> throw Stop(outcomeOf(result))
         }

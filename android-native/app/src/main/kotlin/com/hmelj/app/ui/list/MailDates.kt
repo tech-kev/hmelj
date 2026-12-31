@@ -1,5 +1,6 @@
 package com.hmelj.app.ui.list
 
+import com.hmelj.app.sync.NO_DATE
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -15,6 +16,7 @@ class MailDates(private val today: LocalDate, private val zone: ZoneId) {
     private val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
     fun heading(millis: Long): String {
+        if (millis == NO_DATE) return "Ohne Datum"
         val day = dayOf(millis)
         return when {
             // Was in der Zukunft liegt, hat eine falsch gehende Uhr: zu den neuesten.
@@ -28,6 +30,7 @@ class MailDates(private val today: LocalDate, private val zone: ZoneId) {
     }
 
     fun time(millis: Long): String {
+        if (millis == NO_DATE) return ""
         val at = Instant.ofEpochMilli(millis).atZone(zone)
         val day = at.toLocalDate()
         return when {
@@ -46,7 +49,7 @@ class MailDates(private val today: LocalDate, private val zone: ZoneId) {
     }
 
     /** Für TalkBack: „Heute 09:38“ statt nur der Uhrzeit. */
-    fun spoken(millis: Long): String = when (dayOf(millis)) {
+    fun spoken(millis: Long): String = if (millis == NO_DATE) "Ohne Datum" else when (dayOf(millis)) {
         today, today.minusDays(1) -> "${heading(millis)} ${time(millis)}"
         else -> SPOKEN.format(dayOf(millis))
     }
