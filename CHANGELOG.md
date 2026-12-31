@@ -7,6 +7,10 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.16.4 — 2026-12-31
+
+### Fixed: behind a reverse proxy, Hmelj could go "Offline" every minute and a half, over and over. On reconnecting it asks for a sync of every account, which with hundreds of folders takes longer than a proxy waits; the proxy's error page was read as "the server is gone", and reconnecting began again. A sync that takes long is now answered after twenty seconds and goes on, a second request joins the one that is running, and neither decides any more whether Hmelj is offline
+
 ## 1.16.3 — 2026-12-31
 
 ### Fixed: Hmelj stood still shortly after every start and then once an hour, for more than a minute on a slow disk, and showed "Offline". It was looking for messages without a preview line and read every stored message to find them, even when none was missing. It now looks only at those without one, a few at a time

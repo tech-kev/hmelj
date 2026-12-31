@@ -4398,6 +4398,32 @@ app.post('/api/storage/:accountId/clear', (req, res) => {
   return res.status(400).json({ error: 'Nothing to clear' });
 });
 
+/**
+ * A sync somebody asked for, answered in good time. An account with hundreds of folders
+ * takes minutes, and a reverse proxy gives up on a request long before that (nginx after
+ * 60 or 90 seconds). The browser read its error page as "the server is gone", reconnected,
+ * asked for the same sync again, and so went offline every minute and a half. So the
+ * answer is `running` after a while; what the sync finds reaches the open pages by event.
+ *
+ * Asked again meanwhile, it is the same one: a second would only slow down the first.
+ */
+const SYNC_ANSWER_MS = Number(process.env.SYNC_ANSWER_MS) || 20e3;
+const askedSyncs = new Map(); // what is synced -> its promise
+async function answerSync(res, key, start) {
+  let running = askedSyncs.get(key);
+  if (!running) {
+    running = start().finally(() => askedSyncs.delete(key));
+    askedSyncs.set(key, running);
+  }
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, SYNC_ANSWER_MS, 'late'); });
+  try {
+    if (await Promise.race([running, late]) !== 'late') return res.json({ ok: true });
+  } finally { clearTimeout(timer); }
+  running.catch((e) => log.warn(`Sync finished after its request, with an error: ${e.message}`));
+  res.json({ ok: true, running: true });
+}
+
 // On-demand full reconciliation of one folder — the list pane's refresh
 // button uses this. The regular background poller only checks "anything
 // newer?" most ticks (see sync.js#pollFolder), so flag changes made on
@@ -4408,8 +4434,7 @@ app.post('/api/folders/:path/sync-now', wrap(async (req, res) => {
   const path = decodeURIComponent(req.params.path);
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
-  await runWithAccount(acc.id, () => sync.syncFolderNow(uKey, acc, path), { purpose: 'sync' });
-  res.json({ ok: true });
+  await answerSync(res, `${uKey}\n${acc.id}\n${path}`, async () => { await runWithAccount(acc.id, () => sync.syncFolderNow(uKey, acc, path), { purpose: 'sync' }); });
 }));
 // Same, but every in-scope folder for the account (INBOX, its subfolders,
 // and Sent) — the unified "All inbox" view's refresh uses this so a
@@ -4419,8 +4444,7 @@ app.post('/api/sync-now', wrap(async (req, res) => {
   if (!config.cacheEnabled) return res.json({ ok: true });
   const acc = accounts.currentAccount();
   const uKey = currentUser().userKey;
-  await runWithAccount(acc.id, () => sync.syncAccountNow(uKey, acc), { purpose: 'sync' });
-  res.json({ ok: true });
+  await answerSync(res, `${uKey}\n${acc.id}`, async () => { await runWithAccount(acc.id, () => sync.syncAccountNow(uKey, acc), { purpose: 'sync' }); });
 }));
 
 // Inline search-box autocomplete (see cache.js#suggestWord) — a local

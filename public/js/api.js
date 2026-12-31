@@ -633,8 +633,10 @@ const API = {
     () => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/mark-read', accountId), { background: true, subfolders: !!below })),
   markAccountRead: (accountId) => API._noting('job', API._acctId(accountId), {}, () => API.post(API._acct('/api/account/mark-read', accountId))),
   markAllAccountsRead: () => API._noting('job', '', {}, () => API.post('/api/unified/mark-read')),
-  syncFolderNow: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/sync-now', accountId)),
-  syncAccountNow: (accountId) => API.post(API._acct('/api/sync-now', accountId)),
+  // Both in the background: how long the mail server takes says nothing about whether
+  // Hmelj can be reached, and reconnecting starts one of these itself.
+  syncFolderNow: (path, accountId) => API.post(API._acct('/api/folders/' + encodeURIComponent(path) + '/sync-now', accountId), undefined, { background: true }),
+  syncAccountNow: (accountId) => API.post(API._acct('/api/sync-now', accountId), undefined, { background: true }),
 
   // Mailbox analytics (see server/analytics.js and js/analytics.js)
   anSummary: (accountId) => API.get(API._acct('/api/analytics/summary', accountId)),
