@@ -4759,39 +4759,42 @@ function decodeCssEscapes(css) {
  * scriptable constructs are stripped. This closes the "tracking pixel as a
  * CSS background" bypass while keeping newsletter styling intact.
  *
- * Two passes. url(...) — every spelling: quoted, unquoted, and a quoted one
- * with a `)` inside it, which the old pattern could not match and so let
- * through. Then any quoted string that IS a remote URL, wherever it stands —
- * image-set("…"), -webkit-image-set, src("…"), and whatever else CSS grows
- * that takes a bare string, without having to list them. Comments go first,
- * because `url(/∗∗/"https://…")` is still a url() to a browser.
+ * What may load something is found by reading the text the way a browser does: strings,
+ * which end at an unescaped line break, and unquoted url(…), which ends at the first `)`
+ * whatever stands before it. Two patterns that did not know that could be brought out of
+ * step by one stray quote, and took the address after it for something between strings.
+ * A string that IS a remote URL counts wherever it stands — image-set("…"),
+ * -webkit-image-set, src("…"), and whatever else CSS grows that takes a bare string.
+ *
+ * What is taken out leaves a space behind. Without one, the text around it grew together
+ * after it had been checked: `</sty/∗∗/le>` became the end of the <style> element, and
+ * whatever followed was in the message unsanitized. So that nothing else can ever end it
+ * either, `</` is written as an escape, which means the same to CSS.
  */
+const CSS_LOADS = /url\(\s*(?:"((?:[^"\\\n\r\f]|\\[\s\S])*)"|'((?:[^'\\\n\r\f]|\\[\s\S])*)')\s*\)|url\((?!\s*["'])((?:[^)\\]|\\[\s\S])*)(?:\)|$)|"((?:[^"\\\n\r\f]|\\[\s\S])*)(?:"|$)|'((?:[^'\\\n\r\f]|\\[\s\S])*)(?:'|$)/gi;
+/** What a string or address in a stylesheet says, its escapes resolved. */
+const cssValue = (raw) => raw.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|(\r\n|[\s\S]))/gi, (m, hex, ch) => {
+  if (hex) return String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd);
+  return /^[\n\r\f]/.test(ch) ? '' : ch;
+});
 function sanitizeCssText(css, allowRemote, onBlocked) {
-  let out = decodeCssEscapes(String(css))
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
-    .replace(/@import[^;]*(;|$)/gi, '')
+  return decodeCssEscapes(String(css))
+    .replace(/\/\*[\s\S]*?(\*\/|$)/g, ' ')
+    .replace(/@import[^;]*(;|$)/gi, ' ')
     .replace(/expression\s*\(/gi, 'blocked(')
-    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, '')
-    .replace(/behavior\s*:[^;]*(;|$)/gi, '');
-  out = out.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]*))\s*\)/gi, (m, dq, sq, bare) => {
-    const t = (dq ?? sq ?? bare ?? '').trim();
-    if (/^data:image\//i.test(t)) return m;           // embedded images are fine
-    if (/^cid:/i.test(t)) return m;                    // inert in CSS, harmless
-    const r = remoteTarget(t);
-    if (r) {
-      if (hostAllowed(r.host, allowRemote)) return m;
-      onBlocked();
-      return 'none';
-    }
-    return 'none'; // javascript:, relative, anything odd → drop
-  });
-  out = out.replace(/"([^"]*)"|'([^']*)'/g, (m, dq, sq) => {
-    const r = remoteTarget(dq ?? sq);
-    if (!r || hostAllowed(r.host, allowRemote)) return m;
-    onBlocked();
-    return '""';
-  });
-  return out;
+    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, ' ')
+    .replace(/behavior\s*:[^;]*(;|$)/gi, ' ')
+    .replace(CSS_LOADS, (m, dq, sq, bare, dqText, sqText) => {
+      const text = dqText ?? sqText;
+      const t = cssValue(text ?? dq ?? sq ?? bare).trim();
+      const r = remoteTarget(t);
+      if (r && !hostAllowed(r.host, allowRemote)) { onBlocked(); return text === undefined ? 'none' : '""'; }
+      if (text !== undefined || (r && !/["'(\s]/.test((bare ?? '').trim()))) return m;
+      if (bare !== undefined && /["'(\s]/.test(bare.trim())) return 'none'; // not an address to a browser either
+      // Embedded images are fine, cid: is inert in CSS. javascript:, relative, anything odd → drop
+      return /^(?:data:image\/|cid:)/i.test(t) ? m : 'none';
+    })
+    .replace(/<(?=\/)/g, '\\3c ');
 }
 
 /**
