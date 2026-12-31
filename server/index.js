@@ -4747,6 +4747,30 @@ function hostAllowed(host, allowRemote) {
   return !!host && Array.isArray(allowRemote) && allowRemote.some((d) => host === d || host.endsWith('.' + d));
 }
 
+/* The neutral version of a message, for an app that keeps it on the device and decides
+ * itself, each time it is shown, which images may be loaded (`neutral` of /bodies). Every
+ * address on the internet stays where it was, with REMOTE_MARK in front: no browser can
+ * load that, the app can tell what was held back, and taking the mark away is all it
+ * takes to allow it. Whatever is marked was found and written by remoteTarget() and
+ * neutralUrl(); a mark that came with the mail itself is taken out (dropMarks). */
+const REMOTE_MARK = 'hmelj-remote:';
+const NEUTRAL = 'neutral'; // as `allowRemote`: neither load nor drop
+const dropMarks = (text) => {
+  let out = String(text);
+  for (let was; was !== out;) { was = out; out = out.replace(/hmelj-remote:/gi, ''); }
+  return out;
+};
+/** A remote address (remoteTarget's) as the browser would request it, so that the app finds
+ *  the same host in it as this server does. Written like that it has no quote, space or
+ *  backslash that could end a CSS string. '' for one nobody can parse. */
+function neutralUrl(url) {
+  try {
+    const u = new URL(url);
+    u.username = ''; u.password = '';
+    return REMOTE_MARK + u.href;
+  } catch { return ''; }
+}
+
 /* CSS escapes that spell out ordinary URL/identifier characters — `\75 rl(`
  * is `url(` to a browser and `h\74tps\3a //` is `https://`. Decoded before any
  * check runs, so obfuscation cannot hide a URL from it. Only these characters:
@@ -4780,6 +4804,7 @@ function sanitizeCssText(css, allowRemote, onBlocked) {
     .replace(/expression\s*\(/gi, 'blocked(')
     .replace(/-moz-binding\s*:[^;]*(;|$)/gi, '')
     .replace(/behavior\s*:[^;]*(;|$)/gi, '');
+  if (allowRemote === NEUTRAL) out = dropMarks(out);
   out = out.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]*))\s*\)/gi, (m, dq, sq, bare) => {
     const t = (dq ?? sq ?? bare ?? '').trim();
     if (/^data:image\//i.test(t)) return m;           // embedded images are fine
@@ -4788,7 +4813,8 @@ function sanitizeCssText(css, allowRemote, onBlocked) {
     if (r) {
       if (hostAllowed(r.host, allowRemote)) return m;
       onBlocked();
-      return 'none';
+      const kept = allowRemote === NEUTRAL && neutralUrl(r.url);
+      return kept ? `url("${kept}")` : 'none';
     }
     return 'none'; // javascript:, relative, anything odd → drop
   });
@@ -4796,7 +4822,7 @@ function sanitizeCssText(css, allowRemote, onBlocked) {
     const r = remoteTarget(dq ?? sq);
     if (!r || hostAllowed(r.host, allowRemote)) return m;
     onBlocked();
-    return '""';
+    return `"${allowRemote === NEUTRAL ? neutralUrl(r.url) : ''}"`;
   });
   return out;
 }
@@ -4824,6 +4850,7 @@ function sanitizeSrcset(srcset, allowRemote, onBlocked) {
       kept.push(descriptor ? `${url} ${descriptor}` : url);
     } else {
       onBlocked();
+      if (allowRemote === NEUTRAL) kept.push([neutralUrl(r.url), descriptor].filter(Boolean).join(' '));
     }
   }
   return kept.join(', ');
@@ -4854,6 +4881,7 @@ function extractSizeStyle(style) {
 }
 
 function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
+  const neutral = allowRemote === NEUTRAL;
   let blockedRemote = 0;
   const onBlocked = () => { blockedRemote++; };
   let clean = sanitizeHtml(html, {
@@ -4870,6 +4898,11 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       font: ['face', 'size', 'color'],
     },
     allowedSchemes: ['http', 'https', 'mailto', 'tel', 'cid', 'data'],
+    // Nothing but a link may still name an address on the internet as it is.
+    ...(neutral ? {
+      allowedSchemes: ['cid', 'data', REMOTE_MARK.slice(0, -1)],
+      allowedSchemesByTag: { a: ['http', 'https', 'mailto', 'tel', 'cid', 'data'] },
+    } : {}),
     // A disallowed tag normally has its TEXT kept and only the tag itself
     // dropped — right for <div>/<span>, wrong for <title>. Nearly every HTML
     // mail carries <head><title>Your order is on the way</title></head>, and
@@ -4902,9 +4935,10 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
       '*': (tag, attribs) => {
         const bg = attribs.background;
         const r = bg ? remoteTarget(bg) : null;
-        if (!r) return { tagName: tag, attribs };
+        if (!r) return { tagName: tag, attribs: neutral && bg ? { ...attribs, background: dropMarks(bg) } : attribs };
         if (hostAllowed(r.host, allowRemote)) return { tagName: tag, attribs };
         blockedRemote++;
+        if (neutral) return { tagName: tag, attribs: { ...attribs, background: neutralUrl(r.url) } };
         const { background, ...rest } = attribs; // the element's own bgcolor/style (if any) stays as a reasonable placeholder look — same spirit as the <img> blocked-image placeholder
         return { tagName: tag, attribs: { ...rest, 'data-blocked-src': bg } };
       },
@@ -4913,6 +4947,10 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
         const src = attribs.src || '';
         if (src.startsWith('cid:')) {
           const cid = src.slice(4).replace(/[<>]/g, '');
+          if (neutral) { // by its own name: the message may be somewhere else by then
+            const { srcset, ...rest } = attribs;
+            return { tagName: 'img', attribs: { ...rest, src: `cid:${cid}` } };
+          }
           const acct = encodeURIComponent(currentUserAccountId());
           const out = { ...attribs, src: `/api/message/${encodeURIComponent(folder)}/${encodeURIComponent(uid)}/cid/${encodeURIComponent(cid)}?account=${acct}` };
           delete out.srcset; // its entries are original remote/cid refs we haven't rewritten — drop rather than serve a broken one
@@ -4926,6 +4964,10 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
             return { tagName: 'img', attribs: out };
           }
           blockedRemote++;
+          if (neutral) {
+            const { srcset, ...rest } = attribs;
+            return { tagName: 'img', attribs: { ...rest, src: neutralUrl(remote.url), ...(srcset ? { srcset: sanitizeSrcset(srcset, allowRemote, onBlocked) } : {}) } };
+          }
           // Carry the original width/height/style over onto the placeholder
           // — some templates (AliExpress's promotional emails, confirmed
           // from real samples) use images as actual structural layout
@@ -4945,7 +4987,7 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
           if (sizeStyle) preserved.style = sizeStyle;
           return { tagName: 'img', attribs: { ...preserved, alt: attribs.alt || pushI18n.t(store.getSettings().language, '[blocked image]'), 'data-blocked-src': src, class: 'blocked-image' } };
         }
-        const out = { ...attribs };
+        const out = { ...attribs, ...(neutral && src ? { src: dropMarks(src) } : {}) };
         delete out.srcset; // src has no http(s) scheme to anchor trust on — don't trust an unrelated srcset either
         return { tagName: 'img', attribs: out };
       },
@@ -5002,7 +5044,7 @@ function invitationView(msg) {
  * ordinary outcome here (moved, deleted, or an invitation consumed by answering
  * it), not an exceptional one.
  */
-async function readMessage(folder, uid, { allowImages = false, keep = true } = {}) {
+async function readMessage(folder, uid, { allowImages = false, keep = true, neutral = false } = {}) {
   const settings = store.getSettings();
   let msg;
   try {
@@ -5026,7 +5068,8 @@ async function readMessage(folder, uid, { allowImages = false, keep = true } = {
 
   let allowRemote;
   const senderDomain = (msg.from?.[0]?.address?.split('@')[1] || '').toLowerCase();
-  if (allowImages || settings.externalImages === 'always') allowRemote = true;
+  if (neutral) allowRemote = NEUTRAL;
+  else if (allowImages || settings.externalImages === 'always') allowRemote = true;
   else if (['never', 'ask'].includes(settings.externalImages)) allowRemote = false;
   else {
     // 'trusted' mode: a trusted entry can be a SENDER domain
@@ -5148,9 +5191,11 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
   // A device copying a whole account (public/js/offlineAll.js): the mail server is
   // asked behind whoever is waiting at a screen, and nothing of it is cached here.
   const whole = req.body?.whole === true;
+  // Without the reader's image settings, see REMOTE_MARK.
+  const neutral = req.body?.neutral === true;
   const read = (uid) => (whole
-    ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false }), { purpose: 'sync' })
-    : readMessage(folder, uid));
+    ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false, neutral }), { purpose: 'sync' })
+    : readMessage(folder, uid, { neutral }));
   const messages = [];
   // Tried and not readable, unlike a uid the deadline cut off.
   const failed = [];
