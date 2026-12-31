@@ -31,6 +31,8 @@ object MailDocument {
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src $images; " +
             "form-action 'none'; base-uri 'none'\">" +
             "<meta name=\"referrer\" content=\"no-referrer\">" +
+            // Sonst fragt Chromium die Namen aller Linkziele schon beim Anzeigen ab.
+            "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">" +
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
             "<style>${baseCss(style)}</style>$styles<style>$FIT_CSS</style></head><body>${body.outerHtml()}</body></html>"
     }

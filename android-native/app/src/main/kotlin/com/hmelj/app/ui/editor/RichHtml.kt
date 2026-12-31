@@ -20,7 +20,7 @@ object RichHtml {
             }
             val tag = if (open == Block.BULLET || open == Block.NUMBER) "li" else "div"
             append("<$tag>")
-            if (paragraph.text.isEmpty()) append("<br>") else paragraph.runs.forEach { append(write(it)) }
+            if (paragraph.text.isEmpty()) append("<br>") else append(write(paragraph))
             append("</$tag>")
         }
         append(closing(open))
@@ -40,8 +40,24 @@ object RichHtml {
         Block.QUOTE -> "</blockquote>"
     }
 
-    private fun write(run: Run): String {
-        var html = escape(run.text)
+    private fun write(paragraph: Paragraph) = buildString {
+        val text = keepSpaces(paragraph.text)
+        var start = 0
+        for (run in paragraph.runs) {
+            append(write(run, text.substring(start, start + run.text.length)))
+            start += run.text.length
+        }
+    }
+
+    /** Leerzeichen am Rand und das zweite hintereinander fielen beim Empfänger weg. */
+    private fun keepSpaces(text: String) = buildString {
+        for ((i, c) in text.withIndex()) {
+            append(if (c == ' ' && (i == 0 || i == text.lastIndex || this[i - 1] == ' ')) '\u00A0' else c)
+        }
+    }
+
+    private fun write(run: Run, text: String): String {
+        var html = escape(text)
         if (Inline.UNDERLINE in run.styles) html = "<u>$html</u>"
         if (Inline.ITALIC in run.styles) html = "<i>$html</i>"
         if (Inline.BOLD in run.styles) html = "<b>$html</b>"
@@ -50,8 +66,7 @@ object RichHtml {
     }
 
     private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-        // Mehrere Leerzeichen fielen sonst beim Empfänger zu einem zusammen.
-        .replace("  ", " &nbsp;").replace(Regex("^ | $"), "&nbsp;")
+        .replace("\u00A0", "&nbsp;")
 
     fun read(html: String): RichText = Reader().read(Jsoup.parseBodyFragment(html).body())
 

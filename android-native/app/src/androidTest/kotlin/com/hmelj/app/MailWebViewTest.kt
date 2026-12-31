@@ -1,0 +1,98 @@
+package com.hmelj.app
+
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hmelj.app.beispiel.EditorProbeActivity
+import com.hmelj.app.ui.mail.MailStyle
+import com.hmelj.app.ui.mail.MailWebView
+import java.util.concurrent.TimeUnit
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Zählt, was eine bösartige Mail wirklich ins Netz schickt. */
+@RunWith(AndroidJUnit4::class)
+class MailWebViewTest {
+    private val server = MockWebServer()
+    private lateinit var scenario: ActivityScenario<EditorProbeActivity>
+    private val base get() = "http://127.0.0.1:${server.port}"
+
+    @Before
+    fun setUp() {
+        server.start()
+        repeat(50) { server.enqueue(MockResponse.Builder().code(404).build()) }
+        scenario = ActivityScenario.launch(EditorProbeActivity::class.java)
+    }
+
+    @After
+    fun tearDown() {
+        scenario.close()
+        server.close()
+    }
+
+    /** Alles, womit eine Mail etwas ausführen oder nachladen könnte. */
+    private fun attack() = """
+        <html><head><link rel="stylesheet" href="$base/css"><style>@import "$base/import"; @font-face{font-family:x;src:url($base/font)} p{font-family:x;background:url($base/background)}</style>
+        <meta http-equiv="refresh" content="0;url=$base/refresh"></head>
+        <body onload="new Image().src='$base/js-onload'"><script>new Image().src='$base/js-script'</script><p>Text</p>
+        <img src="x:" onerror="new Image().src='$base/js-onerror'"><img src="$base/image" srcset="$base/srcset 2x">
+        <svg onload="new Image().src='$base/js-svg'"><image href="$base/svg-image"/></svg>
+        <iframe src="$base/iframe"></iframe><iframe srcdoc="<script>new Image().src='$base/js-srcdoc'</script>"></iframe>
+        <object data="$base/object"></object><embed src="$base/embed"><video src="$base/video" poster="$base/poster" autoplay></video><audio src="$base/audio" autoplay></audio>
+        <input type="image" src="$base/input"><table background="$base/table"><tr><td>x</td></tr></table></body></html>
+    """.trimIndent()
+
+    private fun requests(prepare: (MailWebView) -> Unit = {}, load: (MailWebView) -> Unit): Set<String> {
+        scenario.onActivity { activity ->
+            val view = MailWebView(activity, onLink = {}, inlineImage = { null }, onGone = {})
+            prepare(view)
+            activity.setContentView(view)
+            load(view)
+        }
+        val paths = mutableSetOf<String>()
+        while (true) paths += server.takeRequest(4, TimeUnit.SECONDS)?.url?.encodedPath?.removePrefix("/") ?: break
+        return paths
+    }
+
+    private val style = MailStyle("#111", "#555", "#00f", "#ccc")
+
+    @Test
+    fun ohneErlaubnisGehtNichtsInsNetz() {
+        assertEquals(emptySet<String>(), requests { it.show(attack(), style, allowImages = false) })
+    }
+
+    @Test
+    fun mitErlaubnisNurBilder() {
+        val seen = requests { it.show(attack(), style, allowImages = true) }
+        assertEquals(emptySet<String>(), seen - IMAGES)
+        assertEquals(true, "image" in seen || "srcset" in seen)
+    }
+
+    /** Ohne Reinigung und ohne Regel im Kopf: Die Webansicht allein muss halten. */
+    @Test
+    fun webansichtAlleinHaeltOhneErlaubnis() {
+        assertEquals(emptySet<String>(), requests { it.showDocument(attack(), allowImages = false) })
+    }
+
+    @Test
+    fun webansichtAlleinFuehrtNieSkripteAus() {
+        val seen = requests { it.showDocument(attack(), allowImages = true) }
+        assertEquals(emptySet<String>(), seen.filter { it.startsWith("js-") }.toSet())
+        assertEquals(emptySet<String>(), seen - IMAGES)
+    }
+
+    /** Gegenprobe: Mit eingeschaltetem JavaScript schlägt der Angriff an, der Test misst also wirklich etwas. */
+    @Test
+    fun gegenprobeMitJavaScript() {
+        val seen = requests({ it.settings.javaScriptEnabled = true }) { it.showDocument(attack(), allowImages = true) }
+        assertEquals(setOf("js-onload", "js-script", "js-onerror", "js-svg"), seen.filter { it.startsWith("js-") && it != "js-srcdoc" }.toSet())
+    }
+
+    private companion object {
+        val IMAGES = setOf("image", "srcset", "svg-image", "background", "table", "input", "poster")
+    }
+}

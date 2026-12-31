@@ -130,6 +130,8 @@ class ChangeApplier(private val db: HmeljDatabase) {
         )
         // Unverändertes nicht schreiben: Jede Änderung lässt die Liste neu lesen.
         if (new != old) mails.update(new)
+        // Dieselbe Mail unter mehreren Labels muss überall gleich alt sein, sonst steht sie zweimal in der Liste.
+        if (new.date != old.date || new.threadKey != old.threadKey) mails.updateAddresses(old.id, new.date, new.threadKey)
         if (new.subject != old.subject || new.recipients != old.recipients) index(old.id, names)
         return old.id
     }

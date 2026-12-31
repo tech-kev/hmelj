@@ -49,9 +49,12 @@ fun initialsOf(name: String, address: String): String {
 
 /** Kontofarben des Servers abdunkeln, bis weiße Schrift darauf 4,5:1 erreicht. */
 fun readableAccountColor(color: Color): Color {
+    var factor = 1f
     var result = color
     while (1.05f / (result.luminance() + 0.05f) < 4.5f) {
-        result = Color(result.red * 0.96f, result.green * 0.96f, result.blue * 0.96f)
+        // Immer von der Ausgangsfarbe aus: Gerundete Zwischenschritte ergäben eine andere Farbe.
+        factor *= 0.96f
+        result = Color((color.red * 255 * factor).toInt(), (color.green * 255 * factor).toInt(), (color.blue * 255 * factor).toInt())
     }
     return result
 }
