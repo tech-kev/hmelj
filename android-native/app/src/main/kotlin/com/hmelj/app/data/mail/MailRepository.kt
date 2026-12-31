@@ -19,8 +19,6 @@ import com.hmelj.app.data.db.MailListQuery
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SqlQuery
-import com.hmelj.app.ui.mail.InlineImage
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -31,7 +29,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 /** Der einzige Weg der Oberfläche zu den Mails. Er kennt nur die Datenbank, nie das Netz. */
 class MailRepository(private val db: HmeljDatabase) {
@@ -80,13 +77,6 @@ class MailRepository(private val db: HmeljDatabase) {
         .flowOn(Dispatchers.IO)
 
     fun attachments(id: Long): Flow<List<AttachmentEntity>> = db.mails().observeAttachments(id)
-
-    /** Ein eingebettetes Bild der Mail. Ruft die Webansicht auf ihrem eigenen Thread, nie die Oberfläche. */
-    fun inlineImage(mailId: Long, contentId: String): InlineImage? {
-        val file = runBlocking { db.mails().inlineImage(mailId, contentId) } ?: return null
-        val stored = File(file.storedPath ?: return null)
-        return if (stored.exists()) InlineImage(file.mimeType, stored::inputStream) else null
-    }
 
     /** Text und Anhangliste einer Mail ablegen und durchsuchbar machen. */
     suspend fun storeBody(

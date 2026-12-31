@@ -1,6 +1,10 @@
 package com.hmelj.app.ui.login
 
 import android.app.Activity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -40,24 +44,31 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
     private var attempt: CodeAttempt? = null
 
     /** Beim erneuten Anmelden stehen Adresse und Name schon da. */
-    val address: StateFlow<String> = saved.getStateFlow(ADDRESS, app.sessions.session.value?.server?.removePrefix("https://")?.trimEnd('/').orEmpty())
-    val username: StateFlow<String> = saved.getStateFlow(USERNAME, app.sessions.session.value?.username.orEmpty())
-    val password = MutableStateFlow("")
-    val code = MutableStateFlow("")
+    var address by mutableStateOf(saved[ADDRESS] ?: app.sessions.session.value?.server?.removePrefix("https://")?.trimEnd('/').orEmpty())
+        private set
+    var username by mutableStateOf(saved[USERNAME] ?: app.sessions.session.value?.username.orEmpty())
+        private set
+
+    // Eingaben stehen im Zustand der Oberfläche selbst: Über einen Flow gehen bei schnellem Tippen Zeichen verloren.
+    var password by mutableStateOf("")
+    var code by mutableStateOf("")
+        private set
 
     val state: StateFlow<LoginState> = combine(local, app.ssoState) { state, sso ->
         state.copy(busy = state.busy || sso == SsoState.Working, error = (sso as? SsoState.Failed)?.reason ?: state.error)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LoginState())
 
     init {
-        viewModelScope.launch { address.collectLatest(::search) }
+        viewModelScope.launch { snapshotFlow { address }.collectLatest(::search) }
     }
 
-    fun setAddress(value: String) {
+    fun enterAddress(value: String) {
+        address = value
         saved[ADDRESS] = value
     }
 
-    fun setUsername(value: String) {
+    fun enterUsername(value: String) {
+        username = value
         saved[USERNAME] = value
     }
 
@@ -72,13 +83,13 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
     }
 
     fun searchAgain() {
-        if (local.value.server == null) viewModelScope.launch { search(address.value) }
+        if (local.value.notFound) viewModelScope.launch { search(address) }
     }
 
     fun signIn() {
         val server = local.value.server ?: return
-        if (username.value.isBlank() || password.value.isEmpty()) return
-        run { app.signIn.withPassword(server.base, username.value.trim(), password.value) }
+        if (username.isBlank() || password.isEmpty()) return
+        run { app.signIn.withPassword(server.base, username.trim(), password) }
     }
 
     fun signInWithSso(activity: Activity) {
@@ -87,26 +98,26 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
         local.update { it.copy(error = if (app.sso.start(activity, server.base)) null else SignInError.NO_BROWSER) }
     }
 
-    fun setCode(value: String) {
-        code.value = value
+    fun enterCode(value: String) {
+        code = value
         // Sechs Ziffern sind vollständig. Ein Wiederherstellungscode ist länger und braucht den Knopf.
         if (value.length == 6 && value.all(Char::isDigit)) sendCode()
     }
 
     fun sendCode() {
         val current = attempt ?: return
-        if (code.value.isBlank()) return
+        if (code.isBlank()) return
         run {
-            val (result, next) = app.signIn.withCode(current, code.value.trim())
+            val (result, next) = app.signIn.withCode(current, code.trim())
             attempt = next
-            if (result is SignInResult.Failed) code.value = ""
+            if (result is SignInResult.Failed) code = ""
             result
         }
     }
 
     fun leaveCode() {
         attempt = null
-        code.value = ""
+        code = ""
         local.update { it.copy(codeNeeded = false, error = null) }
     }
 

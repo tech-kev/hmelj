@@ -17,6 +17,7 @@ import com.hmelj.app.data.net.encodePath
 import com.hmelj.app.data.storage.ATTACHMENT_AGE_MS
 import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.data.storage.offlineSince
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -69,6 +70,7 @@ class ContentLoader(
 
     private val recent = Mutex()
     private val all = Mutex()
+    private val locks = ConcurrentHashMap<Pair<Long, Int>, Mutex>()
     private val speed = MutableStateFlow<Double?>(null)
 
     /** Texte je Sekunde, solange [loadAll] läuft. Null: Es läuft nicht oder ist noch nicht bekannt. */
@@ -103,9 +105,15 @@ class ContentLoader(
         val mail = db.mails().byId(mailId) ?: return LoadOutcome.DONE
         if (mail.bodyState == BodyState.STORED) return LoadOutcome.DONE
         val wanted = query(listOf(mailId)).ifEmpty { return LoadOutcome.DONE }
-        val outcome = request(wanted, whole = false)
-        for (file in wantedFiles("t.mailId = $mailId AND t.inline = 1", 50)) load(file)
-        return outcome
+        return request(wanted, whole = false)
+    }
+
+    /** Ein eingebettetes Bild, das die Ansicht gerade braucht. Fehlt es noch, wird es jetzt geladen. */
+    suspend fun inlineImage(mailId: Long, contentId: String): AttachmentEntity? {
+        val known = db.mails().inlineImage(mailId, contentId) ?: return null
+        if (known.storedPath != null) return known
+        loadAttachment(mailId, known.position)
+        return db.mails().inlineImage(mailId, contentId)?.takeIf { it.storedPath != null }
     }
 
     /** Ein Anhang auf Wunsch, auch ein alter. */
@@ -244,7 +252,12 @@ class ContentLoader(
         }
     }
 
-    private suspend fun load(file: WantedFile): LoadOutcome {
+    /** Ein Antippen und das Laden im Hintergrund können dieselbe Datei wollen. Der Zweite findet sie dann vor. */
+    private suspend fun load(file: WantedFile): LoadOutcome = locks.getOrPut(file.mailId to file.position) { Mutex() }.withLock {
+        if (wantedFiles("t.mailId = ${file.mailId} AND t.position = ${file.position}", 1).isEmpty()) LoadOutcome.DONE else download(file)
+    }.also { locks.remove(file.mailId to file.position) }
+
+    private suspend fun download(file: WantedFile): LoadOutcome {
         val client = client() ?: return LoadOutcome.SIGNED_OUT
         val part = files.partial(file.mailId, file.position)
         val message = "api/message/${encodePath(file.folder)}/${encodePath(file.uid)}"

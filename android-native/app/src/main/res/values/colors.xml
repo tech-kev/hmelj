@@ -2,4 +2,6 @@
 <!-- Nur für den Moment vor dem ersten Bild. Alles andere steht in ui/theme. -->
 <resources>
     <color name="window_background">#F4F6FA</color>
+    <!-- Grund des App-Symbols, auch auf dem Anmeldebildschirm. -->
+    <color name="ic_launcher_background">#0b57d0</color>
 </resources>

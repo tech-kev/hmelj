@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentType
@@ -79,9 +80,6 @@ fun LoginScreen(viewModel: LoginViewModel, onBack: (() -> Unit)? = null) {
 private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val activity = LocalActivity.current
-    val address by viewModel.address.collectAsStateWithLifecycle()
-    val username by viewModel.username.collectAsStateWithLifecycle()
-    val password by viewModel.password.collectAsStateWithLifecycle()
     var showPassword by rememberSaveable { mutableStateOf(false) }
     val ready = state.server != null && !state.busy
     val sso = state.server?.info?.oidc != null
@@ -93,10 +91,8 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
     ) {
         if (onBack != null) IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
         // Vom App-Symbol ist nur die Mitte sichtbar, der Rand gehört dem Launcher.
-        Box(Modifier.size(76.dp).clip(RoundedCornerShape(22.dp))) {
-            for (layer in listOf(R.drawable.ic_launcher_background, R.drawable.ic_launcher_foreground)) {
-                Image(painterResource(layer), contentDescription = null, Modifier.fillMaxSize().scale(1.5f))
-            }
+        Box(Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(colorResource(R.color.ic_launcher_background))) {
+            Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, Modifier.fillMaxSize().scale(1.5f))
         }
         Text(
             "Mit deinem Server verbinden", Modifier.padding(top = 12.dp).semantics { heading() },
@@ -105,7 +101,7 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
         Text("Deine Mails kommen direkt von dort auf das Handy.", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
 
         Field(
-            "Serveradresse", address, viewModel::setAddress, error = state.notFound,
+            "Serveradresse", viewModel.address, viewModel::enterAddress, error = state.notFound,
             keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             actions = KeyboardActions(onNext = { viewModel.searchAgain(); defaultKeyboardAction(ImeAction.Next) }),
             trailing = when {
@@ -134,11 +130,11 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
         }
         if (passwordAllowed) {
             Field(
-                "Benutzername", username, viewModel::setUsername, contentType = ContentType.Username,
+                "Benutzername", viewModel.username, viewModel::enterUsername, contentType = ContentType.Username,
                 keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next),
             )
             Field(
-                "Passwort", password, { viewModel.password.value = it }, contentType = ContentType.Password,
+                "Passwort", viewModel.password, { viewModel.password = it }, contentType = ContentType.Password,
                 keyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 actions = KeyboardActions(onDone = { viewModel.signIn() }),
                 hidden = !showPassword,
@@ -154,7 +150,7 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
         if (passwordAllowed) {
             ActionButton(
                 "Mit Passwort anmelden", viewModel::signIn, Modifier.fillMaxWidth(), filled = state.server != null && !sso,
-                enabled = ready && username.isNotBlank() && password.isNotEmpty(), busy = state.busy,
+                enabled = ready && viewModel.username.isNotBlank() && viewModel.password.isNotEmpty(), busy = state.busy,
             )
         }
     }
@@ -163,7 +159,6 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
 @Composable
 private fun CodePage(viewModel: LoginViewModel, state: LoginState) {
     val colors = MaterialTheme.colorScheme
-    val code by viewModel.code.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BackHandler { viewModel.leaveCode() }
@@ -173,11 +168,11 @@ private fun CodePage(viewModel: LoginViewModel, state: LoginState) {
         Text("Er steht in deiner Authenticator-App und wechselt alle 30 Sekunden.", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Field(
-            "Sechsstelliger Code", code, viewModel::setCode, Modifier.focusRequester(focus), error = state.error != null, contentType = ContentType.SmsOtpCode,
+            "Sechsstelliger Code", viewModel.code, viewModel::enterCode, Modifier.focusRequester(focus), error = state.error != null, contentType = ContentType.SmsOtpCode,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), actions = KeyboardActions(onDone = { viewModel.sendCode() }),
         )
         state.error?.let { ErrorText(it.text) }
-        ActionButton("Anmelden", viewModel::sendCode, Modifier.fillMaxWidth(), enabled = code.length >= 6, busy = state.busy)
+        ActionButton("Anmelden", viewModel::sendCode, Modifier.fillMaxWidth(), enabled = viewModel.code.length >= 6, busy = state.busy)
     }
 }
 

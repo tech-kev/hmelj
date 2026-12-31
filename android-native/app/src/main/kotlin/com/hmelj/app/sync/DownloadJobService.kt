@@ -54,7 +54,12 @@ class DownloadJobService : JobService() {
                     return false
                 }
                 LoadOutcome.SIGNED_OUT -> return false
-                LoadOutcome.DONE -> if (synced == SyncOutcome.DONE) return false else failures = 0
+                LoadOutcome.DONE -> when (synced) {
+                    SyncOutcome.DONE -> return false
+                    // Der Server stellt seinen Bestand gerade erst zusammen. Das darf dauern.
+                    SyncOutcome.NOT_READY -> failures = 0
+                    else -> if (++failures > MAX_FAILURES) return true
+                }
                 LoadOutcome.OFFLINE -> if (++failures > MAX_FAILURES) return true
             }
             delay(RETRY_MS)

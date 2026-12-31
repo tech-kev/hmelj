@@ -5,6 +5,8 @@ import androidx.compose.runtime.LaunchedEffect
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.sync.LoadOutcome
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import java.io.File
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -73,7 +75,6 @@ import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.list.MailDates
 import com.hmelj.app.ui.theme.HmeljTheme
-import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.launch
@@ -127,7 +128,7 @@ fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
             IconAction(R.drawable.ic_more, "Mehr", { notYet("Mehr") }, iconModifier = Modifier.rotate(90f))
         }
         Box(Modifier.weight(1f)) {
-            mail?.value?.let { MailContent(it, body, attachments?.value.orEmpty(), onFile = openFile, inlineImage = { id -> mails.inlineImage(mailId, id) }, onNotYet = notYet) }
+            mail?.value?.let { MailContent(it, body, attachments?.value.orEmpty(), onFile = openFile, inlineImage = { id -> inlineImage(app, mailId, id) }, onNotYet = notYet) }
             HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter))
         }
         HorizontalDivider(color = colors.outlineVariant)
@@ -156,6 +157,13 @@ private class Loaded<T>(val value: T)
 @Composable
 private fun <T> kotlinx.coroutines.flow.Flow<T>.collectAsNullable() =
     produceState<Loaded<T>?>(null, this) { collect { value = Loaded(it) } }
+
+/** Fragt die Webansicht auf ihrem eigenen Thread, deshalb darf es dauern. */
+private fun inlineImage(app: HmeljApplication, mailId: Long, contentId: String): InlineImage? {
+    val image = runBlocking { app.content.inlineImage(mailId, contentId) } ?: return null
+    val file = File(image.storedPath ?: return null)
+    return if (file.exists()) InlineImage(image.mimeType, file::inputStream) else null
+}
 
 @Composable
 private fun MailContent(
