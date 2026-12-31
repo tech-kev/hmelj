@@ -25,3 +25,6 @@ HANDOFF.md
 # builds and runs — BuildConfig.PUSH_ENABLED is just false and Android push is
 # off. Web Push for real browsers/PWAs is unaffected either way.
 Android/app/google-services.json
+
+# Quelltext der nativen App, kein Datenverzeichnis
+!android-native/app/src/**/data/

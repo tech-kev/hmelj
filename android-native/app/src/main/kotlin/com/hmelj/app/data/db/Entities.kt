@@ -1,0 +1,410 @@
+package com.hmelj.app.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/*
+ * Das Datenmodell für alle Etappen, passend zur Schnittstelle des Servers (/api/changes).
+ * Vier Regeln tragen es:
+ *
+ * 1. Eine Mail hat eine eigene, feste Kennung ([MailEntity.id]). Ordner, Nummer und
+ *    UIDVALIDITY sind nur ihre Adresse ([MailAddressEntity]) und dürfen sich ändern,
+ *    ohne dass Text, Anhänge, Ausgang oder Benachrichtigungen den Bezug verlieren.
+ * 2. Was die Liste zeigt, steht getrennt von dem, was beim Lesen gebraucht wird. Das
+ *    Laden von zehntausenden Texten weckt deshalb keine Listenansicht auf.
+ * 3. In den Mails steht immer, was der Server gemeldet hat. Eigene Aktionen, die noch im
+ *    Ausgang liegen, liegen als [OverlayEntity] darüber. Scheitert eine, verschwindet nur
+ *    ihre Überlagerung, zurückzurechnen ist nichts.
+ * 4. Alle Zeiten sind Millisekunden seit 1970.
+ */
+
+@Entity(tableName = "account")
+data class AccountEntity(
+    /** Kennung des Servers. */
+    @PrimaryKey val id: String,
+    val name: String,
+    val address: String,
+    val color: Int,
+    val position: Int,
+    /** imap, gmail, graph, ews oder jmap. Bei Gmail sind Ordner Labels derselben Mail. */
+    val kind: String,
+    /** Was offline liegen soll, siehe [OfflineScope]. */
+    @ColumnInfo(defaultValue = "all") val offlineScope: String = OfflineScope.ALL,
+)
+
+object AccountKind {
+    const val GMAIL = "gmail"
+    const val IMAP = "imap"
+}
+
+object OfflineScope {
+    const val ALL = "all"
+    const val YEAR = "year"
+    const val NEWEST = "newest"
+}
+
+/** Wie weit ein Konto abgeglichen ist. Eigene Tabelle, weil sich das bei jedem Abgleich
+ *  ändert und die Kontoleiste davon nichts wissen muss. */
+@Entity(
+    tableName = "account_sync",
+    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
+)
+data class AccountSyncEntity(
+    @PrimaryKey val accountId: String,
+    /** Der Stand, ab dem Änderungen erfragt werden. Undurchsichtig, nur auf Gleichheit prüfen. */
+    val cursor: String? = null,
+    /** Läuft ein erster Bezug oder ganzer Vergleich: der Stand bei seinem Beginn, die noch
+     *  offenen Ordner als JSON-Liste und die Stelle im ersten davon. So geht er nach einem
+     *  Neustart weiter. */
+    val fullCursor: String? = null,
+    val fullFolders: String? = null,
+    val fullAfter: String? = null,
+    val syncedAt: Long? = null,
+    val error: String? = null,
+)
+
+@Entity(
+    tableName = "folder",
+    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("accountId", "path", unique = true), Index("role")],
+)
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: String,
+    val path: String,
+    val name: String,
+    val parentPath: String?,
+    /** Siehe [FolderRole], null bei gewöhnlichen Ordnern. */
+    val role: String?,
+    val hidden: Boolean = false,
+    /** Führt hmelj selbst („Zurückgestellt“), gehört in keine Ordnerliste. */
+    val system: Boolean = false,
+    val countsUnread: Boolean = true,
+    val muted: Boolean = false,
+    val sortRank: Int = 0,
+    /** Zu welcher Nummerierung die Nummern in [MailAddressEntity] gehören. Aktionen geben sie mit. */
+    val uidValidity: String? = null,
+    /** Zahlen des Mailservers. Sie können den Zeilen kurz voraus sein. */
+    val total: Int = 0,
+    val unread: Int = 0,
+    /** Was der Server über die Mails dieses Ordners weiß, siehe [FolderRows]. */
+    val rows: String = FolderRows.PENDING,
+    /** Vorgemerkt zum Nachholen: neu aufgetaucht und am Server schon vollständig. Seine Zeilen
+     *  kommen dann nicht als Änderung, die App muss sie einmal selbst holen. */
+    val fetchRows: Boolean = false,
+)
+
+object FolderRows {
+    /** Was der Server nicht nennt, gibt es nicht. */
+    const val COMPLETE = "complete"
+
+    /** Er liest noch ein. Dass eine Mail fehlt, bedeutet nichts. */
+    const val PENDING = "pending"
+
+    /** Nur eine andere Ansicht (Gmail-Label). Die Mails ergeben sich aus den Labels. */
+    const val NONE = "none"
+}
+
+object FolderRole {
+    const val INBOX = "inbox"
+    const val ARCHIVE = "archive"
+    const val ALL = "all"
+    const val DRAFTS = "drafts"
+    const val SENT = "sent"
+    const val SPAM = "junk"
+    const val TRASH = "trash"
+}
+
+@Entity(
+    tableName = "mail",
+    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
+    indices = [
+        // Wiedererkennen nach Verschieben und Neunummerieren.
+        Index("accountId", "messageId"),
+        // Suche: neueste zuerst, ohne die breiten Zeilen zu lesen.
+        Index("date", "accountId"),
+        // Listenfilter.
+        Index("accountId", "seen", "date"),
+        Index("accountId", "flagged", "date"),
+        // Was noch zu laden ist, neueste zuerst.
+        Index("bodyState", "accountId", "date"),
+        Index("returnedAt"),
+        Index("snoozedUntil"),
+        Index("orphanedAt"),
+    ],
+)
+data class MailEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: String,
+    /** Message-ID ohne spitze Klammern. Fehlt sie, lässt sich die Mail nicht wiedererkennen. */
+    val messageId: String?,
+    /** Unterhaltung als Zahl, siehe [threadKeyOf]. */
+    val threadKey: Long,
+    val subject: String,
+    /** Der Betreff vor den Betreffregeln des Nutzers, nur wenn eine gegriffen hat. */
+    val subjectOriginal: String? = null,
+    val fromName: String,
+    val fromAddress: String,
+    /** JSON-Liste aus name und address. */
+    val recipients: String,
+    val date: Long,
+    val size: Long = 0,
+    val seen: Boolean = false,
+    val flagged: Boolean = false,
+    val answered: Boolean = false,
+    val forwarded: Boolean = false,
+    val draft: Boolean = false,
+    val attachmentCount: Int = 0,
+    val preview: String = "",
+    @ColumnInfo(defaultValue = "0") val bodyState: Int = BodyState.MISSING,
+    val snoozedUntil: Long? = null,
+    /** Zurück aus dem Zurückstellen und noch nicht abgehakt („Wieder da“). */
+    val returnedAt: Long? = null,
+    /** Seit wann die Mail in keinem Ordner mehr liegt. Sie bleibt eine Weile, weil sie
+     *  meist nur verschoben wurde und in einem anderen Ordner wieder auftaucht. */
+    val orphanedAt: Long? = null,
+)
+
+object BodyState {
+    const val MISSING = 0
+    const val STORED = 1
+
+    /** Der Server konnte sie nicht lesen. Wird später noch einmal versucht. */
+    const val FAILED = 2
+}
+
+/** Wo eine Mail liegt. Bei Gmail hat dieselbe Mail mehrere Adressen, eine je Label. */
+@Entity(
+    tableName = "mail_address",
+    primaryKeys = ["folderId", "mailId"],
+    foreignKeys = [
+        ForeignKey(FolderEntity::class, ["id"], ["folderId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(MailEntity::class, ["id"], ["mailId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [
+        Index("folderId", "date", "mailId"),
+        Index("folderId", "threadKey", "date", "mailId"),
+        Index("folderId", "uid", unique = true),
+        Index("mailId"),
+        Index("confirmed", "folderId"),
+    ],
+)
+data class MailAddressEntity(
+    val folderId: Long,
+    val mailId: Long,
+    /** Nummer im Ordner, immer als Text: bei Exchange, Microsoft und JMAP ist sie eine
+     *  Zeichenkette, bei IMAP und Gmail geht sie als Zahl an den Server zurück. Null, wenn
+     *  nur bekannt ist, dass die Mail dieses Label trägt. */
+    val uid: String?,
+    /** Der Server hat sie seit dem letzten Umbruch (Neunummerierung, ganzer Vergleich)
+     *  genannt. Unbestätigte bleiben sichtbar, bis er ihren Ordner vollständig kennt. */
+    val confirmed: Boolean,
+    /** Markierungen dieser Zeile, siehe [MailFlags]. Bei Gmail melden mehrere Ordner dieselbe
+     *  Mail, manche erst Minuten später: Nur wo sich hier etwas ändert, ist es eine Neuigkeit. */
+    val flags: Int,
+    /** Kopien aus [MailEntity], damit die Liste mit einem Index auskommt. */
+    val date: Long,
+    val threadKey: Long,
+)
+
+object MailFlags {
+    const val SEEN = 1
+    const val FLAGGED = 2
+    const val ANSWERED = 4
+    const val FORWARDED = 8
+    const val DRAFT = 16
+}
+
+@Entity(
+    tableName = "mail_body",
+    foreignKeys = [ForeignKey(MailEntity::class, ["id"], ["mailId"], onDelete = ForeignKey.CASCADE)],
+)
+class MailBodyEntity(
+    @PrimaryKey val mailId: Long,
+    /** HTML in der neutralen Fassung des Servers, gepackt (siehe BodyCodec). */
+    @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val html: ByteArray,
+    /** Was nur die offene Mail braucht, als JSON: cc, bcc, replyTo, references, senderDomain,
+     *  Einladung, Prüfergebnis, bei Entwürfen draftId. */
+    val details: String,
+    /** Zahl der Verweise ins Netz, die beim Anzeigen etwas laden würden. */
+    val blockedRemote: Int,
+    val storedAt: Long,
+)
+
+@Entity(
+    tableName = "attachment",
+    primaryKeys = ["mailId", "position"],
+    foreignKeys = [ForeignKey(MailEntity::class, ["id"], ["mailId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("storedPath")],
+)
+data class AttachmentEntity(
+    val mailId: Long,
+    /** Stelle in der Mail, damit fragt der Server sie ab. */
+    val position: Int,
+    val name: String,
+    val mimeType: String,
+    val size: Long,
+    /** Bei eingebetteten Bildern die Kennung, auf die `cid:` im Text zeigt. */
+    val contentId: String?,
+    val inline: Boolean,
+    /** Datei unter files/, null solange sie nur am Server liegt. */
+    val storedPath: String?,
+    val openedAt: Long?,
+)
+
+/**
+ * Der dauerhafte Ausgang. Eine Aktion kann viele Mails betreffen ([OutboxTargetEntity]).
+ * Sie ist erst an der Reihe, wenn keine frühere offene Aktion dieselbe Mail betrifft.
+ */
+@Entity(
+    tableName = "outbox",
+    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("operationId", unique = true), Index("accountId"), Index("state")],
+)
+data class OutboxEntity(
+    /** Zugleich die Reihenfolge. */
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Einmalige Kennung, an der der Server eine Wiederholung erkennt. */
+    val operationId: String,
+    val accountId: String,
+    val kind: String,
+    /** Angaben zur Aktion als JSON, zum Beispiel der Zielordner. */
+    val payload: String,
+    val state: String = OutboxState.WAITING,
+    val attempts: Int = 0,
+    val error: String? = null,
+    val createdAt: Long,
+    /** Frühestens dann, für das Warten nach einem Fehler und „Senden zurücknehmen“. */
+    val notBefore: Long = 0,
+)
+
+object OutboxState {
+    const val WAITING = "waiting"
+    const val RUNNING = "running"
+
+    /** Vom Server angenommen. Beim Senden heißt das: gespeichert, noch nicht verschickt. Bis
+     *  der nächste Abgleich das Ergebnis bringt, bleibt die Überlagerung liegen. */
+    const val ACCEPTED = "accepted"
+
+    /** Endgültig gescheitert, auf dem Handy zurückgenommen, wartet auf den Nutzer. */
+    const val FAILED = "failed"
+}
+
+@Entity(
+    tableName = "outbox_target",
+    primaryKeys = ["outboxId", "mailId"],
+    foreignKeys = [
+        ForeignKey(OutboxEntity::class, ["id"], ["outboxId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(MailEntity::class, ["id"], ["mailId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("mailId")],
+)
+data class OutboxTargetEntity(
+    val outboxId: Long,
+    val mailId: Long,
+    /** Neuer Zustand, null wenn die Aktion daran nichts ändert. */
+    val seen: Boolean? = null,
+    val flagged: Boolean? = null,
+    /** Aus diesem Ordner heraus. Null bei gesetztem [toFolderId]: aus allen. */
+    val fromFolderId: Long? = null,
+    /** In diesen Ordner. Null bei gesetztem [fromFolderId]: Bei Gmail fällt nur das Label weg. */
+    val toFolderId: Long? = null,
+    /** Ordner und Markierungen davor als JSON, um eine schon erledigte Aktion zurückzunehmen. */
+    val before: String = "{}",
+)
+
+/**
+ * Was die offenen Aktionen einer Mail zusammen ergeben. Wird aus dem Ausgang berechnet
+ * (OutboxDao) und liegt nur beim Anzeigen über den Zeilen des Servers. Hat eine Mail hier
+ * keine Zeile, zeigt die Liste den Serverstand.
+ */
+@Entity(
+    tableName = "overlay",
+    foreignKeys = [ForeignKey(MailEntity::class, ["id"], ["mailId"], onDelete = ForeignKey.CASCADE)],
+)
+data class OverlayEntity(@PrimaryKey val mailId: Long, val seen: Boolean?, val flagged: Boolean?)
+
+/** Ordner, in denen eine Mail wegen offener Aktionen erscheint oder fehlt. */
+@Entity(
+    tableName = "overlay_place",
+    primaryKeys = ["folderId", "mailId"],
+    foreignKeys = [
+        ForeignKey(FolderEntity::class, ["id"], ["folderId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(OverlayEntity::class, ["mailId"], ["mailId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("mailId")],
+)
+data class OverlayPlaceEntity(val folderId: Long, val mailId: Long, val shown: Boolean)
+
+/** Eine Mail, die gerade geschrieben wird oder auf das Senden wartet. */
+@Entity(
+    tableName = "draft",
+    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("accountId"), Index("serverDraftId"), Index("sourceMailId")],
+)
+data class DraftEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: String,
+    /** Bleibt am Server gleich, während die Nummer bei jedem Speichern wechselt. */
+    val serverDraftId: String?,
+    val identityId: String?,
+    /** new, reply, replyAll oder forward, dazu die Mail, um die es geht. */
+    val mode: String,
+    val sourceMailId: Long?,
+    val recipientsTo: String,
+    val recipientsCc: String,
+    val recipientsBcc: String,
+    val subject: String,
+    /** Der eigene Text. Signatur und Zitat bleiben unverändert und stehen deshalb getrennt. */
+    val bodyHtml: String,
+    val signatureHtml: String?,
+    val quoteHtml: String?,
+    /** Schutz gegen doppeltes Senden, siehe `sendKey` in /api/send. */
+    val sendKey: String,
+    val sendAt: Long?,
+    val followUpAt: Long?,
+    val highPriority: Boolean = false,
+    val requestReceipt: Boolean = false,
+    val updatedAt: Long,
+    /** Letzter am Server gesicherter Stand, null wenn noch keiner. */
+    val savedAt: Long?,
+)
+
+@Entity(
+    tableName = "draft_attachment",
+    primaryKeys = ["draftId", "position"],
+    foreignKeys = [ForeignKey(DraftEntity::class, ["id"], ["draftId"], onDelete = ForeignKey.CASCADE)],
+)
+data class DraftAttachmentEntity(
+    val draftId: Long,
+    val position: Int,
+    val name: String,
+    val mimeType: String,
+    val size: Long,
+    /** Eigene Kopie der Datei, oder … */
+    val storedPath: String?,
+    /** … Verweis auf den Anhang einer vorhandenen Mail (Weiterleiten). */
+    val sourceMailId: Long?,
+    val sourcePosition: Int?,
+)
+
+/** Adressvorschläge beim Schreiben. */
+@Entity(tableName = "contact", indices = [Index("name")])
+data class ContactEntity(
+    @PrimaryKey val address: String,
+    val name: String,
+    val uses: Int,
+    val lastUsedAt: Long?,
+)
+
+/** Was der Server als Ganzes liefert und die App nur liest: Einstellungen, Identitäten,
+ *  Vorlagen, gespeicherte Suchen, Listen der geplanten Mails. */
+@Entity(tableName = "server_document")
+data class ServerDocumentEntity(
+    @PrimaryKey val key: String,
+    val json: String,
+    val fetchedAt: Long,
+)
