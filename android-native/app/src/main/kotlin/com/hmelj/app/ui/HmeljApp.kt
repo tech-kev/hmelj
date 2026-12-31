@@ -20,6 +20,8 @@ import com.hmelj.app.ui.list.MailListViewModel
 import com.hmelj.app.ui.login.LoginScreen
 import com.hmelj.app.ui.login.LoginViewModel
 import com.hmelj.app.ui.mail.MailScreen
+import com.hmelj.app.ui.search.SearchScreen
+import com.hmelj.app.ui.search.SearchViewModel
 import com.hmelj.app.ui.settings.OfflineScreen
 import com.hmelj.app.ui.settings.SettingsScreen
 import kotlinx.serialization.Serializable
@@ -29,6 +31,10 @@ object ListRoute
 
 @Serializable
 data class MailRoute(val mailId: Long)
+
+/** [accountId] null: in allen Konten. */
+@Serializable
+data class SearchRoute(val accountId: String?)
 
 @Serializable
 object SettingsRoute
@@ -55,7 +61,14 @@ fun HmeljApp(onListVisible: () -> Unit) {
                 onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
                 onSignIn = { navigation.navigate(SignInRoute) { launchSingleTop = true } },
                 onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } },
+                onSearch = { navigation.navigate(SearchRoute(it)) { launchSingleTop = true } },
                 onVisible = onListVisible,
+            )
+        }
+        composable<SearchRoute> {
+            SearchScreen(
+                viewModel(factory = SearchViewModel.Factory), onBack = { navigation.popBackStack() },
+                onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } },
             )
         }
         composable<MailRoute> { entry ->

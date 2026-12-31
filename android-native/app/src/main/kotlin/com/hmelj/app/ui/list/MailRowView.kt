@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -31,21 +32,34 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hmelj.app.R
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.data.mail.SearchMarks
 import com.hmelj.app.data.net.WirePerson
 import com.hmelj.app.sync.parsePeople
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.components.readableAccountColor
 import com.hmelj.app.ui.theme.HmeljTheme
 
+/** Was eine Zeile in der Suche zusätzlich zeigt. */
+class RowHit(
+    val marks: SearchMarks,
+    /** Die Fundstelle im Text. Ohne sie bleibt die Vorschau. */
+    val snippet: String?,
+    /** In welchem Ordner die Mail liegt. */
+    val folder: String?,
+)
+
 /** Drei Zeilen je Mail: Absender, Betreff, Vorschau. [account] nur, wenn mehrere Konten gemischt sind. */
 @Composable
-fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null, showsRecipients: Boolean = false) {
+fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null, showsRecipients: Boolean = false, hit: RowHit? = null) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val weight = if (row.seen) FontWeight.Normal else FontWeight.Bold
@@ -56,7 +70,9 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
     // Bei Gesendetem steht dort, wo sonst der Absender steht, an wen sie ging.
     val people = remember(row.recipients, showsRecipients) { if (showsRecipients) parsePeople(row.recipients) else emptyList() }
     val title = if (showsRecipients) recipientLine(people) else row.sender
-    val spoken = remember(row, dates, account, title) { spokenRow(row, dates, account, title) }
+    val spoken = remember(row, dates, account, title, hit) { listOfNotNull(spokenRow(row, dates, account, title), hit?.folder?.let { "Ordner $it" }).joinToString(". ") }
+    val mark = HmeljTheme.colors.mark
+    val shown: (String, Boolean) -> AnnotatedString = { text, inside -> if (hit == null) AnnotatedString(text) else marked(text, hit.marks.find(text, inside), mark) }
     Row(Modifier.heightIn(min = 80.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f)
@@ -71,7 +87,7 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
                 Line {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            title, Modifier.weight(1f, fill = false), style = type.titleMedium, fontWeight = weight, color = colors.onSurface,
+                            shown(title, true), Modifier.weight(1f, fill = false), style = type.titleMedium, fontWeight = weight, color = colors.onSurface,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         if (row.threadCount > 1) Text("${row.threadCount}", style = type.labelSmall, color = colors.onSurfaceVariant)
@@ -82,7 +98,7 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
                 Line {
                     val noSubject = row.subject.isBlank()
                     Text(
-                        if (noSubject) "Kein Betreff" else row.subject, Modifier.weight(1f), style = type.bodyMedium, fontWeight = weight,
+                        if (noSubject) AnnotatedString("Kein Betreff") else shown(row.subject, true), Modifier.weight(1f), style = type.bodyMedium, fontWeight = weight,
                         color = if (noSubject) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     if (row.draft) Text("Entwurf", style = type.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.error)
@@ -93,7 +109,8 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
                     if (row.returnedAt != null) {
                         Text(dates.returned(row.returnedAt), style = type.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.onTertiaryContainer)
                     }
-                    Text(row.preview, Modifier.weight(1f), style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shown(hit?.snippet ?: row.preview, false), Modifier.weight(1f), style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (hit?.folder != null) FolderName(hit.folder)
                     if (account != null) AccountDot(account)
                 }
             }
@@ -106,6 +123,20 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(22.dp), tint = colors.onTertiaryContainer) }
         }
+    }
+}
+
+private fun marked(text: String, places: List<IntRange>, color: Color): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        places.forEach { addStyle(SpanStyle(background = color), it.first, it.last + 1) }
+    }
+
+@Composable
+private fun FolderName(name: String) {
+    Row(Modifier.widthIn(max = 120.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_folder), contentDescription = null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

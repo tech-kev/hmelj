@@ -34,8 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -87,6 +85,8 @@ import com.hmelj.app.ui.settings.bytes
 import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.folders.FolderSheet
+import com.hmelj.app.ui.mail.HmeljMenu
+import com.hmelj.app.ui.mail.MenuEntry
 import com.hmelj.app.sync.Downloads
 import java.time.Instant
 import java.time.LocalDate
@@ -97,7 +97,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun MailListScreen(
     viewModel: MailListViewModel, downloads: Downloads, onOpenMail: (Long) -> Unit, onSettings: () -> Unit, onOffline: () -> Unit, onSignIn: () -> Unit,
-    onVisible: () -> Unit,
+    /** Mit dem gezeigten Konto, null bei „Alle“. */
+    onSearch: (String?) -> Unit, onVisible: () -> Unit,
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -138,7 +139,7 @@ fun MailListScreen(
                 Notices(status, onSignIn, onOffline)
                 MailList(
                     state, items, returned, refreshing, viewModel::refresh,
-                    onSearch = { notYet("Die Suche") },
+                    onSearch = { onSearch(state.account?.id) },
                     onFilter = viewModel::toggleFilter,
                     onSubfolders = viewModel::toggleSubfolders,
                     onOpenMail = onOpenMail,
@@ -219,13 +220,7 @@ private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, o
         IconAction(R.drawable.ic_filter, if (state.filterOpen) "Filter schließen" else "Filtern", onFilter, active = state.filterOpen || state.filtered)
         Box {
             IconAction(R.drawable.ic_more, "Mehr", { menuOpen = true }, iconModifier = Modifier.rotate(90f))
-            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                DropdownMenuItem(
-                    text = { Text("Jetzt abgleichen", style = MaterialTheme.typography.bodyLarge) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, Modifier.size(22.dp)) },
-                    onClick = { menuOpen = false; onSync() },
-                )
-            }
+            HmeljMenu(menuOpen, { menuOpen = false }, listOf(MenuEntry(R.drawable.ic_refresh, "Jetzt abgleichen", onClick = onSync)))
         }
     }
 }

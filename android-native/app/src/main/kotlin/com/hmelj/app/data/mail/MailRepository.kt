@@ -96,6 +96,8 @@ class MailRepository(private val db: HmeljDatabase) {
     /** Der lesbare Text, für die Fundstelle in einem Suchtreffer. */
     suspend fun plainText(id: Long): String? = db.mails().body(id)?.let { stored -> withContext(Dispatchers.Default) { MailText.of(BodyCodec.unpack(stored.html)) } }
 
+    suspend fun folderNameOf(id: Long): String? = db.mails().folderNameOf(id)
+
     fun places(id: Long): Flow<List<MailPlace>> = db.mails().observePlaces(id)
 
     fun attachments(id: Long): Flow<List<AttachmentEntity>> = db.mails().observeAttachments(id)

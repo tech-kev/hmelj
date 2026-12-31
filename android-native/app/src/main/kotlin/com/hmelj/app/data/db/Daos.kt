@@ -140,6 +140,13 @@ interface MailDao {
     )
     fun observePlaces(mailId: Long): Flow<List<MailPlace>>
 
+    /** Der Ordner, den ein Suchtreffer nennt: der gewöhnlichste, „Alle Nachrichten“ nur, wenn es keinen anderen gibt. */
+    @Query(
+        "SELECT f.name FROM mail_address a JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND f.system = 0 " +
+            "ORDER BY f.role IN ('all', 'important', 'flagged'), f.role IS NOT 'inbox', f.id LIMIT 1",
+    )
+    suspend fun folderNameOf(mailId: Long): String?
+
     @Query("UPDATE mail_address SET confirmed = 0 WHERE folderId = :folderId AND confirmed = 1")
     suspend fun unconfirm(folderId: Long)
 
