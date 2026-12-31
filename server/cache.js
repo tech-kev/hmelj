@@ -319,7 +319,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
  * expressed as "add a nullable column" should delete the file and start over
  * rather than grow into a migration framework.
  */
-function addColumn(table, column, decl) {
+export function addColumn(table, column, decl) {
   const has = db.prepare(`SELECT 1 FROM pragma_table_info(?) WHERE name=?`).get(table, column);
   if (has) return;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);

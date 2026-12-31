@@ -1004,8 +1004,9 @@ function messageIdOf(raw) {
 export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { onHandOver } = {}) {
   const mime = ensureBccHeader(raw, bcc);
   if (onHandOver) {
-    // Everything that can fail without the message being out first.
-    await oauth.accessTokenFor(currentAccount(), currentUser().userKey);
+    // Everything that can fail without the message being out first: the sign-in, and
+    // whether Microsoft can be reached at all. fetch() gives no moment in between.
+    await gfetch('/me/mailFolders/sentitems?$select=id');
     await onHandOver();
   }
   await gfetch('/me/sendMail', {

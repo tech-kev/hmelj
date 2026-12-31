@@ -75,7 +75,7 @@ async function filesOf(from, at) {
   const { acc, ownerUser } = found;
   return runAsAccount(ownerUser, acc.id, async () => {
     try {
-      const here = (await locate({ acc, owner: userKey(ownerUser.username) }, [from])).get(from);
+      const here = (await locate({ acc, owner: userKey(ownerUser.username) }, [from], { anyCopy: true })).get(from);
       if (!here) throw gone(at);
       const { source } = await uidValidity.holdTo(acc.id, here.folder, here.uidv, () => mail.getMessageSource(here.folder, here.uid));
       return (await simpleParser(source)).attachments || [];

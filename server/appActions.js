@@ -27,6 +27,7 @@ import * as imap from './mailClient.js';
 import * as cache from './cache.js';
 import * as accounts from './accounts.js';
 import * as archiveRules from './archiveRules.js';
+import * as mailIndex from './mailIndex.js';
 import * as uidValidity from './uidValidity.js';
 import * as snooze from './snooze.js';
 import * as returned from './returned.js';
@@ -35,6 +36,7 @@ import { ledger, idFrom, isId } from './ledger.js';
 import { accessFor } from './jobs.js';
 import { store } from './store.js';
 import { config } from './config.js';
+import { isLabelOverlapProne } from './scope.js';
 import { normalizeId } from './threading.js';
 import { currentUser, listUsers, runAsViewer, userKey } from './session.js';
 import { HOME_FALLBACK, dropOrigins, isBox, noteOrigins, originKey, recallOrigin } from './refile.js';
@@ -185,9 +187,11 @@ export async function perform(body) {
     const of = req.params.of && running.get(`${viewer}\0${req.params.of}`);
     if (of) await of.promise.catch(() => {});
     return inLine(account.id, async () => {
-      // Während sie anstand, kann ihre Rücknahme sie aufgehoben haben.
-      const rec = known || await results.read(viewer, req.id);
+      // Noch einmal lesen: Während sie anstand, kann ihre Rücknahme sie aufgehoben haben,
+      // oder zu Ende gebracht und dann zurückgenommen.
+      const rec = await results.read(viewer, req.id);
       if (rec?.cancelled && !rec.print) return cancelledAnswer(req);
+      if (rec?.state === 'done') return answer(rec);
       return answer(await carryOut(rec || await begin(viewer, account.id, print, req), viewer));
     });
   });
@@ -287,6 +291,7 @@ async function pass(ctx, open, single) {
     const own = kind === 'wake' && rec.of ? null : ownRecords(ctx, open, kind);
     if (own) return own;
   }
+  ctx.recalled = null;
   const at = await locate(ctx, open);
   const groups = new Map();
   for (const m of open) {
@@ -330,11 +335,13 @@ async function present(ctx, folder, uids, uidv) {
 const isMail = (row, messageId) => !!row && (!messageId || !row.messageId || row.messageId === messageId);
 
 /**
- * Wo jede Mail gerade ist: { folder, uid, uidv, row, moved }. Zuerst dort, wo die App
- * sie vermutet, sonst nach ihrer Message-ID. `moved` heißt: woanders gefunden.
- * Von `ctx` braucht es nur `owner` und `acc` (attachmentRefs.js).
+ * Wo jede Mail gerade ist: { folder, uid, uidv, row, moved, sure }. Zuerst dort, wo die
+ * App sie vermutet, sonst nach ihrer Message-ID. `moved` heißt: woanders gefunden. `sure`:
+ * genau unter der genannten Adresse, also ganz sicher diese und keine Kopie von ihr.
+ * Von `ctx` braucht es nur `owner` und `acc` (attachmentRefs.js). Dort genügt irgendeine
+ * Kopie (`anyCopy`), denn die Anhänge sind in allen dieselben.
  */
-export async function locate(ctx, mails) {
+export async function locate(ctx, mails, { anyCopy = false } = {}) {
   const out = new Map(), groups = new Map();
   for (const m of mails) {
     const a = m.now || m;
@@ -348,64 +355,107 @@ export async function locate(ctx, mails) {
     const rows = await present(ctx, folder, list.map(([, a]) => a.uid), uidv);
     for (const [m, a] of list) {
       const row = rows.get(cache.uidKey(a.uid));
-      if (isMail(row, m.messageId)) out.set(m, { folder, uid: row.uid, uidv: numbering(ctx, folder), row, moved: false });
+      if (isMail(row, m.messageId)) out.set(m, { folder, uid: row.uid, uidv: numbering(ctx, folder), row, moved: false, sure: true });
     }
   }
   const lost = mails.filter((m) => !out.has(m) && m.messageId);
-  if (!lost.length) return out;
-  const cached = await elsewhere(ctx, lost);
-  for (const m of lost) {
-    const at = await search(ctx, (m.now || m).folder, m.messageId, cached.get(m.messageId) || []);
-    if (at) out.set(m, at);
-  }
+  if (lost.length) for (const [m, at] of await search(ctx, lost, anyCopy)) out.set(m, at);
   return out;
 }
 
 const numbering = (ctx, folder) => uidValidity.current(ctx.owner, ctx.acc.id, folder);
 const specialFolder = (ctx, use) => cache.getFolders(ctx.owner, ctx.acc.id).find((f) => f.specialUse === use)?.path || null;
+const at = (folder, uid) => `${folder}\0${cache.uidKey(uid)}`;
 
-/** In welchen Ordnern der Zwischenspeicher diese Mails kennt: Map messageId -> Ordner. */
-async function elsewhere(ctx, mails) {
-  const out = new Map();
-  const ids = [...new Set(mails.map((m) => m.messageId))];
-  const marks = ids.map(() => '?').join(',');
+/**
+ * Sucht Mails, die nicht mehr dort liegen, wo die App sie hatte: Map Mail -> Fundstelle.
+ * Dieselbe Mail kann es mehrmals geben (kopiert, über einen Verteiler). Eine Kopie ist
+ * nicht die gemeinte Mail, und eine alte Aktion darf sie nicht treffen. Deshalb zählt nur,
+ * was die einzige Fundstelle ist, wenn man die Kopien weglässt, die es schon vorher gab.
+ * Die eigene Kopie in Gesendet und ein Entwurf sind nie gemeint, außer die Aktion galt
+ * diesem Ordner.
+ */
+async function search(ctx, lost, anyCopy) {
+  const { acc, owner } = ctx, out = new Map();
   const all = specialFolder(ctx, '\\All');
-  // Neben dem Hauptprozess: messages hat keinen Index nach Message-ID.
-  const [rows, inAll] = await cache.pages.snapshot([
-    [`SELECT DISTINCT folder, message_id AS mid FROM messages WHERE user_key=? AND account_id=? AND deleted=0 AND message_id IN (${marks})`, [ctx.owner, ctx.acc.id, ...ids]],
-    [`SELECT folder, message_id AS mid FROM mail_index WHERE user_key=? AND account_id=? AND folder=? AND special_use='\\All' AND message_id IN (${marks})`, [ctx.owner, ctx.acc.id, all || '', ...ids]],
-  ]);
-  for (const r of [...rows, ...inAll]) out.set(r.mid, [...new Set([...(out.get(r.mid) || []), r.folder])]);
+  const never = new Set([acc.sentFolder, acc.draftsFolder, specialFolder(ctx, '\\Sent'), specialFolder(ctx, '\\Drafts'),
+    ...cache.getFolders(owner, acc.id).filter((f) => ['\\Flagged', '\\Important'].includes(f.specialUse)).map((f) => f.path)]);
+  const { copies, before } = await knownCopies(ctx, lost);
+  // Was noch nicht eingelesen ist, weiß nur der Mailserver. Papierkorb, Archiv und Spam
+  // fragt er in jedem Fall: Dorthin kommt am ehesten etwas, das hier noch keiner weiß.
+  const unread = anyCopy ? [] : mailIndex.waiting(owner, acc);
+  if (unread.length * lost.length > 300) throw later(new Error('This account is still being read'));
+  const usual = [HOME_FALLBACK, hooks.boxFolder(acc, 'archive', owner), acc.trashFolder, hooks.boxFolder(acc, 'junk', owner), acc.snoozeFolder, ...unread, all];
+  const places = new Map(); // Ordner -> welche Mails dort zu suchen sind
+  for (const m of lost) {
+    const home = (m.now || m).folder;
+    for (const folder of new Set([home, ...copies.get(m.messageId) || [], ...usual])) {
+      if (!folder || (never.has(folder) && folder !== home)) continue;
+      if (!places.has(folder)) places.set(folder, []);
+      places.get(folder).push(m);
+    }
+  }
+  const hits = new Map(lost.map((m) => [m, []]));
+  for (const [folder, mails] of places) {
+    for (const m of mails) {
+      if (anyCopy && hits.get(m).length) continue;
+      for (const uid of await quiet(imap.uidsWithMessageId(folder, m.messageId), [])) hits.get(m).push({ folder, uid });
+    }
+  }
+  for (const [m, found] of hits) {
+    const home = (m.now || m).folder;
+    const left = anyCopy ? found : found.filter((h) => !before(m, h));
+    const real = left.filter((h) => h.folder !== all || home === all);
+    // „Alle Nachrichten“ zeigt nur noch einmal, was woanders liegt, auch eine Kopie.
+    const [hit, second] = real.length ? real : left.length === found.length ? left : [];
+    if (!hit || (second && !anyCopy)) continue;
+    const row = (await present(ctx, hit.folder, [hit.uid], null)).get(cache.uidKey(hit.uid));
+    if (row) out.set(m, { folder: hit.folder, uid: row.uid, uidv: numbering(ctx, hit.folder), row, moved: hit.folder !== home, sure: false });
+  }
   return out;
 }
 
 /**
- * Sucht eine Mail, die nicht mehr dort liegt, wo die App sie hatte. Die eigene Kopie in
- * Gesendet und ein Entwurf sind nie gemeint, außer die Aktion galt diesem Ordner. Liegt
- * sie in mehreren Ordnern, ist nicht zu sagen, welche gemeint war: dann keine.
+ * Was die Datenbank über diese Mails weiß. `copies`: Map messageId -> Ordner, in denen sie
+ * liegt. `before(m, Fundstelle)`: Lag sie dort schon, als die gemeinte noch an ihrem Platz
+ * war? Dann ist es eine andere. Das sagt das Änderungsprotokoll (changeLog.js), das für
+ * jedes Konto geführt wird, das eine App abgleicht. Ohne Protokoll sagt es nie Ja.
  */
-async function search(ctx, home, messageId, cached) {
-  const { acc } = ctx;
-  const all = specialFolder(ctx, '\\All');
-  const own = new Set([acc.sentFolder, acc.draftsFolder, specialFolder(ctx, '\\Sent'), specialFolder(ctx, '\\Drafts')]);
-  const views = new Set(cache.getFolders(ctx.owner, acc.id).filter((f) => ['\\Flagged', '\\Important'].includes(f.specialUse)).map((f) => f.path));
-  const there = cached.filter((f) => f !== home && f !== all && !own.has(f) && !views.has(f));
-  const find = async (folder) => {
-    const uid = (await quiet(imap.uidsWithMessageId(folder, messageId), [])).at(-1);
-    if (uid === undefined) return null;
-    const row = (await present(ctx, folder, [uid], null)).get(cache.uidKey(uid));
-    return row ? { folder, uid: row.uid, uidv: numbering(ctx, folder), row, moved: folder !== home } : null;
+async function knownCopies(ctx, mails) {
+  const own = [ctx.owner, ctx.acc.id], list = (a) => a.map(() => '?').join(',');
+  const ids = [...new Set(mails.map((m) => m.messageId))];
+  // Neben dem Hauptprozess: Keine der Tabellen hat einen Index nach Message-ID.
+  const [indexed, cached] = await cache.pages.snapshot(['mail_index', 'messages'].map((table) => [
+    `SELECT folder, uid, message_id AS mid FROM ${table} WHERE user_key=? AND account_id=? AND deleted=0 AND message_id IN (${list(ids)})`, [...own, ...ids]]));
+  const copies = new Map();
+  for (const r of [...indexed, ...cached]) copies.set(r.mid, (copies.get(r.mid) || new Set()).add(r.folder));
+
+  const homes = mails.map((m) => m.now || m).filter((a) => a.uid != null);
+  const uids = [...new Set([...homes, ...indexed].map((r) => cache.uidKey(r.uid)))];
+  const [entries, cleared] = await cache.pages.snapshot([
+    [`SELECT l.folder, l.uid, MIN(l.seq) AS first, MAX(l.seq) AS last FROM change_log l JOIN change_state s ON s.id=l.log
+      WHERE s.user_key=? AND s.account_id=? AND l.kind='m' AND l.uid IN (${list(uids)}) GROUP BY l.folder, l.uid`, [...own, ...uids]],
+    [`SELECT l.folder, MAX(l.seq) AS last FROM change_log l JOIN change_state s ON s.id=l.log
+      WHERE s.user_key=? AND s.account_id=? AND l.kind='x' GROUP BY l.folder`, own],
+  ]);
+  const log = new Map(entries.map((e) => [at(e.folder, e.uid), e]));
+  const wiped = new Map(cleared.map((e) => [e.folder, e.last]));
+  const known = new Set(indexed.map((r) => at(r.folder, r.uid)));
+
+  /** Seit welchem Eintrag sie nicht mehr an ihrem Platz ist, oder null: nicht bekannt. */
+  const leftAt = ({ folder, uid, uidv }) => {
+    if (uid == null || (uidv && numbering(ctx, folder) && uidv !== numbering(ctx, folder))) return null;
+    if (known.has(at(folder, uid))) return Infinity; // hier noch gar nicht bemerkt
+    return Math.max(log.get(at(folder, uid))?.last || 0, wiped.get(folder) || 0) || null;
   };
-  const back = await find(home);
-  if (back) return back;
-  if (there.length > 1) return null;
-  const rest = [HOME_FALLBACK, hooks.boxFolder(acc, 'archive', ctx.owner), acc.trashFolder, hooks.boxFolder(acc, 'junk', ctx.owner), acc.snoozeFolder, all];
-  for (const folder of new Set([...there, ...rest])) {
-    if (!folder || folder === home || own.has(folder)) continue;
-    const at = await find(folder);
-    if (at) return at;
-  }
-  return null;
+  // Bei Gmail sind mehrere Ordner nur mehrere Labels an derselben Mail.
+  const before = isLabelOverlapProne(ctx.acc) ? () => false : (m, hit) => {
+    const left = leftAt(m.now || m), key = at(hit.folder, hit.uid);
+    if (left === null || !known.has(key)) return false;
+    // Ohne Eintrag liegt sie dort länger, als das Protokoll zurückreicht.
+    return (log.get(key)?.first || 0) < left;
+  };
+  return { copies, before };
 }
 
 /* ---------- was zu tun ist ---------- */
@@ -440,7 +490,8 @@ async function planFor(ctx, m, here) {
     const home = hooks.boxFolder(acc, params.box, ctx.owner);
     if (!home) throw Object.assign(fail(400, `No ${params.box === 'junk' ? 'Junk' : 'Archive'} folder is set for this account`, { code: 'no-folder' }), { final: true });
     if (params.revert) {
-      const target = recallOrigin(store.getRefileOrigins(), acc.id, here.folder, here.uid) || HOME_FALLBACK;
+      ctx.recalled ||= store.getRefileOrigins(); // eine große Datei: einmal je Runde
+      const target = recallOrigin(ctx.recalled, acc.id, here.folder, here.uid) || HOME_FALLBACK;
       return moveTo(ctx, m, here, target);
     }
     if (here.folder === home || (params.box === 'archive' && archiveRules.isArchived(acc, here.folder))) return void done(m, place(here), 'already');
@@ -453,8 +504,9 @@ async function planFor(ctx, m, here) {
   if (inTrash && here.moved) return void done(m, place(here), 'already');
   if (flagsOnly) return here.row.deleted ? void done(m, place(here), 'already') : { op: 'delete', how: 'flagged', target: null };
   if (!inTrash && acc.trashFolder && (mode === 'trash' || mode === 'flag')) return { op: 'delete', how: 'moved', target: acc.trashFolder };
-  // Endgültig nur dort, wo der Benutzer sie gesehen hat.
+  // Endgültig nur dort, wo der Benutzer sie gesehen hat, und nur, wenn es sicher diese ist.
   if (here.moved) return void failed(m, 'moved', 'The message is in another folder now', place(here));
+  if (!here.sure) return void done(m, null, 'gone');
   return { op: 'delete', how: 'expunged', target: null };
 }
 
@@ -564,12 +616,12 @@ async function arrive(ctx, uidMap, validity) {
   const missing = step.items.filter((x) => uidMap?.[x.uid] === undefined);
   const found = missing.length ? await landed(ctx, step, missing) : new Map();
   const uidv = validity || numbering(ctx, step.target);
-  for (const x of step.items) {
+  await settledAll(ctx, step.items.flatMap((x) => {
     const uid = uidMap?.[x.uid] ?? found.get(x);
     // Zu erkennen und trotzdem nirgends: Jemand anderes war schneller.
-    if (uid === undefined && (x.messageId || step.from)) { if (!rec.mails[x.i].stage) done(rec.mails[x.i], null, 'gone'); continue; }
-    await settled(ctx, x, { folder: step.target, uid: uid === undefined ? null : cache.uidOut(uid), uidv });
-  }
+    if (uid === undefined && (x.messageId || step.from)) { if (!rec.mails[x.i].stage) done(rec.mails[x.i], null, 'gone'); return []; }
+    return [[x, { folder: step.target, uid: uid === undefined ? null : cache.uidOut(uid), uidv }]];
+  }));
 }
 
 /** Welche dieser Mails am Ziel des Schritts angekommen sind: Map Eintrag -> uid.
@@ -591,11 +643,19 @@ async function landed(ctx, step, items, { onlyNew = false } = {}) {
     if (out.has(x)) continue;
     if (same.has(cache.uidKey(x.uid))) { out.set(x, x.uid); continue; }
     if (!x.messageId) continue;
-    const uid = (await quiet(imap.uidsWithMessageId(step.target, x.messageId), [])).filter((u) => !taken.has(u)).at(-1);
+    // Weiß der Mailserver, was seitdem eintraf, ist alles andere dort eine ältere Kopie.
+    const uid = (await quiet(imap.uidsWithMessageId(step.target, x.messageId), [])).filter((u) => !taken.has(u) && (!arrived || arrived.has(u))).at(-1);
     if (uid !== undefined) { taken.add(uid); out.set(x, uid); }
   }
   return out;
 }
+
+/** settled() für [Eintrag, neue Adresse], …. Es schreibt Dateien, deshalb kommt
+ *  zwischendurch dran, wer sonst noch etwas vom Server will. */
+async function settledAll(ctx, list) {
+  try { for (const [x, now] of list) { await settled(ctx, x, now); await breathe(); } } finally { saveOrigins(ctx); }
+}
+const breathe = () => new Promise((r) => { setImmediate(r); });
 
 /** Eine Mail ist angekommen: was zu dieser Art von Aktion danach gehört. Darf nach einem
  *  Abbruch ein zweites Mal laufen. */
@@ -608,11 +668,18 @@ async function settled(ctx, x, now) {
   done(m, now);
 }
 
-/** Woher eine Mail in Archiv oder Spam kam (refile.js), wie in der Weboberfläche. */
+/** Woher eine Mail in Archiv oder Spam kam (refile.js), wie in der Weboberfläche.
+ *  Gesammelt, denn die Liste ist eine einzige Datei mit Tausenden Einträgen. */
 function noteOrigin(ctx, folder, uid, now, back) {
-  const origins = store.getRefileOrigins();
-  if (back) store.saveRefileOrigins(dropOrigins(origins, [originKey(ctx.acc.id, folder, uid)]));
-  else if (now.uid != null) store.saveRefileOrigins(noteOrigins(origins, [{ accountId: ctx.acc.id, folder: now.folder, uid: now.uid, from: folder }]));
+  ctx.origins ||= { come: [], gone: [] };
+  if (back) ctx.origins.gone.push(originKey(ctx.acc.id, folder, uid));
+  else if (now.uid != null) ctx.origins.come.push({ accountId: ctx.acc.id, folder: now.folder, uid: now.uid, from: folder });
+}
+function saveOrigins(ctx) {
+  const { come, gone } = ctx.origins || {};
+  if (!come) return;
+  ctx.origins = null;
+  store.saveRefileOrigins(noteOrigins(dropOrigins(store.getRefileOrigins(), gone), come));
 }
 
 /** Das Versprechen, sie zurückzuholen, unter einer Kennung, die aus der Aktion folgt:
@@ -649,7 +716,7 @@ async function remembered(ctx, m, x, now) {
  */
 async function settle(ctx) {
   const { rec } = ctx, { step } = rec;
-  if (step.op === 'records') { for (const x of step.items) recordDone(ctx, x); rec.step = null; return; }
+  if (step.op === 'records') { for (const x of step.items) { recordDone(ctx, x); await breathe(); } rec.step = null; return; }
   if (step.op === 'wake') return settleWake(ctx);
   const items = step.items.filter((x) => !rec.mails[x.i].status);
   const uids = items.map((x) => x.uid);
@@ -682,14 +749,13 @@ async function settle(ctx) {
       ctx.touched = true;
       if (step.op === 'delete') await hooks.mirrorDelete(step.folder, did.map((x) => x.uid), { action: 'moved', destination: step.target, uidMap });
       else await hooks.mirrorMove(step.folder, did.map((x) => x.uid), step.target, { uidMap, validity }, { filed: step.op === 'archive' });
+      // Was ein Filter auf dem Weg markiert hat, nimmt die Rücknahme wieder zurück.
+      const there = step.op === 'archive' ? await present(ctx, step.target, did.map((x) => found.get(x)), null) : new Map();
       for (const x of did) {
-        // Was ein Filter auf dem Weg markiert hat, nimmt die Rücknahme wieder zurück.
-        if (step.op === 'archive') {
-          const now = (await present(ctx, step.target, [found.get(x)], null)).get(cache.uidKey(found.get(x)));
-          if (now) rec.mails[x.i].restore = difference(x.before, now);
-        }
-        await settled(ctx, x, { folder: step.target, uid: cache.uidOut(found.get(x)), uidv: validity });
+        const now = there.get(cache.uidKey(found.get(x)));
+        if (now) rec.mails[x.i].restore = difference(x.before, now);
       }
+      await settledAll(ctx, did.map((x) => [x, { folder: step.target, uid: cache.uidOut(found.get(x)), uidv: validity }]));
     }
     // Weg, aber nicht am Ziel: Sie bleibt offen und wird gesucht. Ein zweites Mal
     // verschoben wird sie nur, wenn sie noch irgendwo liegt.
@@ -741,6 +807,7 @@ async function changeRecords(ctx, open, kind) {
     if (kind === 'resnooze') { if (snooze.find(viewer, m.snoozeId)) snooze.resnooze(viewer, m.snoozeId, x.to); }
     else returned[x.to ? 'settle' : 'restore'](viewer, [m.returnedId]);
     recordDone(ctx, x);
+    await breathe();
   }
   ctx.touched = true;
   rec.step = null;

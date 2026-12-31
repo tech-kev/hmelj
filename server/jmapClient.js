@@ -135,7 +135,7 @@ function describeNetworkError(e, u) {
   else if (code === 'ECONNREFUSED') msg = `${host} refused the connection — check the address and port.`;
   else if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) msg = `${host} presented a certificate that is not trusted (${code}). If this is your own server with a self-signed certificate, turn on "Allow self-signed certificate".`;
   else msg = `Cannot reach ${host}: ${e.message}`;
-  return Object.assign(new Error(msg), { status: 502, code });
+  return Object.assign(new Error(msg), { status: 502, code, syscall: e.syscall });
 }
 
 function jsonOf(r) {
@@ -149,7 +149,7 @@ function httpError(r, what) {
     return Object.assign(new Error(`The mail server rejected these credentials (${detail}). Check the username and password — an app password works too.`), { status: 400, authFailed: true });
   }
   if (r.status === 404) return Object.assign(new Error(`Not found on the mail server: ${what} (${detail})`), { status: 404, notFound: true });
-  return Object.assign(new Error(`JMAP ${what} failed: HTTP ${r.status} — ${detail}`), { status: r.status >= 400 && r.status < 500 ? 400 : 502 });
+  return Object.assign(new Error(`JMAP ${what} failed: HTTP ${r.status} — ${detail}`), { status: r.status >= 400 && r.status < 500 ? 400 : 502, httpStatus: r.status });
 }
 
 // ---------- session ----------

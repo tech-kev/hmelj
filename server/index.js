@@ -6939,10 +6939,13 @@ async function handleSend(req, res, sendKey) {
   delete payload.resend;
   delete payload.draftClaim; // ours to say, never the browser's
   payload.draftId = draftFates.cleanId(payload.draftId) || undefined;
+  const sendId = sendKey ? scheduledSend.idFor(sendKey) : crypto.randomUUID(); // in the queue, if it goes there
   if (payload.draftId) {
     const home = previous || { acc, ownerUser };
+    const state = payload.sendAt ? 'scheduled' : undoSeconds || sendKey ? 'queued' : 'sending';
     const got = draftFates.claim(userKey(home.ownerUser.username), payload.draftId, {
-      state: payload.sendAt ? 'scheduled' : undoSeconds || sendKey ? 'queued' : 'sending',
+      state,
+      sendId: state === 'sending' ? null : sendId,
       at: payload.sendAt ? Number(payload.sendAt) || Date.now() : Date.now(),
       to: allRecipients(payload),
       resend,
@@ -6991,7 +6994,7 @@ async function handleSend(req, res, sendKey) {
   const queue = async (what, at) => {
     const { viewerKey } = currentUser();
     try {
-      const rec = sendKey ? await scheduledSend.accept(viewerKey, what, at, sendKey) : scheduledSend.schedule(viewerKey, what, at);
+      const rec = sendKey ? await scheduledSend.accept(viewerKey, what, at, sendKey) : scheduledSend.schedule(viewerKey, what, at, sendId);
       return { rec, send: sendKey ? await scheduledSend.statusOf(viewerKey, sendKey) : undefined };
     } catch (e) { // not a date, too far ahead, disk full: nothing is on its way
       releaseDraft(payload.draftClaim);

@@ -43,7 +43,6 @@ import { log } from './log.js';
 import { listUsers, runAsUser, userKey } from './session.js';
 import { sendMail, isInSent, allRecipients, resolveIdentityAndAccount } from './smtpClient.js';
 import { idFrom, ledger, writeDurably } from './ledger.js';
-import { refused } from './appActions.js';
 import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
 import * as draftFates from './draftFates.js';
@@ -213,8 +212,8 @@ function summarize(rec) {
  * caller is answering an HTTP request and has no use for the payload it just
  * sent us.
  */
-export function schedule(uKey, payload, sendAt) {
-  const rec = newRecord(payload, sendAt);
+export function schedule(uKey, payload, sendAt, id = crypto.randomUUID()) {
+  const rec = newRecord(payload, sendAt, { id });
   writeRecord(uKey, rec);
   return queued(rec);
 }
@@ -247,7 +246,7 @@ function newRecord(payload, sendAt, more = {}) {
 /* ---------- with a key ---------- */
 
 /** Without the user in it: the files are his already, and stay when he is renamed. */
-const idFor = (sendKey) => idFrom('send', sendKey);
+export const idFor = (sendKey) => idFrom('send', sendKey);
 const accepting = new Map(); // user/id → the request that is being looked at
 const leaving = new Set(); // failed, being put into Drafts
 
@@ -404,7 +403,7 @@ export function reschedule(uKey, id, sendAt) {
   // window since (server/draftFates.js).
   const c = rec.payload?.draftClaim;
   if (c && !c.token) {
-    const got = draftFates.claim(c.ownerKey, c.draftId, { state: 'scheduled', at: when, to: allRecipients(rec.payload) });
+    const got = draftFates.claim(c.ownerKey, c.draftId, { state: 'scheduled', at: when, to: allRecipients(rec.payload), sendId: id });
     if (got.fate) throw Object.assign(new Error(draftFates.reason(got.fate)), { status: 409 });
     c.token = got.claim.token;
   }
@@ -502,7 +501,7 @@ async function attemptSend(uKey, user, rec) {
     }));
   } catch (e) {
     if (!sent) {
-      if (handed && rec.sendKey && !gotAnAnswer(e)) return void unclear(uKey, user, rec, e.message);
+      if (handed && rec.sendKey && mayHaveArrived(e)) return void unclear(uKey, user, rec, e.message);
       return void onFailure(uKey, user, rec, e);
     }
     sslog.warn('After sending:', e.message); // it is out all the same
@@ -510,9 +509,26 @@ async function attemptSend(uKey, user, rec) {
   await finish(uKey, user, rec, sent);
 }
 
-/** Whether the mail server said no, as opposed to the line going dead while it
- *  may already have had the message. */
-const gotAnAnswer = (e) => !!e.responseCode || !!e.ewsResponseCode || (e.graphStatus || e.status || 500) < 500 || refused(e);
+/**
+ * After the hand-over: whether the mail server may have the message. Not when it
+ * said no, nor when there was no connection to say anything over. What is left is
+ * a line that went dead, or a server in between that gave up waiting (502, 504).
+ */
+function mayHaveArrived(e) {
+  if (e.jmapType) return e.jmapType === 'serverPartialFail'; // every other one: nothing was done (RFC 8620 §3.6.2)
+  const http = e.httpStatus || e.graphStatus || e.status;
+  if (http === 429 || http === 503 || (http >= 400 && http < 500 && http !== 408)) return false;
+  return !e.responseCode && !e.ewsResponseCode && !neverConnected(e);
+}
+
+/** For fetch() the reason is in `cause`, with one entry per address tried in `errors`. */
+function neverConnected(e) {
+  if (!e) return false;
+  if (e.errors?.length) return e.errors.every(neverConnected);
+  if (e.syscall) return e.syscall === 'connect' || e.syscall === 'getaddrinfo';
+  if (/^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT)$|CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(e.code || '')) return true;
+  return neverConnected(e.cause);
+}
 
 const keepResult = (uKey, rec, sent) => results.writeDone(uKey, rec.id, {
   state: 'sent', at: Date.now(), messageId: rec.payload.messageId || null,
@@ -682,13 +698,32 @@ async function lookIntoSent(uKey, user, id) {
  * At boot: carries every record to where the process left it. See the top of
  * this file for what the marks mean.
  */
-async function resolveInterrupted() {
+async function resolveInterrupted(claims) {
+  const holding = new Set(); // the claims of drafts that are in the queue
   for (const { user, uKey } of queues()) {
     for (const rec of allRecords(uKey)) {
+      if (rec.payload?.draftClaim?.token) holding.add(rec.payload.draftClaim.token);
       try { await resolveOne(uKey, user, rec); }
       catch (e) { sslog.error(`Could not resolve what a restart interrupted (${rec.id}):`, e.stack || e.message); }
     }
   }
+  for (const c of claims) {
+    try { if (!holding.has(c.token)) await resolveClaim(c); }
+    catch (e) { sslog.warn('Could not settle what became of a draft:', e.message); }
+  }
+}
+
+/**
+ * A draft counts as sent from the moment Send is pressed, a little before its
+ * message is in the queue and until its record is gone. The process ended in
+ * between: either it is out, or nothing is on its way and it is free again.
+ */
+async function resolveClaim(c) {
+  for (const { uKey } of queues()) {
+    const result = await results.read(uKey, c.sendId);
+    if (result?.state === 'sent') return draftFates.settle(c, 'sent', result.at);
+  }
+  hooks.releaseDraft?.(c);
 }
 
 async function resolveOne(uKey, user, rec) {
@@ -698,6 +733,7 @@ async function resolveOne(uKey, user, rec) {
     finish(uKey, user, rec, result).catch((e) => sslog.warn('After sending:', e.message));
   } else if (result || rec.state === 'cancelled') {
     if (!result) await results.writeDone(uKey, rec.id, { state: 'cancelled', at: Date.now() });
+    hooks.releaseDraft?.(rec.payload?.draftClaim);
     removeRecord(uKey, rec.id);
   } else if (rec.unresolved) {
     lookIntoSent(uKey, user, rec.id).catch(() => {});
@@ -766,7 +802,7 @@ export function start() {
   if (started) return;
   started = true;
   busy = true; // the runner waits until it is known what the last one left behind
-  resolveInterrupted().finally(() => { busy = false; if (started) loop(); });
+  resolveInterrupted(draftFates.unfinished()).finally(() => { busy = false; if (started) loop(); });
   sslog.info('Scheduled sending started');
 }
 

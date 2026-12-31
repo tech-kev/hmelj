@@ -24,7 +24,7 @@
 // In cache.sqlite, beside the outbox's own "sent once" ledger (filter_sends):
 // losing it costs a warning, never a message.
 import crypto from 'node:crypto';
-import { db } from './cache.js';
+import { addColumn, db } from './cache.js';
 
 export const HEADER = 'X-Hmelj-Draft';
 
@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS draft_fates (
 );
 CREATE INDEX IF NOT EXISTS idx_draft_fates_uid ON draft_fates (owner_key, account_id, uid);
 `);
+// The queue entry a claim was made for (server/scheduledSend.js). The claim comes first
+// and the entry's file takes a while, so the process can end in between. Then this tells
+// that nothing is on its way: see claim() and unfinished().
+addColumn('draft_fates', 'send_id', 'TEXT');
 
 // Longer than anybody leaves a window open; a scheduled one stays until it is sent.
 const TTL_MS = 90 * 24 * 3600e3;
@@ -97,12 +101,12 @@ export function noteDiscarded(ownerKey, accountId, uids) {
   return out;
 }
 
-function set(ownerKey, draftId, state, at, recipients) {
+function set(ownerKey, draftId, state, at, recipients, sendId = null) {
   // Never the same twice, even within a millisecond: it says WHICH send is meant.
   const token = lastToken = Math.max(Date.now(), lastToken + 1);
-  db.prepare(`INSERT INTO draft_fates (owner_key, draft_id, state, token, at, recipients, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (owner_key, draft_id) DO UPDATE SET state=excluded.state, token=excluded.token, at=excluded.at, recipients=excluded.recipients, updated_at=excluded.updated_at`)
-    .run(ownerKey, draftId, state, token, at, recipients, Date.now());
+  db.prepare(`INSERT INTO draft_fates (owner_key, draft_id, state, token, at, recipients, send_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (owner_key, draft_id) DO UPDATE SET state=excluded.state, token=excluded.token, at=excluded.at, recipients=excluded.recipients, send_id=excluded.send_id, updated_at=excluded.updated_at`)
+    .run(ownerKey, draftId, state, token, at, recipients, sendId, Date.now());
   return token;
 }
 
@@ -112,17 +116,20 @@ function set(ownerKey, draftId, state, at, recipients) {
  * Reads and writes without an await in between, in the one process there is, so
  * of two windows pressing Send at the same moment exactly one gets it.
  *
- * `state`: 'sending' (now), 'queued' (undo-send) or 'scheduled'.
+ * `state`: 'sending' (now), 'queued' (undo-send) or 'scheduled'. The last two name
+ * the queue entry it is for, `sendId`. The caller has made sure that there is no such
+ * entry yet, so a claim that is already there for the same one never got that far.
  */
-export function claim(ownerKey, draftId, { state = 'sending', at = Date.now(), to = '', resend = null } = {}) {
+export function claim(ownerKey, draftId, { state = 'sending', at = Date.now(), to = '', resend = null, sendId = null } = {}) {
   const now = Date.now();
   if (now - lastSweep > 3600e3) {
     lastSweep = now;
     db.prepare("DELETE FROM draft_fates WHERE updated_at < ? AND state != 'scheduled'").run(now - TTL_MS);
   }
   const row = rowOf(ownerKey, draftId);
-  if (row && row.state !== 'open' && Number(resend) !== row.token) return { fate: view(row) };
-  return { claim: { ownerKey, draftId, token: set(ownerKey, draftId, state, at, String(to).slice(0, 300)) } };
+  const own = sendId && row?.send_id === sendId && (row.state === 'queued' || row.state === 'scheduled');
+  if (row && row.state !== 'open' && !own && Number(resend) !== row.token) return { fate: view(row) };
+  return { claim: { ownerKey, draftId, token: set(ownerKey, draftId, state, at, String(to).slice(0, 300), sendId) } };
 }
 
 /** It went out, it was moved to another time, or nobody can tell. Only for the
@@ -145,6 +152,10 @@ export function release(c) {
 export function markInterrupted() {
   db.prepare("UPDATE draft_fates SET state='unsure' WHERE state='sending'").run();
 }
+
+/** At boot: the claims whose message was still in the queue, or about to be. */
+export const unfinished = () => db.prepare(`SELECT owner_key AS ownerKey, draft_id AS draftId, account_id AS accountId, token, send_id AS sendId
+  FROM draft_fates WHERE state IN ('queued', 'scheduled') AND send_id IS NOT NULL`).all();
 
 /** The sentence for whoever reads only an error: the outbox of a device that was offline. */
 export function reason(fate) {
