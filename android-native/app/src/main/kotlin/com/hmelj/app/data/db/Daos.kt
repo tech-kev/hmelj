@@ -83,6 +83,9 @@ interface FolderDao {
 /** Eine Mail so, wie der Abgleich sie wiedererkennt. */
 data class KnownMail(val id: Long, val bodyState: Int, val orphanedAt: Long?, val size: Long)
 
+/** Wo eine Mail am Server liegt. */
+data class MailPlace(val accountId: String, val path: String, val role: String?, val uid: String)
+
 @Dao
 interface MailDao {
     @Insert
@@ -129,6 +132,13 @@ interface MailDao {
 
     @Query("SELECT * FROM mail_address WHERE mailId = :mailId")
     suspend fun addressesOf(mailId: Long): List<MailAddressEntity>
+
+    /** Posteingang und andere feste Ordner zuerst. */
+    @Query(
+        "SELECT f.accountId, f.path, f.role, a.uid FROM mail_address a JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND a.uid IS NOT NULL " +
+            "ORDER BY f.role IS NOT 'inbox', f.role IS NULL, f.id",
+    )
+    fun observePlaces(mailId: Long): Flow<List<MailPlace>>
 
     @Query("UPDATE mail_address SET confirmed = 0 WHERE folderId = :folderId AND confirmed = 1")
     suspend fun unconfirm(folderId: Long)

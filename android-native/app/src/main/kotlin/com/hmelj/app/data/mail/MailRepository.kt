@@ -17,6 +17,7 @@ import com.hmelj.app.data.db.MailBodyEntity
 import com.hmelj.app.data.db.MailEntity
 import com.hmelj.app.data.db.MailListQuery
 import com.hmelj.app.data.db.MailListSpec
+import com.hmelj.app.data.db.MailPlace
 import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.db.SqlQuery
@@ -94,6 +95,8 @@ class MailRepository(private val db: HmeljDatabase) {
 
     /** Der lesbare Text, für die Fundstelle in einem Suchtreffer. */
     suspend fun plainText(id: Long): String? = db.mails().body(id)?.let { stored -> withContext(Dispatchers.Default) { MailText.of(BodyCodec.unpack(stored.html)) } }
+
+    fun places(id: Long): Flow<List<MailPlace>> = db.mails().observePlaces(id)
 
     fun attachments(id: Long): Flow<List<AttachmentEntity>> = db.mails().observeAttachments(id)
 

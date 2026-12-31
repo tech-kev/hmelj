@@ -45,6 +45,23 @@ object MailDocument {
             "<style>${baseCss(style)}</style>$styles<style>$FIT_CSS</style></head><body>${body.outerHtml()}</body></html>"
     }
 
+    /** Der Anfang einer sehr langen Mail, der sich sofort zeigen lässt, während das Ganze noch entsteht. */
+    fun beginning(html: String): String {
+        // Gestaltung am Anfang kann allein schon länger sein als der gezeigte Teil.
+        val text = StringBuilder()
+        var at = 0
+        while (at < html.length && text.length < BEGINNING) {
+            val style = html.indexOf("<style", at, ignoreCase = true).takeIf { it >= 0 } ?: html.length
+            text.append(html, at, minOf(style, at + BEGINNING))
+            at = html.indexOf("</style>", style, ignoreCase = true).takeIf { it >= 0 }?.plus("</style>".length) ?: html.length
+        }
+        if (text.length > BEGINNING) text.setLength(BEGINNING)
+        // Kein halbes Element am Ende.
+        val open = text.lastIndexOf("<")
+        if (open > text.lastIndexOf(">")) text.setLength(open)
+        return text.toString()
+    }
+
     /** Wie viele Bilder diese Erlaubnis nicht lädt. */
     fun blocked(html: String, images: ImagePermission): Int =
         ADDRESS.findAll(html).filterNot { allowed(it, images) }.mapTo(HashSet()) { it.value }.size
@@ -141,6 +158,7 @@ object MailDocument {
     private const val FIT_CSS =
         "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}#hmelj-mail{margin:0!important;min-width:0!important}"
 
+    private const val BEGINNING = 60_000
     private const val QUOTED = "hmelj-quoted"
     private const val TOGGLE = "hmelj-quote-toggle"
     private val ADDRESS = Regex(REMOTE + "https?://([^/?#\\\\\"'<>()&\\s]+)[^\"'<>()\\s]*")

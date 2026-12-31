@@ -41,6 +41,18 @@ class MailDates(private val today: LocalDate, private val zone: ZoneId) {
         }
     }
 
+    /** Tag und Uhrzeit für die offene Mail: „Heute, 08:52“, „22.12., 08:52“. */
+    fun full(millis: Long): String {
+        if (millis == NO_DATE) return "Ohne Datum"
+        val at = Instant.ofEpochMilli(millis).atZone(zone)
+        val day = when (val date = at.toLocalDate()) {
+            today -> "Heute"
+            today.minusDays(1) -> "Gestern"
+            else -> if (date.year == today.year) DAY.format(date) else DAY_YEAR.format(date)
+        }
+        return "$day, ${TIME.format(at)}"
+    }
+
     /** Seit wann eine zurückgestellte Mail wieder da ist. */
     fun returned(millis: Long): String = when (dayOf(millis)) {
         today -> "zurück seit ${time(millis)}"

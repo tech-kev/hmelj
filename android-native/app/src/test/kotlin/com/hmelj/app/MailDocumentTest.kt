@@ -94,4 +94,28 @@ class MailDocumentTest {
         assertTrue("Siehe <a href=\"https://x.example/a\">https://x.example/a</a>. Oder" in out)
         assertEquals(2, Regex("<a ").findAll(out).count())
     }
+
+    @Test
+    fun `Tief verschachtelte und sehr lange Mails bleiben bezahlbar`() {
+        val nested = "<div class=\"hmelj-quoted\">".repeat(20_000) + "Ende https://a.example/x"
+        val long = "<p>Zeile mit <a href=https://a.example>Link</a> und www.b.example</p>".repeat(20_000)
+        for ((name, html) in listOf("verschachtelt" to nested, "lang" to long)) {
+            val started = System.nanoTime()
+            assertTrue(name, "a.example" in build(html))
+            val millis = (System.nanoTime() - started) / 1_000_000
+            // Ein Ausdruck, der quadratisch wächst, bräuchte hier Minuten.
+            assertTrue("$name dauerte $millis ms", millis < 10_000)
+        }
+    }
+
+    @Test
+    fun `Der Anfang einer langen Mail kommt ohne ihre Gestaltung und ohne halbes Element`() {
+        val html = "<style>${"a{color:red}".repeat(20_000)}</style><p>Anfang</p>" + "<p title=\"x\">y</p>".repeat(10_000)
+        val start = MailDocument.beginning(html)
+        assertTrue(start.startsWith("<p>Anfang</p>"))
+        assertTrue(start.length in 50_000..60_000)
+        assertTrue(start.lastIndexOf('>') > start.lastIndexOf('<'))
+        assertEquals("kurz", MailDocument.beginning("kurz"))
+        assertEquals("a", MailDocument.beginning("a<style>nie zu"))
+    }
 }

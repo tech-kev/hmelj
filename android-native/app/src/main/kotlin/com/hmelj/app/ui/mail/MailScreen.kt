@@ -1,25 +1,18 @@
 package com.hmelj.app.ui.mail
 
-import androidx.compose.foundation.layout.height
-import androidx.compose.runtime.LaunchedEffect
-import com.hmelj.app.HmeljApplication
-import com.hmelj.app.sync.LoadOutcome
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import java.io.File
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.text.format.Formatter
-import android.webkit.WebView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,19 +23,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import com.hmelj.app.ui.components.HmeljSnackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,255 +43,277 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
-import com.hmelj.app.data.db.AttachmentEntity
-import com.hmelj.app.data.db.MailEntity
-import com.hmelj.app.data.mail.ImagePermission
+import com.hmelj.app.data.db.FolderRole
+import com.hmelj.app.data.db.MailPlace
+import com.hmelj.app.data.mail.Conversation
+import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.data.mail.People
+import com.hmelj.app.data.net.WirePerson
+import com.hmelj.app.sync.parsePeople
+import com.hmelj.app.ui.components.HmeljSnackbar
 import com.hmelj.app.ui.components.IconAction
-import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.list.MailDates
+import com.hmelj.app.ui.list.serverSettings
 import com.hmelj.app.ui.theme.HmeljTheme
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/** Eine Mail, oder die Unterhaltung, zu der sie gehört, wenn der Nutzer das am Server so eingestellt hat. */
 @Composable
 fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
-    val mails = app.mails
-    val colors = MaterialTheme.colorScheme
-    val mail by remember(mailId) { mails.mail(mailId) }.collectAsNullable()
-    val body by remember(mailId) { mails.body(mailId) }.collectAsNullable()
-    val attachments by remember(mailId) { mails.attachments(mailId) }.collectAsNullable()
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val notYet: (String) -> Unit = { what ->
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar("$what kommt in einer späteren Etappe")
-        }
-    }
-
-    // Fehlt der Text, kommt er vor allen anderen dran, und sobald der Server wieder antwortet.
-    val missing = body != null && body?.value == null
-    LaunchedEffect(mailId, missing) {
-        while (missing) {
-            app.content.loadNow(mailId)
-            delay(RETRY_MS)
-        }
-    }
-    val openFile: (AttachmentEntity) -> Unit = { file ->
-        if (file.storedPath != null) notYet("Anhang öffnen")
-        else scope.launch {
-            if (app.content.loadAttachment(file.mailId, file.position) != LoadOutcome.DONE) {
-                snackbar.currentSnackbarData?.dismiss()
-                snackbar.showSnackbar("Der Anhang ist nicht auf dem Handy und der Server antwortet nicht.")
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxSize().background(colors.surfaceContainerLow).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        Row(
-            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(horizontal = 6.dp).heightIn(min = 60.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
-            Spacer(Modifier.weight(1f))
-            val flagged = mail?.value?.flagged == true
-            IconAction(
-                if (flagged) R.drawable.ic_star_filled else R.drawable.ic_star, if (flagged) "Markierung entfernen" else "Markieren",
-                { notYet("Markieren") }, tint = if (flagged) HmeljTheme.colors.star else colors.onSurface,
-            )
-            IconAction(R.drawable.ic_more, "Mehr", { notYet("Mehr") }, iconModifier = Modifier.rotate(90f))
-        }
-        Box(Modifier.weight(1f)) {
-            mail?.value?.let { MailContent(it, body, attachments?.value.orEmpty(), onFile = openFile, inlineImage = { id -> inlineImage(app, mailId, id) }, onNotYet = notYet) }
-            HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter))
-        }
-        HorizontalDivider(color = colors.outlineVariant)
-        Row(
-            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                Modifier.weight(1f).heightIn(min = 52.dp).clip(MaterialTheme.shapes.medium).background(colors.primary)
-                    .clickable(role = Role.Button) { notYet("Antworten") },
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_reply), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary)
-                Text("Antworten", style = MaterialTheme.typography.labelLarge, color = colors.onPrimary)
-            }
-            IconAction(R.drawable.ic_archive, "Archivieren", { notYet("Archivieren") })
-            IconAction(R.drawable.ic_snooze, "Zurückstellen", { notYet("Zurückstellen") })
-            IconAction(R.drawable.ic_trash, "Löschen", { notYet("Löschen") })
-        }
-    }
-}
-
-/** Unterscheidet „noch nicht gelesen“ von „gelesen und leer“. */
-private class Loaded<T>(val value: T)
-
-@Composable
-private fun <T> kotlinx.coroutines.flow.Flow<T>.collectAsNullable() =
-    produceState<Loaded<T>?>(null, this) { collect { value = Loaded(it) } }
-
-/** Fragt die Webansicht auf ihrem eigenen Thread, deshalb darf es dauern. */
-private fun inlineImage(app: HmeljApplication, mailId: Long, contentId: String): InlineImage? {
-    val image = runBlocking { app.content.inlineImage(mailId, contentId) } ?: return null
-    val file = File(image.storedPath ?: return null)
-    return if (file.exists()) InlineImage(image.mimeType, file::inputStream) else null
-}
-
-@Composable
-private fun MailContent(
-    mail: MailEntity, body: Loaded<String?>?, attachments: List<AttachmentEntity>, onFile: (AttachmentEntity) -> Unit, inlineImage: (String) -> InlineImage?,
-    onNotYet: (String) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    var showImages by rememberSaveable { mutableStateOf(false) }
-    val html = body?.value
-    val hasRemoteImages = remember(html) { html != null && MailDocument.REMOTE in html }
-    val dates = remember { MailDates(LocalDate.now(), ZoneId.systemDefault()) }
-    val sender = mail.fromName.ifBlank { mail.fromAddress }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 20.dp)) {
-        Text(
-            mail.subject.ifBlank { "Kein Betreff" }, Modifier.padding(bottom = 16.dp).semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall, color = colors.onSurface,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            PersonAvatar(mail.fromName, mail.fromAddress)
-            Column(Modifier.weight(1f)) {
-                Text(sender, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("an mich · ${dates.time(mail.date)}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
-            IconAction(R.drawable.ic_chevron_down, "Empfänger und Prüfung zeigen", { onNotYet("Empfänger und Prüfung") })
-        }
-        if (attachments.isNotEmpty()) Attachments(attachments, onFile)
-        if (hasRemoteImages && !showImages) {
-            Row(
-                Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 48.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.small)
-                    .padding(start = 14.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_image), contentDescription = null, Modifier.size(19.dp), tint = colors.onSurfaceVariant)
-                Text("Bilder nicht geladen", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
-                TextButton(onClick = { showImages = true }) { Text("Anzeigen", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) }
-            }
-        }
-        Box(Modifier.padding(top = 18.dp)) {
-            when {
-                body == null -> Unit
-                html == null -> MissingBody()
-                else -> MailBody(html, if (showImages) ImagePermission.ALL else ImagePermission.NONE, inlineImage = inlineImage)
-            }
-        }
-    }
-}
-
-/** Der Text der Mail in der abgeschotteten Webansicht. */
-@Composable
-fun MailBody(html: String, images: ImagePermission, inlineImage: (String) -> InlineImage? = { null }) {
-    val remote = (LocalContext.current.applicationContext as HmeljApplication).remoteImages
-    val colors = MaterialTheme.colorScheme
-    val style = remember(colors) { MailStyle(colors.onSurface.css(), colors.onSurfaceVariant.css(), colors.primary.css(), colors.outlineVariant.css()) }
-    var generation by remember { mutableIntStateOf(0) }
-    key(generation) {
-        AndroidView(
-            // Die Webansicht malt den Hintergrund einer Mail sonst über Betreff und Rand hinaus.
-            modifier = Modifier.fillMaxWidth().clipToBounds(),
-            factory = { context -> MailWebView(context, { openLink(context, it) }, inlineImage, remote::open, onGone = { generation++ }) },
-            update = { view ->
-                val wanted = Triple(html, style, images)
-                if (view.tag != wanted) {
-                    view.tag = wanted
-                    view.show(html, style, images)
-                }
-            },
-            onRelease = WebView::destroy,
-        )
-    }
-}
-
-private fun Color.css() = "#%06X".format(toArgb() and 0xFFFFFF)
-
-private fun openLink(context: Context, url: Uri) {
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
-    } catch (_: ActivityNotFoundException) {
-        // Keine App für diese Art von Link: Es passiert nichts, statt dass hmelj abstürzt.
-    }
-}
-
-@Composable
-private fun MissingBody() {
-    val colors = MaterialTheme.colorScheme
-    var late by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(HINT_AFTER_MS)
-        late = true
-    }
-    if (!late) {
-        return Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (width in listOf(1f, .92f, .6f)) {
-                Box(Modifier.fillMaxWidth(width).height(14.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.extraSmall))
-            }
-        }
-    }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(40.dp), tint = colors.onSurfaceVariant)
-        Text("Der Text ist noch nicht auf dem Handy", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
-        Text(
-            "Er lädt, sobald der Server wieder da ist. Archivieren und Verschieben geht trotzdem.", Modifier.padding(top = 6.dp),
-            style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun Attachments(attachments: List<AttachmentEntity>, onFile: (AttachmentEntity) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    Row(Modifier.padding(top = 14.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (file in attachments) {
-            Row(
-                Modifier.widthIn(max = 270.dp).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
-                    .clickable(role = Role.Button) { onFile(file) }.padding(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(38.dp, 42.dp).background(colors.errorContainer, MaterialTheme.shapes.extraSmall), contentAlignment = Alignment.Center) {
-                    Text(File(file.name).extension.take(4).uppercase(), style = HmeljTheme.badge, color = colors.error, maxLines = 1)
-                }
-                Column {
-                    Text(file.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painterResource(if (file.storedPath != null) R.drawable.ic_check else R.drawable.ic_download),
-                            contentDescription = if (file.storedPath != null) "gespeichert" else "noch nicht geladen",
-                            Modifier.size(13.dp), tint = colors.onSurfaceVariant,
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val say = remember {
+        Say { text, action, onAction ->
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                if (snackbar.showSnackbar(text, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
+            }
+        }
+    }
+    val settings by remember { serverSettings(app) }.collectAsLoaded()
+    val people by remember { knownPeople(app) }.collectAsLoaded()
+    val offlineSince by app.link.offlineSince.collectAsStateWithLifecycle()
+    val textSize by app.prefs.textSize.collectAsStateWithLifecycle()
+    var original by rememberSaveable { mutableStateOf(false) }
+    // Welche Mail gerade durchsucht wird.
+    var finding by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val known = settings
+    val threaded = known?.value?.conversationView == true
+    val rows by produceState<List<MailRow>?>(null, mailId, threaded, known == null) { if (known != null) app.mails.conversation(mailId, threaded).collect { value = it } }
+
+    val page = MailPage(
+        app, people?.value ?: People(), known?.value, remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }, BodyView(textSize, original),
+        offline = offlineSince != null, say = say, onNotYet = { say("$it kommt in einer späteren Etappe") },
+        onLink = { uri -> if (uri.scheme == "mailto") say("Schreiben kommt in einer späteren Etappe") else openLink(context, uri, say) },
+    )
+    val shown = rows?.takeIf { people != null }
+    val found = finding?.let { id -> shown?.firstOrNull { it.id == id } }
+    if (found != null) {
+        BackHandler { finding = null }
+        return FindInMail(found, page, onClose = { finding = null })
+    }
+    Column(Modifier.fillMaxSize().background(colors.surfaceContainerLow).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        when {
+            shown == null -> TopBar(onBack) {}
+            shown.isEmpty() -> {
+                TopBar(onBack) {}
+                Gone()
+            }
+            else -> Mails(mailId, shown, page, snackbar, onBack, onOriginal = { original = !original }, onFind = { finding = it })
+        }
+    }
+}
+
+@Composable
+private fun TopBar(onBack: () -> Unit, actions: @Composable () -> Unit) {
+    Row(
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(horizontal = 6.dp).heightIn(min = 60.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
+        Spacer(Modifier.weight(1f))
+        actions()
+    }
+}
+
+@Composable
+private fun Gone() {
+    Text(
+        "Diese Mail gibt es nicht mehr. Sie wurde gelöscht oder liegt in einem anderen Konto.", Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
+        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage, snackbar: SnackbarHostState, onBack: () -> Unit, onOriginal: () -> Unit, onFind: (Long) -> Unit) {
+    val app = page.app
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val conversation = rows.size > 1
+    val expandAll = page.settings?.conversationExpandAll == true
+    // Beim Öffnen festgelegt: Gelesen zu werden klappt keine Mail wieder zu.
+    val atStart = rememberSaveable { Conversation.openAtStart(rows, mailId, expandAll).toLongArray() }
+    var toggled by rememberSaveable { mutableStateOf(longArrayOf()) }
+    var unfolded by rememberSaveable { mutableStateOf(expandAll) }
+    val isOpen: (Long) -> Boolean = { !conversation || (it in atStart) != (it in toggled) }
+    val toggle: (Long) -> Unit = { id -> toggled = if (id in toggled) toggled.filter { it != id }.toLongArray() else toggled + id }
+    // Aus einer Benachrichtigung oder der Suche steht die gemeinte Mail im Bild, sonst die neueste ungelesene.
+    val focus = rememberSaveable { if (rows.last().seen || rows.last().id == mailId) mailId else rows.last().id }
+    val main = rows.firstOrNull { it.id == focus } ?: rows.last()
+    val newest = rows.last()
+
+    val details by remember(newest.id) { app.mails.details(newest.id) }.collectAsLoaded()
+    val places by remember(main.id) { app.mails.places(main.id) }.collectAsLoaded()
+    val toAll = remember(newest, details, page.people) {
+        val known = details?.value
+        Conversation.repliesToAll(WirePerson(newest.fromName, newest.fromAddress), known?.to ?: parsePeople(newest.recipients), known?.cc.orEmpty(), page.people)
+    }
+    var menu by remember { mutableStateOf(false) }
+    var sizes by rememberSaveable { mutableStateOf(false) }
+    var replying by rememberSaveable { mutableStateOf(false) }
+    var extras by remember { mutableStateOf(emptyList<MenuEntry>()) }
+    val dark = isSystemInDarkTheme()
+    val scope = rememberCoroutineScope()
+    val browse: (Long) -> Unit = { id ->
+        scope.launch { openInBrowser(context, app, app.mails.places(id).first().firstOrNull(), page) }
+    }
+
+    TopBar(onBack) {
+        val flagged = rows.any { it.flagged }
+        IconAction(
+            if (flagged) R.drawable.ic_star_filled else R.drawable.ic_star, if (flagged) "Markierung entfernen" else "Markieren",
+            { page.onNotYet("Markieren") }, tint = if (flagged) HmeljTheme.colors.star else colors.onSurface,
+        )
+        Box {
+            IconAction(R.drawable.ic_more, "Mehr", { menu = true }, iconModifier = Modifier.rotate(90f))
+            val inJunk = places?.value.orEmpty().any { it.role == FolderRole.SPAM }
+            HmeljMenu(
+                menu, { menu = false },
+                listOfNotNull(
+                    MenuEntry(R.drawable.ic_move, "Verschieben") { page.onNotYet("Verschieben") },
+                    MenuEntry(R.drawable.ic_unread, "Als ungelesen markieren") { page.onNotYet("Als ungelesen markieren") },
+                    if (inJunk) MenuEntry(R.drawable.ic_inbox, "Kein Spam") { page.onNotYet("Kein Spam") }
+                    else MenuEntry(R.drawable.ic_spam, "Als Spam melden") { page.onNotYet("Als Spam melden") },
+                    MenuEntry(R.drawable.ic_search, "In der Mail suchen") { onFind(if (isOpen(main.id)) main.id else newest.id) },
+                    MenuEntry(R.drawable.ic_text_size, "Textgröße") { sizes = true },
+                    MenuEntry(R.drawable.ic_sun, if (page.view.original) "Wieder abdunkeln" else "Original zeigen", onClick = onOriginal).takeIf { dark },
+                ) + extras + listOf(null, browserEntry(page) { browse(main.id) }),
+            )
+        }
+    }
+    Box(Modifier.weight(1f)) {
+        val scroll = rememberScrollState()
+        var focusY by remember { mutableIntStateOf(0) }
+        if (conversation) KeepInView(scroll) { focusY } else KeepInView(scroll) { 0 }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 4.dp)) {
+            Subject(rows.last().subject.ifBlank { rows.first().subject })
+            if (conversation) {
+                Text(
+                    Conversation.summary(rows, page.people), Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                )
+                HorizontalDivider(color = colors.outlineVariant)
+            }
+            val hidden = if (unfolded) emptySet() else Conversation.hidden(rows, isOpen)
+            for (row in rows) {
+                if (row.id in hidden) {
+                    if (row.id == hidden.minByOrNull { id -> rows.indexOfFirst { it.id == id } }) {
+                        Text(
+                            "${hidden.size} weitere Mails zeigen",
+                            Modifier.fillMaxWidth().clickable(role = Role.Button) { unfolded = true }.padding(horizontal = 20.dp, vertical = 16.dp),
+                            style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer,
                         )
-                        Text(Formatter.formatShortFileSize(context, file.size), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
+                        HorizontalDivider(color = colors.outlineVariant)
+                    }
+                    continue
+                }
+                key(row.id) {
+                    Column(if (row.id == focus) Modifier.onPlaced { focusY = it.positionInParent().y.toInt() } else Modifier) {
+                        if (isOpen(row.id)) {
+                            if (conversation) Spacer(Modifier.padding(top = 10.dp))
+                            OpenMail(
+                                row, page, inConversation = conversation, onFold = { toggle(row.id) }, onFind = { onFind(row.id) }, onBrowser = { browse(row.id) },
+                                onExtras = { if (!conversation) extras = it },
+                            )
+                        } else {
+                            FoldedMail(row, page) { toggle(row.id) }
+                        }
+                        if (conversation) HorizontalDivider(color = colors.outlineVariant)
                     }
                 }
             }
+            Spacer(Modifier.padding(top = 24.dp))
+        }
+        HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+    ActionBar(
+        toAll, onReply = { page.onNotYet(if (toAll) "Allen antworten" else "Antworten") }, onOther = { replying = true }, onNotYet = page.onNotYet,
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+    )
+    if (sizes) TextSizeDialog(page.view.textSize, app.prefs::setTextSize) { sizes = false }
+    if (replying) {
+        ReplySheet(
+            { replying = false },
+            listOfNotNull(
+                MenuEntry(R.drawable.ic_reply, "Antworten") { page.onNotYet("Antworten") },
+                MenuEntry(R.drawable.ic_reply_all, "Allen antworten") { page.onNotYet("Allen antworten") }.takeIf { toAll },
+                MenuEntry(R.drawable.ic_forward, "Weiterleiten") { page.onNotYet("Weiterleiten") },
+            ),
+        )
+    }
+}
+
+/**
+ * Hält [target] oben im Bild, solange die Texte darüber noch wachsen, oder nach dem Drehen
+ * und Zurückkommen die alte Stelle. Sobald der Nutzer selbst rollt, gilt nur noch er.
+ */
+@Composable
+private fun KeepInView(scroll: ScrollState, target: () -> Int) {
+    var left by rememberSaveable { mutableIntStateOf(-1) }
+    var own by remember { mutableStateOf(false) }
+    LaunchedEffect(scroll) { scroll.interactionSource.interactions.collect { if (it is DragInteraction.Start) own = true } }
+    LaunchedEffect(scroll) {
+        snapshotFlow { Triple(own, scroll.value, scroll.maxValue to target()) }.collect { (rolled, now, _) ->
+            if (rolled) {
+                left = now
+            } else {
+                val wanted = (if (left >= 0) left else target()).coerceAtMost(scroll.maxValue)
+                if (wanted != now) scroll.scrollTo(wanted)
+            }
         }
     }
 }
 
-private const val RETRY_MS = 5_000L
-private const val HINT_AFTER_MS = 10_000L
+/** Höchstens vier Zeilen, Antippen zeigt den ganzen Betreff. */
+@Composable
+private fun Subject(subject: String) {
+    var whole by rememberSaveable { mutableStateOf(false) }
+    var cut by remember { mutableStateOf(false) }
+    Text(
+        subject.ifBlank { "Kein Betreff" },
+        Modifier.then(if (cut || whole) Modifier.clickable(onClickLabel = if (whole) "Kürzen" else "Ganz zeigen") { whole = !whole } else Modifier)
+            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp).semantics { heading() },
+        style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface,
+        maxLines = if (whole) Int.MAX_VALUE else SUBJECT_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { cut = it.hasVisualOverflow },
+    )
+}
+
+private fun openLink(context: Context, url: Uri, say: Say) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+    } catch (_: ActivityNotFoundException) {
+        say("Keine App auf dem Handy öffnet diesen Link")
+    }
+}
+
+private fun openInBrowser(context: Context, app: HmeljApplication, place: MailPlace?, page: MailPage) {
+    if (page.offline) return page.say(NEEDS_CONNECTION)
+    val server = Uri.parse(app.sessions.session.value?.server ?: return)
+    val address = server.buildUpon()
+    if (place != null) address.appendQueryParameter("msgAccount", place.accountId).appendQueryParameter("msgFolder", place.path).appendQueryParameter("msgUid", place.uid)
+    openLink(context, address.build(), page.say)
+}
+
+private const val SUBJECT_LINES = 4

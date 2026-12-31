@@ -63,6 +63,8 @@ data class ListState(
     val spec: MailListSpec,
     /** „Alle Eingänge“ und „Alle gesendeten“ gibt es nur ab zwei Konten und wenn der Server sie nicht abschaltet. */
     val showAll: Boolean,
+    /** Tagesüberschriften, vom Server. */
+    val groupByDay: Boolean,
     /** „Nicht archiviert“ gibt es nur in Gmails „Alle Nachrichten“. */
     val unarchivedPossible: Boolean,
     /** Der Server kennt für diesen Benutzer kein Konto. */
@@ -117,8 +119,8 @@ class MailListViewModel(
 
     private val spec = state.filterNotNull().map { it.spec }.distinctUntilChanged()
 
-    val items: Flow<PagingData<ListItem>> = spec.flatMapLatest { spec ->
-        mails.list(spec).map(::withHeadings)
+    val items: Flow<PagingData<ListItem>> = state.filterNotNull().map { it.spec to it.groupByDay }.distinctUntilChanged().flatMapLatest { (spec, byDay) ->
+        mails.list(spec).map { page -> if (byDay) withHeadings(page) else page.map<MailRow, ListItem> { ListItem.Mail(it) } }
     }.cachedIn(viewModelScope)
 
     val returned: StateFlow<List<MailRow>> = spec.flatMapLatest(mails::returned)
@@ -195,7 +197,9 @@ class MailListViewModel(
             spec = MailListSpec(
                 shown.map { ListFolder(it.accountId, it.id) }, filters,
                 archive = if (ListFilter.UNARCHIVED in filters && archive != null) withDescendants(archive, own).map { it.id } else emptyList(),
+                threaded = settings?.conversationView == true,
             ),
+            groupByDay = settings?.listGroupByDay != false,
             showAll = showAll,
             unarchivedPossible = unarchivedPossible,
             noAccounts = accounts.isEmpty() && settings != null,
