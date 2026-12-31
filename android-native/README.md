@@ -48,6 +48,8 @@ adb reverse tcp:4712 tcp:4712
 HMELJ_TESTSERVER=http://127.0.0.1:4712 ./gradlew testDebugUnitTest        # nimmt den Abgleich gegen ihn dazu
 ```
 
+Dafür dürfen dort „Unterhaltungen zusammenfassen“ nicht eingeschaltet sein, sonst nennt die Liste des Servers weniger Mails.
+
 Die Editor-Probe startet mit `adb shell am start -n com.hmelj.app.debug/com.hmelj.app.beispiel.EditorProbeActivity`.
 
 ## Messen
