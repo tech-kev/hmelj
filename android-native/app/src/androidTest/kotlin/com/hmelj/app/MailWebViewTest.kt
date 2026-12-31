@@ -2,6 +2,7 @@ package com.hmelj.app
 
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hmelj.app.beispiel.EditorProbeActivity
 import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.ui.mail.MailStyle
@@ -10,8 +11,10 @@ import com.hmelj.app.ui.mail.RemoteImages
 import java.util.concurrent.TimeUnit
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,7 +29,7 @@ class MailWebViewTest {
     @Before
     fun setUp() {
         server.start()
-        repeat(50) { server.enqueue(MockResponse.Builder().code(404).build()) }
+        repeat(500) { server.enqueue(MockResponse.Builder().code(404).build()) }
         scenario = ActivityScenario.launch(EditorProbeActivity::class.java)
     }
 
@@ -97,6 +100,52 @@ class MailWebViewTest {
     fun gegenprobeMitJavaScript() {
         val seen = requests({ it.settings.javaScriptEnabled = true }) { it.showDocument(attack(), ImagePermission.ALL) }
         assertEquals(setOf("js-onload", "js-script", "js-onerror", "js-svg"), seen.filter { it.startsWith("js-") && it != "js-srcdoc" }.toSet())
+    }
+
+    /**
+     * Die Angriffe aus test/mail-css-test.mjs, je zweimal: wie der Server sie für die App bereinigt, und
+     * ungefiltert, als hätte er nichts bemerkt. Neu erzeugen, wenn dort welche dazukommen.
+     */
+    private fun attacks(): List<Pair<String, String>> {
+        val text = InstrumentationRegistry.getInstrumentation().context.assets.open("angriffe.json").bufferedReader().readText()
+        val all = JSONArray(text)
+        return List(all.length()) { it }.flatMap { i ->
+            val one = all.getJSONObject(i)
+            listOf("neutral", "html").map { kind ->
+                // Je Mail eine eigene Adresse, sonst käme das Bild aus dem Zwischenspeicher. Und Elemente, auf die die Regeln im CSS passen.
+                val target = "$base/$i-$kind"
+                val html = one.getString(kind).replace(Regex("https?://spion\\.example"), target).replace("//spion.example", target.removePrefix("http:"))
+                "${one.getString("name")} ($kind)" to "$html<a>a</a> <b>b</b> <i>i</i> <x>x</x>"
+            }
+        }
+    }
+
+    /** Zeigt jeden Angriff einzeln und nennt die, bei denen etwas ins Netz ging. */
+    private fun leaking(images: ImagePermission, raw: Boolean): List<String> {
+        var view: MailWebView? = null
+        scenario.onActivity { activity ->
+            view = MailWebView(activity, onLink = {}, inlineImage = { null }, remoteImage = RemoteImages(activity.cacheDir.resolve("probe").apply { deleteRecursively() })::open, onGone = {})
+            activity.setContentView(view)
+        }
+        return attacks().filter { (_, html) ->
+            val before = server.requestCount
+            scenario.onActivity { if (raw) view!!.showDocument(html, images) else view!!.show(html, style, images) }
+            Thread.sleep(400)
+            server.requestCount > before
+        }.map { it.first }
+    }
+
+    @Test
+    fun bekannteAngriffeLadenOhneErlaubnisNichts() = assertEquals(emptyList<String>(), leaking(ImagePermission.NONE, raw = false))
+
+    @Test
+    fun bekannteAngriffeLadenAuchUngefiltertNichts() = assertEquals(emptyList<String>(), leaking(ImagePermission.NONE, raw = true))
+
+    /** Gegenprobe: Mit Erlaubnis laden viele davon wirklich, die Zählung greift also. */
+    @Test
+    fun gegenprobeMitErlaubnis() {
+        val seen = leaking(ImagePermission.ALL, raw = true)
+        assertTrue("$seen", seen.size > 10)
     }
 
     private companion object {

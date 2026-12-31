@@ -13,15 +13,22 @@ Kotlin, Jetpack Compose, Room. Löst später die WebView-App unter `Android/` ab
 | `data/storage` | Anhänge, Speicherbedarf, Löschen beim Abmelden |
 | `login` | Anmeldung mit Passwort, Code und SSO |
 | `sync` | Abgleich mit dem Server, Laden der Texte und Anhänge |
+| `push` | Benachrichtigungen und der Dienst, der die Verbindung hält, wenn die App zu ist |
 | `ui` | Theme, Bausteine und Seiten |
 
 Der Vertrag mit dem Server steht in `docs/` und `server/appSync.js` im Hauptordner. Der Abgleich merkt sich seinen Stand im selben Datenbankvorgang wie die Daten, ein Abbruch kostet deshalb nie mehr als eine Anfrage.
 
 | Wer | Wann | Was |
 |---|---|---|
-| `LiveConnection` | App ist offen | hört auf `/api/device/stream` und gleicht das genannte Konto ab |
+| `LiveConnection` | App ist offen oder `PushService` läuft | hört auf `/api/device/stream`, gleicht das genannte Konto ab und gibt Meldungen an `PushEvents` |
+| `PushReceiver` | nach Neustart und Update, alle 15 Minuten | startet den Dienst und prüft, ob die Verbindung noch lebt |
+| `PushWorker` | alle 15 Minuten | holt Meldungen ab, falls Android den Dienst nicht laufen lässt |
 | `SyncWorker` | alle 30 Minuten | gleicht alle Konten ab, lädt neue Texte, räumt auf |
 | `DownloadJobService` | nach Zustimmung, im WLAN | lädt alle Texte und die Anhänge der letzten 30 Tage |
+
+## Benachrichtigungen
+
+Ohne Google-Dienste. Eine Meldung löst zuerst den Abgleich und das Laden der Mail aus, danach zeichnet `Notifier` sie aus der Datenbank. Ob ein Ordner stumm ist oder Ruhezeit gilt, entscheidet der Server und schickt dann nichts. Nach jedem Abgleich verschwindet, was woanders gelesen oder verschoben wurde. Testen: `POST /api/push/test` am Testserver, oder dort eine Mail einwerfen.
 
 ## Bauen und testen
 
@@ -49,6 +56,10 @@ Die Editor-Probe startet mit `adb shell am start -n com.hmelj.app.debug/com.hmel
 
 Einige absichtlich schwierige Mails ohne Server zeigt dieselbe Version nach
 `adb shell am start -n com.hmelj.app.messung/com.hmelj.app.beispiel.MessActivity --es was beispiel`, im Konto „Haus“ unter „Proben“.
+
+## Angriffsmails
+
+`app/src/androidTest/assets/angriffe.json` enthält die Mails aus `test/mail-css-test.mjs`, ungefiltert und in der Fassung, die der Server der App gibt. `MailWebViewTest` zeigt alle und zählt an einem lokalen Server, ob etwas geladen wird.
 
 ## Symbole
 

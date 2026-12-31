@@ -48,6 +48,7 @@ class Push(private val app: HmeljApplication) {
             alarms.cancel(check())
             return
         }
+        notifier.recount()
         PushWorker.schedule(app)
         scheduleCheck()
         try {

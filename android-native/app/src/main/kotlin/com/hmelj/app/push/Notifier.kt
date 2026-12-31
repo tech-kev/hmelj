@@ -166,7 +166,14 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         return !state.present || if (kind == NoticeKind.RETURNED) !state.returned else state.seen
     }
 
+    @Volatile
+    private var counted = 0
+
+    /** Nach der Erlaubnis: Die Zahl kam schon vorher an. */
+    fun recount() = count(counted)
+
     override fun count(unread: Int) {
+        counted = unread
         if (unread <= 0 || !manager.areNotificationsEnabled()) return manager.cancel(COUNTER_ID)
         manager.createNotificationChannel(
             NotificationChannel(COUNTER, "Zähler am App-Symbol", NotificationManager.IMPORTANCE_MIN).apply {

@@ -57,6 +57,7 @@ import com.hmelj.app.R
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.net.ServerJson
+import com.hmelj.app.data.session.DownloadChoice
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.ActionButton
@@ -115,9 +116,11 @@ fun PushNotice(modifier: Modifier, ready: Boolean) {
         app.push.update()
         answered = true
     }
-    LaunchedEffect(ready) {
+    val download by app.prefs.download.collectAsStateWithLifecycle()
+    LaunchedEffect(ready, download) {
         if (!ready || app.push.prefs.asked) return@LaunchedEffect
-        // Erst die Liste ansehen lassen. Die Frage nach dem Laden kommt vorher.
+        // Immer nur eine Frage auf einmal: Zuerst kommt die nach dem Laden aller Mails.
+        if (download == DownloadChoice.ASK && app.offline.read().missing > 0) return@LaunchedEffect
         delay(1_500)
         app.push.prefs.asked = true
         if (app.push.allowed()) answered = true else ask.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -190,7 +193,7 @@ fun NotificationsScreen(app: HmeljApplication, onBack: () -> Unit) {
 @Composable
 private fun StateBlock(state: PushState, last: Long?, context: Context) {
     val modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-    val latest = last?.let { "Zuletzt ${MailDates(LocalDate.now(), ZoneId.systemDefault()).full(it)}." }
+    val latest = last?.let { "Zuletzt ${moment(it)}." }
     when (state) {
         PushState.OFF -> NoticeBlock(R.drawable.ic_bell_off, "Benachrichtigungen sind aus", "Android zeigt nichts von hmelj. Neue Mails siehst du erst, wenn du die App öffnest.", modifier, urgent = true) {
             ActionButton("In Android einschalten", { openNotificationSettings(context) })
@@ -251,12 +254,15 @@ private fun MutedLine(entry: MutedFolder, onUnmute: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(entry.name, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
             Text(
-                "${entry.account}, bis ${MailDates(LocalDate.now(), ZoneId.systemDefault()).full(entry.until)}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                "${entry.account}, bis ${moment(entry.until)}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             )
         }
         TextButton(onClick = onUnmute) { Text("Wieder melden", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) }
     }
 }
+
+/** Mitten im Satz: „heute, 09:38“. */
+private fun moment(time: Long) = MailDates(LocalDate.now(), ZoneId.systemDefault()).full(time).replace("Heute", "heute").replace("Gestern", "gestern")
 
 private fun openNotificationSettings(context: Context) =
     open(context, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))

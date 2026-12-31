@@ -1,0 +1,232 @@
+[
+ {
+  "name": "ein Kommentar im Ende des Blocks",
+  "html": "<p>Hallo</p><style></sty/**/le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /sty le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "ein @import im Ende des Blocks",
+  "html": "<p>Hallo</p><style></sty@import x;le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /sty le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "behavior im Ende des Blocks",
+  "html": "<p>Hallo</p><style></stybehavior:x;le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /sty le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "-moz-binding im Ende des Blocks",
+  "html": "<p>Hallo</p><style></sty-moz-binding:x;le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /sty le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "ein verschachtelter Kommentar",
+  "html": "<p>Hallo</p><style></st/*/**/yle><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /st yle><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "eine maskierte Schreibweise",
+  "html": "<p>Hallo</p><style></\\73 tyle><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /style><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "ein Ende mit Schrägstrich",
+  "html": "<p>Hallo</p><style></style/<img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style></style><p>Ende</p>"
+ },
+ {
+  "name": "`style=` als Wert eines anderen Attributs",
+  "html": "<b class='style=' style='background:url(https://spion.example/a)'>x</b><b class=' style=' style='background:url(https://spion.example/a)'>x</b>",
+  "neutral": "<b class=\"style=\" style=\"background:url(&quot;hmelj-remote:https://spion.example/a&quot;)\">x</b><b class=\" style=\" style=\"background:url(&quot;hmelj-remote:https://spion.example/a&quot;)\">x</b>"
+ },
+ {
+  "name": "`style=\"` im Text",
+  "html": "<p>style=\"</p><style>i{b:\"<meta http-equiv=refresh content='0;url=http://spion.example/'><img src=http://spion.example/i.png><script>boese()</script>\"}</style>",
+  "neutral": "<p>style=\"</p><style>i{b:\"<meta http-equiv=refresh content='0;url=http://spion.example/'><img src=http://spion.example/i.png><script>boese()\\00003c /script>\"}</style>"
+ },
+ {
+  "name": "`style=\"` im Text vor einem Attribut",
+  "html": "<p>x style=\"</p><b style='background:url(https://spion.example/a)'>x</b>",
+  "neutral": "<p>x style=\"</p><b style=\"background:url(&quot;hmelj-remote:https://spion.example/a&quot;)\">x</b>"
+ },
+ {
+  "name": "`<style>` als Wert eines anderen Attributs",
+  "html": "<b class=\"<style>\" style=\"background:url(https://spion.example/a)\">x</b><b class=\"</style>\">x</b>",
+  "neutral": "<b class=\"&lt;style&gt;\" style=\"background:url(&quot;hmelj-remote:https://spion.example/a&quot;)\">x</b><b class=\"&lt;/style&gt;\">x</b>"
+ },
+ {
+  "name": "ein style-Attribut",
+  "html": "<p style=\"&lt;/sty/**/le&gt;&quot;&gt;&lt;img src=http://spion.example/i.png&gt;&lt;script&gt;boese()&lt;/script&gt;\">x</p>",
+  "neutral": "<p>x</p>"
+ },
+ {
+  "name": "CSS: url()",
+  "html": "<p>Hallo</p><style>a{background:url(https://spion.example/a)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:url(\"hmelj-remote:https://spion.example/a\")}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: url() mit Klammer im Text",
+  "html": "<p>Hallo</p><style>a{background:url(\"https://spion.example/a)b\")}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:url(\"hmelj-remote:https://spion.example/a\\000029 b\")}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: image-set",
+  "html": "<p>Hallo</p><style>a{background:image-set(\"https://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: @import",
+  "html": "<p>Hallo</p><style>@import \"https://spion.example/a.css\";</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style> </style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: @import, durch einen Kommentar geteilt",
+  "html": "<p>Hallo</p><style>@im/**/port \"https://spion.example/a.css\";</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>@im port \"hmelj-remote:https://spion.example/a.css\";</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: @import in @import",
+  "html": "<p>Hallo</p><style>@im@import x;port \"https://spion.example/a.css\";</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>@im port \"hmelj-remote:https://spion.example/a.css\";</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: eine offene Zeichenkette davor",
+  "html": "<p>Hallo</p><style>i{content:\"\n}a{background:image-set(\"https://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>i{content:\"\n}a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein Anführungszeichen in url() davor",
+  "html": "<p>Hallo</p><style>i{background:url(x\")}a{background:image-set(\"https://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>i{background:none}a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein maskierter Zeilenumbruch davor",
+  "html": "<p>Hallo</p><style>a{background:image-set(\"\\\nhttps://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein maskiertes Leerzeichen davor",
+  "html": "<p>Hallo</p><style>a{background:image-set(\"\\ https://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ohne Protokoll",
+  "html": "<p>Hallo</p><style>a{background:image-set(\"//spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein maskiertes Anführungszeichen davor",
+  "html": "<p>Hallo</p><style>i{d:\\\"}*{background:url(https://spion.example/a)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>i{d:\\000022 }*{background:url(\"hmelj-remote:https://spion.example/a\")}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein geschütztes Leerzeichen in url() davor",
+  "html": "<p>Hallo</p><style>i{d:url( ')}*{background:url(https://spion.example/a)}b{c:'}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>i{d:none}*{background:url(\"hmelj-remote:https://spion.example/a\")}b{c:'}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein style-Attribut als Text davor",
+  "html": "<p>Hallo</p><style>a{content:'style=\"'//x.y/;}b{font-family:\"';}*{background:url(https://spion.example/a)}c{d:'\"}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{content:'style=\"'hmelj-remote:https://x.y/\\00003b %7Db%7Bfont-family:%22';}*{background:url(\"hmelj-remote:https://spion.example/a\")}c{d:'\"}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: zwei Maskierungen, die zusammenwachsen",
+  "html": "<p>Hallo</p><style>a{background:\\7\\35 rl(https://spion.example/a)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:\\000007 \\000035 rl(https://spion.example/a)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: @import aus zwei Maskierungen",
+  "html": "<p>Hallo</p><style>@imp\\6\\66 rt \"https://spion.example/a.css\";</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>@imp\\000006 frt \"hmelj-remote:https://spion.example/a.css\";</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein maskierter Umbruch aus zwei Zeichen",
+  "html": "<p>Hallo</p><style>a{background:image-set(\"\\\r\nhttps://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: url() in einem eingebetteten Bild",
+  "html": "<p>Hallo</p><style>x{content:\"url(\"data:image/;}*{background:url(https://spion.example/a)}y{content:\")\"}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>x{content:\"url(\"data:image/\\00003b \\00007d \\00002a \\00007b background:url\\000028 https://spion.example/a\\000029 \\00007d y\\00007b content:\")\"}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: eine Adresse mit fremdem Namen davor",
+  "html": "<p>Hallo</p><style>a{background:url(\"https://vertraut.example:x@spion.example/a\")}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:url(\"hmelj-remote:https://spion.example/a\")}</style><p>Ende</p>"
+ },
+ {
+  "name": "CSS: ein Kommentar in einer Maskierung",
+  "html": "<p>Hallo</p><style>a{background:\\7/**/5rl(https://spion.example/a)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:\\000007  5rl(https://spion.example/a)}</style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen im Ende des Blocks",
+  "html": "<p>Hallo</p><style></styhmelj-remote:le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /sty le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen doppelt im Ende des Blocks",
+  "html": "<p>Hallo</p><style></styhmelj-rehmelj-remote:mote:le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /styhmelj-re mote:le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen durch einen Kommentar geteilt",
+  "html": "<p>Hallo</p><style></styhmelj-re/**/mote:le><img src=http://spion.example/i.png><script>boese()</script></style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>\\00003c /styhmelj-re mote:le><img src=http://spion.example/i.png><script>boese()\\00003c /script></style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen in @import",
+  "html": "<p>Hallo</p><style>@imhmelj-remote:port \"data:text/css;base64,YXtiYWNrZ3JvdW5kOnVybChodHRwczovL3NwaW9uLmV4YW1wbGUvYSl9\";</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>@im port \"data:text/css;base64,YXtiYWNrZ3JvdW5kOnVybChodHRwczovL3NwaW9uLmV4YW1wbGUvYSl9\";</style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen maskiert in @import",
+  "html": "<p>Hallo</p><style>@im\\68 melj-remote:port \"https://spion.example/a.css\";</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>@im port \"hmelj-remote:https://spion.example/a.css\";</style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen in url(",
+  "html": "<p>Hallo</p><style>a{background:uhmelj-remote:rl(https://spion.example/a)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:u rl(https://spion.example/a)}</style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen in einer Zeichenkette, durch einen Umbruch geteilt",
+  "html": "<p>Hallo</p><style>a{background:image-set(\"hmelj-re\\\nmote:https://spion.example/a\" 1x)}</style><p>Ende</p>",
+  "neutral": "<p>Hallo</p><style>a{background:image-set(\"hmelj-remote:https://spion.example/a\" 1x)}</style><p>Ende</p>"
+ },
+ {
+  "name": "Kennzeichen vor einer Adresse ohne Protokoll, als src",
+  "html": "<img src=\"hmelj-remote://spion.example/x\">",
+  "neutral": "<img src=\"hmelj-remote:https://spion.example/x\" />"
+ },
+ {
+  "name": "Kennzeichen vor einer Adresse ohne Protokoll, als background",
+  "html": "<table><tr><td background=\"hmelj-remote://spion.example/x\">x</td></tr></table>",
+  "neutral": "<table><tr><td background=\"hmelj-remote:https://spion.example/x\">x</td></tr></table>"
+ },
+ {
+  "name": "Kennzeichen mitten in der Adresse",
+  "html": "<img src=\"hthmelj-remote:tps://spion.example/x\"><img src=\"https:hmelj-remote://spion.example/x\">",
+  "neutral": "<img /><img />"
+ },
+ {
+  "name": "Kennzeichen im srcset",
+  "html": "<img src=\"https://spion.example/a\" srcset=\"hmelj-remote://spion.example/x 2x, hhmelj-remote:ttps://spion.example/y 3x\">",
+  "neutral": "<img src=\"hmelj-remote:https://spion.example/a\" srcset=\"hmelj-remote:https://spion.example/x 2x\" />"
+ },
+ {
+  "name": "Kennzeichen vor javascript:",
+  "html": "<img src=\"hmelj-remote:javascript:boese()\"><a href=\"javahmelj-remote:script:boese()\">x</a><a href=\"hmelj-remote:https://spion.example/\">y</a>",
+  "neutral": "<img /><a target=\"_blank\" rel=\"noopener noreferrer\">x</a><a href=\" https://spion.example/\" target=\"_blank\" rel=\"noopener noreferrer\">y</a>"
+ },
+ {
+  "name": "Kennzeichen background an einem Bild und einem Link",
+  "html": "<img src=\"cid:x\" background=\"https://spion.example/a\"><a background=\"//spion.example/a\">x</a>",
+  "neutral": "<img src=\"cid:x\" /><a target=\"_blank\" rel=\"noopener noreferrer\">x</a>"
+ },
+ {
+  "name": "Kennzeichen in einem style-Attribut",
+  "html": "<p style=\"background:uhmelj-remote:rl(&quot;https://spion.example/a&quot;);&lt;/styhmelj-remote:le&gt;\">x</p>",
+  "neutral": "<p>x</p>"
+ }
+]
