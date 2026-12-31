@@ -1,6 +1,7 @@
 package com.hmelj.app
 
 import com.hmelj.app.data.net.ServerJson
+import java.util.Collections
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -42,7 +43,13 @@ class FakeServer : Dispatcher() {
     var epoch = "aaaaaaaaaaaaaaaa"
     var ready = true
     var accounts = listOf("K")
+    var settings = "{}"
     val requests = ArrayList<String>()
+
+    /** Abgeholte Texte und Dateien, in dieser Reihenfolge. */
+    val bodies: MutableList<Pair<String, Int>> = Collections.synchronizedList(ArrayList())
+    val files: MutableList<List<String>> = Collections.synchronizedList(ArrayList())
+    val attachments = HashMap<Pair<String, Int>, JsonArray>()
 
     /** Was statt der Antwort Nummer n geschieht. Die Anfrage kam an, die App erfährt nur nichts davon. */
     var fault: (request: Int) -> MockResponse? = { null }
@@ -115,13 +122,35 @@ class FakeServer : Dispatcher() {
 
     private fun answer(path: String, request: RecordedRequest): MockResponse {
         if (path == "/api/accounts") return json(JsonArray(accounts.map { buildJsonObject { put("id", it); put("label", it); put("email", "$it@post.example") } }))
+        if (path == "/api/settings") return json(ServerJson.parseToJsonElement(settings))
         if (request.url.queryParameter("account") !in accounts) return json(ServerJson.parseToJsonElement("""{"error":"x","code":"account-gone"}"""), 404)
         val limit = (request.url.queryParameter("limit") ?: "500").toInt()
         return when (path) {
             "/api/changes" -> changes(request.url.queryParameter("since"), limit)
             "/api/changes/rows" -> rows(ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject)
-            else -> json(ServerJson.parseToJsonElement("{}"), 404)
+            else -> content(request)
         }
+    }
+
+    /** `POST /api/messages/:folder/bodies` und die Dateien darunter. */
+    private fun content(request: RecordedRequest): MockResponse {
+        val parts = request.url.pathSegments
+        if (parts.last() != "bodies") {
+            files += parts.drop(2)
+            return MockResponse.Builder().body("Inhalt von ${parts.last()}").build()
+        }
+        val wanted = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject.getValue("uids").jsonArray.map { it.jsonPrimitive.int }
+        bodies += wanted.map { parts[2] to it }
+        val (here, gone) = wanted.partition { (parts[2] to it) in mails }
+        return json(buildJsonObject {
+            put("messages", JsonArray(here.map { uid ->
+                buildJsonObject {
+                    put("uid", uid); put("html", "<p>Text ${parts[2]} $uid</p>"); put("text", "Text $uid")
+                    put("attachments", attachments[parts[2] to uid] ?: JsonArray(emptyList()))
+                }
+            }))
+            put("gone", JsonArray(gone.map(::JsonPrimitive)))
+        })
     }
 
     private fun changes(since: String?, limit: Int): MockResponse {

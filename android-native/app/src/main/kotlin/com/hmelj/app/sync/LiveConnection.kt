@@ -104,7 +104,8 @@ class LiveConnection(
             scope.launch {
                 val outcome = locks.getOrPut(accountId) { Mutex() }.withLock {
                     waiting -= accountId
-                    sync.syncAccount(accountId)
+                    // Ein Konto, das am Server gerade erst dazukam, bringt die Kontenliste mit.
+                    if (db.accounts().everyone().none { it.id == accountId }) sync.syncAll() else sync.syncAccount(accountId)
                 }
                 if (outcome == SyncOutcome.DONE) content.loadRecent()
                 if (outcome == SyncOutcome.NOT_READY) {
