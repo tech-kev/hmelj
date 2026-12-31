@@ -14,6 +14,7 @@ const cache = await import('../server/cache.js');
 const { changeLog } = await import('../server/changeLog.js');
 const appSync = await import('../server/appSync.js');
 const accounts = await import('../server/accounts.js');
+const { sendJson } = await import('../server/gzip.js');
 const { createUser, requireAuth, createSession, userKey } = await import('../server/session.js');
 
 let pass = 0, fail = 0;
@@ -78,6 +79,16 @@ try {
   took.sort((a, b) => a - b);
   ok(phone.mails.size === MAILS, `alle ${phone.mails.size} Zeilen in ${took.length} Seiten, zusammen ${(m.took / 1000).toFixed(1)} s und ${Math.round(bytes / 1e6)} MB`);
   ok(took.at(-1) < 2000 && m.stall < 500, `je Seite im Mittel ${ms(took[took.length >> 1])}, längste ${ms(took.at(-1))}, Hauptprozess höchstens ${ms(m.stall)} beschäftigt (samt nachgebautem Handy)`);
+
+  console.log('\nkomprimiert');
+  const page = await ask.rows({ folders: ['INBOX', 'Archiv'], limit: 1000 });
+  const deliver = (header) => new Promise((resolve) => {
+    const res = { headers: {}, vary() {}, type() {}, set(k, v) { this.headers[k] = v; }, send(b) { resolve({ b, encoding: this.headers['Content-Encoding'] }); } };
+    sendJson({ headers: { 'accept-encoding': header } }, res, page);
+  });
+  const open = await measure(() => deliver('')), packed = await measure(() => deliver('gzip'));
+  ok(packed.value.encoding === 'gzip' && packed.value.b.length * 4 < open.value.b.length && packed.stall < 300,
+    `${page.rows.length} Zeilen: ${Math.round(open.value.b.length / 1024)} KB werden ${Math.round(packed.value.b.length / 1024)} KB in ${ms(packed.took)}, Hauptprozess höchstens ${ms(packed.stall)} beschäftigt (ohne: ${ms(open.stall)})`);
 
   console.log('\nÄnderungen');
   m = await measure(() => phone.pull());
