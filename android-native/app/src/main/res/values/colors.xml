@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nur für den Moment vor dem ersten Bild. Alles andere steht in ui/theme. -->
+<resources>
+    <color name="window_background">#F4F6FA</color>
+</resources>

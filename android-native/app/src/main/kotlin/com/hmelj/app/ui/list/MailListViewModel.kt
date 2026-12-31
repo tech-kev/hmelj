@@ -1,0 +1,191 @@
+package com.hmelj.app.ui.list
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
+import androidx.paging.insertSeparators
+import androidx.paging.map
+import com.hmelj.app.HmeljApplication
+import com.hmelj.app.data.db.AccountEntity
+import com.hmelj.app.data.db.AccountSyncEntity
+import com.hmelj.app.data.db.FolderEntity
+import com.hmelj.app.data.db.FolderRole
+import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.data.db.ListFilter
+import com.hmelj.app.data.db.ListFolder
+import com.hmelj.app.data.db.MailListSpec
+import com.hmelj.app.data.mail.MailRepository
+import com.hmelj.app.data.mail.MailRow
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+sealed interface ListItem {
+    data class Mail(val row: MailRow) : ListItem
+    data class Heading(val text: String, val first: Boolean) : ListItem
+}
+
+data class ListState(
+    val accounts: List<AccountEntity>,
+    /** Ordner des gewählten Kontos, in der Reihenfolge des Servers. */
+    val folders: List<FolderEntity>,
+    /** Null ist „Alle“. */
+    val account: AccountEntity?,
+    /** Null bei „Alle“, dann gilt [allRole]. */
+    val folder: FolderEntity?,
+    val allRole: String,
+    val filters: Set<ListFilter>,
+    val withSubfolders: Boolean,
+    val filterOpen: Boolean,
+    val unread: Int,
+    /** Letzter Abgleich, null solange es keinen gab. */
+    val syncedAt: Long?,
+    val unreadByAccount: Map<String, Int>,
+    val spec: MailListSpec,
+) {
+    val inInbox: Boolean get() = if (account == null) allRole == FolderRole.INBOX else folder?.role == FolderRole.INBOX
+    val filtered: Boolean get() = filters.isNotEmpty() || withSubfolders
+    val title: String get() = folder?.name ?: if (allRole == FolderRole.SENT) "Alle gesendeten" else "Alle Eingänge"
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MailListViewModel(
+    db: HmeljDatabase,
+    mails: MailRepository,
+    private val saved: SavedStateHandle,
+) : ViewModel() {
+
+    private val filters: StateFlow<ArrayList<String>> = saved.getStateFlow(FILTERS, arrayListOf())
+    private val choice = combine(
+        combine(saved.getStateFlow<String?>(ACCOUNT, null), saved.getStateFlow<Long?>(FOLDER, null), saved.getStateFlow(ALL_ROLE, FolderRole.INBOX), ::Place),
+        filters,
+        saved.getStateFlow(SUBFOLDERS, false),
+        saved.getStateFlow(FILTER_OPEN, false),
+    ) { place, names, subfolders, open -> Choice(place, names.mapTo(LinkedHashSet(), ListFilter::valueOf), subfolders, open) }
+
+    /** Null, bis die Datenbank zum ersten Mal geantwortet hat. */
+    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), db.folders().observeAll(), db.accounts().observeSync(), choice, ::stateOf)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val spec = state.filterNotNull().map { it.spec }.distinctUntilChanged()
+
+    val items: Flow<PagingData<ListItem>> = spec.flatMapLatest { spec ->
+        mails.list(spec).map(::withHeadings)
+    }.cachedIn(viewModelScope)
+
+    val returned: StateFlow<List<MailRow>> = spec.flatMapLatest(mails::returned)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Null ist „Alle“, dann mit der Rolle der Ordner, die zusammenkommen. */
+    fun openAccount(id: String?, role: String = FolderRole.INBOX) {
+        saved[ACCOUNT] = id ?: ALL
+        saved[FOLDER] = null
+        saved[ALL_ROLE] = role
+        saved[SUBFOLDERS] = false
+    }
+
+    fun openFolder(folder: FolderEntity) {
+        saved[ACCOUNT] = folder.accountId
+        saved[FOLDER] = folder.id
+        saved[SUBFOLDERS] = false
+    }
+
+    fun toggleFilter(value: ListFilter) {
+        val now = filters.value
+        saved[FILTERS] = ArrayList(if (value.name in now) now - value.name else now + value.name)
+    }
+
+    fun toggleSubfolders() {
+        saved[SUBFOLDERS] = !(saved.get<Boolean>(SUBFOLDERS) ?: false)
+    }
+
+    fun toggleFilterBar() {
+        saved[FILTER_OPEN] = !(saved.get<Boolean>(FILTER_OPEN) ?: false)
+    }
+
+    fun clearFilters() {
+        saved[FILTERS] = arrayListOf<String>()
+        saved[SUBFOLDERS] = false
+    }
+
+    private data class Place(val account: String?, val folder: Long?, val allRole: String)
+
+    private data class Choice(val place: Place, val filters: Set<ListFilter>, val withSubfolders: Boolean, val filterOpen: Boolean)
+
+    private fun stateOf(accounts: List<AccountEntity>, folders: List<FolderEntity>, syncs: List<AccountSyncEntity>, choice: Choice): ListState {
+        val place = choice.place
+        val inboxes = folders.filter { it.role == FolderRole.INBOX }
+        // Ohne Auswahl immer das erste Konto. Ebenso, wenn das gewählte nicht mehr da ist.
+        val account = if (place.account == ALL) null else accounts.firstOrNull { it.id == place.account } ?: accounts.firstOrNull()
+        val own = if (account == null) emptyList() else folders.filter { it.accountId == account.id }
+        val folder = account?.let { own.firstOrNull { it.id == place.folder } ?: inboxes.firstOrNull { it.accountId == account.id } }
+        val shown = when {
+            account == null -> folders.filter { it.role == place.allRole }
+            folder == null -> emptyList()
+            choice.withSubfolders -> withDescendants(folder, own)
+            else -> listOf(folder)
+        }
+        return ListState(
+            accounts = accounts,
+            folders = own,
+            account = account,
+            folder = folder,
+            allRole = place.allRole,
+            filters = choice.filters,
+            withSubfolders = choice.withSubfolders,
+            filterOpen = choice.filterOpen,
+            unread = shown.sumOf { it.unread },
+            // Der älteste Stand zählt: Alles Gezeigte ist mindestens so neu.
+            syncedAt = syncs.filter { account == null || it.accountId == account.id }.mapNotNull { it.syncedAt }.minOrNull(),
+            unreadByAccount = inboxes.associate { it.accountId to it.unread },
+            spec = MailListSpec(shown.map { ListFolder(it.accountId, it.id) }, choice.filters),
+        )
+    }
+
+    private fun withDescendants(folder: FolderEntity, all: List<FolderEntity>): List<FolderEntity> {
+        val children = all.groupBy { it.parentPath }
+        fun collect(parent: FolderEntity): List<FolderEntity> = listOf(parent) + children[parent.path].orEmpty().flatMap(::collect)
+        return collect(folder)
+    }
+
+    private fun withHeadings(page: PagingData<MailRow>): PagingData<ListItem> {
+        val dates = MailDates(LocalDate.now(), ZoneId.systemDefault())
+        return page.map { ListItem.Mail(it) }.insertSeparators { above, below ->
+            val next = below?.let { dates.heading(it.row.date) } ?: return@insertSeparators null
+            if (above == null) ListItem.Heading(next, first = true)
+            else ListItem.Heading(next, first = false).takeIf { dates.heading(above.row.date) != next }
+        }
+    }
+
+    companion object {
+        private const val ACCOUNT = "account"
+        private const val FOLDER = "folder"
+        private const val FILTERS = "filters"
+        private const val ALL_ROLE = "allRole"
+        private const val SUBFOLDERS = "subfolders"
+        private const val FILTER_OPEN = "filterOpen"
+        private const val ALL = "*"
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = this[APPLICATION_KEY] as HmeljApplication
+                MailListViewModel(app.database, app.mails, createSavedStateHandle())
+            }
+        }
+    }
+}

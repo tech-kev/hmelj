@@ -1,0 +1,133 @@
+package com.hmelj.app.ui.list
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.hmelj.app.R
+import com.hmelj.app.data.db.AccountEntity
+import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.ui.components.PersonAvatar
+import com.hmelj.app.ui.components.readableAccountColor
+import com.hmelj.app.ui.theme.HmeljTheme
+
+/** Drei Zeilen je Mail: Absender, Betreff, Vorschau. [account] nur, wenn mehrere Konten gemischt sind. */
+@Composable
+fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val weight = if (row.seen) FontWeight.Normal else FontWeight.Bold
+    val dot = colors.primary
+    // Bei großer Schrift bleibt neben dem Namen kein Platz für die Zeit.
+    val timeBelow = LocalDensity.current.fontScale >= 1.3f
+    val time = remember(row.date, dates) { dates.time(row.date) }
+    val spoken = remember(row, dates, account) { spokenRow(row, dates, account) }
+    Row(Modifier.heightIn(min = 80.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f)
+                .clickable(role = Role.Button, onClickLabel = "Mail öffnen", onClick = onClick)
+                .semantics(mergeDescendants = true) { contentDescription = spoken }
+                .drawBehind { if (!row.seen) drawCircle(dot, 4.dp.toPx(), Offset(10.dp.toPx(), 32.dp.toPx())) }
+                .padding(start = 22.dp, top = 10.dp, end = if (onTick == null) 16.dp else 8.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PersonAvatar(row.fromName, row.fromAddress)
+            Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+                Line {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            row.sender, Modifier.weight(1f, fill = false), style = type.titleMedium, fontWeight = weight, color = colors.onSurface,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (row.threadCount > 1) Text("${row.threadCount}", style = type.labelSmall, color = colors.onSurfaceVariant)
+                    }
+                    if (!timeBelow) Text(time, style = type.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant, maxLines = 1)
+                }
+                if (timeBelow) Text(time, style = type.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
+                Line {
+                    val noSubject = row.subject.isBlank()
+                    Text(
+                        if (noSubject) "Kein Betreff" else row.subject, Modifier.weight(1f), style = type.bodyMedium, fontWeight = weight,
+                        color = if (noSubject) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (row.draft) Text("Entwurf", style = type.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.error)
+                    if (row.flagged) Icon(painterResource(R.drawable.ic_star_filled), null, Modifier.size(16.dp), tint = HmeljTheme.colors.star)
+                    if (row.attachmentCount > 0) Icon(painterResource(R.drawable.ic_attachment), null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                }
+                Line {
+                    if (row.returnedAt != null) {
+                        Text(dates.returned(row.returnedAt), style = type.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.onTertiaryContainer)
+                    }
+                    Text(row.preview, Modifier.weight(1f), style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (account != null) AccountDot(account)
+                }
+            }
+        }
+        if (onTick != null) {
+            Box(
+                Modifier.padding(end = 10.dp).size(50.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onTick)
+                    .semantics { contentDescription = "Abhaken: ${row.subject}" }.padding(3.dp)
+                    .border(1.5.dp, colors.onTertiaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(22.dp), tint = colors.onTertiaryContainer) }
+        }
+    }
+}
+
+@Composable
+private fun AccountDot(account: AccountEntity) {
+    val color = remember(account.color) { readableAccountColor(Color(account.color)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(color, RoundedCornerShape(3.dp)))
+        Text(account.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+@Composable
+private fun Line(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+/** Was TalkBack zu einer Zeile sagt, als ein Satz nach dem anderen. */
+fun spokenRow(row: MailRow, dates: MailDates, account: AccountEntity?): String = listOfNotNull(
+    "Ungelesen".takeIf { !row.seen },
+    row.sender,
+    row.subject.ifBlank { "Kein Betreff" },
+    "${row.threadCount} Mails".takeIf { row.threadCount > 1 },
+    dates.spoken(row.date),
+    row.returnedAt?.let(dates::returned),
+    "Angefangener Entwurf".takeIf { row.draft },
+    "Markiert".takeIf { row.flagged },
+    "Mit Anhang".takeIf { row.attachmentCount > 0 },
+    account?.let { "Konto ${it.name}" },
+).joinToString(". ")

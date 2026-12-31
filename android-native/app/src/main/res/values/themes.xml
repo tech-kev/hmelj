@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Hmelj" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/window_background</item>
+        <!-- Die Webansicht dunkelt Mails nur ab, wenn das Theme dunkel ist. -->
+        <item name="android:isLightTheme">true</item>
+    </style>
+</resources>

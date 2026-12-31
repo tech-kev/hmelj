@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Erlaubt Messwerkzeugen den Zugriff, ohne die App debugbar (und langsam) zu machen. -->
+        <profileable android:shell="true" />
+
+        <!-- Füllt und misst die Datenbank, gestartet von scripts/messen.sh. -->
+        <activity
+            android:name="com.hmelj.app.beispiel.MessActivity"
+            android:exported="true" />
+    </application>
+</manifest>

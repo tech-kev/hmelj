@@ -1,0 +1,64 @@
+package com.hmelj.app.ui.list
+
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+/** Überschriften und Zeitangaben der Liste, bezogen auf einen festen heutigen Tag. */
+class MailDates(private val today: LocalDate, private val zone: ZoneId) {
+    private val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+    fun heading(millis: Long): String {
+        val day = dayOf(millis)
+        return when {
+            // Was in der Zukunft liegt, hat eine falsch gehende Uhr: zu den neuesten.
+            !day.isBefore(today) -> "Heute"
+            day == today.minusDays(1) -> "Gestern"
+            !day.isBefore(monday) -> "Diese Woche"
+            !day.isBefore(monday.minusWeeks(1)) -> "Letzte Woche"
+            day.year == today.year -> MONTH.format(day)
+            else -> MONTH_YEAR.format(day)
+        }
+    }
+
+    fun time(millis: Long): String {
+        val at = Instant.ofEpochMilli(millis).atZone(zone)
+        val day = at.toLocalDate()
+        return when {
+            ChronoUnit.DAYS.between(day, today) in 0..1 -> TIME.format(at)
+            !day.isBefore(monday) && day.isBefore(today) -> day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.GERMAN).trimEnd('.')
+            day.year == today.year -> DAY.format(day)
+            else -> DAY_YEAR.format(day)
+        }
+    }
+
+    /** Seit wann eine zurückgestellte Mail wieder da ist. */
+    fun returned(millis: Long): String = when (dayOf(millis)) {
+        today -> "zurück seit ${time(millis)}"
+        today.minusDays(1) -> "zurück seit gestern"
+        else -> "zurück seit ${DAY.format(dayOf(millis))}"
+    }
+
+    /** Für TalkBack: „Heute 09:38“ statt nur der Uhrzeit. */
+    fun spoken(millis: Long): String = when (dayOf(millis)) {
+        today, today.minusDays(1) -> "${heading(millis)} ${time(millis)}"
+        else -> SPOKEN.format(dayOf(millis))
+    }
+
+    private fun dayOf(millis: Long) = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+
+    private companion object {
+        val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.")
+        val DAY_YEAR: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+        val SPOKEN: DateTimeFormatter = DateTimeFormatter.ofPattern("d. MMMM yyyy", Locale.GERMAN)
+        val MONTH: DateTimeFormatter = DateTimeFormatter.ofPattern("LLLL", Locale.GERMAN)
+        val MONTH_YEAR: DateTimeFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", Locale.GERMAN)
+    }
+}
