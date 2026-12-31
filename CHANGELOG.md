@@ -7,6 +7,14 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.16.5 — 2026-12-31
+
+### Fixed: on a slow disk, Settings › Storage and Settings › Accounts could stop Hmelj for a minute and more and show "Offline", and so could storing a large message. What has to be added up over all stored mail is now worked out beside the server, which goes on answering, and the page fills in the figures when they are there
+
+### Writing to the database no longer waits for a busy disk. The database cannot be damaged by that; after a power cut the last seconds may have to be fetched from the mail server again
+
+### A folder opened for the first time on a device is shown from the mail saved there at once, and an empty folder is shown as empty without waiting for the server
+
 ## 1.16.4 — 2026-12-31
 
 ### Fixed: behind a reverse proxy, Hmelj could go "Offline" every minute and a half, over and over. On reconnecting it asks for a sync of every account, which with hundreds of folders takes longer than a proxy waits; the proxy's error page was read as "the server is gone", and reconnecting began again. A sync that takes long is now answered after twenty seconds and goes on, a second request joins the one that is running, and neither decides any more whether Hmelj is offline

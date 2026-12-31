@@ -186,7 +186,7 @@ export async function getMessage(uKey, accountId, folder, uid, { keep = true } =
     try {
       const json = JSON.stringify(msg);
       const tooBig = json.length > MAX_CACHE_BYTES
-        || (json.length > BIG_BYTES && cache.messageContentBytes() + json.length > TOTAL_BUDGET_BYTES);
+        || (json.length > BIG_BYTES && cache.contentOverBudget(json.length, TOTAL_BUDGET_BYTES));
       const rowid = cache.saveMessageContent(uKey, accountId, folder, uid, tooBig ? null : msg, json.length, listPreview(msg));
       // Deliberately NOT indexed when it was too big to cache. The text is in
       // hand right here so it could be, but the row that would carry it has a

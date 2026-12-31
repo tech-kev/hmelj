@@ -343,7 +343,7 @@ const API = {
   patchAccount: (id, patch) => API._req('PATCH', '/api/accounts/' + id, patch),
   // Per-account full-text index: how many messages are indexed, how much of the
   // index each account accounts for, and whether it has hit its size ceiling.
-  searchIndex: () => API.get('/api/search-index'),
+  searchIndex: () => API._figures('/api/search-index'),
   // Sidebar-pinned searches. Written as a whole list (like identities), and the
   // server returns its own normalised version — always adopt THAT, not the list
   // that was sent, or the client and server disagree about ids and trimming.
@@ -494,7 +494,14 @@ const API = {
   saveOutOfOffice: (accountId, body) => API.put(API._acct('/api/out-of-office', accountId), body),
   followUpAgain: (id, days) => API.post('/api/follow-ups/' + encodeURIComponent(id) + '/snooze', { days }),
   followUpDone: (id) => API.del('/api/follow-ups/' + encodeURIComponent(id)),
-  storage: () => API.get('/api/storage'),
+  storage: () => API._figures('/api/storage'),
+  /** Figures the server is still adding up are asked for until they are there. */
+  async _figures(url) {
+    for (;;) {
+      const r = await API.get(url);
+      if (!r?.pending) return r;
+    }
+  },
   clearStorage: (accountId, what) => API.post('/api/storage/' + encodeURIComponent(accountId) + '/clear', { what }),
   totpStatus: () => API.get('/api/totp'),
   totpStart: () => API.post('/api/totp/start'),

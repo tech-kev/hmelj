@@ -1226,6 +1226,16 @@ const Settings = (() => {
     });
   }
 
+  let searchIndexAsked = null;
+  function loadSearchIndexInfo() {
+    const asked = searchIndexAsked ||= API.searchIndex().catch(() => null).then((info) => {
+      if (searchIndexAsked !== asked) return; // switched on or off meanwhile
+      searchIndexAsked = null;
+      searchIndexInfo = info;
+      if (info) accountsUpdated();
+    });
+  }
+
   async function renderAccountsList() {
     // Needed by accountCard() to decide whether a password account could sign in
     // instead. Fetched once per Settings session and cached in the module — the
@@ -1235,7 +1245,8 @@ const Settings = (() => {
     // Same "fetch once per Settings session" treatment as oauthProviders, and
     // failure is equally non-fatal: searchIndexRow() falls back to a bare
     // toggle. Re-read after a toggle so the figures move without a reload.
-    if (!searchIndexInfo) searchIndexInfo = await API.searchIndex().catch(() => null);
+    // Not waited for: on a slow disk the figures take minutes to add up.
+    if (!searchIndexInfo) loadSearchIndexInfo();
     const accounts = allAccounts();
     const sortable = accounts.length > 1;
     body().innerHTML = `${activeAccounts().length > 1 ? field('Show “All inboxes”', chk('ac-unified', state.settings.unifiedInbox !== false), '', { sub: 'The Inboxes of all accounts in one list. Hmelj always opens with the first account.' }) : ''}
@@ -1356,7 +1367,7 @@ const Settings = (() => {
       b.disabled = true;
       try {
         await API.patchAccount(id, { searchIndex: !on });
-        searchIndexInfo = await API.searchIndex().catch(() => null);
+        searchIndexInfo = searchIndexAsked = null;
         await reloadAccounts();
         if (!on) toast(I18n.t('Indexing started — searching inside messages will get more complete over the next few minutes.'));
       } catch (e) {

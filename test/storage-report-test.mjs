@@ -52,7 +52,7 @@ put(ME, 'mine-1', 2, 700);
 put(ME, 'mine-2', 3, 300);
 put(OTHER, 'theirs', 4, 9999);
 
-const r = cache.storageReport(ME, ['mine-1', 'mine-2']);
+const r = (await cache.storageReport(ME, ['mine-1', 'mine-2']));
 eq(r.accounts.length, 2, 'the report lists exactly the accounts asked for');
 ok(!r.accounts.some((a) => a.accountId === 'theirs'), 'another user\'s account never appears');
 const m1 = r.accounts.find((a) => a.accountId === 'mine-1');
@@ -61,12 +61,12 @@ eq(m1.bodies.bytes, 1200, 'and their bytes are the exact stored sizes, summed');
 eq(m1.list.count, 2, 'envelopes are counted per account');
 eq(r.accounts.find((a) => a.accountId === 'mine-2').bodies.bytes, 300, 'a second account is kept apart from the first');
 // Asking about an account by id is not enough to see it under someone else's key.
-const leak = cache.storageReport(ME, ['theirs']);
+const leak = (await cache.storageReport(ME, ['theirs']));
 eq(leak.accounts[0].bodies.bytes, 0, 'naming another user\'s account id still reads only YOUR rows for it — none');
 eq(r.whole, null, 'the whole-file section is left out unless asked for (the route asks only for an admin)');
 
 console.log('\nthe whole file');
-const w = cache.storageReport(ME, [], { includeWholeFile: true }).whole;
+const w = (await cache.storageReport(ME, [], { includeWholeFile: true })).whole;
 ok(w && w.fileBytes > 0, 'it has a size');
 ok(w.usedBytes + w.reclaimableBytes > 0, 'used and reclaimable are reported');
 if (w.categories) {
@@ -79,11 +79,11 @@ if (w.categories) {
 console.log('\nclearing cached bodies');
 const removed = cache.clearMessageContentFor(ME, 'mine-1');
 eq(removed, 2, 'clearing one account removes its cached bodies');
-const after = cache.storageReport(ME, ['mine-1', 'mine-2']);
+const after = (await cache.storageReport(ME, ['mine-1', 'mine-2']));
 eq(after.accounts.find((a) => a.accountId === 'mine-1').bodies.count, 0, 'which the next report shows at once, not a minute later');
 eq(after.accounts.find((a) => a.accountId === 'mine-1').list.count, 2, 'while the message list is untouched — only the copies of the bodies go');
 eq(after.accounts.find((a) => a.accountId === 'mine-2').bodies.count, 1, 'and the other account keeps its own');
-eq(cache.storageReport(OTHER, ['theirs']).accounts[0].bodies.count, 1, 'and so does every other user');
+eq((await cache.storageReport(OTHER, ['theirs'])).accounts[0].bodies.count, 1, 'and so does every other user');
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

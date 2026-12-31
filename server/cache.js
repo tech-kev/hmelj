@@ -15,6 +15,7 @@ import path from 'path';
 import { config } from './config.js';
 import { parseSearchQuery, queryNeedsBodySearch, parseSize, dateWindow, fold } from './searchQuery.js';
 import { log } from './log.js';
+import { dbAside } from './dbAside.js';
 import '../public/js/listSort.js';
 
 const clog = log.scope('cache');
@@ -60,9 +61,18 @@ function openCache() {
 
 const db = openCache();
 db.pragma('journal_mode = WAL');
-// 64 MB of the file kept in memory instead of 16. Every read here holds up the whole
-// server, and on a busy disk one that is not in memory takes as long as a round trip.
-db.pragma('cache_size = -65536');
+// Up to 256 MB of the file kept in memory instead of 16. Every read here holds up the
+// whole server, and on a busy disk one that is not in memory takes as long as a round trip.
+db.pragma('cache_size = -262144');
+// A commit is written to the WAL but not waited for until the disk confirms it: on a busy
+// one that took up to twelve seconds, with the whole server waiting. The file cannot be
+// damaged by that; after a power cut the last seconds may be missing. Bringing the WAL
+// into the file is up to the thread beside this one (dbAside.js), and is only done here
+// if that one falls far behind.
+db.pragma('synchronous = NORMAL');
+db.pragma('wal_autocheckpoint = 20000');
+/** Reads that go through much of the file: never here, always beside the main thread. */
+const aside = dbAside(path.join(config.cacheDir, 'cache.sqlite'));
 logSlowStatements();
 
 /** SQLite runs inside this process: while a statement reads, nothing else is answered,
@@ -1732,15 +1742,14 @@ export function storageCategoryOf(name) {
  * The whole file, by category. Instance-wide — every user's rows share one
  * database — so the route only shows it to an admin.
  *
- * dbstat walks every page, and on an 800 MB file that is a measurable pause,
- * so the answer is kept for a minute: the same reasoning, and the same shape,
- * as indexBytes() above. It is a virtual table SQLite may be built without;
+ * dbstat walks every page, which on a slow disk takes minutes, so it is asked beside
+ * the main thread and the answer is kept for a minute. It is a virtual table SQLite may be built without;
  * this build has it, but a different one would fall back to the page count,
  * which still gives the total and the free space, just not the breakdown.
  */
 let storageCache = { at: 0, value: null };
 const STORAGE_TTL_MS = 60e3;
-function wholeFile() {
+async function wholeFile() {
   const now = Date.now();
   if (storageCache.value && now - storageCache.at < STORAGE_TTL_MS) return storageCache.value;
   const pageSize = db.pragma('page_size', { simple: true });
@@ -1749,7 +1758,7 @@ function wholeFile() {
   const categories = { bodies: 0, analytics: 0, list: 0, search: 0, calendars: 0, other: 0 };
   let breakdown = true;
   try {
-    for (const r of db.prepare('SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name').all()) {
+    for (const r of await aside.all('SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name')) {
       categories[storageCategoryOf(r.name)] += r.bytes;
     }
   } catch {
@@ -1779,9 +1788,9 @@ export function invalidateStorageReport() { storageCache.at = 0; }
 /** Rows per account for one table, as `{ accountId: n }`. A table that does not
  *  exist (analytics' is created by analytics.js, on import) answers empty
  *  rather than failing the whole report. */
-function countsByAccount(sql, userKey) {
+async function countsByAccount(sql, userKey) {
   try {
-    return Object.fromEntries(db.prepare(sql).all(userKey).map((r) => [r.account_id, r.n]));
+    return Object.fromEntries((await aside.all(sql, userKey)).map((r) => [r.account_id, r.n]));
   } catch { return {}; }
 }
 
@@ -1797,23 +1806,23 @@ function countsByAccount(sql, userKey) {
  * `accountIds` is the caller's OWN accounts. A shared-in account's rows live
  * under its owner's key, so they belong in the owner's report and never here.
  */
-export function storageReport(userKey, accountIds, { includeWholeFile = false } = {}) {
-  const whole = wholeFile();
-  const bodies = countsByAccount(
+export async function storageReport(userKey, accountIds, { includeWholeFile = false } = {}) {
+  const whole = await wholeFile();
+  const bodies = await countsByAccount(
     'SELECT account_id, SUM(size) AS n FROM message_content WHERE user_key=? AND content_json IS NOT NULL GROUP BY account_id', userKey);
-  const bodyCounts = countsByAccount(
+  const bodyCounts = await countsByAccount(
     'SELECT account_id, COUNT(*) AS n FROM message_content WHERE user_key=? AND content_json IS NOT NULL GROUP BY account_id', userKey);
   const rowsOf = (t) => countsByAccount(`SELECT account_id, COUNT(*) AS n FROM ${t} WHERE user_key=? GROUP BY account_id`, userKey);
-  const envelopes = rowsOf('messages');
-  const searchable = rowsOf('mail_index');
-  const analytics = countsByAccount('SELECT account_id, COUNT(*) AS n FROM analytics_messages WHERE user_key=? GROUP BY account_id', userKey);
-  const indexed = countsByAccount(
+  const envelopes = await rowsOf('messages');
+  const searchable = await rowsOf('mail_index');
+  const analytics = await countsByAccount('SELECT account_id, COUNT(*) AS n FROM analytics_messages WHERE user_key=? GROUP BY account_id', userKey);
+  const indexed = await countsByAccount(
     'SELECT account_id, COUNT(*) AS n FROM message_content WHERE user_key=? AND indexed_at IS NOT NULL GROUP BY account_id', userKey);
 
   // Whole-table row counts, for turning a row share into bytes.
-  const total = (sql) => { try { return db.prepare(sql).get().n || 0; } catch { return 0; } };
-  const allEnvelopes = total('SELECT COUNT(*) AS n FROM messages') + total('SELECT COUNT(*) AS n FROM mail_index');
-  const allAnalytics = total('SELECT COUNT(*) AS n FROM analytics_messages');
+  const total = async (sql) => { try { return (await aside.all(sql))[0].n || 0; } catch { return 0; } };
+  const allEnvelopes = await total('SELECT COUNT(*) AS n FROM messages') + await total('SELECT COUNT(*) AS n FROM mail_index');
+  const allAnalytics = await total('SELECT COUNT(*) AS n FROM analytics_messages');
   const share = (part, all, bytes) => (all && bytes ? Math.round((part / all) * bytes) : 0);
 
   const accounts = accountIds.map((id) => ({
@@ -1841,7 +1850,7 @@ export function clearMessageContentFor(userKey, accountId) {
   db.prepare(`DELETE FROM message_fts WHERE rowid IN (${sub})`).run(userKey, accountId);
   const n = db.prepare('DELETE FROM message_content WHERE user_key=? AND account_id=?').run(userKey, accountId).changes;
   storageCache.at = 0;           // the next report has to see this
-  contentSizeCache.at = 0;
+  contentSize.forget();
   return n;
 }
 
@@ -1869,19 +1878,26 @@ export function dropSearchIndex(userKey, accountId) {
  *  in. So `indexedBytes` is reported once for the database, alongside a
  *  per-account share estimated from row counts. Approximate, and labelled that
  *  way in the UI rather than dressed up as exact. */
-/* The index's own size, cached briefly. Asked before every single indexing
- * write (see searchIndexOverBudget), which is often enough that summing the
- * shadow table on every call would be silly, and the number only ever moves by
- * kilobytes between ticks. */
-let sizeCache = { at: 0, bytes: 0 };
-const SIZE_TTL_MS = 30e3;
-function indexBytes() {
-  const now = Date.now();
-  if (now - sizeCache.at < SIZE_TTL_MS) return sizeCache.bytes;
-  const b = db.prepare('SELECT COALESCE(SUM(LENGTH(block)), 0) AS b FROM message_fts_data').get().b;
-  sizeCache = { at: now, bytes: b };
-  return b;
+/** A sum over a whole table, for those who cannot wait for it: the last one known (0
+ *  before the first), while a newer one is worked out beside the main thread. */
+function knownSum(sql, ttlMs) {
+  let at = 0, bytes = 0, running = false;
+  return {
+    get() {
+      if (!running && Date.now() - at >= ttlMs) {
+        running = true;
+        aside.all(sql).then(([r]) => { bytes = r.b; at = Date.now(); })
+          .catch((e) => { at = Date.now(); clog.warn('Could not add up the cache:', e.message); })
+          .finally(() => { running = false; });
+      }
+      return bytes;
+    },
+    forget() { at = 0; },
+  };
 }
+/* The index's own size. Asked before every single indexing write (see
+ * searchIndexOverBudget), and it only ever moves by kilobytes between ticks. */
+const indexSize = knownSum('SELECT COALESCE(SUM(LENGTH(block)), 0) AS b FROM message_fts_data', 5 * 60e3);
 
 /**
  * Is the index at its configured size ceiling (Settings > General)?
@@ -1896,37 +1912,31 @@ function indexBytes() {
  *
  * 0 means no limit.
  */
+const contentSize = knownSum('SELECT COALESCE(SUM(size), 0) AS b FROM message_content', 60 * 60e3);
 /**
- * Total bytes of cached message content, memoised like indexBytes above and for
- * the same reason: it is consulted per cache write, and it only moves by
- * kilobytes between ticks.
+ * Whether the cached bodies would come to more than `budget` with `more` on top.
  *
- * Only ever asked about a LARGE message (see contentCache.js#MAX_CACHE_BYTES),
- * which is rare — ordinary mail never pays for this query at all.
+ * They cannot be larger than the file they are in, so that is asked first: it takes no
+ * reading at all, and adding the bodies up takes minutes on a slow disk.
  */
-let contentSizeCache = { at: 0, bytes: 0 };
-export function messageContentBytes() {
-  const now = Date.now();
-  if (now - contentSizeCache.at < SIZE_TTL_MS) return contentSizeCache.bytes;
-  const b = db.prepare('SELECT COALESCE(SUM(size), 0) AS b FROM message_content').get().b;
-  contentSizeCache = { at: now, bytes: b };
-  return b;
+export function contentOverBudget(more, budget) {
+  const file = db.pragma('page_count', { simple: true }) * db.pragma('page_size', { simple: true });
+  return file + more > budget && contentSize.get() + more > budget;
 }
 
 export function searchIndexOverBudget(maxMb) {
   const max = Number(maxMb) || 0;
   if (max <= 0) return false;
-  return indexBytes() > max * 1024 * 1024;
+  return indexSize.get() > max * 1024 * 1024;
 }
 
-export function searchIndexStats(userKey, accountId = null) {
-  const total = db.prepare('SELECT COUNT(*) AS n FROM message_content WHERE indexed_at IS NOT NULL').get().n;
-  const bytes = db.prepare('SELECT COALESCE(SUM(LENGTH(block)), 0) AS b FROM message_fts_data').get().b;
+export async function searchIndexStats(userKey, accountId = null) {
+  const one = async (sql, ...params) => (await aside.all(sql, ...params))[0].n;
+  const total = await one('SELECT COUNT(*) AS n FROM message_content WHERE indexed_at IS NOT NULL');
+  const bytes = await one('SELECT COALESCE(SUM(LENGTH(block)), 0) AS n FROM message_fts_data');
   if (!accountId) return { messages: total, bytes, share: bytes };
-  const mine = db.prepare('SELECT COUNT(*) AS n FROM message_content WHERE user_key=? AND account_id=? AND indexed_at IS NOT NULL')
-    .get(userKey, accountId).n;
-  const pending = db.prepare('SELECT COUNT(*) AS n FROM message_content WHERE user_key=? AND account_id=? AND indexed_at IS NULL AND content_json IS NOT NULL')
-    .get(userKey, accountId).n;
+  const mine = await one('SELECT COUNT(*) AS n FROM message_content WHERE user_key=? AND account_id=? AND indexed_at IS NOT NULL', userKey, accountId);
+  const pending = await one('SELECT COUNT(*) AS n FROM message_content WHERE user_key=? AND account_id=? AND indexed_at IS NULL AND content_json IS NOT NULL', userKey, accountId);
   return { messages: mine, pending, bytes, share: total ? Math.round((bytes * mine) / total) : 0 };
 }
 

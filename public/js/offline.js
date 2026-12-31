@@ -150,10 +150,11 @@ const Offline = (() => {
   /** Whether everything this list could show is on this device: then it is built
    *  here, rather than taken from a saved answer that knew only the newest mail. */
   async function hasWholeList(url) {
-    const whole = await wholeAccounts();
-    if (!whole.size) return false;
     const one = query(url).get('account');
-    const ids = one ? [one] : (await accountsForPrefetch()).filter((a) => !a.disabled).map((a) => a.id);
+    return allSaved(one ? [one] : (await accountsForPrefetch()).filter((a) => !a.disabled).map((a) => a.id));
+  }
+  async function allSaved(ids) {
+    const whole = await wholeAccounts();
     return ids.length > 0 && ids.every((id) => whole.get(id)?.listed);
   }
 
@@ -1335,7 +1336,7 @@ const Offline = (() => {
   return {
     init, wipe, clearMail, usable, enabled,
     remember, recall, peek, cachedSession, rememberSession,
-    buildList, hasMail, rowsOf, attachment, forget, forgetFolder,
+    buildList, allSaved, hasMail, rowsOf, attachment, forget, forgetFolder,
     loadFonts, fontUrl, cacheFonts,
     prefetch, schedulePrefetch, saveShown,
     usage,

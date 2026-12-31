@@ -97,10 +97,10 @@ ok(found('body:pogodba', { accounts: true, account: A }).join() === '1', 'accoun
 ok(found('body:pogodba', { accounts: true, account: B }).join() === '9', 'account B sees only its own');
 
 console.log('\nstale entries never outlive the content they shadow');
-const before = cache.searchIndexStats(U, A).messages;
+const before = (await cache.searchIndexStats(U, A)).messages;
 cache.removeMessageContent(U, A, 'INBOX', '2');
 ok(found('body:sestanek', { accounts: true }).length === 0, 'removing the content removes the index entry');
-ok(cache.searchIndexStats(U, A).messages === before - 1, 'and the count drops by exactly one');
+ok((await cache.searchIndexStats(U, A)).messages === before - 1, 'and the count drops by exactly one');
 
 cache.pruneMessageContent(U, A, 'INBOX', ['1']);
 ok(found('body:racun', { accounts: true }).length === 0, 'pruning out of the window unindexes too');
@@ -127,9 +127,9 @@ ok(cache.unindexedContent(U, A, 50).some((r) => r.rowid === orphan),
   'a row in a never-polled folder IS on the worklist');
 ok(cache.unindexedContent(U, A, 50).find((r) => r.rowid === orphan).folder === '[Gmail]/Vsa pošta',
   'and it says which folder it is in, so the indexer can report failures usefully');
-const pendingBefore = cache.searchIndexStats(U, A).pending;
+const pendingBefore = (await cache.searchIndexStats(U, A)).pending;
 cache.indexMessageContent(orphan, { body: 'staro besedilo' });
-ok(cache.searchIndexStats(U, A).pending === pendingBefore - 1,
+ok((await cache.searchIndexStats(U, A)).pending === pendingBefore - 1,
   'and indexing it drains the "waiting" count — which is the symptom that showed the bug: a number that never went down');
 ok(!cache.unindexedContent(U, A, 50).some((r) => r.rowid === orphan), 'it is off the worklist afterwards');
 
@@ -146,12 +146,12 @@ console.log('\ndeleting an account leaves nothing behind');
 cache.deleteAccountCache(U, B);
 ok(found('body:iskalna', { accounts: true, account: B }).length === 0, "a deleted account's mail is not findable");
 ok(cache.getMessageContent(U, B, 'INBOX', '21') == null, 'its cached content is gone');
-ok(cache.searchIndexStats(U, B).messages === 0, 'and it holds no index rows');
+ok((await cache.searchIndexStats(U, B)).messages === 0, 'and it holds no index rows');
 
 console.log('\nthe size budget is a stop, not an evictor');
 ok(cache.searchIndexOverBudget(0) === false, '0 means no limit');
 ok(cache.searchIndexOverBudget(1024) === false, 'a budget far above the current size is not exceeded');
-ok(cache.searchIndexStats(U).bytes > 0, 'the index reports a size at all');
+ok((await cache.searchIndexStats(U)).bytes > 0, 'the index reports a size at all');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -5619,14 +5619,24 @@ const localList = (page, pageSize) => (showsUnarchived() ? null : Offline.buildL
  * over, and its row from before names a copy that no longer exists.
  */
 const SAVED_LIST_AFTER_MS = 80;
+/** This view has never been asked for on this device: out of the messages saved here,
+ *  then. An empty one only where all of the account is saved, or it would say "nothing
+ *  here" about a folder nobody has looked into yet. */
+async function savedRows(want) {
+  const list = await localList(1, want);
+  if (!list || (!list.messages.length && !await Offline.allSaved(offlineScopes().map((s) => s.account)))) return null;
+  const ctx = { account: state.currentAccount === 'all' ? '' : state.currentAccount, folder: state.currentFolder, unread: state.unreadOnly, flagged: state.starredOnly };
+  return OwnWrites.apply(list, ctx, 0);
+}
 let listAnswered = 0; // the loadMessagesSeq the server has answered
 async function paintSavedList(seq, view, want) {
   if (acct()?.draftsFolder === state.currentFolder) return;
   const [data] = await Promise.all([
-    ListMore.head(listRequest({ saved: true }), want).catch(() => null),
+    ListMore.head(listRequest({ saved: true }), want).catch(() => null).then((saved) => saved || savedRows(want)).catch(() => null),
     new Promise((resolve) => setTimeout(resolve, SAVED_LIST_AFTER_MS)),
   ]);
-  if (!data?.messages?.length || seq !== loadMessagesSeq || seq === listAnswered || view !== listView()) return;
+  // An empty list is an answer too, unless only what was done here has emptied it.
+  if (!data?.messages || (!data.messages.length && data.total) || seq !== loadMessagesSeq || seq === listAnswered || view !== listView()) return;
   state.messages = keepOpenRow(data.messages, view);
   messagesView = view;
   ListMore.loaded(want);

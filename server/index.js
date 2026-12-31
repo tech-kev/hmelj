@@ -1310,6 +1310,30 @@ app.patch('/api/accounts/:id', (req, res) => {
 });
 
 /**
+ * Figures that take minutes to add up on a slow disk, answered in good time: `pending`
+ * until they are there, and the page asks again (public/js/api.js#_figures). A proxy in
+ * front would give up on the request, and the browser take that for "offline".
+ */
+const FIGURES_ANSWER_MS = Number(process.env.FIGURES_ANSWER_MS) || 15e3;
+const figures = new Map(); // what is added up -> its promise, until somebody has had it
+async function answerFigures(res, key, work) {
+  let running = figures.get(key);
+  if (!running) {
+    running = work();
+    figures.set(key, running);
+    // Whoever asked may be gone: the next one gets fresh figures, not these.
+    running.catch(() => {}).finally(() => setTimeout(() => { if (figures.get(key) === running) figures.delete(key); }, 60e3).unref());
+  }
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, FIGURES_ANSWER_MS); });
+  let done;
+  try { done = await Promise.race([running, late]); } catch (e) { figures.delete(key); throw e; } finally { clearTimeout(timer); }
+  if (!done) return res.json({ pending: true });
+  figures.delete(key);
+  res.json(done);
+}
+
+/**
  * What the full-text index currently costs, for Settings > Accounts.
  *
  * `bytes` is the whole index — FTS5 keeps one set of shadow tables for every
@@ -1321,18 +1345,20 @@ app.patch('/api/accounts/:id', (req, res) => {
  * Owned accounts only: the flag is the owner's to set (see accounts.js), and a
  * grantee has no business being told how big someone else's index is.
  */
-app.get('/api/search-index', (req, res) => {
+app.get('/api/search-index', wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!config.cacheEnabled) return res.json({ enabled: false, accounts: {} });
   const uKey = currentUser().userKey;
   const viewerKey = currentUser().viewerKey;
-  const out = {};
-  for (const a of accounts.listAccounts()) {
-    if (!accounts.isOwnAccount(viewerKey, a.id)) continue;
-    out[a.id] = { on: !!a.searchIndex, ...cache.searchIndexStats(uKey, a.id) };
-  }
-  res.json({ enabled: true, maxMb: store.getSettings().searchIndexMaxMb, ...cache.searchIndexStats(uKey), accounts: out });
-});
+  const own = accounts.listAccounts().filter((a) => accounts.isOwnAccount(viewerKey, a.id));
+  const { searchIndexMaxMb: maxMb } = store.getSettings();
+  // Nothing is shown of an account that has none, so nothing is added up for it.
+  await answerFigures(res, `index\n${viewerKey}`, async () => {
+    const out = {};
+    for (const a of own) out[a.id] = a.searchIndex ? { on: true, ...await cache.searchIndexStats(uKey, a.id) } : { on: false };
+    return { enabled: true, maxMb, ...(own.some((a) => a.searchIndex) ? await cache.searchIndexStats(uKey) : { messages: 0, bytes: 0, share: 0 }), accounts: out };
+  });
+}));
 
 /**
  * Temporary per-folder Mute (folder right-click → Mute in the sidebar) — silences
@@ -4364,23 +4390,24 @@ app.delete('/api/follow-ups/:id', (req, res) => {
  * Owned accounts only (listOwnedAccounts): a shared-in account's rows live under
  * its owner's key and are the owner's to see and to clear.
  */
-app.get('/api/storage', (req, res) => {
+app.get('/api/storage', wrap(async (req, res) => {
   if (!config.cacheEnabled) return res.json({ disabled: true, accounts: [], whole: null });
   const owned = accounts.listOwnedAccounts();
-  const report = cache.storageReport(currentUser().userKey, owned.map((a) => a.id), {
-    includeWholeFile: isAdminUser(currentUser().username),
-  });
-  // Labels and limits travel with the numbers so the page needs no second
-  // request to say what each row is and why it will grow back.
-  const byId = Object.fromEntries(owned.map((a) => [a.id, a]));
-  report.accounts = report.accounts.map((r) => ({
-    ...r, label: byId[r.accountId]?.label || r.accountId, color: byId[r.accountId]?.color || null,
-  }));
+  const { userKey: uKey, viewerKey, username } = currentUser();
   // Bodies are only ever kept for messages the folder list itself keeps.
   const { contentCacheLimit, syncBackfillLimit } = store.getSettings();
-  report.contentCacheLimit = Math.min(contentCacheLimit, syncBackfillLimit);
-  res.json(report);
-});
+  await answerFigures(res, `storage\n${viewerKey}`, async () => {
+    const report = await cache.storageReport(uKey, owned.map((a) => a.id), { includeWholeFile: isAdminUser(username) });
+    // Labels and limits travel with the numbers so the page needs no second
+    // request to say what each row is and why it will grow back.
+    const byId = Object.fromEntries(owned.map((a) => [a.id, a]));
+    report.accounts = report.accounts.map((r) => ({
+      ...r, label: byId[r.accountId]?.label || r.accountId, color: byId[r.accountId]?.color || null,
+    }));
+    report.contentCacheLimit = Math.min(contentCacheLimit, syncBackfillLimit);
+    return report;
+  });
+}));
 
 /** Clear one of your accounts' cached bodies or analytics. Neither touches a
  *  single message on the mail server — both are this server's own copies, and
@@ -4393,6 +4420,7 @@ app.post('/api/storage/:accountId/clear', (req, res) => {
     return res.status(404).json({ error: 'No such account' });
   }
   const what = req.body?.what;
+  figures.delete(`storage\n${currentUser().viewerKey}`); // from before it
   if (what === 'bodies') return res.json({ ok: true, removed: cache.clearMessageContentFor(uKey, accountId) });
   if (what === 'analytics') { analytics.clear(uKey, accountId); cache.invalidateStorageReport(); return res.json({ ok: true }); }
   return res.status(400).json({ error: 'Nothing to clear' });
