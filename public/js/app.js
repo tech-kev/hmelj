@@ -5368,7 +5368,7 @@ function renderScheduledPreview(view, data, item) {
     </article>`;
 
   const card = $('.mv-card', view);
-  card.__frameOpts = { html: data.html || undefined, text: data.text, fontFamily, fontSize, fontOverride, fonts: state.customFonts, expandQuote: true };
+  card.__frameOpts = { html: data.html || undefined, imageHosts: true, text: data.text, fontFamily, fontSize, fontOverride, fonts: state.customFonts, expandQuote: true };
   $('.mv-body-slot', view).appendChild(MessageFrame.create({ ...card.__frameOpts, ...themeColorsForFrame() }));
   $('.mv-toolbar', view).addEventListener('click', (e) => {
     const b = e.target.closest('.mv-tb-nav[data-act]');
@@ -10192,7 +10192,7 @@ function buildMessageCard(msg, listEntry, { collapsed = null, inThread = false }
 
   // Everything a rebuild of just the iframe needs (theme change) and everything
   // a reload of the whole card needs (the user allowing this message's images).
-  card.__frameOpts = { html: msg.html, text: msg.text, fontFamily, fontSize, fontOverride, fonts: state.customFonts, expandQuote: !inThread };
+  card.__frameOpts = { html: msg.html, imageHosts: imageHostsOf(msg), text: msg.text, fontFamily, fontSize, fontOverride, fonts: state.customFonts, expandQuote: !inThread };
   card.__msg = msg;
   card.__listEntry = listEntry;
   $('.mv-body-slot', card).appendChild(MessageFrame.create({ ...card.__frameOpts, ...themeColorsForFrame() }));
@@ -11281,6 +11281,18 @@ function openMessageInNewView(msg) {
   if (!win) toast('Pop-up blocked — allow pop-ups for Hmelj to open a new view');
 }
 
+/** Where a message may load images from (MessageFrame.policy). The server says so; for a
+ *  copy saved on this device before it did, the settings are asked the same question. */
+function imageHostsOf(msg) {
+  if (msg.imageHosts !== undefined) return msg.imageHosts;
+  const { externalImages, trustedDomains } = state.settings;
+  if (externalImages === 'always') return true;
+  if (externalImages !== 'trusted') return [];
+  const hosts = (trustedDomains || []).map((d) => String(d).trim().toLowerCase());
+  const from = msg.senderDomain || '';
+  return hosts.some((d) => d && (from === d || from.endsWith('.' + d))) || hosts;
+}
+
 /* ---------- print ---------- */
 function printMessage(msg) {
   const from = msg.from?.[0] || {};
@@ -11289,7 +11301,7 @@ function printMessage(msg) {
   // Linkified like the reading pane (MessageFrame.linkifyText) — a plain-text
   // mail printed to PDF keeps working links instead of flat text.
   const body = msg.html || `<pre style="white-space:pre-wrap;font-family:inherit">${MessageFrame.linkifyText(msg.text)}</pre>`;
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(shownSubject(msg.subject))}</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8">${MessageFrame.policy(imageHostsOf(msg))}<title>${esc(shownSubject(msg.subject))}</title>
 <style>
   body { font-family: system-ui, sans-serif; color: #1f1f1f; margin: 24px; }
   .p-subject { font-size: 20px; font-weight: 600; margin: 0 0 10px; }

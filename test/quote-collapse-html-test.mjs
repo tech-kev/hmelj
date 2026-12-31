@@ -127,6 +127,9 @@ const table = `<table><tr><td><p>${NEW_TEXT}</p></td></tr></table><blockquote><p
 const out = collapseQuotedHtml(table).html;
 ok(out.includes('<table>') && out.includes('</td>'), 'a table-based template survives the round trip through the parser');
 
+const same = collapseQuotedHtml(`<div><p>Hallo, ${NEW_TEXT}</p><blockquote type="cite">Hallo</blockquote><p>${OLD_TEXT}</p></div>`);
+ok(same.collapsed && visibleText(same.html).includes(NEW_TEXT), 'a quote that begins with the same word as the reply does not take the reply with it', same.html.slice(0, 200));
+
 console.log('reading a body\'s links (the unsubscribe fallback\'s input)');
 const { anchorsIn } = await import('../server/quoteCollapse.js');
 const linked = `<p>${NEW_TEXT}</p><p><a href="https://x.si/u">Odjava</a></p>` +

@@ -9,6 +9,22 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.17.1 — 2026-12-31
+
+### Fixed: four more kinds of oversized mail could each stop Hmelj for everybody, for ten seconds and far longer, one of them as soon as it arrived: a very long word in the headers about the sender check, very many `<` in the unsubscribe header, very many unfinished images, and a lot of text inside hundreds of nested boxes
+
+### Fixed: when a quoted message began with the same words as the reply above it, the reply could be folded away with it
+
+## 1.17.0 — 2026-12-31
+
+### Security: a prepared message could still load images from the internet although they were switched off, by writing its stylesheet in a way that Hmelj and the browser read differently. Version 1.16.6 had closed some of these ways and opened three new ones. The cleaning no longer depends on reading a stylesheet exactly as a browser does, and the frames a message is shown and printed in now also forbid the browser itself to load anything the image settings do not allow
+
+### Security: a message with the text `style="` in the right place could bring HTML into the message view that had not been cleaned. It could send the frame the message is shown in to another website, and load an image in the composer when it was answered. A message can also no longer send its frame anywhere, whatever is in it
+
+### Fixed: a single message with very many spaces inside an address, for instance of an image, stopped Hmelj for everybody, for a minute and far longer, without being opened
+
+### An image from a trusted domain that is redirected to another domain is no longer loaded, unless that one is trusted as well. "Show images" and trusted senders are not affected
+
 ### For the coming native Android app, which keeps the whole mailbox on the phone: the server can hand out all message rows of an account in pages, and from then on only what has changed since a given state, from its own database and without asking the mail server. Nothing is recorded for accounts no such app has asked about
 
 ### The connection the Android app keeps open now also carries a silent "this account has changed", in quiet hours and for muted folders too. It says which account, nothing else, and today's app ignores it

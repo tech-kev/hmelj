@@ -151,6 +151,9 @@ app.use((req, res, next) => {
  *   PDF in an <embed> of a blob: URL it made itself (attachmentViewer.js), and
  *   'none' left that preview a blank white page.
  * - base-uri: a <base href> that would re-point every relative URL.
+ * - frame-src: nothing from elsewhere in a frame. A message can not send the frame
+ *   it is shown in to another site either (<meta http-equiv="refresh">), should one
+ *   ever get through sanitizeMessageHtml().
  *
  * Deliberately NOT a script-src. The pages carry inline scripts and on*=
  * handlers, and the message frame is srcdoc, which INHERITS this policy — a
@@ -159,7 +162,7 @@ app.use((req, res, next) => {
  */
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "frame-ancestors 'self'; object-src blob:; base-uri 'self'",
+    'Content-Security-Policy': "frame-ancestors 'self'; object-src blob:; base-uri 'self'; frame-src 'self' blob:",
     'X-Frame-Options': 'SAMEORIGIN',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
@@ -4711,6 +4714,16 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
   res.json({ ...result, messages: shortenSubjects(result.messages, searchAcc.id), scope: 'folder', ...searchGaps(q, [searchAcc], { live: true }), ...(q && !needsLive ? stillIndexing([{ account: searchAcc, ownerKey: currentUser().userKey }]) : {}) });
 }));
 
+/** `text` without the characters at both ends that `drop` names. A loop, because /[ ]+$/
+ *  starts over at every one of a long run of spaces that is not at the end: a mail with a
+ *  hundred thousand of them in an address stopped the server for eleven seconds. */
+function trimChars(text, drop) {
+  let from = 0, to = text.length;
+  while (from < to && drop(text[from])) from++;
+  while (to > from && drop(text[to - 1])) to--;
+  return text.slice(from, to);
+}
+
 /**
  * The one answer to "would a browser fetch this from the internet, and is that
  * host one the user trusts?" — for every <img src>, srcset entry, legacy
@@ -4728,7 +4741,7 @@ app.get('/api/messages/:folder', wrap(async (req, res) => {
  * that is not remote: cid:, data:, a relative path, an empty value.
  */
 function remoteTarget(raw) {
-  const v = String(raw ?? '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '').replace(/\\/g, '/');
+  const v = trimChars(String(raw ?? ''), (c) => c <= ' ').replace(/[\t\n\r]/g, '').replace(/\\/g, '/');
   let url;
   if (/^https?:/i.test(v)) url = v;
   else if (v.startsWith('//')) url = 'https:' + v;
@@ -4766,18 +4779,28 @@ function neutralUrl(url) {
   } catch { return ''; }
 }
 
-/* CSS escapes that spell out ordinary URL/identifier characters — `\75 rl(`
- * is `url(` to a browser and `h\74tps\3a //` is `https://`. Decoded before any
- * check runs, so obfuscation cannot hide a URL from it. Only these characters:
- * decoding a `\22` (a quote) or `\7d` (a brace) would change where a string or
- * a rule ends and so what the stylesheet means. */
-const CSS_PLAIN_CHAR = /^[a-z0-9\-_:/.?=&%#@~+]$/i;
-function decodeCssEscapes(css) {
-  return css.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|([^0-9a-f\n\r\f]))/gi, (m, hex, ch) => {
-    const c = hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd) : ch;
-    return CSS_PLAIN_CHAR.test(c) ? c : m;
-  });
+/** A character as a CSS escape: always six digits and a space, so that nothing that comes
+ *  to stand after it can ever become part of it. */
+const cssEscape = (c) => `\\${c.codePointAt(0).toString(16).padStart(6, '0')} `;
+/**
+ * A stylesheet with its escapes brought into one form, before anything is looked for in it.
+ * Letters and `-` are decoded — `\75 rl(` is `url(` to a browser — and every other escape
+ * is written out in full (cssEscape). After this no quote, bracket or line break hides
+ * behind a backslash, and each means what it looks like.
+ */
+function plainCss(css) {
+  return css.replace(/\r\n?|\f/g, '\n').replace(/\0/g, '\ufffd')
+    .replace(/\\(?:([0-9a-f]{1,6})[ \t\n]?|\n|([\s\S])|$)/giu, (m, hex, ch) => {
+      if (hex === undefined && ch === undefined) return ''; // a string going on in the next line
+      const n = hex === undefined ? ch.codePointAt(0) : parseInt(hex, 16);
+      const c = String.fromCodePoint(!n || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? 0xfffd : n);
+      return /^[a-z-]$/i.test(c) ? c : cssEscape(c);
+    });
 }
+/** What a string or address out of plainCss() says. */
+const cssValue = (raw) => raw.replace(/\\([0-9a-f]{6}) ?/g, (m, hex) => String.fromCodePoint(parseInt(hex, 16)));
+/** The other way round, for an address: nothing in it can end a string, a rule or anything else. */
+const cssText = (value) => value.replace(/[^\w\-.~:/?#&+,=%[\]$!|]/gu, cssEscape);
 
 /**
  * CSS gets the same external-resource policy as <img> tags: remote url(...)
@@ -4785,50 +4808,60 @@ function decodeCssEscapes(css) {
  * scriptable constructs are stripped. This closes the "tracking pixel as a
  * CSS background" bypass while keeping newsletter styling intact.
  *
- * What may load something is found by reading the text the way a browser does: strings,
- * which end at an unescaped line break, and unquoted url(…), which ends at the first `)`
- * whatever stands before it. Two patterns that did not know that could be brought out of
- * step by one stray quote, and took the address after it for something between strings.
- * A string that IS a remote URL counts wherever it stands — image-set("…"),
- * -webkit-image-set, src("…"), and whatever else CSS grows that takes a bare string.
+ * Whether something stands inside a string is deliberately never asked: every answer to
+ * that can be brought out of step with the browser's, and then an address counts as text.
+ * EVERY url( is looked at, and what follows EVERY quote, opening or not. A string that is
+ * a remote URL loads something in image-set("…"), src("…") and whatever else CSS grows
+ * that takes a bare string.
  *
  * What is taken out leaves a space behind. Without one, the text around it grew together
  * after it had been checked: `</sty/∗∗/le>` became the end of the <style> element, and
  * whatever followed was in the message unsanitized. So that nothing else can ever end it
  * either, `</` is written as an escape, which means the same to CSS.
+ *
+ * The frames a message is shown and printed in have a Content-Security-Policy that says
+ * the same once more (public/js/messageFrame.js#policy), should this ever miss something.
  */
-const CSS_LOADS = /url\(\s*(?:"((?:[^"\\\n\r\f]|\\[\s\S])*)"|'((?:[^'\\\n\r\f]|\\[\s\S])*)')\s*\)|url\((?!\s*["'])((?:[^)\\]|\\[\s\S])*)(?:\)|$)|"((?:[^"\\\n\r\f]|\\[\s\S])*)(?:"|$)|'((?:[^'\\\n\r\f]|\\[\s\S])*)(?:'|$)/gi;
-/** What a string or address in a stylesheet says, its escapes resolved. */
-const cssValue = (raw) => raw.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|(\r\n|[\s\S]))/gi, (m, hex, ch) => {
-  if (hex) return String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd);
-  return /^[\n\r\f]/.test(ch) ? '' : ch;
-});
 function sanitizeCssText(css, allowRemote, onBlocked) {
   const neutral = allowRemote === NEUTRAL;
-  const decoded = decodeCssEscapes(String(css));
-  return (neutral ? dropMarks(decoded) : decoded)
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, ' ')
+  /** The address as it may stay: '' when it may not, null when it is not on the internet. */
+  const remote = (value) => {
+    const r = remoteTarget(value);
+    if (!r) return null;
+    if (hostAllowed(r.host, allowRemote)) return cssText(r.url);
+    onBlocked();
+    return neutral ? cssText(neutralUrl(r.url)) : '';
+  };
+  let out = plainCss(String(css));
+  if (neutral) out = dropMarks(out);
+  out = out.replace(/\/\*[\s\S]*?(\*\/|$)/g, ' ')
     .replace(/@import[^;]*(;|$)/gi, ' ')
     .replace(/expression\s*\(/gi, 'blocked(')
     .replace(/-moz-binding\s*:[^;]*(;|$)/gi, ' ')
     .replace(/behavior\s*:[^;]*(;|$)/gi, ' ')
-    .replace(CSS_LOADS, (m, dq, sq, bare, dqText, sqText) => {
-      const text = dqText ?? sqText;
-      const value = cssValue(text ?? dq ?? sq ?? bare);
-      const t = (neutral ? dropMarks(value) : value).trim(); // an escaped line break can hold a mark apart
-      const r = remoteTarget(t);
-      if (r && !hostAllowed(r.host, allowRemote)) {
-        onBlocked();
-        const kept = neutral && !/["'(\s]/.test((bare ?? '').trim()) ? neutralUrl(r.url) : '';
-        if (text !== undefined) return `"${kept}"`;
-        return kept ? `url("${kept}")` : 'none';
-      }
-      if (text !== undefined || (r && !/["'(\s]/.test((bare ?? '').trim()))) return m;
-      if (bare !== undefined && /["'(\s]/.test(bare.trim())) return 'none'; // not an address to a browser either
+    .replace(/url\((?:[ \t\n]*(?:"([^"\n]*)"|'([^'\n]*)')[ \t\n]*\)|([^)]*)(?:\)|$))/gi, (m, dq, sq, bare) => {
+      const raw = trimChars(dq ?? sq ?? bare, (c) => c === ' ' || c === '\t' || c === '\n');
+      // Without quotes, none of these can be in an address: a browser loads nothing either.
+      if (bare !== undefined && /["'(\s\x00-\x1f\x7f]/.test(raw.replace(/\\[0-9a-f]{6} ?/g, ''))) return 'none';
+      const value = cssValue(raw);
+      const kept = remote(value);
+      if (kept) return `url("${kept}")`;
       // Embedded images are fine, cid: is inert in CSS. javascript:, relative, anything odd → drop
-      return /^(?:data:image\/|cid:)/i.test(t) ? m : 'none';
-    })
-    .replace(/<(?=\/)/g, '\\3c ');
+      return kept === null && /^(?:data:image\/|cid:)/i.test(value) ? `url("${cssText(value)}")` : 'none';
+    });
+  let safe = '', at = 0;
+  for (const quote = /["']/g; ;) {
+    quote.lastIndex = at;
+    const q = quote.exec(out);
+    if (!q) break;
+    const text = q[0] === '"' ? /[^"\n]*/y : /[^'\n]*/y;
+    text.lastIndex = q.index + 1;
+    const [raw] = text.exec(out);
+    const kept = remote(cssValue(raw));
+    safe += out.slice(at, q.index + 1) + (kept ?? '');
+    at = q.index + 1 + (kept === null ? 0 : raw.length);
+  }
+  return (safe + out.slice(at)).replace(/<(?=\/)/g, cssEscape);
 }
 
 /**
@@ -5002,18 +5035,22 @@ function sanitizeMessageHtml(html, { allowRemote, folder, uid }) {
     },
   });
 
-  // <style> blocks
-  clean = clean.replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/gi,
-    (m, open, css, close) => open + sanitizeCssText(css, allowRemote, onBlocked) + close);
-  // inline style="..." attributes (sanitize-html serializes them double-quoted)
-  // Decoded first and re-encoded after: in an attribute a quote arrives as
-  // &quot;, and the string pass in sanitizeCssText has to see the real quotes
-  // to find `background-image: image-set("https://…")`.
-  clean = clean.replace(/style="([^"]*)"/gi, (m, css) => {
-    const decoded = css.replace(/&quot;/g, '"').replace(/&#39;|&#x27;/gi, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  // <style> blocks, and the style="..." attribute of every tag. As the last step, on what
+  // sanitize-html has written: every attribute in double quotes, every < and > in a text or
+  // a value escaped, so a < is a tag. In one go, block by block and tag by tag, attribute by
+  // attribute: `style="` also stands in texts, in other attributes and in stylesheets, and
+  // whoever takes it for an attribute there pairs up the wrong quotes from then on.
+  // An attribute is decoded first and re-encoded after: a quote arrives as &quot;, and
+  // sanitizeCssText has to see the real ones to find `image-set("https://…")`.
+  const inlineStyle = (attribute, name, inline) => {
+    if (name.toLowerCase() !== 'style') return attribute;
+    const decoded = inline.replace(/&quot;/g, '"').replace(/&#39;|&#x27;/gi, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
     const safe = sanitizeCssText(decoded, allowRemote, onBlocked);
     return 'style="' + safe.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '"';
-  });
+  };
+  const cleanTag = (tag) => tag.replace(/([^\s="]+)="([^"]*)"/g, inlineStyle);
+  clean = clean.replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)|<[a-z][^<>]*>/gi, (tag, open, css, close) => (
+    open ? cleanTag(open) + sanitizeCssText(css, allowRemote, onBlocked) + close : cleanTag(tag)));
 
   return { clean, blockedRemote };
 }
@@ -5130,7 +5167,7 @@ async function readMessage(folder, uid, { allowImages = false, keep = true, neut
     // view can't run. Nothing to act on automatically here; logged so a
     // "images still don't show even with the policy set to always load"
     // report can be confirmed instead of guessed at.
-    const emptyImgs = (html.match(/<img(?![^>]*\bclass="blocked-image")(?![^>]*\ssrc=)[^>]*>/gi) || []).length;
+    const emptyImgs = (html.match(/<img\b[^<>]*>/gi) || []).filter((img) => !/\bclass="blocked-image"|\ssrc=/i.test(img)).length;
     if (emptyImgs) htmlLog.warn(`${folder}/${uid}: ${emptyImgs} <img> tag(s) with no usable src survived sanitizing (not policy-blocked — likely JS/data-src lazy-loading)`);
   }
   // Already unsubscribed from this sender? The reading pane says so instead of
@@ -5147,7 +5184,9 @@ async function readMessage(folder, uid, { allowImages = false, keep = true, neut
     msg.draftId = draftFates.idOf(msg);
     draftFates.noteOpened(currentUser().userKey, msg.draftId, currentUserAccountId(), uid);
   } else delete msg.draftId;
-  return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed } };
+  // Which hosts the frame may load images from: true for any, otherwise these domains.
+  const imageHosts = allowRemote === true || (Array.isArray(allowRemote) ? allowRemote : []);
+  return { payload: { ...msg, html, blockedRemote, senderDomain, unsubscribed, ...(neutral ? {} : { imageHosts }) } };
 }
 
 

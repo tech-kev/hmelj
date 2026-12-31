@@ -25,6 +25,10 @@ const OUT = {
   'ein verschachtelter Kommentar': style(`</st/*/**/yle>${EVIL}`),
   'eine maskierte Schreibweise': style(`</\\73 tyle>${EVIL}`),
   'ein Ende mit Schrägstrich': style(`</style/${EVIL}`),
+  '`style=` als Wert eines anderen Attributs': "<b class='style=' style='background:url(https://spion.example/a)'>x</b><b class=' style=' style='background:url(https://spion.example/a)'>x</b>",
+  '`style="` im Text': `<p>style="</p><style>i{b:"<meta http-equiv=refresh content='0;url=http://spion.example/'>${EVIL}"}</style>`,
+  '`style="` im Text vor einem Attribut': `<p>x style="</p><b style='background:url(https://spion.example/a)'>x</b>`,
+  '`<style>` als Wert eines anderen Attributs': `<b class="<style>" style="background:url(https://spion.example/a)">x</b><b class="</style>">x</b>`,
   'ein style-Attribut': `<p style="&lt;/sty/**/le&gt;&quot;&gt;${EVIL.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}">x</p>`,
 };
 const LOAD = {
@@ -39,7 +43,18 @@ const LOAD = {
   'ein maskierter Zeilenumbruch davor': 'a{background:image-set("\\\nhttps://spion.example/a" 1x)}',
   'ein maskiertes Leerzeichen davor': 'a{background:image-set("\\ https://spion.example/a" 1x)}',
   'ohne Protokoll': 'a{background:image-set("//spion.example/a" 1x)}',
+  'ein maskiertes Anführungszeichen davor': 'i{d:\\"}*{background:url(https://spion.example/a)}',
+  'ein geschütztes Leerzeichen in url() davor': "i{d:url(\u00a0')}*{background:url(https://spion.example/a)}b{c:'}",
+  'ein style-Attribut als Text davor': `a{content:'style="'//x.y/;}b{font-family:"';}*{background:url(https://spion.example/a)}c{d:'"}`,
+  'zwei Maskierungen, die zusammenwachsen': 'a{background:\\7\\35 rl(https://spion.example/a)}',
+  '@import aus zwei Maskierungen': '@imp\\6\\66 rt "https://spion.example/a.css";',
+  'ein maskierter Umbruch aus zwei Zeichen': 'a{background:image-set("\\\r\nhttps://spion.example/a" 1x)}',
+  'url() in einem eingebetteten Bild': 'x{content:"url("data:image/;}*{background:url(https://spion.example/a)}y{content:")"}',
+  'eine Adresse mit fremdem Namen davor': 'a{background:url("https://vertraut.example:x@spion.example/a")}',
 };
+/** Hier steht die Adresse noch da, aber für einen Browser ist sie keine: Das Zeichen vor `5rl(` ist kein u, das nach
+ *  `@imp` kein o, und im dritten Fall ist alles bis zum nächsten Anführungszeichen maskiert. */
+const HARMLESS = new Set(['zwei Maskierungen, die zusammenwachsen', '@import aus zwei Maskierungen', 'url() in einem eingebetteten Bild']);
 /** Vor dem Entfernen des Kommentars keine Adresse, danach auch nicht: `\\75` wäre ein u. */
 const SPLIT = 'a{background:\\7/**/5rl(https://spion.example/a)}';
 const KEEP = '<!-- .k{color:red;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)} '
@@ -67,15 +82,23 @@ const MARKED = {
   'in einem style-Attribut': `<p style="background:u${MARK}rl(&quot;https://spion.example/a&quot;);&lt;/sty${MARK}le&gt;">x</p>`,
 };
 
+const GAP = 'https://spion.example/a' + ' '.repeat(100e3) + 'b';
+const WIDE = `<img src="${GAP}"><img src="a" srcset="${GAP}"><a href="${GAP}">x</a><p style="background:url('${GAP}')">x</p>`
+  + `<table background="${GAP}"><tr><td>x</td></tr></table><style>a{background:url("${GAP}")} b{background:image-set("${GAP}" 1x)}</style>`
+  + `<style>${'<img '.repeat(40e3)} src=</style><p>Ende</p>`;
+
 const USER = 'me@test.local', PASS = 'geheim';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-css-'));
 const imap = await startImap({ user: USER, pass: PASS });
-const mails = [...Object.values(OUT), ...Object.values(LOAD).map(style), style(SPLIT), style(KEEP), style(FREE), ...Object.values(MARKED)];
+const mails = [...Object.values(OUT), ...Object.values(LOAD).map(style), style(SPLIT), style(KEEP), style(FREE), ...Object.values(MARKED), WIDE];
 mails.forEach((html, i) => imap.server.appendMessage('INBOX', [], new Date(), [
   'From: a@b.example', `To: ${USER}`, `Subject: Mail ${i}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <css-${i}@test.local>`,
   'MIME-Version: 1.0', 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '',
   Buffer.from(html).toString('base64').replace(/.{76}/g, '$&\r\n'), ''].join('\r\n')));
 
+/** Was in keiner bereinigten Mail stehen darf, und eine Adresse im Netz in einem style-Attribut. */
+const FOREIGN = new Set(['script', 'meta', 'iframe', 'link', 'base', 'object', 'embed']);
+const LOADS = /url\(\s*["']?\s*(?:https?:)?\/\//i;
 /** Welche Elemente ein Browser darin sähe. Dessen <style> endet an jedem `</style`. */
 function elements(html) {
   const seen = [];
@@ -101,24 +124,27 @@ try {
   console.log('\nnichts kommt aus dem Block heraus');
   for (const name of Object.keys(OUT)) {
     const { html } = await read(i++);
-    const bad = elements(html).filter((e) => e.name === 'script' || /spion/.test(e.src || ''));
+    const bad = elements(html).filter((e) => FOREIGN.has(e.name) || /spion/.test(e.src || '') || LOADS.test(e.style || ''));
     ok(html && !bad.length, name, html);
   }
   console.log('\nnichts lädt aus dem Netz');
   for (const name of Object.keys(LOAD)) {
     const { html, blockedRemote } = await read(i++);
-    ok(html && !/spion\.example/.test(html), name, html);
-    if (!name.startsWith('@import')) ok(blockedRemote === 1, '  und wird als gesperrt gezählt', String(blockedRemote));
+    ok(html && (!/spion\.example/.test(html) || HARMLESS.has(name)), name, html);
+    if (!name.startsWith('@import') && !HARMLESS.has(name)) ok(blockedRemote >= 1, '  und wird als gesperrt gezählt', String(blockedRemote));
   }
   const split = (await read(i++)).html;
-  ok(/\\7 5rl\(/.test(split), 'ein Kommentar in einer maskierten Schreibweise setzt sie nicht zusammen', split);
+  ok(/\\000007 +5rl\(/.test(split), 'ein Kommentar in einer maskierten Schreibweise setzt sie nicht zusammen', split);
   console.log('\nwas bleibt');
   const kept = (await read(i++)).html;
-  ok(/color:red/.test(kept) && /url\(data:image\/gif;base64,R0lGODlhAQABAAAAACw=\)/.test(kept), 'Farben und eingebettete Bilder', kept);
+  ok(/color:red/.test(kept) && kept.includes('url("data:image/gif\\00003b base64,R0lGODlhAQABAAAAACw=")'), 'Farben und eingebettete Bilder', kept);
   ok(/\.k>td\{content:"a;b"\}/.test(kept), 'Regeln für schmale Bildschirme', kept);
-  ok(/xmlns='http:\/\/www\.w3\.org\/2000\/svg'/.test(kept) && /\\3c \/svg>/.test(kept), 'ein eingebettetes SVG, sein Ende maskiert', kept);
+  const said = kept.replace(/\\([0-9a-f]{6}) /g, (m, hex) => String.fromCodePoint(parseInt(hex, 16)));
+  ok(said.includes(`url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'></svg>")`) && !/<\/svg/.test(kept), 'ein eingebettetes SVG, sein Ende maskiert', kept);
   const free = await read(i++);
-  ok(/url\(https:\/\/bilder\.vertraut\.example\/a\.png\)/.test(free.html) && free.blockedRemote === 1, 'Bilder vertrauter Absender, und nur die', free.html);
+  ok(free.html.includes('url("https://bilder.vertraut.example/a.png")') && free.blockedRemote === 1, 'Bilder vertrauter Absender, und nur die', free.html);
+
+  ok(JSON.stringify(free.imageHosts) === '["vertraut.example"]', 'der Browser bekommt dieselben Hosts genannt', JSON.stringify(free.imageHosts));
 
   console.log('\nfür die App: alles gekennzeichnet, auch wenn die Mail selbst Kennzeichen mitbringt');
   const neutral = (n) => call('POST', `/api/messages/INBOX/bodies?account=${acc.id}`, { uids: [n + 1], neutral: true }).then((r) => r.messages[0]);
@@ -129,7 +155,7 @@ try {
     // Wie sie gespeichert wird, und wie sie aussieht, wenn die App jeden Host freigibt.
     for (const [when, h] of [['gesperrt', html], ['freigegeben', html.replace(/hmelj-remote:(?=https?:\/\/)/g, '')], ['ohne jedes Kennzeichen', html.replaceAll(MARK, '')]]) {
       const all = elements(h);
-      if (all.some((e) => e.name === 'script' || /boese/.test(e.src || '') || /^\s*javascript/i.test(e.href || ''))) bad.push(`${when}: Skript`);
+      if (all.some((e) => FOREIGN.has(e.name) || /boese/.test(e.src || '') || /^\s*javascript/i.test(e.href || ''))) bad.push(`${when}: Skript`);
       if (/@import/i.test(h)) bad.push(`${when}: @import`);
       if (when === 'gesperrt' && all.some((e) => e.name !== 'a' && Object.entries(e).some(([k, v]) => ['src', 'srcset', 'background'].includes(k) && v.split(',').some((x) => /spion/.test(x) && !x.trim().startsWith(`${MARK}https://`))))) bad.push('eine Adresse ohne Kennzeichen');
     }
@@ -140,11 +166,27 @@ try {
     if (names[n] === 'url()') ok(html.includes('background:url("hmelj-remote:https://spion.example/a")') && blockedRemote === 1, '  gekennzeichnet und gezählt', html);
   }
 
+  console.log('\neine Mail hält den Server nicht an');
+  const started = Date.now();
+  const wide = await read(names.length);
+  ok(wide.html.includes('Ende') && Date.now() - started < 4000, 'hunderttausend Leerzeichen in jeder Adresse, vierzigtausend halbe Bilder', `${Date.now() - started} ms`);
+
+  console.log('\nund der Browser sperrt noch einmal');
+  const frame = fs.readFileSync(new URL('../public/js/messageFrame.js', import.meta.url), 'utf8');
+  const policy = new Function('location', `return ${frame.slice(frame.indexOf('function policy('), frame.indexOf('  function buildDoc('))}`)({ origin: 'https://mail.example' });
+  const rule = (hosts, name, nonce) => policy(hosts, nonce).split(/[";]\s*/).find((x) => x.startsWith(name)) || '';
+  ok(rule([], 'default-src') === "default-src 'none'" && rule([], 'img-src') === 'img-src data: blob: https://mail.example', 'ohne Freigabe nur eigene Bilder', policy([]));
+  ok(rule(undefined, 'img-src') === rule([], 'img-src'), 'fehlt die Angabe, gilt dasselbe');
+  ok(rule(['a.example', 'x; script-src *'], 'img-src').endsWith(' https://a.example:* https://*.a.example:* http://a.example:* http://*.a.example:*'), 'sonst die genannten Hosts, und nichts, was keiner ist', policy(['a.example', 'x; script-src *']));
+  ok(rule(true, 'script-src') === '' && rule(true, 'script-src', 'abc') === "script-src 'nonce-abc'", 'ein Skript nur mit dem Kennwort des Rahmens');
+  ok(/<head><meta charset="utf-8">\$\{policy\(imageHosts, nonce\)\}/.test(frame), 'im Leserahmen steht die Regel vor allem anderen');
+
   console.log('\nbeim Drucken');
   const src = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
   const print = src.slice(src.indexOf('function printMessage'), src.indexOf('/* ---------- reading pane layout'));
   const sandbox = /setAttribute\('sandbox', '([^']*)'\)/.exec(print)?.[1];
   ok(sandbox && !/allow-scripts/.test(sandbox), 'läuft in dem Dokument kein Skript', String(sandbox));
+  ok(/<head><meta charset="utf-8">\$\{MessageFrame\.policy\(imageHostsOf\(msg\)\)\}/.test(print), 'und dieselbe Regel gilt');
 } finally {
   app.close();
   imap.close();

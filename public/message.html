@@ -208,7 +208,7 @@
       || settings.messageFont === 'sans-serif' || settings.messageFont === 'monospace' || settings.messageFont === 'cursive'
       || customFonts.some((f) => f.family === settings.messageFont);
     const showBody = () => document.getElementById('mv-body-slot').replaceChildren(MessageFrame.create({
-      html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize, fontOverride: settings.messageFontOverride,
+      imageHosts: msg.imageHosts, html: msg.html, text: msg.text, fontFamily: knownFont ? settings.messageFont : 'system-ui', fontSize: settings.messageFontSize, fontOverride: settings.messageFontOverride,
       bg: v('--surface', '#ffffff'), fg: v('--text', '#1f1f1f'), link: v('--accent', '#3157d5'), dim: v('--text-dim', '#888888'),
       fonts: customFonts,
       // A popout is one message on its own: nothing above it, so the quoted

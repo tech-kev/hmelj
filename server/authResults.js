@@ -50,10 +50,11 @@ export function stripComments(s) {
   return out;
 }
 
-/** `key=value` pairs from one method's segment, lower-cased keys, quotes off. */
+/** `key=value` pairs from one method's segment, lower-cased keys, quotes off. A key is only
+ *  looked for where a word begins: from every letter of a very long one, it stopped the server. */
 function propsOf(rest) {
   const out = {};
-  for (const m of rest.matchAll(/([a-z0-9_.-]+)\s*=\s*("([^"]*)"|[^\s;]+)/gi)) {
+  for (const m of rest.matchAll(/(?<![a-z0-9_.-])([a-z0-9_.-]+)\s*=\s*("([^"]*)"|[^\s;]+)/gi)) {
     out[m[1].toLowerCase()] = (m[3] !== undefined ? m[3] : m[2]).trim();
   }
   return out;
