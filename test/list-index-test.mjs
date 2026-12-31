@@ -61,6 +61,18 @@ eq(uids(check('leerer Ordner', () => cache.queryFolder(ME, ACC, 'Leer'))), [], '
 eq(uids(check('Unterhaltungen', () => cache.queryFolder(ME, ACC, 'INBOX', { threaded: true, threadFolders: ['Sent'] }))), [3, 2, 1], 'neueste zuerst');
 eq(check('Abgleich', () => cache.getRecentUids(ME, ACC, 'INBOX', 2)).map(Number), [3, 2], 'die neuesten zwei');
 
+console.log('\neine langsame Abfrage steht im Protokoll');
+const said = [], plain = { log: console.log, warn: console.warn, error: console.error };
+for (const k of Object.keys(plain)) console[k] = (...a) => said.push(a.join(' '));
+cache.db.function('warte', (ms) => { const bis = Date.now() + ms; while (Date.now() < bis); return ms; });
+cache.db.prepare('SELECT warte(?) AS w').get(10);
+cache.db.prepare('SELECT warte(?) AS w, ? AS wert').get(1100, 'geheim');
+Object.assign(console, plain);
+const slow = said.filter((l) => l.includes('Slow query'));
+eq(slow.length, 1, 'nur die langsame');
+ok(/WARN.*1\.\d s: SELECT warte/.test(slow[0] || ''), 'mit Dauer und Abfrage', slow[0]);
+ok(!said.join().includes('geheim'), 'ohne die Werte');
+
 cache.db.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

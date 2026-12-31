@@ -123,6 +123,25 @@ console.log('\nthe backfill fills rows cached before the column existed');
   });
   eq(calls, before, 'a second pass finds nothing left to do');
 
+  // More bodies than one slice reads, and a pass with nothing to do must not go through
+  // the cached bodies to find that out.
+  const many = Array.from({ length: 60 }, (_, i) => 100 + i);
+  cache.upsertMessages(U, A, 'Archive', null, many.map((uid) => env(uid)));
+  for (const uid of many) cache.db.prepare('UPDATE messages SET preview=NULL WHERE uid=?').run(String(uid));
+  for (const uid of many) cache.saveMessageContent(U, A, 'Archive', uid, { text: `Text ${uid}` }, 50);
+  cache.db.prepare("UPDATE messages SET preview=NULL WHERE folder='Archive' AND CAST(uid AS INTEGER) >= 100").run();
+  const asked = [], prepare = Object.getPrototypeOf(cache.db).prepare;
+  Object.getPrototypeOf(cache.db).prepare = function (sql) { asked.push(sql); return prepare.call(this, sql); };
+  const n = await new Promise((resolve) => {
+    const h = cache.backfillPreviews(make, { startDelayMs: 0, pauseMs: 0, onPassDone: (f) => { h.stop(); resolve(f); } });
+  });
+  Object.getPrototypeOf(cache.db).prepare = prepare;
+  eq(n, 60, 'a pass with more bodies than one slice fills all of them');
+  eq(rawPreview(159, 'Archive'), 'Text 159', 'the last one included');
+  const plan = asked.filter((q) => /^\s*SELECT/.test(q)).map((q) => cache.db.prepare('EXPLAIN QUERY PLAN ' + q)
+    .all(...Array((q.match(/\?/g) || []).length).fill('x')).map((r) => r.detail).join(' | ')).join(' || ');
+  ok(/idx_messages_no_preview/.test(plan) && !/SCAN/.test(plan), 'it only goes through the rows without a preview', plan);
+
   // stop() before the first tick really stops it.
   cache.upsertMessages(U, A, 'Archive', null, [env(20)]);
   cache.saveMessageContent(U, A, 'Archive', 20, { text: 'Zwanzig' }, 50);

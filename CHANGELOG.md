@@ -7,6 +7,12 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## 1.16.3 — 2026-12-31
+
+### Fixed: Hmelj stood still shortly after every start and then once an hour, for more than a minute on a slow disk, and showed "Offline". It was looking for messages without a preview line and read every stored message to find them, even when none was missing. It now looks only at those without one, a few at a time
+
+### A database query that takes longer than a second is named in the server log
+
 ## 1.16.2 — 2026-12-31
 
 ### Fixed: Hmelj could stand still for seconds and show "Offline". To list a folder with less than a page of messages, such as a tidy Inbox, it read every message of every account, and it did so for each folder whenever it looked for new mail. It now reads only the folder it is asked for. The first start after the update takes a little longer, as an index is built once

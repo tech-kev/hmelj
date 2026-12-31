@@ -18,6 +18,7 @@ import { log } from './log.js';
 import '../public/js/listSort.js';
 
 const clog = log.scope('cache');
+const SLOW_STATEMENT_MS = 1000;
 
 /**
  * Opening the cache is the first thing that touches DATA_DIR, so it is also the
@@ -62,6 +63,26 @@ db.pragma('journal_mode = WAL');
 // 64 MB of the file kept in memory instead of 16. Every read here holds up the whole
 // server, and on a busy disk one that is not in memory takes as long as a round trip.
 db.pragma('cache_size = -65536');
+logSlowStatements();
+
+/** SQLite runs inside this process: while a statement reads, nothing else is answered,
+ *  and the browser says "Offline". So whatever takes that long is named in the log. The
+ *  SQL only, never the values. */
+function logSlowStatements() {
+  const proto = Object.getPrototypeOf(db.prepare('SELECT 1'));
+  for (const name of ['all', 'get', 'run']) {
+    const plain = proto[name];
+    if (plain.timed) continue;
+    proto[name] = function timed(...args) {
+      const from = performance.now();
+      try { return plain.apply(this, args); } finally {
+        const ms = performance.now() - from;
+        if (ms >= SLOW_STATEMENT_MS) clog.warn(`Slow query, ${(ms / 1000).toFixed(1)} s: ${this.source.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+      }
+    };
+    proto[name].timed = true;
+  }
+}
 // Shared with analytics.js, which keeps its own tables in this same file (one
 // SQLite connection per process, so it must not open a second handle to it).
 // Nothing else should reach in here — the rest of the app goes through the
@@ -301,9 +322,10 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (user_key, a
 // query against it is a LIKE with a leading wildcard, which an index cannot serve
 // anyway, and the rows are already narrowed by account and folder first.
 addColumn('messages', 'attachment_names', 'TEXT');
-// List preview snippet — see the column's comment in the schema. No index: the
-// backfill walks message_content (the small table) and probes this one by key.
+// List preview snippet — see the column's comment in the schema. The index holds only the
+// rows without one: what backfillPreviews() goes through.
 addColumn('messages', 'preview', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_messages_no_preview ON messages (user_key, account_id, folder, uid) WHERE preview IS NULL');
 // What the Table layout's columns sort by (public/js/listSort.js): sender, recipients
 // and subject with accents, case and "Re:/AW:" folded away, worked out when a row is
 // written so that sorting a whole folder is a comparison of plain text in SQL. Rows
@@ -1238,6 +1260,8 @@ const setPreviewStmt = db.prepare('UPDATE messages SET preview=? WHERE user_key=
  *  better-sqlite3 is synchronous, so a tick has to stay short enough that a
  *  request arriving meanwhile is not noticeably held up. */
 const PREVIEW_BACKFILL_CHUNK = 200;
+/** Bodies read in one slice. They are the expensive part: scattered over the whole file. */
+const PREVIEW_BACKFILL_BODIES = 25;
 const PREVIEW_BACKFILL_PAUSE_MS = 250;
 /** A full pass after boot, then again now and then: a body can be cached BEFORE
  *  its envelope row exists (opened in a folder the poller had not listed yet),
@@ -1260,11 +1284,12 @@ const PREVIEW_HTML_MAX = 256 * 1024;
  * message whose body is not cached simply keeps NULL until it is opened or
  * proactively cached, and the client leaves the line out.
  *
- * Walks message_content by rowid (the small, bounded table — contentCacheLimit
- * per folder) and probes messages by primary key. A slice per tick with a pause
- * in between, timers unref'd, so it never holds the process open and never
- * stalls a request for long; a restart part-way through just starts over, which
- * costs nothing because finished rows no longer match.
+ * Walks the rows WITHOUT a snippet (idx_messages_no_preview) and probes message_content
+ * by key. The other way round, one statement had to read every cached body before it
+ * could say that there was nothing to do: over a minute on a slow disk, every hour, with
+ * the whole server waiting. A slice per tick with a pause in between, timers unref'd, so
+ * it never holds the process open and never stalls a request for long; a restart part-way
+ * through just starts over, which costs nothing because finished rows no longer match.
  *
  * `makePreview({text, html})` is passed in for the same reason saveMessageContent
  * takes a finished string: turning a body into a snippet is contentCache.js's
@@ -1275,21 +1300,24 @@ export function backfillPreviews(makePreview, { startDelayMs = 20e3, chunk = PRE
   // and take the whole slice down with it, every pass, forever. json_type() so a
   // part mailparser stored as `false` (no HTML) does not come back as the text "0".
   const step = db.prepare(`
-    SELECT mc.rowid AS r, m.rowid AS mr,
-      CASE WHEN json_valid(mc.content_json) AND json_type(mc.content_json, '$.text') = 'text'
-        THEN substr(json_extract(mc.content_json, '$.text'), 1, ${PREVIEW_TEXT_MAX}) END AS text,
-      CASE WHEN json_valid(mc.content_json) AND json_type(mc.content_json, '$.html') = 'text'
-        THEN substr(json_extract(mc.content_json, '$.html'), 1, ${PREVIEW_HTML_MAX}) END AS html
-    FROM message_content mc
-    JOIN messages m ON m.user_key=mc.user_key AND m.account_id=mc.account_id AND m.folder=mc.folder AND m.uid=mc.uid
-    WHERE mc.rowid > ? AND mc.content_json IS NOT NULL AND m.preview IS NULL
-    ORDER BY mc.rowid LIMIT ?`);
+    SELECT rowid AS mr, user_key, account_id, folder, uid FROM messages INDEXED BY idx_messages_no_preview
+    WHERE preview IS NULL AND (user_key, account_id, folder, uid) > (?, ?, ?, ?)
+    ORDER BY user_key, account_id, folder, uid LIMIT ?`);
+  const body = db.prepare(`
+    SELECT
+      CASE WHEN json_valid(content_json) AND json_type(content_json, '$.text') = 'text'
+        THEN substr(json_extract(content_json, '$.text'), 1, ${PREVIEW_TEXT_MAX}) END AS text,
+      CASE WHEN json_valid(content_json) AND json_type(content_json, '$.html') = 'text'
+        THEN substr(json_extract(content_json, '$.html'), 1, ${PREVIEW_HTML_MAX}) END AS html
+    FROM message_content
+    WHERE user_key=? AND account_id=? AND folder=? AND uid=? AND content_json IS NOT NULL`);
   // `preview IS NULL` again: the write path may have filled it between the read
   // and this write, with a snippet made from the very same body.
   const write = db.prepare('UPDATE messages SET preview=? WHERE rowid=? AND preview IS NULL');
   let timer = null;
   let stopped = false;
-  let after = 0;
+  const START = ['', '', '', ''];
+  let after = START;
   let filled = 0;
   const schedule = (fn, ms) => {
     if (stopped) return;
@@ -1299,17 +1327,25 @@ export function backfillPreviews(makePreview, { startDelayMs = 20e3, chunk = PRE
   const tick = () => {
     if (stopped) return;
     let rows;
-    try { rows = step.all(after, chunk); }
-    catch (e) { clog.warn('Preview backfill stopped:', e.message); return; }
+    const found = [];
+    try {
+      rows = step.all(...after, chunk);
+      for (const m of rows) {
+        const key = [m.user_key, m.account_id, m.folder, m.uid];
+        after = key;
+        const b = body.get(...key);
+        if (b && found.push({ ...b, mr: m.mr }) >= PREVIEW_BACKFILL_BODIES) break;
+      }
+    } catch (e) { clog.warn('Preview backfill stopped:', e.message); return; }
     if (!rows.length) {
       if (filled) clog.info(`Preview backfill: filled ${filled} list preview(s) from cached bodies`);
       onPassDone?.(filled);
-      after = 0;
+      after = START;
       filled = 0;
       schedule(tick, everyMs);
       return;
     }
-    const out = rows.map((r) => {
+    const out = found.map((r) => {
       let p = '';
       // One odd body is not worth stopping for; '' marks it done so it is not
       // retried on every pass.
@@ -1319,7 +1355,6 @@ export function backfillPreviews(makePreview, { startDelayMs = 20e3, chunk = PRE
     try {
       db.transaction(() => { for (const [p, mr] of out) filled += write.run(p, mr).changes; })();
     } catch (e) { clog.warn('Preview backfill stopped:', e.message); return; }
-    after = rows[rows.length - 1].r;
     schedule(tick, pauseMs);
   };
   schedule(tick, startDelayMs);
