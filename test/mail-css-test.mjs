@@ -46,10 +46,31 @@ const KEEP = '<!-- .k{color:red;background:url(data:image/gif;base64,R0lGODlhAQA
   + '@media (max-width:600px){.k>td{content:"a;b"}} .s{background:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'></svg>")} -->';
 const FREE = 'a{background:url(https://bilder.vertraut.example/a.png)} b{background:url(https://spion.example/b)}';
 
+/** Die neutrale Fassung für die App kennzeichnet Adressen, statt sie zu entfernen. Bringt
+ *  die Mail selbst ein Kennzeichen mit, darf daraus nichts zusammenwachsen, auch nicht,
+ *  wenn die App die Kennzeichen später entfernt. */
+const MARK = 'hmelj-remote:';
+const MARKED = {
+  'im Ende des Blocks': style(`</sty${MARK}le>${EVIL}`),
+  'doppelt im Ende des Blocks': style(`</sty${MARK.slice(0, 8)}${MARK}${MARK.slice(8)}le>${EVIL}`),
+  'durch einen Kommentar geteilt': style(`</styhmelj-re/**/mote:le>${EVIL}`),
+  'in @import': style(`@im${MARK}port "data:text/css;base64,YXtiYWNrZ3JvdW5kOnVybChodHRwczovL3NwaW9uLmV4YW1wbGUvYSl9";`),
+  'maskiert in @import': style(`@im\\68 melj-remote:port "https://spion.example/a.css";`),
+  'in url(': style(`a{background:u${MARK}rl(https://spion.example/a)}`),
+  'in einer Zeichenkette, durch einen Umbruch geteilt': style('a{background:image-set("hmelj-re\\\nmote:https://spion.example/a" 1x)}'),
+  'vor einer Adresse ohne Protokoll, als src': `<img src="${MARK}//spion.example/x">`,
+  'vor einer Adresse ohne Protokoll, als background': `<table><tr><td background="${MARK}//spion.example/x">x</td></tr></table>`,
+  'mitten in der Adresse': `<img src="ht${MARK}tps://spion.example/x"><img src="https:${MARK}//spion.example/x">`,
+  'im srcset': `<img src="https://spion.example/a" srcset="${MARK}//spion.example/x 2x, h${MARK}ttps://spion.example/y 3x">`,
+  'vor javascript:': `<img src="${MARK}javascript:boese()"><a href="java${MARK}script:boese()">x</a><a href="${MARK}https://spion.example/">y</a>`,
+  'background an einem Bild und einem Link': '<img src="cid:x" background="https://spion.example/a"><a background="//spion.example/a">x</a>',
+  'in einem style-Attribut': `<p style="background:u${MARK}rl(&quot;https://spion.example/a&quot;);&lt;/sty${MARK}le&gt;">x</p>`,
+};
+
 const USER = 'me@test.local', PASS = 'geheim';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-css-'));
 const imap = await startImap({ user: USER, pass: PASS });
-const mails = [...Object.values(OUT), ...Object.values(LOAD).map(style), style(SPLIT), style(KEEP), style(FREE)];
+const mails = [...Object.values(OUT), ...Object.values(LOAD).map(style), style(SPLIT), style(KEEP), style(FREE), ...Object.values(MARKED)];
 mails.forEach((html, i) => imap.server.appendMessage('INBOX', [], new Date(), [
   'From: a@b.example', `To: ${USER}`, `Subject: Mail ${i}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <css-${i}@test.local>`,
   'MIME-Version: 1.0', 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '',
@@ -98,6 +119,26 @@ try {
   ok(/xmlns='http:\/\/www\.w3\.org\/2000\/svg'/.test(kept) && /\\3c \/svg>/.test(kept), 'ein eingebettetes SVG, sein Ende maskiert', kept);
   const free = await read(i++);
   ok(/url\(https:\/\/bilder\.vertraut\.example\/a\.png\)/.test(free.html) && free.blockedRemote === 1, 'Bilder vertrauter Absender, und nur die', free.html);
+
+  console.log('\nfür die App: alles gekennzeichnet, auch wenn die Mail selbst Kennzeichen mitbringt');
+  const neutral = (n) => call('POST', `/api/messages/INBOX/bodies?account=${acc.id}`, { uids: [n + 1], neutral: true }).then((r) => r.messages[0]);
+  const names = [...Object.keys(OUT), ...Object.keys(LOAD), 'eine Maskierung', 'was bleibt', 'vertraute Absender', ...Object.keys(MARKED)];
+  for (let n = 0; n < names.length; n++) {
+    const { html, blockedRemote } = await neutral(n);
+    const bad = [];
+    // Wie sie gespeichert wird, und wie sie aussieht, wenn die App jeden Host freigibt.
+    for (const [when, h] of [['gesperrt', html], ['freigegeben', html.replace(/hmelj-remote:(?=https?:\/\/)/g, '')], ['ohne jedes Kennzeichen', html.replaceAll(MARK, '')]]) {
+      const all = elements(h);
+      if (all.some((e) => e.name === 'script' || /boese/.test(e.src || '') || /^\s*javascript/i.test(e.href || ''))) bad.push(`${when}: Skript`);
+      if (/@import/i.test(h)) bad.push(`${when}: @import`);
+      if (when === 'gesperrt' && all.some((e) => e.name !== 'a' && Object.entries(e).some(([k, v]) => ['src', 'srcset', 'background'].includes(k) && v.split(',').some((x) => /spion/.test(x) && !x.trim().startsWith(`${MARK}https://`))))) bad.push('eine Adresse ohne Kennzeichen');
+    }
+    const css = html.replace(/<(?:img|a|td) [^>]*>/g, '').replace(/&quot;/g, '"');
+    if (/(?:\burl\(|["'])\s*(?:https?:)?\/\//i.test(css.replace(/xmlns='[^']*'/g, ''))) bad.push('CSS lädt aus dem Netz');
+    if (/hmelj-remote:(?!https:\/\/)/.test(html)) bad.push('ein fremdes Kennzeichen');
+    ok(html && !bad.length, names[n], `${bad.join(', ')}: ${html}`);
+    if (names[n] === 'url()') ok(html.includes('background:url("hmelj-remote:https://spion.example/a")') && blockedRemote === 1, '  gekennzeichnet und gezählt', html);
+  }
 
   console.log('\nbeim Drucken');
   const src = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');

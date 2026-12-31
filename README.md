@@ -366,7 +366,9 @@ one) `npm install` compiles it from source, so a C++ compiler and Python need to
 credentials), `imapClient.js` / `graphClient.js` / `ewsClient.js` / `jmapClient.js` (the four backends behind
 one interface in `mailClient.js`), `smtpClient.js`, `cache.js` (SQLite), `sync.js` (the
 poller), `idle.js` (live watchers), `filters.js`, `push.js`, `oauth.js`, `calendar*.js` and
-`dav/` (calendars, contacts, and Hmelj's own CalDAV/CardDAV server), `snooze.js`,
+`dav/` (calendars, contacts, and Hmelj's own CalDAV/CardDAV server), `changeLog.js` and
+`appSync.js` (what changed in an account since a given state, for an app that keeps the whole
+mailbox on the device), `snooze.js`,
 `scheduledSend.js`, `export.js`, and a handful of pure modules with their own tests —
 `searchQuery.js`, `authResults.js`, `subjectRules.js`, `icalendar.js`, `vcard.js`.
 `public/` is the vanilla-JS front end. `Android/` is the WebView shell.

@@ -7,6 +7,16 @@ manual work, the minor when features are added, the patch for fixes.
 Work that has not been released yet collects under **Unreleased**. The version number is
 set when the release is tagged — entries are never given one in advance.
 
+## Unreleased
+
+### For the coming native Android app, which keeps the whole mailbox on the phone: the server can hand out all message rows of an account in pages, and from then on only what has changed since a given state, from its own database and without asking the mail server. Nothing is recorded for accounts no such app has asked about
+
+### The connection the Android app keeps open now also carries a silent "this account has changed", in quiet hours and for muted folders too. It says which account, nothing else, and today's app ignores it
+
+### An app can ask for messages with every remote address left in place but marked, so that it can decide by itself which images may be loaded. Scripts are removed as strictly as before, and what the web app gets is unchanged
+
+### Fixed: right after a start, Hmelj read its whole message table for messages that a very old version had stored without sort keys, and stood still meanwhile, for eleven seconds on a slow disk. It now looks for them half a minute later and beside the server, which goes on answering
+
 ## 1.16.6 — 2026-12-31
 
 ### Security: a prepared message could smuggle content past the cleaning of its HTML, by way of its stylesheet. Opened, it loaded images from the internet although they were switched off, and a script in it ran inside the sealed-off message frame. Printed, that script ran with the rights of the signed-in user. Messages already stored, on the server and on devices, are covered as well. The document made for printing no longer allows scripts at all
