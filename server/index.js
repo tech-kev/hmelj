@@ -5167,7 +5167,7 @@ async function readMessage(folder, uid, { allowImages = false, keep = true, neut
     // view can't run. Nothing to act on automatically here; logged so a
     // "images still don't show even with the policy set to always load"
     // report can be confirmed instead of guessed at.
-    const emptyImgs = (html.match(/<img(?![^>]*\bclass="blocked-image")(?![^>]*\ssrc=)[^>]*>/gi) || []).length;
+    const emptyImgs = (html.match(/<img\b[^<>]*>/gi) || []).filter((img) => !/\bclass="blocked-image"|\ssrc=/i.test(img)).length;
     if (emptyImgs) htmlLog.warn(`${folder}/${uid}: ${emptyImgs} <img> tag(s) with no usable src survived sanitizing (not policy-blocked — likely JS/data-src lazy-loading)`);
   }
   // Already unsubscribed from this sender? The reading pane says so instead of

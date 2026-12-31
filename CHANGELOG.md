@@ -9,6 +9,12 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.17.1 — 2026-12-31
+
+### Fixed: four more kinds of oversized mail could each stop Hmelj for everybody, for ten seconds and far longer, one of them as soon as it arrived: a very long word in the headers about the sender check, very many `<` in the unsubscribe header, very many unfinished images, and a lot of text inside hundreds of nested boxes
+
+### Fixed: when a quoted message began with the same words as the reply above it, the reply could be folded away with it
+
 ## 1.17.0 — 2026-12-31
 
 ### Security: a prepared message could still load images from the internet although they were switched off, by writing its stylesheet in a way that Hmelj and the browser read differently. Version 1.16.6 had closed some of these ways and opened three new ones. The cleaning no longer depends on reading a stylesheet exactly as a browser does, and the frames a message is shown and printed in now also forbid the browser itself to load anything the image settings do not allow
