@@ -292,7 +292,7 @@ private fun spoken(auth: SenderAuth): String {
         else -> "Der Mailserver hat den Absender nicht geprüft."
     }
     val parts = listOfNotNull(
-        auth.spf?.let { "SPF ${result(it)}" }, auth.dkim?.let { "DKIM ${result(it)}" + auth.dkimDomain?.let { domain -> " ($domain)" }.orEmpty() }, auth.dmarc?.let { "DMARC ${result(it)}" },
+        auth.spf?.let { "SPF ${result(it)}" }, auth.dkim?.let { "DKIM ${result(it)}" + auth.dkimDomain?.ifBlank { null }?.let { domain -> " ($domain)" }.orEmpty() }, auth.dmarc?.let { "DMARC ${result(it)}" },
     )
     return listOf(verdict, parts.joinToString()).filter { it.isNotEmpty() }.joinToString("\n")
 }

@@ -2,6 +2,7 @@ package com.hmelj.app.ui.mail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +52,9 @@ class MenuEntry(val icon: Int, val label: String, val detail: String? = null, va
 @Composable
 fun HmeljMenu(open: Boolean, onClose: () -> Unit, entries: List<MenuEntry?>) {
     val colors = MaterialTheme.colorScheme
-    DropdownMenu(open, onClose, containerColor = colors.surfaceContainerLow, shape = MaterialTheme.shapes.medium, shadowElevation = 6.dp, tonalElevation = 0.dp) {
+    // Im Dunkeln hebt sich ein Menü sonst nicht von der Mail darunter ab.
+    val ground = if (isSystemInDarkTheme()) colors.surfaceContainerHighest else colors.surfaceContainerLow
+    DropdownMenu(open, onClose, containerColor = ground, shape = MaterialTheme.shapes.medium, shadowElevation = 6.dp, tonalElevation = 0.dp) {
         for (entry in entries) {
             if (entry == null) {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.outlineVariant)

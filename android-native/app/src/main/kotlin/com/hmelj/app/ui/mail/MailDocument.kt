@@ -145,7 +145,7 @@ object MailDocument {
     private fun baseCss(style: MailStyle) =
         "html{-webkit-text-size-adjust:100%}" +
             "body{margin:0;color:${style.text};background:transparent;font:16px/1.5 system-ui,sans-serif;overflow-wrap:break-word}" +
-            "a{color:${style.link}}pre{white-space:pre-wrap;font-family:inherit;margin:0}pre a{overflow-wrap:anywhere}" +
+            "#hmelj-mail>:first-child{margin-top:0}a{color:${style.link}}pre{white-space:pre-wrap;font-family:inherit;margin:0}pre a{overflow-wrap:anywhere}" +
             "blockquote{margin:8px 0;padding-left:12px;border-left:3px solid ${style.line}}" +
             ".hmelj-quote{display:table;margin:12px 0!important;padding:6px 16px;border-radius:12px;" +
             "background:rgba(128,128,128,.28);color:${style.text};font:500 14px/28px system-ui,sans-serif}" +

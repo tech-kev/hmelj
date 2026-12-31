@@ -26,9 +26,8 @@ import com.hmelj.app.HmeljApplication
 import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.ui.theme.HmeljTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -58,7 +57,9 @@ fun MailBody(
     }
 }
 
-private class Page(val document: String, val images: ImagePermission)
+private class Page(val document: String, val images: ImagePermission) {
+    val painted = CompletableDeferred<Unit>()
+}
 
 @Composable
 private fun Body(
@@ -70,14 +71,13 @@ private fun Body(
     val zoom = (100 * LocalDensity.current.fontScale * view.textSize / DevicePrefs.NORMAL_TEXT).toInt()
     // Alles, was mit der Länge der Mail wächst, läuft neben der Oberfläche.
     val page by produceState<Page?>(null, html, style, images, view.openQuotes) {
-        coroutineScope {
-            val whole = async(Dispatchers.Default) { MailDocument.build(html, style, images, view.openQuotes) }
-            // Eine sehr lange Mail zeigt schon einmal ihren Anfang.
-            if (value == null && withTimeoutOrNull(PREVIEW_AFTER_MS) { whole.join() } == null) {
-                value = Page(withContext(Dispatchers.Default) { MailDocument.build(MailDocument.beginning(html), style, images) }, images)
-            }
-            value = Page(whole.await(), images)
+        // Eine sehr lange Mail zeigt sofort ihren Anfang. Das Ganze folgt erst, wenn der zu sehen ist, sonst käme es ihm zuvor.
+        if (value == null && html.length > LONG) {
+            val start = Page(withContext(Dispatchers.Default) { MailDocument.build(MailDocument.beginning(html), style, images) }, images)
+            value = start
+            withTimeoutOrNull(PAINT_MS) { start.painted.await() }
         }
+        value = Page(withContext(Dispatchers.Default) { MailDocument.build(html, style, images, view.openQuotes) }, images)
     }
     val shown = page ?: return Box(modifier.fillMaxWidth())
     val link by rememberUpdatedState(onLink)
@@ -94,7 +94,7 @@ private fun Body(
                 web.settings.textZoom = zoom
                 if (web.tag !== shown) {
                     web.tag = shown
-                    web.showDocument(shown.document, shown.images)
+                    web.showDocument(shown.document, shown.images) { shown.painted.complete(Unit) }
                 }
             },
             onRelease = { web: WebView ->
@@ -107,4 +107,6 @@ private fun Body(
 
 private fun Color.css() = "#%06X".format(toArgb() and 0xFFFFFF)
 
-private const val PREVIEW_AFTER_MS = 300L
+/** Ab so vielen Zeichen dauert das Ganze spürbar. */
+private const val LONG = 200_000
+private const val PAINT_MS = 3_000L

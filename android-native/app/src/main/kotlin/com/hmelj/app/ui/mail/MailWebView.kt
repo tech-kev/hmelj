@@ -40,6 +40,8 @@ class MailWebView(
     original: Boolean = false,
 ) : WebView(if (original) ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar) else context) {
 
+    private var painted: () -> Unit = {}
+
     @Volatile
     private var images = ImagePermission.NONE
 
@@ -74,8 +76,9 @@ class MailWebView(
         showDocument(MailDocument.build(html, style, images, openQuotes), images)
 
     /** Für Tests ohne die Reinigung in [MailDocument], damit jede Schutzlage für sich geprüft ist. */
-    internal fun showDocument(document: String, images: ImagePermission) {
+    internal fun showDocument(document: String, images: ImagePermission, onPainted: () -> Unit = {}) {
         this.images = images
+        painted = onPainted
         // Ohne Basisadresse hat das Dokument keine Herkunft und kann auf nichts zugreifen.
         loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
     }
@@ -109,6 +112,8 @@ class MailWebView(
             val type = if (url.path.orEmpty().endsWith(".svg", ignoreCase = true)) "image/svg+xml" else "image/png"
             return WebResourceResponse(type, null, LateStream { remoteImage(address, allowed) })
         }
+
+        override fun onPageCommitVisible(view: WebView, url: String) = painted()
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             onGone()
