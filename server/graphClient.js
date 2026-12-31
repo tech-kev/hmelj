@@ -127,7 +127,7 @@ function retryAfterMs(res, attempt) {
  *                 (consent revoked, password changed, token revoked). Drop it,
  *                 force one refresh, retry once. A second 401 is real.
  */
-async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, contentType = 'application/json' } = {}) {
+async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, contentType = 'application/json', once = false } = {}) {
   const acc = currentAccount();
   const uKey = currentUser().userKey;
   const url = /^https?:/i.test(path) ? path : BASE() + path;
@@ -154,7 +154,8 @@ async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, c
       throw e;
     }
 
-    if ((res.status === 429 || res.status === 503 || res.status === 504) && attempt < MAX_RETRIES) {
+    // `once`: a 504 leaves open whether it was done, so the caller has to decide.
+    if ((res.status === 429 || res.status === 503 || (res.status === 504 && !once)) && attempt < MAX_RETRIES) {
       const wait = retryAfterMs(res, attempt);
       glog.debug(`${res.status} on ${method} ${path} — retrying in ${wait}ms`);
       await sleep(wait);
@@ -1011,6 +1012,7 @@ export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { onHand
     method: 'POST',
     contentType: 'text/plain',
     body: mime.toString('base64'),
+    once: !!onHandOver,
   });
   const recipients = [...to, ...cc, ...bcc].map((a) => a.address).filter(Boolean);
   glog.debug(`sendMail: ${recipients.length} recipient(s)`);

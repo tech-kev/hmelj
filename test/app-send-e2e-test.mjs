@@ -83,7 +83,9 @@ function tap(server, isSend) {
     Object.assign(copy, { method: req.method, url: req.url, headers: req.headers });
     Object.defineProperty(copy, 'socket', { value: req.socket });
     copy.push(body); copy.push(null);
-    if (f) res.end = () => { (f === 'drop' ? Promise.resolve() : kill()).then(() => req.socket?.destroy()); return res; };
+    // Getan, aber ein Vermittler davor hat aufgegeben.
+    if (f === '504') { const end = res.end.bind(res); res.writeHead = () => res; res.end = () => { res.statusCode = 504; return end('{}'); }; }
+    else if (f) res.end = () => { (f === 'drop' ? Promise.resolve() : kill()).then(() => req.socket?.destroy()); return res; };
     real(copy, res);
   });
 }
@@ -299,6 +301,7 @@ try {
     same([(await ends(m))?.state, times('Ganz normal')], ['sent', 1], 'verschickt');
     for (const [how, what, want] of [
       ['dead', 'die Verbindung reißt, bevor er sie nimmt', ['unclear', 0]], ['drop', 'sie reißt, nachdem er sie genommen hat: an der Kopie in Gesendet erkannt', ['sent', 1]],
+      ...(name === 'graph' ? [['504', 'er nimmt sie, aber die Antwort ist eine 504', ['sent', 1]]] : []),
       ['kill-before', 'Hmelj stirbt, bevor er sie nimmt', ['unclear', 0]], ['kill-after', 'Hmelj stirbt, nachdem er sie genommen hat', ['sent', 1]],
     ]) {
       m = mail(`Fall ${how}`, { identityId: from });

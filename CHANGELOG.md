@@ -9,6 +9,14 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+### What an app asks for without a connection happens exactly once, however often it has to ask: marking, moving, archiving, spam, deleting, snoozing and everything around it, each with its undo. The server remembers what became of every message and where it lies now, also when it was stopped in the middle, and finishes what was left open. For IMAP, Exchange, Microsoft and JMAP. The web app works as before
+
+### A message sent with a key of its own, as the app and the browser's outbox do, is written to disk before the server says yes, and how it ended can be asked for later. If the server stops or the line breaks at the very moment the mail server has the message but has not confirmed it, Hmelj does not send it a second time but says that it does not know, and looks for the copy in Sent where the mail server files that itself. New in the web app: a message from its outbox that cannot be sent for the moment is tried again by the server, as undo-send already did, instead of going back to Drafts at once
+
+### A forwarded attachment no longer has to be on the device: an app can name the message and the file, and the server attaches it, in sent and scheduled messages and in drafts
+
+### The large answers an app reads the mailbox from are compressed when it asks for that, beside the server's main work
+
 ## 1.17.0 — 2026-12-31
 
 ### Security: a prepared message could still load images from the internet although they were switched off, by writing its stylesheet in a way that Hmelj and the browser read differently. Version 1.16.6 had closed some of these ways and opened three new ones. The cleaning no longer depends on reading a stylesheet exactly as a browser does, and the frames a message is shown and printed in now also forbid the browser itself to load anything the image settings do not allow
@@ -24,14 +32,6 @@ set when the release is tagged — entries are never given one in advance.
 ### The connection the Android app keeps open now also carries a silent "this account has changed", in quiet hours and for muted folders too. It says which account, nothing else, and today's app ignores it
 
 ### An app can ask for messages with every remote address left in place but marked, so that it can decide by itself which images may be loaded. Scripts are removed as strictly as before, and what the web app gets is unchanged
-
-### What an app asks for without a connection happens exactly once, however often it has to ask: marking, moving, archiving, spam, deleting, snoozing and everything around it, each with its undo. The server remembers what became of every message and where it lies now, also when it was stopped in the middle, and finishes what was left open. For IMAP, Exchange, Microsoft and JMAP. The web app works as before
-
-### A message sent with a key of its own, as the app and the browser's outbox do, is written to disk before the server says yes, and how it ended can be asked for later. If the server stops or the line breaks at the very moment the mail server has the message but has not confirmed it, Hmelj does not send it a second time but says that it does not know, and looks for the copy in Sent where the mail server files that itself. New in the web app: a message from its outbox that cannot be sent for the moment is tried again by the server, as undo-send already did, instead of going back to Drafts at once
-
-### A forwarded attachment no longer has to be on the device: an app can name the message and the file, and the server attaches it, in sent and scheduled messages and in drafts
-
-### The large answers an app reads the mailbox from are compressed when it asks for that, beside the server's main work
 
 ### Fixed: right after a start, Hmelj read its whole message table for messages that a very old version had stored without sort keys, and stood still meanwhile, for eleven seconds on a slow disk. It now looks for them half a minute later and beside the server, which goes on answering
 
