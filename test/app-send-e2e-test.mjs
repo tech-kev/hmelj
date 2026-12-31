@@ -169,7 +169,7 @@ try {
   console.log('\ngescheitert');
   m = mail('Abgelehnt', { to: 'refused@test.example' });
   await send(m);
-  s = await until(async () => { const x = await status(m); return x.keptIn === 'drafts' && x; });
+  s = await ends(m); // der erste endgültige Zustand nennt schon den richtigen Ort
   ok(s?.state === 'failed' && /unavailable/i.test(s.error) && s.draft.account === acc.id && s.draft.folder === 'Drafts' && imap.server.getMailbox('Drafts').messages.some((x) => x.uid === s.draft.uid), 'mit Grund, und dem Entwurf, in dem sie jetzt liegt', JSON.stringify(s));
   await again();
   same([(await status(m)).state, (await send(m)).send.state, count('Abgelehnt')], ['failed', 'failed', 0], 'auch wer die Meldung verpasst hat, erfährt es');

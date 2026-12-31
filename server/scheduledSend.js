@@ -246,8 +246,10 @@ function newRecord(payload, sendAt, more = {}) {
 
 /* ---------- with a key ---------- */
 
-const idFor = (uKey, sendKey) => idFrom('send', uKey, sendKey);
-const accepting = new Map(); // id → the request that is being looked at
+/** Without the user in it: the files are his already, and stay when he is renamed. */
+const idFor = (sendKey) => idFrom('send', sendKey);
+const accepting = new Map(); // user/id → the request that is being looked at
+const leaving = new Set(); // failed, being put into Drafts
 
 /**
  * One request per key at a time. The second of two that arrive together waits
@@ -255,7 +257,7 @@ const accepting = new Map(); // id → the request that is being looked at
  * was refused has queued nothing, so the second is looked at afresh.
  */
 export async function oneAtATime(uKey, sendKey, fn) {
-  const id = idFor(uKey, sendKey);
+  const id = `${uKey}/${idFor(sendKey)}`;
   while (accepting.has(id)) await accepting.get(id);
   const mine = Promise.resolve().then(fn);
   const settled = mine.then(() => {}, () => {});
@@ -266,7 +268,7 @@ export async function oneAtATime(uKey, sendKey, fn) {
 /** schedule() for a message with a key: on disk for good when this returns. The
  *  one file that is created here IS the acceptance — nothing else to keep in step. */
 export async function accept(uKey, payload, sendAt, sendKey) {
-  const rec = newRecord(payload, sendAt, { id: idFor(uKey, sendKey), sendKey });
+  const rec = newRecord(payload, sendAt, { id: idFor(sendKey), sendKey });
   await writeDurably(fileFor(uKey, rec.id), JSON.stringify(rec));
   noteBrief(uKey, rec);
   return queued(rec);
@@ -278,8 +280,8 @@ export async function accept(uKey, payload, sendAt, sendKey) {
  * one finds the other.
  */
 export async function statusOf(uKey, sendKey) {
-  const id = idFor(uKey, sendKey);
-  const waiting = briefOf(uKey, id);
+  const id = idFor(sendKey);
+  const waiting = briefOf(uKey, id), away = leaving.has(id);
   const result = await results.read(uKey, id);
   if (result) {
     const { ownerKey, accountId, ...told } = result;
@@ -288,7 +290,8 @@ export async function statusOf(uKey, sendKey) {
   if (!waiting) return null;
   const { state, sendAt, attempts, lastError, messageId, undo } = waiting;
   const about = { sendKey, id, messageId, scheduled: !undo };
-  if (state === 'failed') return { ...about, state, error: lastError, keptIn: 'scheduled' };
+  // On its way to Drafts (giveUp): where it ends up is not known yet.
+  if (state === 'failed' && !away) return { ...about, state, error: lastError, keptIn: 'scheduled' };
   if (state === 'unresolved') return { ...about, state: 'unclear', error: lastError };
   if (state === 'cancelled') return { sendKey, state };
   return { ...about, state: state === 'sending' ? 'sending' : 'accepted', sendAt, attempts, error: lastError };
@@ -297,7 +300,7 @@ export async function statusOf(uKey, sendKey) {
 /** The same for an app that asks: a request still being looked at is waited for,
  *  so "unknown" means that nothing is on its way in here either. */
 export async function askedFor(uKey, sendKey) {
-  await accepting.get(idFor(uKey, sendKey));
+  await accepting.get(`${uKey}/${idFor(sendKey)}`);
   return await statusOf(uKey, sendKey) || { sendKey, state: 'unknown' };
 }
 
@@ -610,6 +613,7 @@ async function giveUp(uKey, user, rec, e, permanent) {
   hooks.releaseDraft?.(claim);
   let inDrafts = false;
   if (rec.payload.undo && hooks.saveFailedDraft) {
+    leaving.add(rec.id);
     try {
       const draft = await runAsUser(user, () => hooks.saveFailedDraft(rec.payload));
       inDrafts = true;
@@ -617,7 +621,7 @@ async function giveUp(uKey, user, rec, e, permanent) {
       removeRecord(uKey, rec.id);
     } catch (e2) {
       sslog.error('Also failed to save the abandoned message as a draft:', e2.message);
-    }
+    } finally { leaving.delete(rec.id); }
   }
   userLog.record(uKey, {
     level: 'error',
@@ -668,6 +672,7 @@ async function lookIntoSent(uKey, user, id) {
     if (!there || !readRecord(uKey, id)?.unresolved) continue;
     const { acc, ownerUser } = runAsUser(user, () => resolveIdentityAndAccount(rec.payload));
     const sent = { accountId: acc.id, ownerKey: userKey(ownerUser.username) };
+    writeRecord(uKey, { ...rec, state: 'sending', unresolved: false }); // nobody sends it again meanwhile
     await keepResult(uKey, rec, sent);
     return finish(uKey, user, rec, sent);
   }
@@ -680,19 +685,27 @@ async function lookIntoSent(uKey, user, id) {
 async function resolveInterrupted() {
   for (const { user, uKey } of queues()) {
     for (const rec of allRecords(uKey)) {
-      const result = await results.read(uKey, rec.id);
-      if (result?.state === 'sent') await finish(uKey, user, rec, result);
-      else if (result || rec.state === 'cancelled') {
-        if (!result) await results.writeDone(uKey, rec.id, { state: 'cancelled', at: Date.now() });
-        removeRecord(uKey, rec.id);
-      } else if (rec.unresolved) lookIntoSent(uKey, user, rec.id).catch(() => {});
-      // The marker counts for a 'pending' one too: after a power cut it can be on
-      // disk while the state that was written before it is not.
-      else if (wasHanded(uKey, rec.id) || (rec.state === 'sending' && !rec.marks)) {
-        unclear(uKey, user, rec, 'Hmelj restarted while this message was being sent.');
-      } else if (rec.state === 'sending') writeRecord(uKey, { ...rec, state: 'pending' });
+      try { await resolveOne(uKey, user, rec); }
+      catch (e) { sslog.error(`Could not resolve what a restart interrupted (${rec.id}):`, e.stack || e.message); }
     }
   }
+}
+
+async function resolveOne(uKey, user, rec) {
+  const result = await results.read(uKey, rec.id);
+  if (result?.state === 'sent') {
+    // Not waited for: the record goes at once, only marking the original takes long.
+    finish(uKey, user, rec, result).catch((e) => sslog.warn('After sending:', e.message));
+  } else if (result || rec.state === 'cancelled') {
+    if (!result) await results.writeDone(uKey, rec.id, { state: 'cancelled', at: Date.now() });
+    removeRecord(uKey, rec.id);
+  } else if (rec.unresolved) {
+    lookIntoSent(uKey, user, rec.id).catch(() => {});
+  } else if (wasHanded(uKey, rec.id) || (rec.state === 'sending' && !rec.marks)) {
+    // The marker counts for a 'pending' one too: after a power cut it can be on
+    // disk while the state that was written before it is not.
+    unclear(uKey, user, rec, 'Hmelj restarted while this message was being sent.');
+  } else if (rec.state === 'sending') writeRecord(uKey, { ...rec, state: 'pending' });
 }
 
 /** Only these are the runner's: a failed or interrupted one waits for a person,
@@ -753,9 +766,7 @@ export function start() {
   if (started) return;
   started = true;
   busy = true; // the runner waits until it is known what the last one left behind
-  resolveInterrupted()
-    .catch((e) => sslog.error('Could not resolve what a restart interrupted:', e.stack || e.message))
-    .finally(() => { busy = false; if (started) loop(); });
+  resolveInterrupted().finally(() => { busy = false; if (started) loop(); });
   sslog.info('Scheduled sending started');
 }
 
