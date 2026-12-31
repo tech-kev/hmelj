@@ -315,7 +315,7 @@ export function startMockGraph(port = 3077) {
       state.sent.push(mime);
       // Graph saves the Sent Items copy itself — that is why smtpClient.js's
       // Graph path does no separate append.
-      addMessage(sentId, { subject: /^subject:\s*(.*)$/im.exec(mime)?.[1]?.trim() || '', isRead: true, bodyText: mime });
+      addMessage(sentId, { subject: /^subject:\s*(.*)$/im.exec(mime)?.[1]?.trim() || '', isRead: true, bodyText: mime, internetMessageId: /^message-id:\s*(.*)$/im.exec(mime)?.[1]?.trim() });
       return { status: 202, body: null };
     }
 
