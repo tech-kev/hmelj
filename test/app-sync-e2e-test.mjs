@@ -187,7 +187,7 @@ try {
   ok(!/hmelj-remote:(?!https?:\/\/)/.test(h), 'hinter jedem Kennzeichen steht eine Adresse im Netz', h.match(/hmelj-remote:.{20}/)?.[0]);
   ok(!/<script|onload|onerror|javascript:|@import/i.test(h), 'gegen Skripte so streng wie immer', h.match(/<script|onload|onerror|javascript:|@import/i)?.[0]);
   ok(h.includes('src="cid:bild@x"') && !h.includes('/api/message/'), 'eingebettete Bilder behalten ihre Kennung');
-  ok(/<img[^>]*class="logo"/.test(h) && /<img[^>]*alt="Logo"/.test(h) && h.includes('data:image/png;base64,AAAA'), 'Klasse, Text und eingebettete Daten bleiben');
+  ok(/<img[^>]*class="logo"/.test(h) && /<img[^>]*alt="Logo"/.test(h) && h.includes('url("data:image/png\\00003b base64,AAAA")'), 'Klasse, Text und eingebettete Daten bleiben');
   ok(h.includes('url("hmelj-remote:https://img.example/q?x=/")'), 'ein Schrägstrich am Ende beendet keine Zeichenkette');
   ok(neutral.blockedRemote > 8 && neutral.messageId === '<' + n + '@test.local>', 'gezählt, mit Message-ID', `${neutral.blockedRemote} ${neutral.messageId}`);
   same(phone.in('INBOX').find((m) => m.uid === html).messageId, neutral.messageId.slice(1, -1), 'die ist dieselbe wie in der Zeile, dort ohne Klammern');
