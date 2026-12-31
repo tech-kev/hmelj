@@ -2,28 +2,37 @@ package com.hmelj.app.data.storage
 
 import android.content.Context
 import java.io.File
+import kotlin.concurrent.thread
 
 /**
- * Löscht alles, was die App auf dem Handy abgelegt hat. Der Wunsch steht vorher als Datei da:
- * Wird die App mittendrin beendet, holt der nächste Start den Rest nach, bevor irgendetwas
- * die Daten öffnet.
+ * Löscht alles, was die App auf dem Handy abgelegt hat, und zwar immer in einem neuen Prozess,
+ * bevor dort irgendetwas läuft: Im alten schreiben Abgleich und Ladevorgänge noch, eine Antwort
+ * könnte Sitzung oder Anhänge gleich wieder anlegen. Der Wunsch steht als Datei da und übersteht
+ * deshalb auch einen Abbruch.
  */
 object LocalData {
     fun requestDeletion(context: Context) {
         marker(context).writeText("")
     }
 
+    /** Beim Start der App, vor allem anderen. Schnell, weil es erst nur umbenennt. */
     fun finishDeletion(context: Context) {
-        if (marker(context).exists()) delete(context)
-    }
-
-    fun delete(context: Context) {
-        for (file in context.dataDir.listFiles().orEmpty()) if (file.name !in KEPT) file.deleteRecursively()
-        context.externalCacheDir?.deleteRecursively()
-        marker(context).delete()
+        if (marker(context).exists()) {
+            for (file in context.dataDir.listFiles().orEmpty()) {
+                if (file.name in KEPT) continue
+                if (!file.renameTo(File(context.noBackupFilesDir, "$DISCARDED${file.name}-${System.nanoTime()}"))) file.deleteRecursively()
+            }
+            context.externalCacheDir?.deleteRecursively()
+            marker(context).delete()
+        }
+        val discarded = context.noBackupFilesDir.listFiles { file -> file.name.startsWith(DISCARDED) }.orEmpty()
+        // Zehntausende Anhänge zu löschen, dauert. Bricht es ab, macht der nächste Start weiter.
+        if (discarded.isNotEmpty()) thread(name = "aufräumen") { discarded.forEach { it.deleteRecursively() } }
     }
 
     private fun marker(context: Context) = File(context.noBackupFilesDir, "abmelden")
+
+    private const val DISCARDED = "weg-"
 
     /** Nichts davon enthält Mails oder Zugangsdaten: Aufträge von WorkManager, übersetzter Programmcode, Bibliotheken. */
     private val KEPT = setOf("no_backup", "code_cache", "lib")

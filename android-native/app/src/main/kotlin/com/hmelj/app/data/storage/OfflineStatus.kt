@@ -5,7 +5,6 @@ import androidx.room.useReaderConnection
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.OfflineScope
-import com.hmelj.app.sync.MAX_BODY_ATTEMPTS
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -20,7 +19,7 @@ data class AccountProgress(val account: AccountEntity, val stored: Int, val tota
 
 data class OfflineStatus(
     val accounts: List<AccountProgress>,
-    /** Texte, die noch fehlen und sich laden lassen. */
+    /** Texte, die noch fehlen und sich laden lassen. Was der Server gerade nicht lesen kann, zählt erst zum nächsten Versuch wieder. */
     val missing: Int,
     val usedBytes: Long,
     /** Schätzung, was noch dazukommt. */
@@ -44,7 +43,7 @@ class OfflineStatusReader(private val db: HmeljDatabase, private val files: File
     fun observe(): Flow<OfflineStatus> = db.invalidationTracker.createFlow("mail", "account", "attachment").conflate()
         .map { read() }
         .distinctUntilChanged()
-        // Beim Laden ändert sich alles mehrmals je Sekunde.
+        // Beim Laden ändert sich alles mehrmals je Sekunde, und bei sehr vielen Mails kostet jedes Zählen spürbar Strom.
         .onEach { delay(REFRESH_MS) }
         .flowOn(Dispatchers.IO)
 
@@ -64,7 +63,7 @@ class OfflineStatusReader(private val db: HmeljDatabase, private val files: File
                         // Geschätzt: Der Text liegt gepackt da, dazu die Suche. Von großen Mails ist das meiste Anhang.
                         "(SELECT COALESCE(SUM(MIN(size * 35 / 100, $LARGEST_TEXT) + $PER_MAIL), 0) FROM mail WHERE bodyState = 0 AND $here), " +
                         "(SELECT COALESCE(SUM(MAX(size * 74 / 100 - $LARGEST_TEXT, 0)), 0) FROM mail WHERE bodyState = 0 AND attachmentCount > 0 AND $here AND date >= ?), " +
-                        "(SELECT COUNT(*) FROM mail WHERE bodyState = 2 AND bodyAttempts >= $MAX_BODY_ATTEMPTS AND $here)",
+                        "(SELECT COUNT(*) FROM mail WHERE bodyState = 2 AND bodyRetryAt > ${now()} AND $here)",
                     List(6) { listOf(account.id, since) }.flatten() + List(3) { listOf(account.id, since) }.flatten().let { it.take(4) + recent + it.drop(4) },
                 )
             }
@@ -93,7 +92,7 @@ class OfflineStatusReader(private val db: HmeljDatabase, private val files: File
     }
 
     private companion object {
-        const val REFRESH_MS = 1_000L
+        const val REFRESH_MS = 3_000L
         const val LARGEST_TEXT = 100_000
         const val PER_MAIL = 2_000
     }

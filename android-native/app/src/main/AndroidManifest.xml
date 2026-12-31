@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Alle Mails laden, als vom Nutzer gestartete Datenübertragung (DownloadJobService). -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <!-- Damit das Laden und die Benachrichtigungen nach einem Neustart des Handys weitergehen. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Um für SSO ausdrücklich einen Browser zu wählen. -->
     <queries>

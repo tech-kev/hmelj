@@ -28,7 +28,8 @@ interface AccountDao {
     @Query("SELECT * FROM account_sync WHERE accountId = :accountId")
     suspend fun sync(accountId: String): AccountSyncEntity?
 
-    @Query("SELECT * FROM account_sync")
+    /** Nur der gezeigten Konten: Abgeschaltete gleicht niemand mehr ab. */
+    @Query("SELECT s.* FROM account_sync s JOIN account a ON a.id = s.accountId WHERE a.disabled = 0")
     fun observeSync(): Flow<List<AccountSyncEntity>>
 
     @Query("SELECT * FROM account WHERE disabled = 0 ORDER BY position, id")
@@ -59,7 +60,8 @@ interface AccountDao {
 
 @Dao
 interface FolderDao {
-    @Query("SELECT * FROM folder ORDER BY accountId, sortRank, path")
+    /** Nur der gezeigten Konten. */
+    @Query("SELECT f.* FROM folder f JOIN account a ON a.id = f.accountId WHERE a.disabled = 0 ORDER BY f.accountId, f.sortRank, f.path")
     fun observeAll(): Flow<List<FolderEntity>>
 
     @Query("SELECT * FROM folder WHERE accountId = :accountId")
@@ -94,6 +96,12 @@ interface MailDao {
 
     @Query("SELECT * FROM mail WHERE id = :id")
     fun observe(id: Long): Flow<MailEntity?>
+
+    @Query("SELECT id FROM mail WHERE accountId = :accountId LIMIT :limit")
+    suspend fun someOf(accountId: String, limit: Int): List<Long>
+
+    @Query("DELETE FROM mail WHERE id IN (:ids)")
+    suspend fun deleteAll(ids: List<Long>)
 
     @Query("SELECT id, bodyState, orphanedAt, size FROM mail WHERE accountId = :accountId AND messageId = :messageId ORDER BY id")
     suspend fun byMessageId(accountId: String, messageId: String): List<KnownMail>
@@ -142,7 +150,7 @@ interface MailDao {
 
     @Query(
         "DELETE FROM mail_address WHERE mailId = :mailId AND uid IS NULL AND NOT EXISTS (SELECT 1 FROM mail_address a " +
-            "JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND a.uid IS NOT NULL AND f.role = 'all')",
+            "JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND a.uid IS NOT NULL AND f.specialUse = '\\All')",
     )
     suspend fun deleteLabelsWithoutAll(mailId: Long)
 
@@ -163,18 +171,41 @@ interface MailDao {
     @Query("SELECT * FROM attachment WHERE mailId = :mailId AND inline = 0 ORDER BY position")
     fun observeAttachments(mailId: Long): Flow<List<AttachmentEntity>>
 
-    /** Der Text ließ sich nicht laden. Bis zum nächsten Durchgang ist die Mail übersprungen. */
-    @Query("UPDATE mail SET bodyState = 2, bodyAttempts = bodyAttempts + 1 WHERE id IN (:ids)")
-    suspend fun bodiesFailed(ids: List<Long>)
+    /** Der Server kann genau diese Mails nicht lesen: zweimal nach zehn Minuten noch einmal, dann täglich. */
+    @Query(
+        "UPDATE mail SET bodyState = 2, bodyAttempts = bodyAttempts + 1, bodyRetryAt = :now + CASE WHEN bodyAttempts < 2 THEN 600000 ELSE 86400000 END " +
+            "WHERE id IN (:ids) AND bodyState != 1",
+    )
+    suspend fun bodiesFailed(ids: List<Long>, now: Long)
 
-    @Query("UPDATE mail SET bodyState = 0 WHERE bodyState = 2 AND bodyAttempts < :maxAttempts")
-    suspend fun retryFailedBodies(maxAttempts: Int)
+    /** Erst nach dem nächsten Abgleich wieder, ohne es als Versuch zu zählen. */
+    @Query("UPDATE mail SET bodyState = 2, bodyRetryAt = :until WHERE id IN (:ids) AND bodyState != 1")
+    suspend fun postponeBodies(ids: List<Long>, until: Long)
+
+    @Query("UPDATE mail SET bodyState = 0 WHERE bodyState = 2 AND bodyRetryAt <= :now")
+    suspend fun retryFailedBodies(now: Long)
+
+    /** Alles, was sich nicht laden ließ, sofort noch einmal: Der Nutzer will es, oder der Server ist ein anderer. */
+    @Transaction
+    suspend fun retryEverything() {
+        forgetBodyFailures()
+        forgetFileFailures()
+    }
+
+    @Query("UPDATE mail SET bodyState = 0, bodyAttempts = 0 WHERE bodyState = 2")
+    suspend fun forgetBodyFailures()
+
+    @Query("UPDATE attachment SET attempts = 0, retryAt = 0 WHERE retryAt > 0")
+    suspend fun forgetFileFailures()
 
     @Query("SELECT COUNT(*) FROM mail WHERE id IN (:ids) AND bodyState = 0")
     suspend fun stillMissing(ids: List<Long>): Int
 
     @Query("SELECT date FROM mail WHERE accountId = :accountId AND orphanedAt IS NULL ORDER BY date DESC LIMIT 1 OFFSET :offset")
     suspend fun dateOfNumber(accountId: String, offset: Int): Long?
+
+    @Query("SELECT id FROM mail WHERE bodyState = 1 AND accountId = :accountId AND orphanedAt IS NULL ORDER BY date LIMIT 1")
+    suspend fun oldestStored(accountId: String): Long?
 
     /** Texte vor [before], für einen kleineren Umfang. */
     @Query("SELECT id FROM mail WHERE bodyState = 1 AND accountId = :accountId AND date < :before ORDER BY date LIMIT :limit")
@@ -195,11 +226,18 @@ interface MailDao {
     @Query("SELECT * FROM attachment WHERE mailId = :mailId AND position = :position")
     suspend fun attachment(mailId: Long, position: Int): AttachmentEntity?
 
-    @Query("UPDATE attachment SET storedPath = :path, attempts = 0 WHERE mailId = :mailId AND position = :position")
+    @Query("UPDATE attachment SET storedPath = :path, attempts = 0, retryAt = 0 WHERE mailId = :mailId AND position = :position")
     suspend fun attachmentStored(mailId: Long, position: Int, path: String?)
 
-    @Query("UPDATE attachment SET attempts = attempts + 1 WHERE mailId = :mailId AND position = :position")
-    suspend fun attachmentFailed(mailId: Long, position: Int)
+    /** Wie [bodiesFailed]. */
+    @Query(
+        "UPDATE attachment SET attempts = attempts + 1, retryAt = :now + CASE WHEN attempts < 2 THEN 600000 ELSE 86400000 END " +
+            "WHERE mailId = :mailId AND position = :position",
+    )
+    suspend fun attachmentFailed(mailId: Long, position: Int, now: Long)
+
+    @Query("SELECT name FROM attachment WHERE mailId = :mailId AND inline = 0 ORDER BY position")
+    suspend fun fileNames(mailId: Long): List<String>
 
     @Query("SELECT * FROM attachment WHERE mailId = :mailId AND contentId = :contentId ORDER BY storedPath IS NULL LIMIT 1")
     suspend fun inlineImage(mailId: Long, contentId: String): AttachmentEntity?
@@ -296,7 +334,20 @@ abstract class OutboxDao {
 
     /** Nach einem Abgleich: Die Mails können inzwischen woanders liegen. */
     @Transaction
-    open suspend fun refreshOverlays() = overlaidMails().forEach { refreshOverlay(it) }
+    open suspend fun refreshOverlays() {
+        failWithoutFolder()
+        overlaidMails().forEach { refreshOverlay(it) }
+    }
+
+    /** Den Zielordner hat inzwischen jemand gelöscht. */
+    @Query(
+        "UPDATE outbox SET state = 'failed', error = '${OutboxError.FOLDER_GONE}' WHERE state = 'waiting' AND id IN " +
+            "(SELECT outboxId FROM outbox_target WHERE toFolderId IS NOT NULL AND toFolderId NOT IN (SELECT id FROM folder))",
+    )
+    protected abstract suspend fun failWithoutFolder()
+
+    @Query("SELECT id FROM folder WHERE id IN (:ids)")
+    protected abstract suspend fun existing(ids: List<Long>): List<Long>
 
     @Query("SELECT t.* FROM outbox_target t JOIN outbox o ON o.id = t.outboxId WHERE t.mailId = :mailId AND o.state != 'failed' ORDER BY o.id")
     protected abstract suspend fun openTargets(mailId: Long): List<OutboxTargetEntity>
@@ -325,6 +376,7 @@ abstract class OutboxDao {
             if (target.toFolderId != null) places[target.toFolderId] = true
         }
         insertOverlay(OverlayEntity(mailId, open.mapNotNull { it.seen }.lastOrNull(), open.mapNotNull { it.flagged }.lastOrNull()))
-        insertOverlayPlaces(places.map { (folderId, shown) -> OverlayPlaceEntity(folderId, mailId, shown) })
+        // Ein Ordner aus einer älteren Aktion kann inzwischen gelöscht sein.
+        insertOverlayPlaces(existing(places.keys.toList()).map { OverlayPlaceEntity(it, mailId, places.getValue(it)) })
     }
 }

@@ -1,12 +1,15 @@
 package com.hmelj.app
 
 import android.content.Context
+import androidx.room.useWriterConnection
 import androidx.test.core.app.ApplicationProvider
 import com.hmelj.app.FakeServer.Row
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.OfflineScope
+import com.hmelj.app.data.db.SearchIndex
+import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
@@ -18,6 +21,8 @@ import com.hmelj.app.sync.LoadOutcome
 import com.hmelj.app.sync.SyncOutcome
 import java.io.File
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
@@ -25,6 +30,7 @@ import mockwebserver3.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -44,6 +50,7 @@ class ContentLoaderTest {
     private var free = Long.MAX_VALUE
     private var wifi = true
     private var wantsAll = true
+    private var clock = NOW
 
     @Before
     fun setUp() = runBlocking {
@@ -65,11 +72,11 @@ class ContentLoaderTest {
         server.web.close()
     }
 
-    private fun loader() = ContentLoader(db, mails, files, { client }, { wifi }, { wantsAll }, { free }, { NOW })
+    private fun loader() = ContentLoader(db, mails, files, { client }, { wifi }, { wantsAll }, { free }, { clock })
 
     private suspend fun idOf(messageId: String) = db.mails().byMessageId("K", messageId).single().id
 
-    private suspend fun status() = OfflineStatusReader(db, files) { NOW }.read()
+    private suspend fun status() = OfflineStatusReader(db, files) { clock }.read()
 
     @Test
     fun `Posteingang zuerst, Papierkorb zuletzt, jeweils neueste zuerst`() = runBlocking {
@@ -129,6 +136,119 @@ class ContentLoaderTest {
     }
 
     @Test
+    fun `Ein Ausfall des Mailservers kostet keinen Versuch, auch nicht nach Stunden`() = runBlocking {
+        for (loadedBefore in listOf(false, true)) {
+            if (loadedBefore) loader().loadNow(idOf("in1"))
+            server.mailServerDown = true
+            repeat(8) {
+                assertEquals(LoadOutcome.OFFLINE, loader().loadAll())
+                clock += 30 * 60_000
+            }
+            assertEquals(if (loadedBefore) 6 else 7, status().missing)
+            server.mailServerDown = false
+        }
+        // Danach geht es sofort weiter, nicht erst nach einer Wartezeit.
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(7, status().stored)
+    }
+
+    @Test
+    fun `Eine unlesbare Mail hält nichts auf und kommt später wieder dran`() = runBlocking {
+        server.unreadable += "INBOX" to 1
+        server.unreadable += "Trash" to 1
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(5, status().stored)
+        assertEquals(0, status().missing)
+        server.bodies.clear()
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertTrue(server.bodies.isEmpty())
+        // Zweimal nach Minuten, danach täglich, ohne Ende.
+        for (pause in listOf(11.minutes, 11.minutes, 25.hours, 25.hours, 25.hours, 25.hours)) {
+            clock += pause.inWholeMilliseconds
+            assertEquals(LoadOutcome.DONE, loader().loadAll())
+        }
+        assertEquals(6, server.bodies.count { it == "INBOX" to 1 })
+        server.unreadable.clear()
+        clock += 25.hours.inWholeMilliseconds
+        loader().loadAll()
+        assertEquals(7, status().stored)
+    }
+
+    @Test
+    fun `Nach einer unbemerkten Neunummerierung steht nie ein fremder Text unter einer Mail`() = runBlocking {
+        for (known in listOf(true, false)) {
+            db.useWriterConnection { it.usePrepared("UPDATE folder SET uidValidity = " + (if (known) "'1'" else "NULL")) { row -> row.step() } }
+            mails.removeBodies("K", Long.MAX_VALUE)
+            // Aus 1, 2, 3 wird 3, 2, 1: Jede Nummer gibt es noch, zwei gehören anderen Mails.
+            server.renumber("INBOX") { 4 - it }
+            assertEquals(LoadOutcome.STALE, loader().loadAll())
+            assertNull(mails.body(idOf("in1")).first())
+            assertNull(mails.body(idOf("in3")).first())
+            assertEquals(SyncOutcome.DONE, AccountSync(db, { client }, now = { clock }).sync("K"))
+            clock += 5.minutes.inWholeMilliseconds
+            assertEquals(LoadOutcome.DONE, loader().loadAll())
+            for (id in listOf("in1", "in3")) {
+                val uid = server.mails.values.single { it.messageId == id }.uid
+                assertEquals("<p>Text INBOX $uid</p>", mails.body(idOf(id)).first())
+            }
+            // Für die zweite Runde wieder ein Stand, den die App kennt.
+            assertEquals(7, status().stored)
+        }
+    }
+
+    @Test
+    fun `Ohne Server verbraucht kein Anhang seine Versuche`() = runBlocking {
+        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":12}]""")
+        attach("Archiv", 2, """[{"index":0,"filename":"b.pdf","contentType":"application/pdf","size":12}]""")
+        server.fault = { if ("attachment" in server.requests.last()) FakeServer.CUT_OFF else null }
+        // Der Server ist da, nur diese Dateien nicht: aufgeschoben, eine nach der anderen.
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(1, db.mails().attachment(idOf("a1"), 0)!!.attempts)
+        db.mails().retryEverything()
+        server.fault = { FakeServer.CUT_OFF }
+        repeat(10) { loader().loadRecent() }
+        assertEquals(0, db.mails().attachment(idOf("a1"), 0)!!.attempts)
+        server.fault = { null }
+        loader().loadRecent()
+        assertNotNull(db.mails().attachment(idOf("a1"), 0)!!.storedPath)
+        assertNotNull(db.mails().attachment(idOf("a2"), 0)!!.storedPath)
+    }
+
+    @Test
+    fun `Ein Anhang aus einer anderen Mail wird nicht gespeichert`() = runBlocking {
+        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":99}]""")
+        val id = idOf("a1")
+        loader().loadNow(id)
+        // Größe passt nicht, aber die Mail ist dieselbe: Mancher Mailserver nennt die Größe nur ungefähr.
+        assertEquals(LoadOutcome.DONE, loader().loadAttachment(id, 0))
+        db.mails().attachmentStored(id, 0, null)
+        server.renumber("Archiv") { 4 - it }
+        assertEquals(LoadOutcome.STALE, loader().loadAttachment(id, 0))
+        assertNull(db.mails().attachment(id, 0)!!.storedPath)
+    }
+
+    @Test
+    fun `Ein volles Handy beendet das Laden, nicht die App`() = runBlocking {
+        limitSpace(db)
+        server.padding = (1..60_000).joinToString(" ") { "$it" }
+        assertEquals(LoadOutcome.FULL, loader().loadAll())
+        assertEquals(LoadOutcome.FULL, loader().loadRecent())
+        assertEquals(7, status().total)
+    }
+
+    @Test
+    fun `Namen von Anhängen findet die Suche, sobald der Text da ist`() = runBlocking {
+        attach("Archiv", 1, """[{"index":0,"filename":"Mietvertrag.pdf","contentType":"application/pdf","size":12}]""")
+        loader().loadAll()
+        suspend fun found() = mails.searchPage(SearchSpec(SearchIndex.terms("mietvertrag")), null, 10).map { it.subject }
+        assertEquals(listOf("Archiv 1"), found())
+        // Ein neuer Betreff trägt die Zeile neu ein, die Namen bleiben.
+        server.put(Row("Archiv", 1, "a1", "Anders", date = NOW - 20.days.inWholeMilliseconds + 1))
+        AccountSync(db, { client }, now = { NOW }).sync("K")
+        assertEquals(listOf("Anders"), found())
+    }
+
+    @Test
     fun `Umfang je Konto`() = runBlocking {
         db.accounts().setOfflineScope("K", OfflineScope.YEAR)
         assertEquals(4, status().total)
@@ -152,7 +272,7 @@ class ContentLoaderTest {
 
     @Test
     fun `Junge Anhänge von selbst, alte beim Antippen`() = runBlocking {
-        val pdf = """[{"index":2,"filename":"a.pdf","contentType":"application/pdf","size":9}]"""
+        val pdf = """[{"index":2,"filename":"a.pdf","contentType":"application/pdf","size":12}]"""
         attach("INBOX", 1, pdf)
         attach("Archiv", 1, pdf)
         assertEquals(LoadOutcome.DONE, loader().loadAll())
@@ -169,7 +289,7 @@ class ContentLoaderTest {
 
     @Test
     fun `Ein abgebrochener Anhang hinterlässt keine halbe Datei`() = runBlocking {
-        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":9}]""")
+        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":12}]""")
         val id = idOf("a1")
         assertEquals(LoadOutcome.DONE, loader().loadNow(id))
         server.fault = { FakeServer.CUT_OFF }
@@ -182,4 +302,11 @@ class ContentLoaderTest {
     private companion object {
         const val NOW = 1_800_000_000_000L
     }
+}
+
+/** Ab jetzt ist kein Platz mehr für eine einzige neue Seite. */
+suspend fun limitSpace(db: HmeljDatabase) = db.useWriterConnection { connection ->
+    val pages = connection.usePrepared("PRAGMA page_count") { it.step(); it.getLong(0) }
+    connection.usePrepared("PRAGMA max_page_count = $pages") { it.step() }
+    Unit
 }

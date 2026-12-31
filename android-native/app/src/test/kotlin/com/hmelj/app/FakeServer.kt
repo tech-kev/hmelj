@@ -24,9 +24,9 @@ import mockwebserver3.SocketEffect
  * ein Protokoll mit fortlaufenden Nummern, dazu der heutige Stand jeder Zeile.
  */
 class FakeServer : Dispatcher() {
-    data class Row(val folder: String, val uid: Int, val messageId: String, val subject: String, val seen: Boolean = true, val date: Long = uid.toLong(), val labels: List<String>? = null, val flagged: Boolean = false)
+    data class Row(val folder: String, val uid: Int, val messageId: String?, val subject: String, val seen: Boolean = true, val date: Long = uid.toLong(), val labels: List<String>? = null, val flagged: Boolean = false, val size: Int = 100)
 
-    class Folder(var rows: String = "complete", val specialUse: String? = null, val order: Int)
+    class Folder(var rows: String = "complete", val specialUse: String? = null, val order: Int, var uidv: Int = 1)
 
     private sealed interface Entry {
         data class Mail(val folder: String, val uid: Int) : Entry
@@ -50,6 +50,16 @@ class FakeServer : Dispatcher() {
     val bodies: MutableList<Pair<String, Int>> = Collections.synchronizedList(ArrayList())
     val files: MutableList<List<String>> = Collections.synchronizedList(ArrayList())
     val attachments = HashMap<Pair<String, Int>, JsonArray>()
+
+    /** hmelj ist da, aber sein Mailserver nicht: Jede gefragte Mail steht unter `failed`, wie beim echten Server. */
+    var mailServerDown = false
+
+    /** Mails, an denen der Server scheitert. */
+    val unreadable = HashSet<Pair<String, Int>>()
+    var subjectRules = "[]"
+
+    /** Macht jeden Text länger. */
+    var padding = ""
 
     /** Was statt der Antwort Nummer n geschieht. Die Anfrage kam an, die App erfährt nur nichts davon. */
     var fault: (request: Int) -> MockResponse? = { null }
@@ -91,7 +101,9 @@ class FakeServer : Dispatcher() {
     fun renumber(folder: String, number: (Int) -> Int) {
         val rows = mails.values.filter { it.folder == folder }
         rows.forEach { mails -= folder to it.uid }
+        folders.getValue(folder).uidv++
         log += Entry.Reset(folder)
+        log += Entry.Changed(folder)
         rows.forEach { put(it.copy(uid = number(it.uid))) }
     }
 
@@ -122,6 +134,7 @@ class FakeServer : Dispatcher() {
 
     private fun answer(path: String, request: RecordedRequest): MockResponse {
         if (path == "/api/accounts") return json(JsonArray(accounts.map { buildJsonObject { put("id", it); put("label", it); put("email", "$it@post.example") } }))
+        if (path == "/api/subject-rules") return json(ServerJson.parseToJsonElement(subjectRules))
         if (path == "/api/settings") return json(ServerJson.parseToJsonElement(settings))
         if (request.url.queryParameter("account") !in accounts) return json(ServerJson.parseToJsonElement("""{"error":"x","code":"account-gone"}"""), 404)
         val limit = (request.url.queryParameter("limit") ?: "500").toInt()
@@ -143,16 +156,23 @@ class FakeServer : Dispatcher() {
         // Ohne diese Angabe käme die Fassung mit der Bilder-Regel des Benutzers, die darf nie gespeichert werden.
         if (body["neutral"]?.jsonPrimitive?.content != "true") return json(ServerJson.parseToJsonElement("{}"), 400)
         val wanted = body.getValue("uids").jsonArray.map { it.jsonPrimitive.int }
+        val uidv = body["uidv"]?.jsonPrimitive?.contentOrNull
+        if (uidv != null && uidv != "${folders[parts[2]]?.uidv}") return json(ServerJson.parseToJsonElement("""{"error":"renumbered"}"""), 409)
         bodies += wanted.map { parts[2] to it }
-        val (here, gone) = wanted.partition { (parts[2] to it) in mails }
+        val (known, gone) = wanted.partition { (parts[2] to it) in mails }
+        val (failed, here) = known.partition { mailServerDown || (parts[2] to it) in unreadable }
         return json(buildJsonObject {
             put("messages", JsonArray(here.map { uid ->
                 buildJsonObject {
-                    put("uid", uid); put("html", "<p>Text ${parts[2]} $uid</p>"); put("text", "Text $uid")
+                    put("uid", uid); put("messageId", mails.getValue(parts[2] to uid).messageId?.let { "<$it>" })
+                    put("date", java.time.Instant.ofEpochMilli(mails.getValue(parts[2] to uid).date).toString())
+                    put("from", ServerJson.parseToJsonElement("""[{"address":"nora@post.example"}]"""))
+                    put("html", "<p>Text ${parts[2]} $uid</p>$padding"); put("text", "Text $uid")
                     put("attachments", attachments[parts[2] to uid] ?: JsonArray(emptyList()))
                 }
             }))
             put("gone", JsonArray(gone.map(::JsonPrimitive)))
+            put("failed", JsonArray(failed.map(::JsonPrimitive)))
         })
     }
 
@@ -179,7 +199,7 @@ class FakeServer : Dispatcher() {
         put("folders", JsonArray(shown.map { path ->
             val folder = folders.getValue(path)
             buildJsonObject {
-                put("path", path); put("name", path); put("order", folder.order); put("rows", folder.rows)
+                put("path", path); put("name", path); put("order", folder.order); put("rows", folder.rows); put("uidv", "${folder.uidv}")
                 put("specialUse", folder.specialUse); put("unseen", mails.values.count { it.folder == path && !it.seen })
             }
         }))
@@ -219,7 +239,7 @@ class FakeServer : Dispatcher() {
     }
 
     private fun rowOf(row: Row) = buildJsonObject {
-        put("folder", row.folder); put("uid", row.uid); put("messageId", row.messageId); put("subject", row.subject); put("size", 100)
+        put("folder", row.folder); put("uid", row.uid); put("messageId", row.messageId); put("subject", row.subject); put("size", row.size)
         put("seen", row.seen); put("flagged", row.flagged); put("date", java.time.Instant.ofEpochMilli(row.date).toString()); put("preview", null as String?)
         put("from", buildJsonObject { put("name", "Nora"); put("address", "nora@post.example") })
         row.labels?.let { put("labels", JsonArray(it.map(::JsonPrimitive))) }

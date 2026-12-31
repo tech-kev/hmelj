@@ -47,6 +47,10 @@ class DownloadJobService : JobService() {
         while (true) {
             val synced = app.sync.syncAll()
             if (synced == SyncOutcome.SIGNED_OUT) return false
+            if (synced == SyncOutcome.FULL) {
+                app.prefs.setDownload(DownloadChoice.FULL)
+                return false
+            }
             val loaded = app.content.loadAll()
             when (loaded) {
                 LoadOutcome.FULL -> {
@@ -54,13 +58,13 @@ class DownloadJobService : JobService() {
                     return false
                 }
                 LoadOutcome.SIGNED_OUT -> return false
-                LoadOutcome.DONE -> when (synced) {
+                LoadOutcome.DONE, LoadOutcome.FAILED -> when (synced) {
                     SyncOutcome.DONE -> return false
                     // Der Server stellt seinen Bestand gerade erst zusammen. Das darf dauern.
                     SyncOutcome.NOT_READY -> failures = 0
                     else -> if (++failures > MAX_FAILURES) return true
                 }
-                LoadOutcome.OFFLINE -> if (++failures > MAX_FAILURES) return true
+                LoadOutcome.STALE, LoadOutcome.OFFLINE -> if (++failures > MAX_FAILURES) return true
             }
             delay(RETRY_MS)
         }

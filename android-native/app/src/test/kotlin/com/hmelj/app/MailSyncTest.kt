@@ -1,6 +1,8 @@
 package com.hmelj.app
 
 import android.content.Context
+import androidx.room.useReaderConnection
+import androidx.room.useWriterConnection
 import androidx.test.core.app.ApplicationProvider
 import com.hmelj.app.FakeServer.Row
 import com.hmelj.app.data.db.AccountEntity
@@ -86,6 +88,60 @@ class MailSyncTest {
         assertEquals(SyncOutcome.DONE, sync.syncAccount("B"))
         assertNull(db.mails().byId(mail))
         assertEquals(listOf("A"), accounts())
+    }
+
+    @Test
+    fun `Ein abgeschaltetes Konto steht in keiner Liste und verschwindet, wenn es am Server gelöscht wird`() = runBlocking {
+        sync.syncAll()
+        val old = db.accounts().everyone().single { it.id == "B" }
+        db.accounts().upsert(listOf(old.copy(disabled = true)))
+        assertEquals(setOf("A"), db.folders().observeAll().first().map { it.accountId }.toSet())
+        assertEquals(listOf("A"), db.accounts().observeSync().first().map { it.accountId })
+        server.accounts = listOf("A")
+        assertEquals(SyncOutcome.DONE, sync.syncAll())
+        assertEquals(listOf("A"), db.accounts().everyone().map { it.id })
+    }
+
+    @Test
+    fun `Mit einem Konto gehen auch seine Wörter aus der Suche`() = runBlocking {
+        sync.syncAll()
+        val id = db.mails().byMessageId("B", "m1").single().id
+        MailRepository(db).storeBody(id, "<p>x</p>", "wort", emptyList(), 1)
+        suspend fun indexed(table: String) = db.useReaderConnection { c -> c.usePrepared("SELECT COUNT(*) FROM $table WHERE rowid = $id") { it.step(); it.getLong(0) } }
+        val tables = listOf("mail_head_fts", "mail_start_fts", "mail_text_fts")
+        assertEquals(listOf(1L, 1L, 1L), tables.map { indexed(it) })
+        server.accounts = listOf("A")
+        sync.syncAccount("B")
+        assertEquals(listOf(0L, 0L, 0L), tables.map { indexed(it) })
+    }
+
+    @Test
+    fun `Nach geänderten Betreffregeln kommen alle Zeilen einmal neu`() = runBlocking {
+        server.accounts = listOf("A")
+        sync.syncAll()
+        // Der Server kürzt den Betreff beim Ausliefern und meldet dafür keine Änderung.
+        server.mails["INBOX" to 1] = Row("INBOX", 1, "m1", "Kurz")
+        sync.syncAll()
+        assertEquals("Eins", db.mails().byId(db.mails().byMessageId("A", "m1").single().id)!!.subject)
+        server.subjectRules = """[{"find":"x"}]"""
+        sync.syncAll()
+        assertEquals("Kurz", db.mails().byId(db.mails().byMessageId("A", "m1").single().id)!!.subject)
+        server.requests.clear()
+        sync.syncAll()
+        assertFalse(server.requests.any { "rows" in it })
+    }
+
+    @Test
+    fun `Volles Handy beendet den Abgleich, nicht die App`() = runBlocking {
+        sync.syncAll()
+        limitSpace(db)
+        for (i in 2..400) server.put(Row("INBOX", i, "m$i", "Betreff ".repeat(30)))
+        assertEquals(SyncOutcome.FULL, sync.syncAll())
+        assertTrue(sync.storageFull.value)
+        assertEquals("Eins", db.mails().byId(db.mails().byMessageId("A", "m1").single().id)!!.subject)
+        db.useWriterConnection { c -> c.usePrepared("PRAGMA max_page_count = 1000000") { it.step() } }
+        assertEquals(SyncOutcome.DONE, sync.syncAll())
+        assertFalse(sync.storageFull.value)
     }
 
     @Test

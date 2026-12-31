@@ -106,7 +106,7 @@ class MailRepository(private val db: HmeljDatabase) {
             connection.immediateTransaction {
                 val mails = db.mails()
                 // Gelöscht, oder ein anderer Durchgang war schneller.
-                if (mails.byId(mailId)?.bodyState.let { it == null || it == BodyState.STORED }) return@immediateTransaction
+                val mail = mails.byId(mailId)?.takeIf { it.bodyState != BodyState.STORED } ?: return@immediateTransaction
                 mails.upsertBody(MailBodyEntity(mailId, packed, details, blockedRemote, now))
                 mails.upsertAttachments(attachments)
                 mails.setBodyState(mailId, BodyState.STORED)
@@ -114,6 +114,14 @@ class MailRepository(private val db: HmeljDatabase) {
                 if (attachments.any { !it.inline }) mails.setAttachmentCount(mailId, attachments.count { !it.inline })
                 SearchIndex.removeText(this, mailId)
                 SearchIndex.putText(this, mailId, plainText)
+                val names = attachments.filter { !it.inline }.map { it.name }
+                if (names.isNotEmpty()) {
+                    SearchIndex.removeHead(this, mailId)
+                    SearchIndex.putHead(
+                        this, mailId, listOfNotNull(mail.subject, mail.subjectOriginal).joinToString(" "), "${mail.fromName} ${mail.fromAddress}",
+                        mail.recipients, names.joinToString(" "),
+                    )
+                }
             }
         }
     }

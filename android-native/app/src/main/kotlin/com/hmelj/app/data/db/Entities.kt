@@ -13,8 +13,9 @@ import androidx.room.PrimaryKey
  * 1. Eine Mail hat eine eigene, feste Kennung ([MailEntity.id]). Ordner, Nummer und
  *    UIDVALIDITY sind nur ihre Adresse ([MailAddressEntity]) und dürfen sich ändern,
  *    ohne dass Text, Anhänge, Ausgang oder Benachrichtigungen den Bezug verlieren.
- * 2. Was die Liste zeigt, steht getrennt von dem, was beim Lesen gebraucht wird. Das
- *    Laden von zehntausenden Texten weckt deshalb keine Listenansicht auf.
+ * 2. Was die Liste zeigt, steht getrennt von dem, was beim Lesen gebraucht wird. Nur ob
+ *    der Text da ist, steht an der Mail: Beim Laden liest die offene Liste deshalb bis zu
+ *    zweimal je Sekunde ihre 60 Zeilen neu, mehr nicht.
  * 3. In den Mails steht immer, was der Server gemeldet hat. Eigene Aktionen, die noch im
  *    Ausgang liegen, liegen als [OverlayEntity] darüber. Scheitert eine, verschwindet nur
  *    ihre Überlagerung, zurückzurechnen ist nichts.
@@ -177,6 +178,8 @@ data class MailEntity(
     @ColumnInfo(defaultValue = "0") val bodyState: Int = BodyState.MISSING,
     /** Vergebliche Versuche, den Text zu laden. */
     @ColumnInfo(defaultValue = "0") val bodyAttempts: Int = 0,
+    /** Bei [BodyState.FAILED]: ab wann es wieder versucht wird. */
+    @ColumnInfo(defaultValue = "0") val bodyRetryAt: Long = 0,
     val snoozedUntil: Long? = null,
     /** Zurück aus dem Zurückstellen und noch nicht abgehakt („Wieder da“). */
     val returnedAt: Long? = null,
@@ -189,7 +192,7 @@ object BodyState {
     const val MISSING = 0
     const val STORED = 1
 
-    /** Der Server konnte sie nicht lesen. Wird später noch einmal versucht. */
+    /** Der Server kann genau diese Mail nicht lesen. Ab [MailEntity.bodyRetryAt] noch einmal, nie endgültig aufgegeben. */
     const val FAILED = 2
 }
 
@@ -272,6 +275,8 @@ data class AttachmentEntity(
     val openedAt: Long?,
     /** Vergebliche Versuche, die Datei zu laden. */
     @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+    /** Ab wann es wieder versucht wird. */
+    @ColumnInfo(defaultValue = "0") val retryAt: Long = 0,
 )
 
 /**
@@ -310,6 +315,11 @@ object OutboxState {
 
     /** Endgültig gescheitert, auf dem Handy zurückgenommen, wartet auf den Nutzer. */
     const val FAILED = "failed"
+}
+
+object OutboxError {
+    /** Der Zielordner ist weg. */
+    const val FOLDER_GONE = "folder-gone"
 }
 
 @Entity(

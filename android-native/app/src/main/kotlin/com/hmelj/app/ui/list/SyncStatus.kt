@@ -46,8 +46,8 @@ fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
         combine(offline, app.sessions.session, syncs) { away, session, states ->
             SyncStatus(offline = away, expired = session?.expired == true, unsupported = states.any { it.error == SyncError.UNSUPPORTED })
         },
-        app.database.outbox().observeCount(), app.prefs.download, question,
-    ) { status, waiting, download, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL, question = asked) }
+        app.database.outbox().observeCount(), app.prefs.download, app.sync.storageFull, question,
+    ) { status, waiting, download, noSpace, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL || noSpace, question = asked) }
 }
 
 /** Die Einstellungen am Server. Null: noch nie geholt. */

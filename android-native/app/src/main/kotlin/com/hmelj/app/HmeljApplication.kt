@@ -11,8 +11,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.sqlite.SQLiteException
 import androidx.work.WorkManager
 import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.data.db.OfflineScope
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.data.session.DownloadChoice
@@ -28,15 +30,20 @@ import com.hmelj.app.login.SignIn
 import com.hmelj.app.login.SignInError
 import com.hmelj.app.login.SignInResult
 import com.hmelj.app.login.SsoLogin
+import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ContentLoader
+import com.hmelj.app.sync.DeviceEvents
 import com.hmelj.app.sync.Downloads
 import com.hmelj.app.sync.LiveConnection
+import com.hmelj.app.sync.LiveReason
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.sync.SyncWorker
 import com.hmelj.app.ui.mail.RemoteImages
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -46,7 +53,12 @@ import kotlinx.serialization.json.JsonObject
 
 /** Alles, was die ganze App teilt. Entsteht erst beim ersten Zugriff. */
 class HmeljApplication : Application() {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Für Arbeit, die eine Seite überdauert. Ein volles Handy darf dabei nicht die App beenden. */
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            if (error !is SQLiteException) Thread.getDefaultUncaughtExceptionHandler()?.uncaughtException(Thread.currentThread(), error)
+        },
+    )
     val database by lazy { HmeljDatabase.open(this) }
     val mails by lazy { MailRepository(database) }
     val sessions by lazy { SessionStore(this) }
@@ -62,7 +74,12 @@ class HmeljApplication : Application() {
     val offline by lazy { OfflineStatusReader(database, files) }
     val downloads by lazy { Downloads(this, prefs) }
     val live by lazy {
-        LiveConnection(database, sessions, link, sync, content, connectivity, Build.MODEL, "hmelj-android/${BuildConfig.VERSION_NAME}")
+        LiveConnection(database, sessions, link, sync, content, connectivity, Build.MODEL, "hmelj-android/${BuildConfig.VERSION_NAME}", noEvents)
+    }
+    private val noEvents = object : DeviceEvents {
+        override val since = null
+        override fun stayAwake() = Unit
+        override suspend fun handle(event: String, id: Long, data: JsonObject) = Unit
     }
     val signIn = SignIn()
     val sso by lazy { SsoLogin(this) }
@@ -83,12 +100,26 @@ class HmeljApplication : Application() {
         super.onCreate()
         // Ein Abmelden, das nicht fertig wurde, geht jeder anderen Arbeit vor.
         LocalData.finishDeletion(this)
+        scope.launch { live.run() }
         val process = ProcessLifecycleOwner.get()
         process.lifecycleScope.launch(Dispatchers.Default) {
             process.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                if (prefs.download.value == DownloadChoice.ON && offline.read().missing > 0) downloads.resume()
-                live.run()
+                try {
+                    live.hold(LiveReason.VISIBLE)
+                    if (prefs.download.value == DownloadChoice.ON && offline.read().missing > 0) downloads.resume()
+                    awaitCancellation()
+                } finally {
+                    live.release(LiveReason.VISIBLE)
+                }
             }
+        }
+    }
+
+    /** „Weiter laden“: Auch was sich zuletzt nicht laden ließ, kommt sofort noch einmal dran. */
+    fun startDownloads() {
+        scope.launch {
+            database.mails().retryEverything()
+            downloads.start()
         }
     }
 
@@ -100,10 +131,19 @@ class HmeljApplication : Application() {
         downloads.resume()
     }
 
+    /** Mit neuen Mails wächst „Nur neueste“ sonst immer weiter. */
+    suspend fun removeBeyondScope() {
+        for (account in database.accounts().all()) {
+            if (account.offlineScope != OfflineScope.ALL) mails.removeBodies(account.id, database.offlineSince(account, System.currentTimeMillis()))
+        }
+    }
+
     /** Die neue Sitzung gilt ab jetzt. Bei demselben Benutzer bleibt alles Gespeicherte, die Kontenliste prüft der Abgleich. */
     suspend fun signedIn(new: Session) {
         val old = sessions.session.value
-        if (old != null && old.username != new.username) database.accounts().everyone().forEach { database.accounts().delete(it.id) }
+        if (old != null && old.username != new.username) database.accounts().everyone().forEach { ChangeApplier(database).deleteAccount(it.id) }
+        // Woran der alte Zugang gescheitert ist, sagt nichts über den neuen.
+        database.mails().retryEverything()
         link.reset()
         sessions.save(if (old == null) new else new.copy(installId = old.installId))
         ssoResult.value = SsoState.Idle
@@ -132,8 +172,8 @@ class HmeljApplication : Application() {
     }
 
     /**
-     * Abmelden: löscht alles vom Handy, auch ohne Netz, und beginnt mit einem neuen Prozess
-     * bei der Anmeldung. Ab der ersten Zeile gilt es, auch wenn die App dabei beendet wird.
+     * Abmelden, auch ohne Netz: Der neue Prozess löscht alles vom Handy, bevor er bei der
+     * Anmeldung beginnt. Ab der ersten Zeile gilt es, auch wenn die App dabei beendet wird.
      */
     suspend fun signOut() = withContext(Dispatchers.IO) {
         LocalData.requestDeletion(this@HmeljApplication)
@@ -146,12 +186,11 @@ class HmeljApplication : Application() {
                 client.post("api/logout", JsonObject(emptyMap()), JsonObject.serializer(), JsonObject.serializer())
             }
         }
-        LocalData.delete(this@HmeljApplication)
         startActivity(Intent.makeRestartActivityTask(packageManager.getLaunchIntentForPackage(packageName)!!.component))
         Runtime.getRuntime().exit(0)
     }
 
-    private fun isUnmetered(): Boolean =
+    fun isUnmetered(): Boolean =
         connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
 
     private companion object {

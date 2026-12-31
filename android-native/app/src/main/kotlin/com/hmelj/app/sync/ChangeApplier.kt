@@ -183,6 +183,18 @@ class ChangeApplier(private val db: HmeljDatabase) {
         for (id in db.mails().orphansBefore(before)) delete(id)
     }
 
+    /** Ein Konto mit allem, was dazugehört. In Stücken, denn es können hunderttausende Mails sein. */
+    suspend fun deleteAccount(accountId: String) {
+        do {
+            val ids = db.mails().someOf(accountId, 1_000)
+            transaction {
+                db.useWriterConnection { SearchIndex.removeAll(it, ids) }
+                db.mails().deleteAll(ids)
+            }
+        } while (ids.isNotEmpty())
+        db.accounts().delete(accountId)
+    }
+
     private suspend fun transaction(block: suspend () -> Unit) =
         db.useWriterConnection { connection -> connection.immediateTransaction { block() } }
 
@@ -221,7 +233,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
         val remote = raw.copy(messageId = raw.messageId?.trim()?.removeSurrounding("<", ">")?.ifEmpty { null })
         var place = mails.addressByUid(folder.id, remote.uid)
         var old = place?.let { mails.byId(it.mailId) }
-        if (place != null && old != null && (remote.deleted || (old.messageId != remote.messageId && old.messageId != null && remote.messageId != null))) {
+        if (place != null && old != null && (remote.deleted || !stillTheSame(account, place, old, remote))) {
             // Nach einer Neunummerierung gehört die Nummer einer anderen Mail.
             release(account, place, now)
             place = null
@@ -245,6 +257,8 @@ class ChangeApplier(private val db: HmeljDatabase) {
                 id = old.id,
                 bodyState = old.bodyState,
                 bodyAttempts = old.bodyAttempts,
+                bodyRetryAt = old.bodyRetryAt,
+                messageId = new.messageId ?: old.messageId,
                 snoozedUntil = old.snoozedUntil,
                 returnedAt = old.returnedAt,
                 preview = remote.preview.ifEmpty { old.preview },
@@ -259,12 +273,24 @@ class ChangeApplier(private val db: HmeljDatabase) {
             if (merged != old) mails.update(merged)
             // Dieselbe Mail unter mehreren Labels muss überall gleich alt sein, sonst steht sie zweimal in der Liste.
             if (merged.date != old.date || merged.threadKey != old.threadKey) mails.updateAddresses(old.id, merged.date, merged.threadKey)
-            if (merged.subject != old.subject || merged.recipients != old.recipients || merged.attachmentCount != old.attachmentCount) indexHead(old.id, remote)
+            if (merged.subject != old.subject || merged.recipients != old.recipients || merged.attachmentCount != old.attachmentCount) {
+                // Die Namen aus der Mail selbst sind vollständiger als die der Zeile.
+                indexHead(old.id, mails.fileNames(old.id).ifEmpty { null }?.let { remote.copy(attachmentNames = it) } ?: remote)
+            }
             old.id
         }
         val address = MailAddressEntity(folder.id, mailId, remote.uid, confirmed = true, flags, new.date, new.threadKey)
         if (address != place) mails.upsertAddress(address)
-        if (folder.role == FolderRole.ALL) putLabels(account, mailId, remote, address, folders)
+        // Nicht die Rolle: Wer „Alle Nachrichten“ als Archivordner eingestellt hat, sieht sie als Archiv.
+        if (folder.specialUse == ALL_MAIL) putLabels(account, mailId, remote, address, folders)
+    }
+
+    /** Bezeichnet dieselbe Nummer noch dieselbe Mail? Im Zweifel nein: Lieber einen Text noch einmal laden als einen falschen zeigen. */
+    private fun stillTheSame(account: AccountEntity, place: MailAddressEntity, old: MailEntity, remote: RemoteMail): Boolean {
+        if (old.messageId != null && remote.messageId != null) return old.messageId == remote.messageId
+        // Ohne Neunummerierung bleibt eine Nummer bei ihrer Mail, und Exchange, Microsoft und JMAP nummerieren gar nicht.
+        if (place.confirmed || (account.kind != AccountKind.IMAP && account.kind != AccountKind.GMAIL)) return true
+        return remote.size > 0 && remote.size == old.size && remote.date == old.date && remote.fromAddress == old.fromAddress
     }
 
     /**
@@ -366,6 +392,9 @@ class ChangeApplier(private val db: HmeljDatabase) {
         preview = preview,
     )
 }
+
+/** Wie Gmail „Alle Nachrichten“ auszeichnet. */
+private const val ALL_MAIL = "\\All"
 
 private val PATHS = ListSerializer(String.serializer())
 

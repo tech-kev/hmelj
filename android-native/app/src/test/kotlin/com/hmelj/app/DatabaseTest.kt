@@ -262,6 +262,41 @@ class DatabaseTest {
     }
 
     @Test
+    fun `Ohne Message-ID zählt nach einer Neunummerierung nur, was sicher dieselbe Mail ist`() = runBlocking {
+        fun nameless(uid: String, subject: String, size: Long) = mail(uid, null, subject = subject).copy(size = size)
+        apply("I", nameless("1", "A", 10), nameless("2", "B", 20))
+        val inbox = folders.getValue("I" to "INBOX")
+        suspend fun at(uid: String) = db.mails().addressByUid(inbox, uid)!!.mailId
+        val (a, b) = at("1") to at("2")
+        for (id in listOf(a, b)) mails.storeBody(id, "<p>$id</p>", "x", emptyList(), NOW)
+        apply("I", nameless("1", "A neu", 10))
+        assertEquals(a, at("1"))
+        apply("I", reset = listOf("INBOX"))
+        // „1“ ist noch dieselbe, „2“ gehört jetzt einer anderen.
+        apply("I", nameless("1", "A", 10), nameless("2", "Ganz andere", 77))
+        assertEquals("<p>$a</p>", mails.body(at("1")).first())
+        assertTrue(at("2") != b)
+        assertNull(mails.body(at("2")).first())
+    }
+
+    @Test
+    fun `Ein gelöschter Zielordner lässt die Aktion scheitern, nicht den Abgleich`() = runBlocking {
+        apply("I", mail("1", "<a>"), mail("2", "<b>"))
+        val archive = folders.getValue("I" to "Archiv")
+        val move = db.outbox().enqueue(action("1"), listOf(OutboxTargetEntity(0, idOf("I", "a"), toFolderId = archive)))
+        val sent = db.outbox().enqueue(action("2"), listOf(OutboxTargetEntity(0, idOf("I", "b"), toFolderId = archive)))
+        db.outbox().setState(sent, OutboxState.ACCEPTED)
+        assertEquals(emptyList<String>(), subjects("I"))
+        applier.apply("I", ChangeBatch(foldersGone = listOf("Archiv"), mails = listOf(mail("3"))), NOW)
+        // Zurück an ihrem Platz, und die Aktion wartet auf den Nutzer.
+        assertEquals(listOf("Mail 3", "Mail 1"), subjects("I"))
+        assertNull(db.outbox().nextReady(NOW))
+        assertEquals(1, db.outbox().targets(move).size)
+        applier.apply("I", ChangeBatch(mails = listOf(mail("4"))), NOW)
+        assertEquals(3, subjects("I").size)
+    }
+
+    @Test
     fun `Ganzer Vergleich erkennt verschobene Mails`() = runBlocking {
         apply("I", mail("1", "<a>"), mail("2", "<b>"))
         val a = idOf("I", "a")

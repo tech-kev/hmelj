@@ -112,7 +112,9 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
         try {
             http.newCall(request).executeAsync().use { response ->
                 when {
-                    response.code == 401 || response.isRedirect -> ServerResult.SignedOut
+                    response.code == 401 -> ServerResult.SignedOut
+                    // Die Anmeldeseite eines fremden WLANs oder eines Proxys. Über die Sitzung sagt sie nichts.
+                    response.isRedirect -> ServerResult.Offline
                     response.isSuccessful -> ServerResult.Success(read(response))
                     else -> {
                         val error = decode(response, ErrorBody.serializer())

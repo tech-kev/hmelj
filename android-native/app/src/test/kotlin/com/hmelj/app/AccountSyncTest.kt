@@ -306,6 +306,22 @@ class AccountSyncTest {
     }
 
     @Test
+    fun `Labels gelten auch, wenn Alle Nachrichten der Archivordner ist`() = runBlocking {
+        fresh(AccountKind.GMAIL)
+        db.accounts().upsert(listOf(db.accounts().byId("K")!!.copy(boxes = """{"archive":"Alle"}""")))
+        server.folder("Alle", specialUse = "\\All")
+        server.folder("Projekte", rows = "none")
+        server.put(Row("Alle", 1, "m1", "Eins", labels = listOf("Projekte")))
+        sync()
+        assertEquals("archive", db.folders().ofAccount("K").single { it.path == "Alle" }.role)
+        val folder = db.folders().ofAccount("K").single { it.path == "Projekte" }
+        assertEquals(1, db.mails().addressesIn(folder.id).size)
+        server.remove("Alle", 1)
+        sync()
+        assertEquals(0, db.mails().addressesIn(folder.id).size)
+    }
+
+    @Test
     fun `Ein Ordner, der bisher nur ein Label war, wird nachgeholt`() = runBlocking {
         fresh(AccountKind.GMAIL)
         server.folder("Alle", specialUse = "\\All")

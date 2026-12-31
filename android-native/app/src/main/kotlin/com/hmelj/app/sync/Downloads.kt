@@ -22,6 +22,9 @@ class Downloads(private val context: Context, private val prefs: DevicePrefs) {
         schedule()
     }
 
+    /** Ein Auftrag steht an oder läuft. */
+    val scheduled: Boolean get() = scheduler.getPendingJob(JOB) != null
+
     fun later() = prefs.setDownload(DownloadChoice.LATER)
 
     fun pause() {
@@ -45,6 +48,8 @@ class Downloads(private val context: Context, private val prefs: DevicePrefs) {
         scheduler.schedule(
             JobInfo.Builder(JOB, ComponentName(context, DownloadJobService::class.java))
                 .setUserInitiated(true)
+                // Auch nach einem Neustart des Handys weiter, ohne dass jemand die App öffnet.
+                .setPersisted(true)
                 .setRequiredNetwork(wifi)
                 .setEstimatedNetworkBytes(ESTIMATED_BYTES, JobInfo.NETWORK_BYTES_UNKNOWN.toLong())
                 .build(),

@@ -15,31 +15,62 @@ import com.hmelj.app.data.session.SessionStore
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import okhttp3.Call
+import okhttp3.Request
 import okhttp3.coroutines.executeAsync
 
+/** Was die Verbindung außer den Änderungen noch bringt: Benachrichtigungen und die Zahl der ungelesenen Mails. */
+interface DeviceEvents {
+    /** Ab welcher Benachrichtigung der Server nachreichen soll. Null: Ältere will niemand mehr. */
+    val since: Long?
+
+    /** Etwas kam an. Der Prozessor darf nicht einschlafen, bevor es verarbeitet ist. */
+    fun stayAwake()
+
+    suspend fun handle(event: String, id: Long, data: JsonObject)
+}
+
+/** Warum die Verbindung stehen soll. */
+enum class LiveReason {
+    /** Die App ist zu sehen. */
+    VISIBLE,
+
+    /** Der Dienst für Benachrichtigungen läuft. */
+    NOTIFICATIONS,
+}
+
 /**
- * Hält die App aktuell, solange sie offen ist: gleicht einmal alles ab und hört dann auf der
- * Verbindung des Servers, für welche Konten es etwas gibt. Bricht sie ab, kommt sie von selbst
- * wieder, und der Server nennt gleich nach dem Verbinden den Stand jedes Kontos.
+ * Hält die App aktuell: eine einzige Verbindung zum Server, über die er sagt, für welche
+ * Konten es etwas gibt und was zu melden ist. Sie steht, solange es einen [LiveReason] gibt,
+ * und kommt nach jedem Abbruch von selbst wieder. Gleich nach dem Verbinden nennt der Server
+ * den Stand jedes Kontos, dazwischen geht deshalb nichts verloren.
  */
 class LiveConnection(
     private val db: HmeljDatabase,
@@ -50,6 +81,7 @@ class LiveConnection(
     private val connectivity: ConnectivityManager,
     private val deviceName: String,
     private val userAgent: String,
+    private val events: DeviceEvents,
 ) {
     @Serializable
     private data class Changed(val account: String, val cursor: String)
@@ -57,49 +89,112 @@ class LiveConnection(
     @Serializable
     private data class Refused(val code: String? = null)
 
-    private val retryNow = Channel<Unit>(Channel.CONFLATED)
+    private class Event(val name: String, val id: Long, val data: String)
+
+    private val reasons = MutableStateFlow(emptySet<LiveReason>())
+    private val visible = reasons.map { LiveReason.VISIBLE in it }.distinctUntilChanged()
+    private val isVisible get() = LiveReason.VISIBLE in reasons.value
+    private val kicks = MutableStateFlow(0)
+    private val established = MutableStateFlow(false)
+
+    /** Der Server ist gerade zu hören. */
+    val connected: StateFlow<Boolean> = established
+
+    @Volatile
+    private var lastHeard = 0L
+
+    @Volatile
+    private var stream: Call? = null
+
+    fun hold(reason: LiveReason) = reasons.update { it + reason }
+
+    fun release(reason: LiveReason) = reasons.update { it - reason }
 
     /** „Jetzt abgleichen“: sofort neu versuchen, statt die Pause abzuwarten. */
-    fun retry() {
-        retryNow.trySend(Unit)
+    fun retry() = kicks.update { it + 1 }
+
+    /** Prüft, ob die Verbindung noch lebt. Im Schlaf des Handys läuft ihre eigene Zeitgrenze nicht weiter. */
+    fun check() {
+        if (established.value && SystemClock.elapsedRealtime() - lastHeard < ALIVE_MS) return
+        stream?.cancel()
+        retry()
     }
 
-    /** Läuft, bis der Aufrufer abbricht (App im Hintergrund). */
-    suspend fun run() {
-        // Nach dem Abmelden oder Ablaufen Ruhe, nach neuer Anmeldung von vorn.
-        val server = sessions.session.map { it?.takeIf { session -> !session.expired }?.server }.distinctUntilChanged()
+    /** Läuft, solange der Prozess lebt. */
+    suspend fun run() = reasons.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { wanted ->
+        if (!wanted) return@collectLatest
+        // Nach dem Abmelden Ruhe, nach neuer Anmeldung von vorn. Mit abgelaufener Sitzung kommen Benachrichtigungen weiter.
+        val login = sessions.session.map { session -> session?.let { it.server to it.expired } }.distinctUntilChanged()
         // Im neuen Netz ist die alte Verbindung tot, auch wenn sie es selbst noch nicht gemerkt hat.
-        combine(server, networks(), ::Pair).collectLatest { (address, network) ->
-            if (address == null) return@collectLatest
-            if (network == null) link.setReachable(false)
+        combine(login, networks(), ::Pair).collectLatest { (login, network) ->
+            if (login == null || (login.second && sessions.session.value?.deviceToken == null)) return@collectLatest
+            if (network == null) {
+                link.setReachable(false)
+                // Im Hintergrund lohnt kein Versuch, bis wieder ein Netz da ist.
+                if (!isVisible) visible.first { it }
+            }
             stayConnected()
         }
     }
 
     private suspend fun stayConnected() = coroutineScope {
         val requests = Requests(this)
+        // Kam die App nach vorn, soll sie gleich alles wissen, auch was der Server nicht von selbst sagt.
+        launch {
+            visible.drop(1).collect { shown ->
+                if (!shown) return@collect
+                if (!established.value) retry() else requests.syncAll()
+            }
+        }
+        launch { visible.collectLatest { if (it) watchSettings(requests) } }
         var pause = FIRST_PAUSE_MS
         while (true) {
-            val outcome = sync.syncAll()
-            launch { content.loadRecent() }
-            if (outcome <= SyncOutcome.NOT_READY || outcome == SyncOutcome.FAILED) {
-                if (outcome != SyncOutcome.DONE) launch { delay(NOT_READY_MS); db.accounts().all().forEach { requests.sync(it.id) } }
-                val since = SystemClock.elapsedRealtime()
+            if (isVisible) requests.syncAll()
+            val since = SystemClock.elapsedRealtime()
+            try {
                 listen(requests)
-                // Kommt sie gar nicht erst zustande (ein Proxy lässt sie nicht durch), wird seltener abgeglichen.
-                if (SystemClock.elapsedRealtime() - since > STABLE_MS) pause = FIRST_PAUSE_MS
+            } finally {
+                established.value = false
             }
+            // Kommt sie gar nicht erst zustande (ein Proxy lässt sie nicht durch), wird seltener versucht.
+            if (SystemClock.elapsedRealtime() - since > STABLE_MS) pause = FIRST_PAUSE_MS
+            // Etwas Zufall, damit nach einem Neustart des Servers nicht alle Geräte zugleich kommen.
+            if (kicked((pause * Random.nextDouble(.8, 1.2)).toLong())) pause = FIRST_PAUSE_MS
             // Abgebrochen heißt oft nur: Netz gewechselt. Beim zweiten Mal länger warten.
-            if (withTimeoutOrNull(pause) { retryNow.receive() } != null) pause = FIRST_PAUSE_MS else pause = (pause * 2).coerceAtMost(LONGEST_PAUSE_MS)
+            else pause = (pause * 2).coerceAtMost(if (isVisible) LONGEST_PAUSE_MS else LONGEST_HIDDEN_PAUSE_MS)
         }
+    }
+
+    /** Wartet. Wahr, wenn es vorher weitergehen soll. */
+    private suspend fun kicked(millis: Long): Boolean {
+        val now = kicks.value
+        return withTimeoutOrNull(millis) { kicks.first { it != now } } != null
     }
 
     /** Je Konto läuft ein Abgleich. Kommt dabei etwas dazu, folgt genau einer. */
     private inner class Requests(private val scope: CoroutineScope) {
         private val waiting = ConcurrentHashMap.newKeySet<String>()
         private val locks = ConcurrentHashMap<String, Mutex>()
+        private val whole = Mutex()
 
-        fun sync(accountId: String) {
+        /** Alles, auch Konten und Einstellungen. */
+        fun syncAll() {
+            scope.launch {
+                if (!whole.tryLock()) return@launch
+                val outcome = try {
+                    sync.syncAll()
+                } finally {
+                    whole.unlock()
+                }
+                if (outcome == SyncOutcome.OFFLINE || outcome == SyncOutcome.SIGNED_OUT) return@launch
+                load()
+                if (outcome == SyncOutcome.DONE || outcome == SyncOutcome.UNSUPPORTED) return@launch
+                delay(NOT_READY_MS)
+                db.accounts().all().forEach { sync(it.id) }
+            }
+        }
+
+        fun sync(accountId: String, failures: Int = 0) {
             if (!waiting.add(accountId)) return
             scope.launch {
                 val outcome = locks.getOrPut(accountId) { Mutex() }.withLock {
@@ -107,32 +202,60 @@ class LiveConnection(
                     // Ein Konto, das am Server gerade erst dazukam, bringt die Kontenliste mit.
                     if (db.accounts().everyone().none { it.id == accountId }) sync.syncAll() else sync.syncAccount(accountId)
                 }
-                if (outcome == SyncOutcome.DONE) content.loadRecent()
-                if (outcome == SyncOutcome.NOT_READY) {
-                    delay(NOT_READY_MS)
-                    sync(accountId)
+                when (outcome) {
+                    SyncOutcome.DONE -> load()
+                    SyncOutcome.SIGNED_OUT, SyncOutcome.UNSUPPORTED, SyncOutcome.GONE -> Unit
+                    // Der Server sagt es nicht noch einmal. Ohne neuen Versuch käme die Mail erst mit dem nächsten Ereignis.
+                    else -> {
+                        delay(if (outcome == SyncOutcome.NOT_READY) NOT_READY_MS else (FIRST_PAUSE_MS shl failures.coerceAtMost(7)))
+                        sync(accountId, failures + 1)
+                    }
                 }
             }
+        }
+
+        private suspend fun load() {
+            if (content.loadRecent() == LoadOutcome.STALE) db.accounts().all().forEach { sync(it.id) }
         }
     }
 
     /** Kehrt zurück, sobald die Verbindung endet. */
     private suspend fun listen(requests: Requests) {
-        val client = link.client() ?: return
-        val token = sessions.session.value?.deviceToken ?: register(client) ?: return
-        val request = client.request("api/device/stream?since=").header("Authorization", "Bearer $token")
-            .header("Accept", "text/event-stream").header("Accept-Encoding", "identity").build()
+        val token = sessions.session.value?.deviceToken ?: link.client()?.let { register(it) } ?: return
+        val client = link.deviceClient() ?: return
+        val request = client.request("api/device/stream?since=${events.since ?: ""}").header("Authorization", "Bearer $token")
         // Der Server meldet sich alle 45 Sekunden. Bleibt das zweimal aus, ist die Verbindung tot.
-        val http = client.http.newBuilder().readTimeout(110, TimeUnit.SECONDS).build()
+        val refused = client.listen(request, onOpen = { established.value = true; link.setReachable(true) }) { name, id, data ->
+            when (name) {
+                "changed" -> onChanged(data, requests)
+                else -> (parse(data) as? JsonObject)?.let { events.handle(name, id, it) }
+            }
+        }
+        val code = refused?.takeIf { it.first == 401 }?.second?.let { body -> runCatching { ServerJson.decodeFromString(Refused.serializer(), body).code }.getOrNull() }
+        if (code == "device-revoked") sessions.update { if (it.deviceToken == token) it.copy(deviceToken = null) else it }
+    }
+
+    /** Was nicht im Protokoll der Konten steht: geänderte Einstellungen, neue und entfernte Konten. */
+    private suspend fun watchSettings(requests: Requests) {
+        while (true) {
+            link.client()?.let { client ->
+                client.listen(client.request("api/events"), onOpen = {}) { name, _, _ -> if (name == "settings-changed" || name == "accounts-changed") requests.syncAll() }
+            }
+            delay(LONGEST_PAUSE_MS)
+        }
+    }
+
+    /** Liest Ereignisse, bis die Verbindung endet. Bei einer Ablehnung kommen Status und Text zurück. */
+    private suspend fun ServerClient.listen(request: Request.Builder, onOpen: () -> Unit, handle: suspend (name: String, id: Long, data: String) -> Unit): Pair<Int, String>? {
+        val http = http.newBuilder().readTimeout(110, TimeUnit.SECONDS).build()
+        val call = http.newCall(request.header("Accept", "text/event-stream").header("Accept-Encoding", "identity").build())
+        val main = request.build().url.encodedPath.endsWith("device/stream")
+        if (main) stream = call
         try {
-            val call = http.newCall(request)
             call.executeAsync().use { response ->
-                if (!response.isSuccessful) {
-                    val code = if (response.code == 401) runCatching { ServerJson.decodeFromString(Refused.serializer(), response.body.string()).code }.getOrNull() else null
-                    if (code == "device-revoked") sessions.update { it.copy(deviceToken = null) }
-                    return
-                }
-                link.setReachable(true)
+                if (!response.isSuccessful) return response.code to withContext(Dispatchers.IO) { response.body.string() }
+                if (main) lastHeard = SystemClock.elapsedRealtime()
+                onOpen()
                 coroutineScope {
                     // Lesen von der Leitung lässt sich nicht unterbrechen, nur die Leitung kappen.
                     val closer = launch {
@@ -142,15 +265,33 @@ class LiveConnection(
                             call.cancel()
                         }
                     }
-                    runInterruptible(Dispatchers.IO) {
-                        EventReader(response.body.source()).forEach { event, data -> if (event == "changed") onChanged(data, requests) }
+                    val queue = Channel<Event>(Channel.UNLIMITED)
+                    val worker = launch { for (event in queue) handle(event.name, event.id, event.data) }
+                    try {
+                        runInterruptible(Dispatchers.IO) {
+                            EventReader(response.body.source()) { if (main) lastHeard = SystemClock.elapsedRealtime() }.forEach { name, id, data ->
+                                if (main) events.stayAwake()
+                                queue.trySend(Event(name, id, data))
+                            }
+                        }
+                    } finally {
+                        closer.cancel()
+                        queue.close()
                     }
-                    closer.cancel()
+                    // Was noch ankam, wird fertig verarbeitet.
+                    worker.join()
                 }
             }
         } catch (_: IOException) {
-            // Ob der Server weg ist oder nur diese Verbindung, zeigt der Abgleich gleich danach.
+            // Ob der Server weg ist oder nur diese Verbindung, zeigt der nächste Versuch.
         }
+        return null
+    }
+
+    private fun parse(data: String) = try {
+        ServerJson.parseToJsonElement(data)
+    } catch (_: SerializationException) {
+        null
     }
 
     private fun onChanged(data: String, requests: Requests) {
@@ -190,7 +331,11 @@ class LiveConnection(
     private companion object {
         const val FIRST_PAUSE_MS = 2_000L
         const val LONGEST_PAUSE_MS = 30_000L
+        const val LONGEST_HIDDEN_PAUSE_MS = 300_000L
         const val STABLE_MS = 30_000L
+
+        /** Zwei Lebenszeichen des Servers. */
+        const val ALIVE_MS = 100_000L
         const val NOT_READY_MS = 60_000L
     }
 }

@@ -136,7 +136,13 @@ data class RowsRequest(val folders: List<String>, val after: String?, val limit:
 data class RowsPage(val rows: List<WireRow>, val done: List<String>, val after: String? = null)
 
 @Serializable
-data class BodiesRequest(val uids: List<JsonPrimitive>, val neutral: Boolean = true, val whole: Boolean)
+data class BodiesRequest(
+    val uids: List<JsonPrimitive>,
+    val neutral: Boolean = true,
+    val whole: Boolean,
+    /** Zu welcher Nummerierung [uids] gehören. Gilt am Server schon eine andere, antwortet er mit 409. */
+    val uidv: String? = null,
+)
 
 /** `POST /api/messages/:folder/bodies`. Die Nachrichten bleiben JSON, das meiste davon braucht erst die offene Mail. */
 @Serializable

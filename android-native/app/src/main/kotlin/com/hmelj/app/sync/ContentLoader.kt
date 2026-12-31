@@ -5,6 +5,7 @@ import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.mail.MailText
 import com.hmelj.app.data.mail.PlainText
@@ -18,6 +19,7 @@ import com.hmelj.app.data.net.encodePath
 import com.hmelj.app.data.storage.ATTACHMENT_AGE_MS
 import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.data.storage.offlineSince
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -41,6 +44,14 @@ import kotlinx.serialization.json.jsonPrimitive
 
 enum class LoadOutcome {
     DONE,
+
+    /** Diese eine Mail oder Datei kann der Server nicht liefern. */
+    FAILED,
+
+    /** Die App kennt die neue Nummerierung eines Ordners noch nicht. Erst abgleichen, dann weiter. */
+    STALE,
+
+    /** Der Server oder der Mailserver dahinter antwortet nicht. */
     OFFLINE,
     SIGNED_OUT,
 
@@ -48,12 +59,13 @@ enum class LoadOutcome {
     FULL,
 }
 
-/** Nach so vielen Fehlversuchen gilt ein Text als nicht ladbar. */
-const val MAX_BODY_ATTEMPTS = 5
-
 /**
  * Lädt Texte, eingebettete Bilder und Anhänge. Was fehlt, steht in der Datenbank, nirgends
  * sonst: Ein Abbruch kostet höchstens die Anfragen, die gerade liefen.
+ *
+ * Aufgeschoben wird eine Mail nur, wenn es sicher an ihr liegt: Der Server nennt nicht
+ * lesbare Mails genauso wie alle, wenn sein Mailserver weg ist. Im Zweifel fragt [works]
+ * nach einer Mail, die schon einmal ankam.
  */
 class ContentLoader(
     private val db: HmeljDatabase,
@@ -67,7 +79,10 @@ class ContentLoader(
     private val freeBytes: () -> Long = files::freeBytes,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private class Wanted(val id: Long, val accountId: String, val folder: String, val uid: String, val date: Long)
+    private class Wanted(
+        val id: Long, val accountId: String, val folder: String, val uid: String, val uidv: String?, val confirmed: Boolean, val messageId: String?, val date: Long,
+        val fromAddress: String,
+    )
     private class WantedFile(val mailId: Long, val position: Int, val contentId: String?, val accountId: String, val folder: String, val uid: String)
 
     private val recent = Mutex()
@@ -84,36 +99,42 @@ class ContentLoader(
     val progress: StateFlow<Map<Pair<Long, Int>, Float>> = active
 
     /** Neue Mails sollen sofort lesbar sein, auch ohne WLAN. Anhänge und alles andere warten darauf. */
-    suspend fun loadRecent() {
+    suspend fun loadRecent(): LoadOutcome = withDatabaseErrors(::onError) {
         // Wer alles lädt, fängt ohnehin bei den neuesten an.
-        if (all.isLocked || !recent.tryLock()) return
+        if (all.isLocked || !recent.tryLock()) return@withDatabaseErrors LoadOutcome.DONE
         try {
+            db.mails().retryFailedBodies(now())
             val since = now() - RECENT_DAYS.days.inWholeMilliseconds
             val outcome = loadBodies { maxOf(since, it) }
-            if (outcome == LoadOutcome.DONE && unmetered() && wantsAll()) loadFiles()
+            if (outcome <= LoadOutcome.STALE && unmetered() && wantsAll()) maxOf(outcome, loadFiles()) else outcome
         } finally {
             recent.unlock()
         }
     }
 
     /** Der ganze gewünschte Bestand. */
-    suspend fun loadAll(): LoadOutcome = all.withLock {
-        try {
-            db.mails().retryFailedBodies(MAX_BODY_ATTEMPTS)
-            val outcome = loadBodies(measure = true) { it }
-            if (outcome == LoadOutcome.DONE) loadFiles() else outcome
-        } finally {
-            speed.value = null
+    suspend fun loadAll(): LoadOutcome = withDatabaseErrors(::onError) {
+        all.withLock {
+            try {
+                db.mails().retryFailedBodies(now())
+                val outcome = loadBodies(measure = true) { it }
+                if (outcome <= LoadOutcome.STALE) maxOf(outcome, loadFiles()) else outcome
+            } finally {
+                speed.value = null
+            }
         }
     }
 
     /** Der Text der Mail, die gerade offen ist, vor allen anderen. */
-    suspend fun loadNow(mailId: Long): LoadOutcome {
-        val mail = db.mails().byId(mailId) ?: return LoadOutcome.DONE
-        if (mail.bodyState == BodyState.STORED) return LoadOutcome.DONE
-        val wanted = query(listOf(mailId)).ifEmpty { return LoadOutcome.DONE }
-        return request(wanted, whole = false)
+    suspend fun loadNow(mailId: Long): LoadOutcome = withDatabaseErrors(::onError) {
+        val mail = db.mails().byId(mailId) ?: return@withDatabaseErrors LoadOutcome.DONE
+        if (mail.bodyState == BodyState.STORED) return@withDatabaseErrors LoadOutcome.DONE
+        val wanted = query(listOf(mailId)).ifEmpty { return@withDatabaseErrors LoadOutcome.DONE }
+        val outcome = request(wanted, whole = false)
+        if (outcome == LoadOutcome.DONE && db.mails().byId(mailId)?.bodyState == BodyState.FAILED) LoadOutcome.FAILED else outcome
     }
+
+    private fun onError(full: Boolean) = if (full) LoadOutcome.FULL else LoadOutcome.OFFLINE
 
     /** Ein eingebettetes Bild, das die Ansicht gerade braucht. Fehlt es noch, wird es jetzt geladen. */
     suspend fun inlineImage(mailId: Long, contentId: String): AttachmentEntity? {
@@ -124,9 +145,9 @@ class ContentLoader(
     }
 
     /** Ein Anhang auf Wunsch, auch ein alter. */
-    suspend fun loadAttachment(mailId: Long, position: Int): LoadOutcome {
-        val file = wantedFiles("t.mailId = $mailId AND t.position = $position", 1).firstOrNull() ?: return LoadOutcome.DONE
-        return load(file)
+    suspend fun loadAttachment(mailId: Long, position: Int): LoadOutcome = withDatabaseErrors(::onError) {
+        val file = wantedFiles("t.mailId = $mailId AND t.position = $position", 1).firstOrNull() ?: return@withDatabaseErrors LoadOutcome.DONE
+        load(file)
     }
 
     // Texte
@@ -134,6 +155,7 @@ class ContentLoader(
     private suspend fun loadBodies(measure: Boolean = false, since: (Long) -> Long): LoadOutcome {
         val started = System.nanoTime()
         var loaded = 0
+        var worst = LoadOutcome.DONE
         for (tier in TIERS) {
             var empty = 0
             while (true) {
@@ -144,13 +166,13 @@ class ContentLoader(
                 val wanted = query(next)
                 // Ohne Adresse am Server lässt sich nichts laden.
                 val lost = next - wanted.mapTo(HashSet()) { it.id }
-                if (lost.isNotEmpty()) db.mails().bodiesFailed(lost)
+                if (lost.isNotEmpty()) db.mails().bodiesFailed(lost, now())
                 val outcomes = coroutineScope {
                     val parallel = Semaphore(PARALLEL)
                     wanted.groupBy { it.accountId to it.folder }.values.flatMap { it.chunked(PER_REQUEST) }
                         .map { group -> async { parallel.withPermit { request(group, whole = true) } } }.awaitAll()
                 }
-                outcomes.filter { it != LoadOutcome.DONE }.maxOrNull()?.let { return it }
+                outcomes.maxOrNull()?.let { if (it > LoadOutcome.STALE) return it else worst = maxOf(worst, it) }
                 val stored = next.size - db.mails().stillMissing(next)
                 loaded += stored
                 if (measure && loaded > 0) speed.value = loaded * 1e9 / (System.nanoTime() - started)
@@ -158,7 +180,7 @@ class ContentLoader(
                 if (stored > 0) empty = 0 else if (++empty >= MAX_EMPTY) return LoadOutcome.OFFLINE else delay(EMPTY_PAUSE_MS * empty)
             }
         }
-        return LoadOutcome.DONE
+        return worst
     }
 
     private suspend fun missing(accountId: String, tier: String, since: Long): List<Pair<Long, Long>> = db.useReaderConnection { connection ->
@@ -174,37 +196,88 @@ class ContentLoader(
 
     private suspend fun query(ids: List<Long>): List<Wanted> = db.useReaderConnection { connection ->
         connection.usePrepared(
-            "SELECT m.id, m.accountId, f.path, a.uid, m.date, MIN(a.folderId) FROM mail m JOIN mail_address a ON a.mailId = m.id AND a.uid IS NOT NULL " +
+            "SELECT m.id, m.accountId, f.path, a.uid, f.uidValidity, a.confirmed, m.messageId, m.date, m.fromAddress, MIN(CASE WHEN a.confirmed THEN 0 ELSE 1 END * 1000000000 + a.folderId) " +
+                "FROM mail m JOIN mail_address a ON a.mailId = m.id AND a.uid IS NOT NULL " +
                 "JOIN folder f ON f.id = a.folderId WHERE m.id IN (${ids.joinToString()}) GROUP BY m.id ORDER BY m.date DESC",
         ) { statement ->
+            fun text(column: Int) = if (statement.isNull(column)) null else statement.getText(column)
             buildList {
-                while (statement.step()) add(Wanted(statement.getLong(0), statement.getText(1), statement.getText(2), statement.getText(3), statement.getLong(4)))
+                while (statement.step()) {
+                    add(
+                        Wanted(
+                            statement.getLong(0), statement.getText(1), statement.getText(2), statement.getText(3), text(4), statement.getLong(5) != 0L, text(6),
+                            statement.getLong(7), statement.getText(8),
+                        ),
+                    )
+                }
             }
         }
     }
 
-    private suspend fun request(group: List<Wanted>, whole: Boolean): LoadOutcome {
-        val client = client() ?: return LoadOutcome.SIGNED_OUT
+    /** Eine Anfrage nach Texten desselben Ordners. Null im zweiten Teil heißt: keine brauchbare Antwort, der erste sagt warum. */
+    private suspend fun ask(group: List<Wanted>, whole: Boolean): Pair<LoadOutcome, BodiesAnswer?> {
+        val client = client() ?: return LoadOutcome.SIGNED_OUT to null
         val first = group.first()
-        val kind = db.accounts().byId(first.accountId)?.kind ?: return LoadOutcome.DONE
-        val request = BodiesRequest(group.map { uidForServer(it.uid, kind) }, whole = whole)
+        val kind = db.accounts().byId(first.accountId)?.kind ?: return LoadOutcome.DONE to null
+        val request = BodiesRequest(group.map { uidForServer(it.uid, kind) }, whole = whole, uidv = first.uidv)
         val path = "api/messages/${encodePath(first.folder)}/bodies?account=${encodePath(first.accountId)}"
-        val answer = when (val result = client.post(path, request, BodiesRequest.serializer(), BodiesAnswer.serializer())) {
-            is ServerResult.Success -> result.value
-            ServerResult.Offline -> return LoadOutcome.OFFLINE
-            ServerResult.SignedOut -> return LoadOutcome.SIGNED_OUT
-            is ServerResult.Rejected -> {
-                if (result.code == TRY_AGAIN) return LoadOutcome.OFFLINE
-                // Zum Beispiel neu nummeriert: Der nächste Abgleich bringt die richtigen Nummern.
-                db.mails().bodiesFailed(group.map { it.id })
-                return LoadOutcome.DONE
-            }
+        return when (val result = client.post(path, request, BodiesRequest.serializer(), BodiesAnswer.serializer())) {
+            is ServerResult.Success -> LoadOutcome.DONE to result.value
+            ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT to null
+            is ServerResult.Rejected if result.status == RENUMBERED -> LoadOutcome.STALE to null
+            // Keine andere Ablehnung sagt etwas über eine einzelne Mail.
+            is ServerResult.Failure -> LoadOutcome.OFFLINE to null
         }
-        val byUid = group.associateBy { it.uid }
-        for (message in answer.messages) message["uid"]?.jsonPrimitive?.content?.let { byUid[it] }?.let { store(it, message) }
-        val gone = (answer.gone.map { it.content } + answer.failed.mapNotNull { (it as? JsonPrimitive)?.content }).mapNotNull { byUid[it]?.id }
-        if (gone.isNotEmpty()) db.mails().bodiesFailed(gone)
-        return LoadOutcome.DONE
+    }
+
+    private suspend fun request(group: List<Wanted>, whole: Boolean): LoadOutcome {
+        val (outcome, answer) = ask(group, whole)
+        if (answer == null) {
+            if (outcome == LoadOutcome.STALE) db.mails().postponeBodies(group.map { it.id }, now() + STALE_PAUSE_MS)
+            return outcome
+        }
+        val places = group.withIndex().associate { (i, mail) -> mail.uid to i }
+        val strange = ArrayList<Long>()
+        var lastGood = -1
+        for (message in answer.messages) {
+            val place = message["uid"]?.jsonPrimitive?.content?.let(places::get) ?: continue
+            lastGood = maxOf(lastGood, place)
+            if (isTheSame(group[place], message)) store(group[place], message) else strange += group[place].id
+        }
+        val failed = answer.failed.mapNotNull { places[(it as? JsonPrimitive)?.content] }
+        // Der Server fragt der Reihe nach. Kam danach noch eine an, lag es an der Mail selbst.
+        val sure = failed.filter { it < lastGood || (lastGood < 0 && works(group.first().accountId)) }
+        val gone = answer.gone.mapNotNull { places[it.content] }
+        (sure + gone).ifEmpty { null }?.let { list -> db.mails().bodiesFailed(list.map { group[it].id }, now()) }
+        if (strange.isNotEmpty()) db.mails().postponeBodies(strange, now() + STALE_PAUSE_MS)
+        return when {
+            strange.isNotEmpty() -> LoadOutcome.STALE
+            failed.size > sure.size && answer.messages.isEmpty() -> LoadOutcome.OFFLINE
+            else -> LoadOutcome.DONE
+        }
+    }
+
+    /** Erreicht hmelj den Mailserver des Kontos? Gefragt wird nach einer Mail, deren Text schon einmal ankam. */
+    private suspend fun works(accountId: String): Boolean {
+        val known = db.mails().oldestStored(accountId) ?: return false
+        val answer = ask(query(listOf(known)).ifEmpty { return false }, whole = true).second ?: return false
+        return answer.messages.isNotEmpty() || answer.gone.isNotEmpty()
+    }
+
+    /**
+     * Gehört dieser Text wirklich zu [mail]? Die Nummer allein genügt nicht, der Ordner kann
+     * neu nummeriert sein, ohne dass die App es schon weiß.
+     */
+    private suspend fun isTheSame(mail: Wanted, message: JsonObject): Boolean {
+        val kind = db.accounts().byId(mail.accountId)?.kind
+        val numbered = kind == AccountKind.IMAP || kind == AccountKind.GMAIL
+        // Der Server hat die Nummerierung geprüft, oder er kennt keine.
+        if (mail.confirmed && (mail.uidv != null || !numbered)) return true
+        fun text(name: String) = (message[name] as? JsonPrimitive)?.contentOrNull
+        val messageId = text("messageId")?.trim()?.removeSurrounding("<", ">")?.ifEmpty { null }
+        if (messageId != null && mail.messageId != null) return messageId == mail.messageId
+        val from = ((message["from"] as? JsonArray)?.firstOrNull() as? JsonObject)?.get("address") as? JsonPrimitive
+        return !numbered || (text("date")?.let(::parseDate) == mail.date && from?.contentOrNull.orEmpty().equals(mail.fromAddress, ignoreCase = true))
     }
 
     private suspend fun store(mail: Wanted, message: JsonObject) = withContext(Dispatchers.Default) {
@@ -231,12 +304,15 @@ class ContentLoader(
     private suspend fun loadFiles(): LoadOutcome {
         val since = now() - ATTACHMENT_AGE_MS
         while (true) {
-            val next = wantedFiles("t.attempts < $MAX_FILE_ATTEMPTS AND (t.inline = 1 OR m.date >= $since)", FILE_CHUNK)
+            val next = wantedFiles("t.retryAt <= ${now()} AND (t.inline = 1 OR m.date >= $since)", FILE_CHUNK)
             if (next.isEmpty()) return LoadOutcome.DONE
             for (file in next) {
                 if (freeBytes() < MIN_FREE_BYTES) return LoadOutcome.FULL
                 val outcome = load(file)
-                if (outcome != LoadOutcome.DONE) return outcome
+                if (outcome == LoadOutcome.DONE) continue
+                // Auch eine einzelne kaputte Datei sieht aus wie ein Ausfall. Sie darf die übrigen nicht aufhalten.
+                if (outcome == LoadOutcome.SIGNED_OUT || !works(file.accountId)) return outcome
+                db.mails().attachmentFailed(file.mailId, file.position, now())
             }
         }
     }
@@ -282,32 +358,43 @@ class ContentLoader(
         } finally {
             active.update { it - key }
         }
-        return when (result) {
-            is ServerResult.Success -> {
-                val target = files.target(file.mailId, file.position)
-                if (part.renameTo(target)) db.mails().attachmentStored(file.mailId, file.position, target.path)
-                else db.mails().attachmentFailed(file.mailId, file.position)
-                LoadOutcome.DONE
-            }
-            ServerResult.Offline -> {
-                part.delete()
-                // Auch eine einzelne kaputte Datei sieht so aus. Sie darf die übrigen nicht für immer aufhalten.
-                db.mails().attachmentFailed(file.mailId, file.position)
-                LoadOutcome.OFFLINE
-            }
-            ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT
-            is ServerResult.Rejected -> {
-                part.delete()
-                if (result.code == TRY_AGAIN) return LoadOutcome.OFFLINE
-                db.mails().attachmentFailed(file.mailId, file.position)
-                LoadOutcome.DONE
-            }
+        if (result is ServerResult.Success && isTheFile(file, part)) {
+            val target = files.target(file.mailId, file.position)
+            if (!part.renameTo(target)) return LoadOutcome.FAILED
+            db.mails().attachmentStored(file.mailId, file.position, target.path)
+            return LoadOutcome.DONE
         }
+        part.delete()
+        return when (result) {
+            is ServerResult.Success -> LoadOutcome.STALE
+            ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT
+            // Ein volles Handy sieht beim Schreiben aus wie eine abgebrochene Verbindung.
+            ServerResult.Offline -> if (freeBytes() < SPARE_BYTES) LoadOutcome.FULL else LoadOutcome.OFFLINE
+            is ServerResult.Rejected -> if (result.code == TRY_AGAIN) LoadOutcome.OFFLINE else LoadOutcome.FAILED
+        }
+    }
+
+    /** Diese Route kennt keine Nummerierung. Passt die Größe nicht, wird deshalb erst die Mail selbst geprüft. */
+    private suspend fun isTheFile(file: WantedFile, part: File): Boolean {
+        val known = db.mails().attachment(file.mailId, file.position) ?: return false
+        if (known.size <= 0 || known.size == part.length()) return true
+        val mail = query(listOf(file.mailId)).firstOrNull() ?: return false
+        val message = ask(listOf(mail), whole = true).second?.messages?.firstOrNull() ?: return false
+        return isTheSame(mail, message)
     }
 
     companion object {
         /** Darunter hört das Laden auf. Android selbst wird unter 500 MB unzuverlässig. */
         const val MIN_FREE_BYTES = 1_000_000_000L
+
+        /** Darunter gilt ein Fehler beim Schreiben als volles Handy. */
+        private const val SPARE_BYTES = 50_000_000L
+
+        /** Der Ordner ist am Server neu nummeriert. */
+        private const val RENUMBERED = 409
+
+        /** So lange hat der Abgleich Zeit, die neuen Nummern zu bringen. */
+        private const val STALE_PAUSE_MS = 60_000L
 
         /** Der Server ist da, aber der Mailserver dahinter gerade nicht. */
         private const val TRY_AGAIN = "try-again"
@@ -317,7 +404,6 @@ class ContentLoader(
         private const val PER_REQUEST = 25
         private const val PARALLEL = 3
         private const val FILE_CHUNK = 20
-        private const val MAX_FILE_ATTEMPTS = 5
         private const val MAX_EMPTY = 4
         private const val EMPTY_PAUSE_MS = 2_000L
 

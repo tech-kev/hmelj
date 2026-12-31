@@ -90,7 +90,9 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
             }
             if (now.missing > 0) {
                 if (choice == DownloadChoice.ON) ActionButton("Anhalten", app.downloads::pause, Modifier.padding(top = 16.dp).fillMaxWidth(), filled = false)
-                else ActionButton(if (choice == DownloadChoice.PAUSED || choice == DownloadChoice.FULL) "Weiter laden" else "Alles laden", app.downloads::start, Modifier.padding(top = 16.dp).fillMaxWidth())
+                else ActionButton(if (choice == DownloadChoice.PAUSED || choice == DownloadChoice.FULL) "Weiter laden" else "Alles laden", app::startDownloads, Modifier.padding(top = 16.dp).fillMaxWidth())
+            } else if (now.stored < now.total) {
+                ActionButton("Noch einmal versuchen", app::startDownloads, Modifier.padding(top = 16.dp).fillMaxWidth(), filled = false)
             }
 
             Section("Je Konto")
@@ -209,7 +211,7 @@ private fun progressLine(status: OfflineStatus, choice: DownloadChoice, speed: D
     if (status.total == 0) return "Die Listen kommen gerade erst an."
     if (status.missing == 0) {
         val unreadable = status.total - status.stored
-        return if (unreadable == 0) "Alles da." else "Fertig. $unreadable ${if (unreadable == 1) "Mail ließ" else "Mails ließen"} sich nicht laden."
+        return if (unreadable == 0) "Alles da." else "Fertig. $unreadable ${if (unreadable == 1) "Mail ließ" else "Mails ließen"} sich nicht laden. hmelj versucht es täglich noch einmal."
     }
     val percent = "${(status.fraction() * 100).toInt()} %"
     return when {

@@ -27,6 +27,9 @@ class ServerLink(private val sessions: SessionStore) {
         return client
     }
 
+    /** Für Wege, die nur den Schlüssel des Geräts kennen. Geht auch mit abgelaufener Sitzung und verrät deren Cookies nicht. */
+    fun deviceClient(): ServerClient? = sessions.session.value?.let { ServerClient(it.server.toHttpUrl()) }
+
     /** Nach einer neuen Anmeldung gelten andere Cookies. */
     @Synchronized
     fun reset() {

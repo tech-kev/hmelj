@@ -29,6 +29,9 @@ enum class SyncOutcome {
     /** Server ohne Zwischenspeicher oder zu alt. */
     UNSUPPORTED,
     FAILED,
+
+    /** Kein Platz mehr auf dem Handy. Alles Gespeicherte bleibt, wie es ist. */
+    FULL,
 }
 
 /**
@@ -50,8 +53,13 @@ class AccountSync(
 
     private val locks = ConcurrentHashMap<String, Mutex>()
 
-    suspend fun sync(accountId: String): SyncOutcome = locks.getOrPut(accountId) { Mutex() }.withLock {
+    /** @param whole Alle Zeilen neu holen, auch wenn der Stand noch gilt. Beginnt der Vergleich, ruft er [onBegun]. */
+    suspend fun sync(accountId: String, whole: Boolean = false, onBegun: suspend () -> Unit = {}): SyncOutcome = locks.getOrPut(accountId) { Mutex() }.withLock {
         val outcome = try {
+            if (whole) {
+                begin(accountId)
+                onBegun()
+            }
             run(accountId)
         } catch (stop: Stop) {
             stop.outcome

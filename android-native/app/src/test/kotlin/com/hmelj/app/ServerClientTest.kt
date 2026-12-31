@@ -25,7 +25,8 @@ class ServerClientTest {
             assertEquals(ServerResult.Success(listOf(1, 2)), answer(200, "[1,2]"))
             assertEquals("/unterpfad/api/x", server.takeRequest().url.encodedPath)
             assertEquals(ServerResult.SignedOut, answer(401))
-            assertEquals(ServerResult.SignedOut, answer(302))
+            // Die Anmeldeseite eines fremden WLANs macht die Sitzung nicht ungültig.
+            assertEquals(ServerResult.Offline, answer(302))
             assertEquals(ServerResult.Offline, answer(502))
             assertEquals(ServerResult.Offline, answer(500, "{\"error\":\"x\"}"))
             assertEquals(ServerResult.Offline, answer(200, "<html>"))

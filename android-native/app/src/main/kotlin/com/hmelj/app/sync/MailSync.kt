@@ -4,6 +4,7 @@ import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.ServerDocumentEntity
+import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ChangesPage
 import com.hmelj.app.data.net.ServerJson
@@ -14,6 +15,9 @@ import com.hmelj.app.data.net.encodePath
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -21,21 +25,48 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /** Der Abgleich über alle Konten: Kontenliste, Einstellungen und je Konto [AccountSync]. */
-class MailSync(private val db: HmeljDatabase, private val client: () -> ServerClient?, private val onAccountGone: suspend () -> Unit = {}) {
+class MailSync(
+    private val db: HmeljDatabase,
+    private val client: () -> ServerClient?,
+    /** Nach jedem Abgleich eines Kontos, und wenn eins weg ist. */
+    private val onSynced: suspend () -> Unit = {},
+) {
     private val applier = ChangeApplier(db)
     private val engine = AccountSync(db, client, applier)
 
     /** Holt Konten und Einstellungen und danach die Änderungen aller Konten. Das Ergebnis ist das schlechteste davon. */
-    suspend fun syncAll(): SyncOutcome {
-        val failure = refresh()
-        if (failure != null) return failure
-        return coroutineScope {
-            db.accounts().all().map { account -> async { syncAccount(account.id) } }.awaitAll().maxOrNull() ?: SyncOutcome.DONE
+    suspend fun syncAll(): SyncOutcome = guarded {
+        refresh() ?: coroutineScope {
+            db.accounts().all().map { account -> async { syncOne(account.id) } }.awaitAll().maxOrNull() ?: SyncOutcome.DONE
         }
     }
 
-    suspend fun syncAccount(accountId: String): SyncOutcome {
-        val outcome = engine.sync(accountId)
+    suspend fun syncAccount(accountId: String): SyncOutcome = guarded { syncOne(accountId) }
+
+    private val outOfSpace = MutableStateFlow(false)
+
+    /** Beim letzten Abgleich ließ sich nichts mehr speichern. */
+    val storageFull: StateFlow<Boolean> = outOfSpace
+
+    /** Ein Fehler beim Speichern oder eine Antwort, die keiner versteht, beendet den Abgleich, nicht die App. */
+    private suspend fun guarded(block: suspend () -> SyncOutcome): SyncOutcome {
+        val outcome = try {
+            withDatabaseErrors({ full -> if (full) SyncOutcome.FULL else SyncOutcome.FAILED }, block)
+        } catch (_: SerializationException) {
+            SyncOutcome.FAILED
+        }
+        if (outcome == SyncOutcome.FULL) outOfSpace.value = true else if (outcome == SyncOutcome.DONE) outOfSpace.value = false
+        return outcome
+    }
+
+    private suspend fun syncOne(accountId: String): SyncOutcome {
+        // Den Betreff nach geänderten Betreffregeln schickt der Server nicht von selbst neu.
+        val rules = db.accounts().document(SUBJECT_RULES)?.json
+        val applied = db.accounts().document(rulesOf(accountId))?.json
+        val remember: suspend () -> Unit = { if (rules != null) db.accounts().putDocument(ServerDocumentEntity(rulesOf(accountId), rules, System.currentTimeMillis())) }
+        if (rules != null && applied == null) remember()
+        val outcome = engine.sync(accountId, whole = applied != null && rules != null && applied != rules, onBegun = remember)
+        if (outcome == SyncOutcome.DONE) onSynced()
         if (outcome != SyncOutcome.GONE) return outcome
         // Erst wenn es auch in der Liste fehlt, ist es wirklich weg.
         val listed = when (val result = accounts()) {
@@ -43,8 +74,8 @@ class MailSync(private val db: HmeljDatabase, private val client: () -> ServerCl
             is ServerResult.Failure -> return outcomeOf(result)
         }
         if (listed.any { it.id == accountId }) return SyncOutcome.FAILED
-        db.accounts().delete(accountId)
-        onAccountGone()
+        applier.deleteAccount(accountId)
+        onSynced()
         return SyncOutcome.DONE
     }
 
@@ -60,6 +91,9 @@ class MailSync(private val db: HmeljDatabase, private val client: () -> ServerCl
             is ServerResult.Failure -> return outcomeOf(result)
         }
         val order = ServerJson.decodeFromJsonElement(ServerSettings.serializer(), settings).accountOrder
+        // Abgeschaltete gleicht niemand ab. Ob es sie noch gibt, klärt sich deshalb hier.
+        val names = listed.mapTo(HashSet()) { it.id }
+        db.accounts().everyone().filter { it.disabled && it.id !in names }.forEach { syncOne(it.id) }
         store(listed.sortedBy { account -> order.indexOf(account.id).let { if (it < 0) order.size else it } })
         // Erst danach: Einstellungen ohne Konten heißt, dass der Server keine hat.
         db.accounts().putDocument(ServerDocumentEntity(SETTINGS, settings.toString(), System.currentTimeMillis()))
@@ -69,13 +103,20 @@ class MailSync(private val db: HmeljDatabase, private val client: () -> ServerCl
 
     /** Kontakte, vertraute Absender und eigene Adressen für die Absenderprüfung. Fehlen sie, gilt der alte Stand. */
     private suspend fun refreshPeople() {
+        load(SUBJECT_RULES)
         for (key in listOf(CONTACTS, TRUSTED_SENDERS, IDENTITIES)) {
             val old = db.accounts().document(key)
             if (old != null && System.currentTimeMillis() - old.fetchedAt in 0..PEOPLE_AGE_MS) continue
-            val result = client()?.get("api/$key", JsonElement.serializer())
-            if (result is ServerResult.Success) db.accounts().putDocument(ServerDocumentEntity(key, result.value.toString(), System.currentTimeMillis()))
+            load(key)
         }
     }
+
+    private suspend fun load(key: String) {
+        val result = client()?.get("api/$key", JsonElement.serializer())
+        if (result is ServerResult.Success) db.accounts().putDocument(ServerDocumentEntity(key, result.value.toString(), System.currentTimeMillis()))
+    }
+
+    private fun rulesOf(accountId: String) = "$SUBJECT_RULES/$accountId"
 
     /** Diese Adresse nicht mehr anmahnen. Wahr, wenn der Server es übernommen hat. */
     suspend fun trustSender(address: String): Boolean {
@@ -123,6 +164,7 @@ class MailSync(private val db: HmeljDatabase, private val client: () -> ServerCl
         const val CONTACTS = "contacts"
         const val TRUSTED_SENDERS = "trusted-senders"
         const val IDENTITIES = "identities"
+        const val SUBJECT_RULES = "subject-rules"
         private const val PEOPLE_AGE_MS = 3_600_000L
         private val STRINGS = MapSerializer(String.serializer(), String.serializer())
     }

@@ -64,6 +64,13 @@ object SearchIndex {
         remove(connection, "mail_start_fts", mailId)
     }
 
+    /** Alles zu diesen Mails, wenn ein ganzes Konto geht. */
+    suspend fun removeAll(connection: PooledConnection, mailIds: List<Long>) {
+        for (table in listOf("mail_head_fts", "mail_start_fts", "mail_text_fts")) {
+            connection.usePrepared("DELETE FROM $table WHERE rowid IN (${mailIds.joinToString()})") { it.step() }
+        }
+    }
+
     suspend fun removeText(connection: PooledConnection, mailId: Long) = remove(connection, "mail_text_fts", mailId)
 
     private suspend fun remove(connection: PooledConnection, table: String, mailId: Long) {
