@@ -40,7 +40,7 @@ import com.hmelj.app.ui.components.PageHeader
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit) {
+fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val session by app.sessions.session.collectAsStateWithLifecycle()
     val waiting by app.database.outbox().observeCount().collectAsStateWithLifecycle(0)
@@ -51,6 +51,7 @@ fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> U
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(bottom = 16.dp),
         ) {
+            SettingsLine(R.drawable.ic_bell, "Benachrichtigungen", pushSummary(pushState(app)), onClick = onNotifications)
             SettingsLine(R.drawable.ic_storage, "Offline und Speicher", "Was auf dem Handy liegt", onClick = onOffline)
             SettingsLine(
                 R.drawable.ic_logout, "Abmelden und alles vom Handy löschen", session?.let { "${it.username} bei ${it.server.substringAfter("://").trimEnd('/')}" },

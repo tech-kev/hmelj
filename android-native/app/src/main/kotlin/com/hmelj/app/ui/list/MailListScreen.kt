@@ -81,6 +81,7 @@ import com.hmelj.app.data.storage.OfflineStatus
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.HmeljSnackbar
 import com.hmelj.app.ui.components.NoticeBlock
+import com.hmelj.app.ui.settings.PushNotice
 import com.hmelj.app.ui.settings.bytes
 import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.components.IconAction
@@ -137,6 +138,7 @@ fun MailListScreen(
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
                 Header(state, status, onFilter = viewModel::toggleFilterBar, onSync = viewModel::refresh)
                 Notices(status, onSignIn, onOffline)
+                PushNotice(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), ready = !state.firstLoad && status.question == null && !status.expired)
                 MailList(
                     state, items, returned, refreshing, viewModel::refresh,
                     onSearch = { onSearch(state.account?.id) },

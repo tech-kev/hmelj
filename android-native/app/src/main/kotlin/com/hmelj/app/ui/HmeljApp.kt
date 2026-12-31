@@ -22,6 +22,7 @@ import com.hmelj.app.ui.login.LoginViewModel
 import com.hmelj.app.ui.mail.MailScreen
 import com.hmelj.app.ui.search.SearchScreen
 import com.hmelj.app.ui.search.SearchViewModel
+import com.hmelj.app.ui.settings.NotificationsScreen
 import com.hmelj.app.ui.settings.OfflineScreen
 import com.hmelj.app.ui.settings.SettingsScreen
 import kotlinx.serialization.Serializable
@@ -40,6 +41,9 @@ data class SearchRoute(val accountId: String?)
 object SettingsRoute
 
 @Serializable
+object NotificationsRoute
+
+@Serializable
 object OfflineRoute
 
 /** Neu anmelden, wenn die Sitzung abgelaufen ist. Die Mails bleiben dahinter lesbar. */
@@ -52,6 +56,7 @@ fun HmeljApp(onListVisible: () -> Unit) {
     val session by app.sessions.session.collectAsStateWithLifecycle()
     if (session == null) return LoginScreen(viewModel(factory = LoginViewModel.Factory))
     val navigation = rememberNavController()
+    val request by app.push.requested.collectAsStateWithLifecycle()
     NavHost(navigation, startDestination = ListRoute, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         composable<ListRoute> {
             MailListScreen(
@@ -75,12 +80,22 @@ fun HmeljApp(onListVisible: () -> Unit) {
             MailScreen(mailId = entry.toRoute<MailRoute>().mailId, app = app, onBack = { navigation.popBackStack() })
         }
         composable<SettingsRoute> {
-            SettingsScreen(app, onBack = { navigation.popBackStack() }, onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } })
+            SettingsScreen(
+                app, onBack = { navigation.popBackStack() }, onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
+                onNotifications = { navigation.navigate(NotificationsRoute) { launchSingleTop = true } },
+            )
         }
+        composable<NotificationsRoute> { NotificationsScreen(app, onBack = { navigation.popBackStack() }) }
         composable<OfflineRoute> { OfflineScreen(app, onBack = { navigation.popBackStack() }) }
         composable<SignInRoute> {
             LaunchedEffect(session?.expired) { if (session?.expired == false) navigation.popBackStack(ListRoute, inclusive = false) }
             LoginScreen(viewModel(factory = LoginViewModel.Factory), onBack = { navigation.popBackStack() })
         }
+    }
+    LaunchedEffect(request) {
+        val wanted = request ?: return@LaunchedEffect
+        navigation.popBackStack(ListRoute, inclusive = false)
+        app.push.resolve(wanted)?.let { navigation.navigate(MailRoute(it)) }
+        app.push.opened(wanted)
     }
 }

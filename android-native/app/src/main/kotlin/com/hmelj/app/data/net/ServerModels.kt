@@ -54,6 +54,8 @@ data class WireAccount(
     val trashFolder: String = "",
     val junkFolder: String = "",
     val archiveFolder: String = "",
+    /** Bis wann ein Ordner nichts meldet: Pfad → Millisekunden seit 1970. */
+    val folderMutes: JsonObject = JsonObject(emptyMap()),
     val disabled: Boolean = false,
     val imap: WireImap? = null,
 )

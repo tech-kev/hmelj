@@ -91,7 +91,6 @@ data class FolderEntity(
     /** Führt hmelj selbst („Zurückgestellt“), gehört in keine Ordnerliste. */
     val system: Boolean = false,
     val countsUnread: Boolean = true,
-    val muted: Boolean = false,
     val sortRank: Int = 0,
     /** Zu welcher Nummerierung die Nummern in [MailAddressEntity] gehören. Aktionen geben sie mit. */
     val uidValidity: String? = null,

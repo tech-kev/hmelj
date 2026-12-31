@@ -108,6 +108,7 @@ fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
         onLink = { uri -> if (uri.scheme == "mailto") say("Schreiben kommt in einer späteren Etappe") else openLink(context, uri, say) },
     )
     val shown = rows?.takeIf { people != null }
+    LaunchedEffect(mailId) { app.push.notifier.remove(mailId) }
     val found = finding?.let { id -> shown?.firstOrNull { it.id == id } }
     if (found != null) {
         BackHandler { finding = null }

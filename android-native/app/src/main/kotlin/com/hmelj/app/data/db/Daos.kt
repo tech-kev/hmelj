@@ -76,12 +76,19 @@ interface FolderDao {
     @Query("UPDATE folder SET fetchRows = 0 WHERE accountId = :accountId AND path IN (:paths)")
     suspend fun rowsFetched(accountId: String, paths: List<String>)
 
+    /** Zahl des Mailservers, null wenn es den Ordner nicht mehr gibt. */
+    @Query("SELECT unread FROM folder WHERE accountId = :accountId AND path = :path")
+    suspend fun unreadIn(accountId: String, path: String): Int?
+
     @Query("DELETE FROM folder WHERE id = :id")
     suspend fun delete(id: Long)
 }
 
 /** Eine Mail so, wie der Abgleich sie wiedererkennt. */
 data class KnownMail(val id: Long, val bodyState: Int, val orphanedAt: Long?, val size: Long)
+
+/** Ob eine Benachrichtigung zu dieser Mail noch stimmt. [present]: Sie liegt noch in dem Ordner, um den es ging. */
+data class NoticeState(val seen: Boolean, val returned: Boolean, val present: Boolean)
 
 /** Wo eine Mail am Server liegt. */
 data class MailPlace(val accountId: String, val path: String, val role: String?, val uid: String)
@@ -146,6 +153,18 @@ interface MailDao {
             "ORDER BY f.role IN ('all', 'important', 'flagged'), f.role IS NOT 'inbox', f.id LIMIT 1",
     )
     suspend fun folderNameOf(mailId: Long): String?
+
+    @Query("SELECT a.mailId FROM mail_address a JOIN folder f ON f.id = a.folderId WHERE f.accountId = :accountId AND f.path = :path AND a.uid = :uid")
+    suspend fun idAt(accountId: String, path: String, uid: String): Long?
+
+    /** Eigene Aktionen, die der Server noch nicht kennt, zählen mit. */
+    @Query(
+        "SELECT COALESCE(o.seen, m.seen) AS seen, m.returnedAt IS NOT NULL AS returned, EXISTS (" +
+            "SELECT 1 FROM mail_address a JOIN folder f ON f.id = a.folderId LEFT JOIN overlay_place p ON p.mailId = a.mailId AND p.folderId = a.folderId " +
+            "WHERE a.mailId = m.id AND f.path = :path AND COALESCE(p.shown, 1)) AS present " +
+            "FROM mail m LEFT JOIN overlay o ON o.mailId = m.id WHERE m.id = :id",
+    )
+    suspend fun noticeState(id: Long, path: String): NoticeState?
 
     @Query("UPDATE mail_address SET confirmed = 0 WHERE folderId = :folderId AND confirmed = 1")
     suspend fun unconfirm(folderId: Long)

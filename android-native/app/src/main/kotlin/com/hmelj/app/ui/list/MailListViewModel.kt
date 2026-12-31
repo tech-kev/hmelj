@@ -101,6 +101,15 @@ class MailListViewModel(
 
     val status: StateFlow<SyncStatus> = syncStatus(app).stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatus())
 
+    init {
+        viewModelScope.launch {
+            app.push.requestedAccount.filterNotNull().collect {
+                openAccount(it)
+                app.push.accountShown(it)
+            }
+        }
+    }
+
     private val busy = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = busy
 

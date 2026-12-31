@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "f3d8c9a3651a2bd87b89b7fc9b654f1d",
+    "identityHash": "931af391add28730d98739bb12c93b9d",
     "entities": [
       {
         "tableName": "account",
@@ -136,7 +136,7 @@
       },
       {
         "tableName": "folder",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `path` TEXT NOT NULL, `name` TEXT NOT NULL, `parentPath` TEXT, `role` TEXT, `specialUse` TEXT, `hidden` INTEGER NOT NULL, `system` INTEGER NOT NULL, `countsUnread` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `sortRank` INTEGER NOT NULL, `uidValidity` TEXT, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, `rows` TEXT NOT NULL, `fetchRows` INTEGER NOT NULL, `archiveKnown` INTEGER NOT NULL, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `path` TEXT NOT NULL, `name` TEXT NOT NULL, `parentPath` TEXT, `role` TEXT, `specialUse` TEXT, `hidden` INTEGER NOT NULL, `system` INTEGER NOT NULL, `countsUnread` INTEGER NOT NULL, `sortRank` INTEGER NOT NULL, `uidValidity` TEXT, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, `rows` TEXT NOT NULL, `fetchRows` INTEGER NOT NULL, `archiveKnown` INTEGER NOT NULL, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -192,12 +192,6 @@
           {
             "fieldPath": "countsUnread",
             "columnName": "countsUnread",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "muted",
-            "columnName": "muted",
             "affinity": "INTEGER",
             "notNull": true
           },
@@ -1454,7 +1448,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f3d8c9a3651a2bd87b89b7fc9b654f1d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '931af391add28730d98739bb12c93b9d')"
     ]
   }
 }

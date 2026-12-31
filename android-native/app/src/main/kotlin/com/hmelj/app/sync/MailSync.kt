@@ -22,7 +22,9 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Der Abgleich über alle Konten: Kontenliste, Einstellungen und je Konto [AccountSync]. */
 class MailSync(
@@ -90,6 +92,7 @@ class MailSync(
             is ServerResult.Success -> result.value
             is ServerResult.Failure -> return outcomeOf(result)
         }
+        storeMutes(listed.associate { it.id to it.folderMutes })
         val order = ServerJson.decodeFromJsonElement(ServerSettings.serializer(), settings).accountOrder
         // Abgeschaltete gleicht niemand ab. Ob es sie noch gibt, klärt sich deshalb hier.
         val names = listed.mapTo(HashSet()) { it.id }
@@ -132,6 +135,22 @@ class MailSync(
         return true
     }
 
+    private suspend fun storeMutes(mutes: Map<String, JsonObject>) =
+        db.accounts().putDocument(ServerDocumentEntity(FOLDER_MUTES, JsonObject(mutes.filterValues { it.isNotEmpty() }).toString(), System.currentTimeMillis()))
+
+    /** Dieser Ordner soll wieder melden. Wahr, wenn der Server es übernommen hat. */
+    suspend fun unmute(accountId: String, folder: String): Boolean {
+        val change = JsonObject(mapOf("folder" to JsonPrimitive(folder), "until" to JsonNull))
+        val result = client()?.post("api/accounts/${encodePath(accountId)}/folder-mute", change, JsonObject.serializer(), JsonObject.serializer())
+        val left = (result as? ServerResult.Success)?.value?.get("folderMutes") as? JsonObject ?: return false
+        val all = db.accounts().document(FOLDER_MUTES)?.let { ServerJson.parseToJsonElement(it.json) as? JsonObject }.orEmpty()
+        storeMutes(all.mapValues { it.value as? JsonObject ?: JsonObject(emptyMap()) } + (accountId to left))
+        return true
+    }
+
+    /** Schickt allen Geräten eine Testbenachrichtigung. */
+    suspend fun sendTest(): Boolean = client()?.post("api/push/test", JsonObject(emptyMap()), JsonObject.serializer(), JsonObject.serializer()) is ServerResult.Success
+
     private suspend fun store(listed: List<WireAccount>) {
         val old = db.accounts().everyone().associateBy { it.id }
         val new = listed.mapIndexed { i, account -> account.toEntity(i, old[account.id]) }.filter { it != old[it.id] }
@@ -164,6 +183,7 @@ class MailSync(
         const val CONTACTS = "contacts"
         const val TRUSTED_SENDERS = "trusted-senders"
         const val IDENTITIES = "identities"
+        const val FOLDER_MUTES = "folder-mutes"
         const val SUBJECT_RULES = "subject-rules"
         private const val PEOPLE_AGE_MS = 3_600_000L
         private val STRINGS = MapSerializer(String.serializer(), String.serializer())

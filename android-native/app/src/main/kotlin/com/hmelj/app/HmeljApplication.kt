@@ -30,9 +30,9 @@ import com.hmelj.app.login.SignIn
 import com.hmelj.app.login.SignInError
 import com.hmelj.app.login.SignInResult
 import com.hmelj.app.login.SsoLogin
+import com.hmelj.app.push.Push
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ContentLoader
-import com.hmelj.app.sync.DeviceEvents
 import com.hmelj.app.sync.Downloads
 import com.hmelj.app.sync.LiveConnection
 import com.hmelj.app.sync.LiveReason
@@ -67,20 +67,16 @@ class HmeljApplication : Application() {
     val sharedFiles by lazy { SharedFiles(this) }
     val remoteImages by lazy { RemoteImages(cacheDir) }
     val link by lazy { ServerLink(sessions) }
-    val sync by lazy { MailSync(database, link::client) }
+    val sync by lazy { MailSync(database, link::client, onSynced = { if (sessions.session.value != null) push.notifier.removeDone() }) }
     val content by lazy {
         ContentLoader(database, mails, files, link::client, unmetered = ::isUnmetered, wantsAll = { prefs.download.value == DownloadChoice.ON })
     }
     val offline by lazy { OfflineStatusReader(database, files) }
     val downloads by lazy { Downloads(this, prefs) }
     val live by lazy {
-        LiveConnection(database, sessions, link, sync, content, connectivity, Build.MODEL, "hmelj-android/${BuildConfig.VERSION_NAME}", noEvents)
+        LiveConnection(database, sessions, link, sync, content, connectivity, Build.MODEL, "hmelj-android/${BuildConfig.VERSION_NAME}", push.events)
     }
-    private val noEvents = object : DeviceEvents {
-        override val since = null
-        override fun stayAwake() = Unit
-        override suspend fun handle(event: String, id: Long, data: JsonObject) = Unit
-    }
+    val push by lazy { Push(this) }
     val signIn = SignIn()
     val sso by lazy { SsoLogin(this) }
 
@@ -106,6 +102,8 @@ class HmeljApplication : Application() {
             process.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 try {
                     live.hold(LiveReason.VISIBLE)
+                    // Hier darf der Dienst immer starten, auch wenn Android ihn vorher beendet hat.
+                    push.update()
                     if (prefs.download.value == DownloadChoice.ON && offline.read().missing > 0) downloads.resume()
                     awaitCancellation()
                 } finally {
@@ -148,6 +146,7 @@ class HmeljApplication : Application() {
         sessions.save(if (old == null) new else new.copy(installId = old.installId))
         ssoResult.value = SsoState.Idle
         SyncWorker.schedule(this)
+        push.update()
     }
 
     /** Die Rückkehr aus dem Browser. */
@@ -177,6 +176,7 @@ class HmeljApplication : Application() {
      */
     suspend fun signOut() = withContext(Dispatchers.IO) {
         LocalData.requestDeletion(this@HmeljApplication)
+        push.stop()
         getSystemService(JobScheduler::class.java).cancelAll()
         WorkManager.getInstance(this@HmeljApplication).cancelAllWork()
         // Der Server soll die Sitzung und das Gerät vergessen. Antwortet er nicht, laufen beide von selbst ab.
