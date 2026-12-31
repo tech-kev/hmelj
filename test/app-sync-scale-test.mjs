@@ -114,7 +114,7 @@ try {
   ok(phone.pending.length === 1, `abholen: ${ms(m.took)}`);
 
   console.log('\nObergrenze');
-  db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100000) INSERT INTO change_log SELECT s.id, s.seq + i, 'm', 'INBOX', '2' FROM n, change_state s`).run();
+  db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100000) INSERT INTO change_log (log, seq, kind, folder, uid) SELECT s.id, s.seq + i, 'm', 'INBOX', '2' FROM n, change_state s`).run();
   db.prepare('UPDATE change_state SET seq=seq+100000, held=held+100000').run();
   let worst = 0, slices = 0;
   for (let more = true; more; slices++) { const t = performance.now(); more = cache.changes.tidy(); worst = Math.max(worst, performance.now() - t); }

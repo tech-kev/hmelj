@@ -15,8 +15,8 @@
 // ── Why it has its own ticker ──────────────────────────────────────────────
 // sync.js#start() returns early when CACHE_ENABLED=false. Scheduled sending has
 // to work regardless of whether the cache is on, so it does not hang off the
-// sync supervisor. Chained setTimeout, not setInterval — same reason sync.js
-// gives: the next run is scheduled only once the previous one has finished.
+// sync supervisor. Chained setTimeout, not setInterval: a queue is never worked
+// through twice at the same time (`busy`).
 //
 // ── "The server was down past the send time" needs no code ─────────────────
 // The tick asks one question: is anything due (sendAt <= now)? A message that
@@ -434,7 +434,8 @@ export function setHooks(h) { hooks = { ...hooks, ...h }; }
 
 let started = false;
 let timer = null;
-let busy = false; // one send at a time, process-wide
+let resolving = false; // finding out what the last process left behind
+const busy = new Set(); // users whose queue is being worked through: one send at a time each
 
 /** Users whose queue might have something in it. Driven off the auth list, not
  *  off directories, so a deleted user's leftover files are never picked up. */
@@ -748,25 +749,29 @@ async function resolveOne(uKey, user, rec) {
  *  one being sent is already in hand. */
 function isWaiting(rec) { return !rec.unresolved && rec.state === 'pending'; }
 
+/** Everybody's queue on its own: a mail server that does not answer holds up its
+ *  own user's messages, not those of the others. */
 async function tick() {
-  if (busy) return;
-  busy = true;
+  if (!resolving) await Promise.all(queues().map(workThrough));
+}
+
+async function workThrough({ user, uKey }) {
+  if (busy.has(uKey)) return;
+  busy.add(uKey);
   try {
     const now = Date.now();
-    for (const { user, uKey } of queues()) {
-      for (const rec of allRecords(uKey)) {
-        if (!isWaiting(rec)) continue;
-        if (rec.sendAt > now) break; // sorted by sendAt — nothing later in this queue is due either
-        // Re-read: this loop awaits, and a cancel may have landed in between.
-        const fresh = readRecord(uKey, rec.id);
-        if (!fresh || !isWaiting(fresh) || fresh.sendAt > Date.now()) continue;
-        await attemptSend(uKey, user, fresh);
-      }
+    for (const rec of allRecords(uKey)) {
+      if (!isWaiting(rec)) continue;
+      if (rec.sendAt > now) break; // sorted by sendAt — nothing later in this queue is due either
+      // Re-read: this loop awaits, and a cancel may have landed in between.
+      const fresh = readRecord(uKey, rec.id);
+      if (!fresh || !isWaiting(fresh) || fresh.sendAt > Date.now()) continue;
+      await attemptSend(uKey, user, fresh);
     }
   } catch (e) {
     sslog.error('Scheduled-send tick failed:', e.stack || e.message);
   } finally {
-    busy = false;
+    busy.delete(uKey);
   }
 }
 
@@ -775,6 +780,7 @@ function nextDelay() {
   let soonest = Infinity;
   try {
     for (const { uKey } of queues()) {
+      if (busy.has(uKey)) continue; // planned anew when it is through
       for (const rec of allRecords(uKey)) {
         if (!isWaiting(rec)) continue;
         soonest = Math.min(soonest, rec.sendAt);
@@ -788,9 +794,11 @@ function nextDelay() {
 
 function loop() {
   clearTimeout(timer);
-  timer = setTimeout(async () => {
-    await tick();
-    if (started) loop();
+  timer = setTimeout(() => {
+    const done = tick();
+    if (!started) return;
+    loop(); // for whoever is due next while one of the queues is still at it
+    done.then(() => { if (started) loop(); });
   }, nextDelay());
   timer.unref?.();
 }
@@ -801,8 +809,8 @@ function wake() { if (started) loop(); }
 export function start() {
   if (started) return;
   started = true;
-  busy = true; // the runner waits until it is known what the last one left behind
-  resolveInterrupted(draftFates.unfinished()).finally(() => { busy = false; if (started) loop(); });
+  resolving = true; // the runner waits for it
+  resolveInterrupted(draftFates.unfinished()).finally(() => { resolving = false; if (started) loop(); });
   sslog.info('Scheduled sending started');
 }
 

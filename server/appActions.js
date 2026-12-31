@@ -409,17 +409,23 @@ async function search(ctx, lost, anyCopy) {
     // „Alle Nachrichten“ zeigt nur noch einmal, was woanders liegt, auch eine Kopie.
     const [hit, second] = real.length ? real : left.length === found.length ? left : [];
     if (!hit || (second && !anyCopy)) continue;
-    const row = (await present(ctx, hit.folder, [hit.uid], null)).get(cache.uidKey(hit.uid));
+    // Neu nummeriert, während gesucht wurde: Das geht nach oben, und dann noch einmal.
+    const [row] = await quiet(imap.getEnvelopes(hit.folder, [hit.uid]), []);
     if (row) out.set(m, { folder: hit.folder, uid: row.uid, uidv: numbering(ctx, hit.folder), row, moved: hit.folder !== home, sure: false });
   }
   return out;
 }
 
+const MOVING = 3600; // Sekunden
+
 /**
  * Was die Datenbank über diese Mails weiß. `copies`: Map messageId -> Ordner, in denen sie
- * liegt. `before(m, Fundstelle)`: Lag sie dort schon, als die gemeinte noch an ihrem Platz
- * war? Dann ist es eine andere. Das sagt das Änderungsprotokoll (changeLog.js), das für
- * jedes Konto geführt wird, das eine App abgleicht. Ohne Protokoll sagt es nie Ja.
+ * liegt. `before(m, Fundstelle)`: Lag sie dort schon länger neben der gemeinten? Dann ist
+ * es eine andere. Das sagt das Änderungsprotokoll (changeLog.js), das für jedes Konto
+ * geführt wird, das eine App abgleicht. Ohne Protokoll sagt es nie Ja.
+ *
+ * „Länger“ heißt MOVING: Verschiebt ein anderes Programm eine Mail, kann der Abgleich sie
+ * erst am Ziel sehen und eine Weile später am alten Platz vermissen.
  */
 async function knownCopies(ctx, mails) {
   const own = [ctx.owner, ctx.acc.id], list = (a) => a.map(() => '?').join(',');
@@ -433,19 +439,19 @@ async function knownCopies(ctx, mails) {
   const homes = mails.map((m) => m.now || m).filter((a) => a.uid != null);
   const uids = [...new Set([...homes, ...indexed].map((r) => cache.uidKey(r.uid)))];
   const [entries, cleared] = await cache.pages.snapshot([
-    [`SELECT l.folder, l.uid, MIN(l.seq) AS first, MAX(l.seq) AS last FROM change_log l JOIN change_state s ON s.id=l.log
+    [`SELECT l.folder, l.uid, MIN(COALESCE(l.at, 0)) AS first, MAX(l.at) AS last FROM change_log l JOIN change_state s ON s.id=l.log
       WHERE s.user_key=? AND s.account_id=? AND l.kind='m' AND l.uid IN (${list(uids)}) GROUP BY l.folder, l.uid`, [...own, ...uids]],
-    [`SELECT l.folder, MAX(l.seq) AS last FROM change_log l JOIN change_state s ON s.id=l.log
+    [`SELECT l.folder, MAX(l.at) AS last FROM change_log l JOIN change_state s ON s.id=l.log
       WHERE s.user_key=? AND s.account_id=? AND l.kind='x' GROUP BY l.folder`, own],
   ]);
   const log = new Map(entries.map((e) => [at(e.folder, e.uid), e]));
   const wiped = new Map(cleared.map((e) => [e.folder, e.last]));
   const known = new Set(indexed.map((r) => at(r.folder, r.uid)));
 
-  /** Seit welchem Eintrag sie nicht mehr an ihrem Platz ist, oder null: nicht bekannt. */
+  /** Seit wann sie nicht mehr an ihrem Platz ist, oder null: nicht bekannt. */
   const leftAt = ({ folder, uid, uidv }) => {
     if (uid == null || (uidv && numbering(ctx, folder) && uidv !== numbering(ctx, folder))) return null;
-    if (known.has(at(folder, uid))) return Infinity; // hier noch gar nicht bemerkt
+    if (known.has(at(folder, uid))) return Date.now() / 1000; // hier noch gar nicht bemerkt
     return Math.max(log.get(at(folder, uid))?.last || 0, wiped.get(folder) || 0) || null;
   };
   // Bei Gmail sind mehrere Ordner nur mehrere Labels an derselben Mail.
@@ -453,7 +459,7 @@ async function knownCopies(ctx, mails) {
     const left = leftAt(m.now || m), key = at(hit.folder, hit.uid);
     if (left === null || !known.has(key)) return false;
     // Ohne Eintrag liegt sie dort länger, als das Protokoll zurückreicht.
-    return (log.get(key)?.first || 0) < left;
+    return (log.get(key)?.first || 0) < left - MOVING;
   };
   return { copies, before };
 }

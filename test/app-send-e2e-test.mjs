@@ -32,14 +32,15 @@ const login = async () => { call = api(app.base); await call('POST', '/api/login
 const again = async () => { await kill(); await boot(); await login(); };
 
 /* ---------- ein SMTP-Server, der an jeder Stelle etwas geschehen lassen kann ----------
+ * how: kill (Hmelj stirbt), drop (die Verbindung reißt) oder hang (keine Antwort)
  * at: auth, rcpt, data (Inhalt beginnt), content (Inhalt ist da, noch nicht angenommen),
- *     accepted (angenommen, die Bestätigung ist unterwegs)
- * how: kill (Hmelj stirbt) oder drop (die Verbindung reißt) */
+ *     accepted (angenommen, die Bestätigung ist unterwegs) */
 let fault = null;
 const delivered = [];
 const at = async (where, session) => {
   if (fault?.at !== where) return false;
   const { how } = fault; fault = null;
+  if (how === 'hang') return true;
   if (how === 'kill') await kill();
   for (const c of smtp.connections) if (c.session === session || how === 'drop') c._socket.destroy();
   return true;
@@ -68,16 +69,18 @@ await new Promise((r) => smtp.listen(smtpPort, '127.0.0.1', r));
 const count = (subject) => delivered.filter((m) => m.subject === subject).length;
 
 /** Dasselbe für einen Mailserver über HTTP. dead: nichts getan, Verbindung weg.
- *  drop: getan, Verbindung weg. kill-before, kill-after: Hmelj stirbt davor, danach. */
+ *  drop: getan, Verbindung weg. kill-before, kill-after: Hmelj stirbt davor, danach.
+ *  Eine Zahl: nicht getan, mit diesem Status. hello-503: schon die Anfrage davor, noch ohne Inhalt. */
 let httpFault = null;
-function tap(server, isSend) {
+function tap(server, isSend, isHello = () => false) {
   const [real] = server.listeners('request');
   server.removeAllListeners('request');
   server.on('request', async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
-    const f = httpFault && isSend(req, body.toString()) ? httpFault : null;
+    const f = httpFault && (httpFault === 'hello-503' ? isHello(req) : isSend(req, body.toString())) ? httpFault : null;
     if (f) httpFault = null;
+    if (typeof f === 'number' || f === 'hello-503') { res.statusCode = f === 'hello-503' ? 503 : f; return res.end('{}'); }
     if (f === 'dead' || f === 'kill-before') { if (f !== 'dead') await kill(); return req.socket?.destroy(); }
     const copy = new Readable({ read() {} });
     Object.assign(copy, { method: req.method, url: req.url, headers: req.headers });
@@ -183,6 +186,45 @@ try {
   same(((x) => [x.state, x.keptIn, x.id])(await ends(m)), ['failed', 'scheduled', planned.send.id], 'eine geplante bleibt in der Warteschlange');
   await call('DELETE', `/api/scheduled/${planned.send.id}`);
 
+  console.log('\nHmelj stirbt während der Annahme einer Mail aus einem Entwurf');
+  const queueDir = () => path.join(dir, 'users', fs.readdirSync(path.join(dir, 'users')).find((x) => fs.existsSync(path.join(dir, 'users', x, 'sends'))), 'scheduled'); // der andere hat nie gesendet
+  const big = [{ filename: 'gross.bin', contentBase64: crypto.randomBytes(9e6).toString('base64') }];
+  /** Beendet hmelj, während es die Datei der Warteschlange schreibt. */
+  const dieWriting = async (m) => {
+    const files = queueDir();
+    let over = false;
+    const sending = send(m).catch(() => null).then((x) => { over = true; return x; });
+    while (!over) {
+      const now = fs.readdirSync(files);
+      if (now.some((f) => f.endsWith('.tmp'))) { app.child.kill('SIGKILL'); break; }
+      if (now.some((f) => f.endsWith('.json'))) break;
+      await new Promise((r) => setImmediate(r));
+    }
+    await again();
+    return sending;
+  };
+  for (const [what, more, seconds] of [['mit Schlüssel', {}, 0], ['mit Schlüssel und Rücknahmefrist', {}, 30], ['geplant', { sendAt: Date.now() + 86400e3 }, 0], ['ohne Schlüssel, mit Rücknahmefrist', { sendKey: undefined }, 30]]) {
+    await undoFor(seconds);
+    const draftId = uuid(), subject = `Halb angenommen ${what}`;
+    let hit = false;
+    for (let i = 0; i < 8 && !hit; i++) {
+      m = mail(subject, { draftId, attachments: big, ...more });
+      await dieWriting(m);
+      hit = !fs.readdirSync(queueDir()).some((f) => f.endsWith('.json'));
+      if (!hit) for (const x of fs.readdirSync(queueDir())) if (x.endsWith('.json')) await call('DELETE', `/api/scheduled/${x.slice(0, -5)}`);
+    }
+    ok(hit && (!m.sendKey || (await status(m)).state === 'unknown'), `${what}: nicht angenommen`);
+    // Dieselbe noch einmal, oder derselbe Entwurf aus einem anderen Fenster.
+    r = await send({ ...m, attachments: [] });
+    same([r.status, r.draftFate], [200, undefined], '  die Wiederholung wird angenommen');
+    await call('DELETE', `/api/scheduled/${(r.send || r.undo || r.scheduled).id}`);
+    if (what !== 'mit Schlüssel') continue;
+    for (let i = 0; i < 8 && (i === 0 || !hit); i++) { m = mail(`${subject} 2`, { draftId: uuid(), attachments: big }); await dieWriting(m); hit = (await status(m)).state === 'unknown'; }
+    r = await send({ ...m, sendKey: uuid(), attachments: [] });
+    same([r.status, r.draftFate], [200, undefined], '  auch derselbe Entwurf mit einem anderen Schlüssel');
+  }
+  await undoFor(0);
+
   console.log('\nHmelj wird beendet');
   for (const [where, what, may] of [
     ['auth', 'bei der Anmeldung am Mailserver', ['sent']],
@@ -192,7 +234,7 @@ try {
     ['accepted', 'im Moment der Bestätigung', ['sent', 'unclear']],
   ]) {
     const subject = `Tod ${where}`;
-    m = mail(subject);
+    m = mail(subject, { draftId: uuid() });
     fault = { at: where, how: 'kill' };
     await send(m).catch(() => null);
     ok(await until(() => !fault), `${what}`);
@@ -224,12 +266,13 @@ try {
   }
   console.log('\nbeendet zu irgendeinem Zeitpunkt');
   const wrong = [], saw = {};
-  for (let i = 0; i < 24; i++) {
-    const subject = `Irgendwann ${i}`;
-    m = mail(subject);
+  for (let i = 0; i < 32; i++) {
+    const subject = `Irgendwann ${i}`, large = i >= 24;
+    m = mail(subject, { draftId: uuid(), ...(large ? { attachments: big } : {}) });
     const sending = send(m).catch(() => null);
-    // Zuerst rund um die Annahme, dann rund um den Versand eine Sekunde später.
-    await sleep(i < 8 ? i * 3 : 1000 + (i - 8) * 8);
+    // Zuerst rund um die Annahme, dann rund um den Versand eine Sekunde später, zuletzt
+    // wieder die Annahme, die mit einem großen Anhang länger dauert.
+    await sleep(large ? Math.random() * 250 : i < 8 ? i * 3 : 1000 + (i - 8) * 8);
     await kill(); const answered = await sending; await again();
     const known = (await status(m)).state !== 'unknown';
     if (answered && !known) wrong.push([i, 'angenommen und vergessen']);
@@ -239,8 +282,8 @@ try {
     if (r.status !== 200 || !s || count(subject) > 1 || (s.state === 'sent' && count(subject) !== 1)) wrong.push([i, r, s, count(subject)]);
   }
   await sleep(1500);
-  for (let i = 0; i < 24; i++) if (count(`Irgendwann ${i}`) > 1) wrong.push([i, 'doppelt']);
-  same(wrong, [], `24-mal: nie doppelt, nie unbemerkt verloren (${JSON.stringify(saw)})`);
+  for (let i = 0; i < 32; i++) if (count(`Irgendwann ${i}`) > 1) wrong.push([i, 'doppelt']);
+  same(wrong, [], `32-mal, immer aus einem Entwurf: nie doppelt, nie unbemerkt verloren (${JSON.stringify(saw)})`);
 
   console.log('\ndie Verbindung zum Mailserver reißt ab');
   m = mail('Riss vorher');
@@ -254,6 +297,22 @@ try {
   fault = { at: 'content', how: 'drop' };
   await send(m);
   same([(await ends(m)).state, (await sleep(1500), count('Riss mittendrin'))], ['unclear', 0], 'nach der Übergabe, ohne Bestätigung: niemand weiß es, also nicht einfach noch einmal');
+
+  console.log('\nein Mailserver antwortet nicht');
+  await other('POST', '/api/login', { username: 'gast', password: 'ein-passwort' });
+  const theirs = await other('POST', '/api/accounts', { label: 'gast', senderName: 'Gast', type: 'imap', email: USER, sentFolder: 'Sent', trashFolder: 'Trash', draftsFolder: 'Drafts',
+    imap: { host: '127.0.0.1', port: imap.port, secure: false, user: USER, pass: PASS, tlsRejectUnauthorized: false },
+    smtp: { sameServer: false, sameCredentials: false, host: '127.0.0.1', port: smtpPort, secure: false, user: USER, pass: PASS } });
+  const guest = (await other('GET', '/api/identities')).find((i) => i.accountId === theirs.id).id;
+  fault = { at: 'rcpt', how: 'hang' };
+  const stuck = mail('Hängt');
+  await send(stuck);
+  await until(() => !fault);
+  m = mail('Andere Leute', { identityId: guest });
+  await send(m, { cookie: other.cookie() });
+  const waited = Date.now();
+  s = await until(async () => { const x = await status(m, other); return x.state === 'sent' && x; }, 10000);
+  same([s?.state, (await status(stuck)).state], ['sent', 'sending'], `die Mail eines anderen Benutzers wartet nicht darauf (${Date.now() - waited} ms)`);
 
   console.log('\naus der Zeit vor dieser Fassung');
   await kill();
@@ -273,20 +332,20 @@ try {
   const http = {
     async ews() {
       const ews = await startMockEws();
-      tap(ews.server, (req, body) => /^NTLM TlRMTVNTUAAD/.test(req.headers.authorization || '') && /SendAndSaveCopy/.test(body));
-      return { input: { type: 'ews', email: 'chef@firma.example', sentFolder: 'Sent', draftsFolder: 'Drafts', trashFolder: 'Trash', ews: { url: ews.base, domain: 'FIRMA', user: 'chef', pass: 'geheim' } },
+      tap(ews.server, (req, body) => /^NTLM TlRMTVNTUAAD/.test(req.headers.authorization || '') && /SendAndSaveCopy/.test(body), (req) => /^NTLM TlRMTVNTUAAB/.test(req.headers.authorization || ''));
+      return { server: ews.server, input: { type: 'ews', email: 'chef@firma.example', sentFolder: 'Sent', draftsFolder: 'Drafts', trashFolder: 'Trash', ews: { url: ews.base, domain: 'FIRMA', user: 'chef', pass: 'geheim' } },
         sent: () => ews.state.sent.map((x) => x.raw), close: () => ews.close() };
     },
     async graph() {
       tap(graph.server, (req) => req.url === '/me/sendMail');
       const flow = await call('POST', '/api/oauth/start', { provider: 'microsoft', email: 'me@outlook.example' });
       await fetch((await fetch(flow.authUrl, { redirect: 'manual' })).headers.get('location'));
-      return { input: { type: 'graph', email: 'me@outlook.example', sentFolder: 'Sent', draftsFolder: 'Drafts', trashFolder: 'Trash', graph: { state: flow.state } }, sent: () => graph.state.sent, close: () => {} };
+      return { server: graph.server, input: { type: 'graph', email: 'me@outlook.example', sentFolder: 'Sent', draftsFolder: 'Drafts', trashFolder: 'Trash', graph: { state: flow.state } }, sent: () => graph.state.sent, close: () => {} };
     },
     async jmap() {
       const jm = startMockJmap(), url = await jm.start();
       tap(jm.server, (req, body) => /EmailSubmission\/set/.test(body));
-      return { input: { type: 'jmap', email: 'me@example.com', sentFolder: 'Sent Items', trashFolder: 'Deleted Items', jmap: { url, user: 'me@example.com', pass: 'secret' } },
+      return { server: jm.server, input: { type: 'jmap', email: 'me@example.com', sentFolder: 'Sent Items', trashFolder: 'Deleted Items', jmap: { url, user: 'me@example.com', pass: 'secret' } },
         sent: () => jm.state.submissions.map((x) => x.mime), close: () => jm.close() };
     },
   };
@@ -299,6 +358,22 @@ try {
     m = mail('Ganz normal', { identityId: from });
     await send(m);
     same([(await ends(m))?.state, times('Ganz normal')], ['sent', 1], 'verschickt');
+    // Sicher nicht übergeben: Dann fragt niemand den Benutzer, hmelj versucht es selbst wieder.
+    const port = box.server.address().port;
+    for (const [how, what] of [
+      ['aus', 'der Mailserver ist nicht erreichbar'],
+      ...(name === 'ews' ? [[401, 'er lehnt die Anmeldung ab'], ['hello-503', 'er ist überlastet, bevor der Inhalt kommt']] : []),
+      ...(name === 'graph' ? [[403, 'er lehnt sie ab']] : []),
+    ]) {
+      m = mail(`Sicher nicht ${how}`, { identityId: from });
+      if (how === 'aus') await new Promise((r) => { box.server.close(r); box.server.closeAllConnections(); }); else httpFault = how;
+      await send(m);
+      s = await until(async () => { const x = await status(m); return x.attempts === 1 && x.state !== 'sending' && x; });
+      ok(s?.state === 'accepted' && s.error && s.sendAt > Date.now() + 30e3, `${what}: er versucht es später noch einmal`, JSON.stringify(s));
+      if (how === 'aus') await new Promise((r) => box.server.listen(port, '127.0.0.1', r));
+      await call('PATCH', `/api/scheduled/${s.id}`, { sendAt: Date.now() });
+      same([(await ends(m))?.state, times(`Sicher nicht ${how}`)], ['sent', 1], '  und dann ist sie einmal da');
+    }
     for (const [how, what, want] of [
       ['dead', 'die Verbindung reißt, bevor er sie nimmt', ['unclear', 0]], ['drop', 'sie reißt, nachdem er sie genommen hat: an der Kopie in Gesendet erkannt', ['sent', 1]],
       ...(name === 'graph' ? [['504', 'er nimmt sie, aber die Antwort ist eine 504', ['sent', 1]]] : []),
