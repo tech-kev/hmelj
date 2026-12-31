@@ -31,7 +31,7 @@ const noop = () => {};
 const el = () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : (t[k] = ['style', 'dataset', 'classList'].includes(k) ? el() : noop)), set: (t, k, v) => ((t[k] = v), true) });
 const ctx = {
   console, setTimeout, clearTimeout, queueMicrotask, addEventListener: noop, removeEventListener: noop,
-  location: { origin: 'http://x' }, navigator: { userAgent: 'test' },
+  location: { origin: 'http://x' }, crypto, navigator: { userAgent: 'test' },
   document: {
     getElementById: () => el(), querySelector: () => el(), querySelectorAll: () => [],
     createElement: () => el(), addEventListener: noop, body: el(), documentElement: el(), head: el(),

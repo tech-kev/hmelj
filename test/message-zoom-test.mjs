@@ -84,13 +84,13 @@ console.log('the script inside the frame');
 {
   const noop = () => {};
   const el = () => ({ style: {}, set textContent(v) { this.innerHTML = String(v).replace(/</g, '&lt;'); }, innerHTML: '', setAttribute: noop });
-  const ctx = vm.createContext({ document: { createElement: el, querySelectorAll: () => [] }, addEventListener: noop, setTimeout });
+  const ctx = vm.createContext({ document: { createElement: el, querySelectorAll: () => [] }, location: { origin: 'http://x' }, crypto, addEventListener: noop, setTimeout });
   ctx.window = ctx;
   vm.runInContext(frameSrc.replace('  return { create,', '  return { buildDoc, create,'), ctx);
   const opts = { text: 'hello', fontFamily: 'serif', fontSize: 15, bg: '#fff', fg: '#111', link: '#00f', dim: '#888', fonts: [] };
   for (const [name, extra] of [['plain', {}], ['with the font override', { fontOverride: true }]]) {
     const doc = ctx.MessageFrame.buildDoc({ ...opts, ...extra, textZoom: 1.3 });
-    const script = /<script>([\s\S]*)<\/script>/.exec(doc)[1];
+    const script = /<script nonce="[0-9a-f]+">([\s\S]*)<\/script>/.exec(doc)[1];
     let err = null;
     try { new vm.Script(script); } catch (e) { err = e; }
     ok(!err, `${name}: parses`, err?.message);

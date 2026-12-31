@@ -293,8 +293,27 @@ const MessageFrame = (() => {
     }
   }
 
-  function buildDoc({ html, text, fontFamily, fontSize, dark, bg, fg, link, dim, fonts, fontOverride, expandQuote, textZoom }) {
+  /**
+   * What a document with a message in it may load, enforced by the browser: the server has
+   * taken every address out of the HTML that the image settings do not allow, and this is
+   * for the day it overlooks one. Images and fonts come from this server, from the message
+   * itself and from `imageHosts` (true for anywhere, otherwise a list of domains; the server's
+   * answer to the same settings), and the only script is the one with the nonce.
+   * It goes first in <head>: it does not apply to what stands before it.
+   */
+  function policy(imageHosts, nonce) {
+    const own = location.origin;
+    const hosts = imageHosts === true ? ['https:', 'http:']
+      : (Array.isArray(imageHosts) ? imageHosts : []).filter((d) => /^[a-z0-9.-]+$/i.test(d))
+        .flatMap((d) => ['https', 'http'].flatMap((s) => [`${s}://${d}:*`, `${s}://*.${d}:*`]));
+    const rules = ["default-src 'none'", `img-src data: blob: ${[own, ...hosts].join(' ')}`, `font-src data: blob: ${[own, ...hosts].join(' ')}`,
+      "style-src 'unsafe-inline'", ...(nonce ? [`script-src 'nonce-${nonce}'`] : []), "form-action 'none'", "base-uri 'none'"];
+    return `<meta http-equiv="Content-Security-Policy" content="${rules.join('; ')}">`;
+  }
+
+  function buildDoc({ html, text, fontFamily, fontSize, dark, bg, fg, link, dim, fonts, fontOverride, expandQuote, textZoom, imageHosts }) {
     let body;
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
     if (html) {
       body = linkifyBareUrlsInHtml(html);
     } else {
@@ -311,7 +330,7 @@ const MessageFrame = (() => {
     bg = cssSafe(resolveColor(bg)) || (dark ? '#1b1f24' : '#ffffff');
     link = cssSafe(resolveColor(link)) || (dark ? '#8ab4f8' : '#0b57d0');
     dim = cssSafe(resolveColor(dim)) || (dark ? '#9aa0a6' : '#888888');
-    return `<!doctype html><html><head><meta charset="utf-8">
+    return `<!doctype html><html><head><meta charset="utf-8">${policy(imageHosts, nonce)}
 <style>
 ${buildFontFaceCss(fonts)}
 /* !important: some HTML email templates set a fixed height + overflow:auto
@@ -423,7 +442,7 @@ img.blocked-image{border:1px dashed ${dim};padding:8px;color:${dim};box-sizing:b
 ::highlight(hmelj-find-current){background:#ff8f1f;color:#1f1f1f;}
 </style>
 </head><body${expandQuote ? ' data-quote-open="1"' : ''}>${body}</body>
-<script>
+<script nonce="${nonce}">
 (function(){
   // Force every element's own background to the theme color EXCEPT where
   // that would break its own text: some HTML emails deliberately pair a
@@ -1572,7 +1591,7 @@ window.hmeljInitZoom(${Number(textZoom) || 1});
     return iframe;
   }
 
-  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, composeMailto, scrollerFor: verticalScrollerFor };
+  return { create, buildFontFaceCss, linkifyText, linkifyBareUrlsInHtml, splitQuotedText, onFindMessage, onKeyMessage, onUserInput, onTextZoom, setTextZoom, TEXT_ZOOM, sendFind, openLink, parseMailto, composeMailto, scrollerFor: verticalScrollerFor, policy };
 })();
 if (typeof window !== 'undefined') {
   window.MessageFrame = MessageFrame;
