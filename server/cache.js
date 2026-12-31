@@ -20,6 +20,7 @@ import '../public/js/listSort.js';
 
 const clog = log.scope('cache');
 const SLOW_STATEMENT_MS = 1000;
+const SORT_KEYS_AFTER_MS = 30e3;
 
 /**
  * Opening the cache is the first thing that touches DATA_DIR, so it is also the
@@ -509,23 +510,29 @@ const upsertKeepFlagsStmt = db.prepare(`
 `);
 
 /** Sort keys for rows cached before the columns existed (or written since by an older
- *  version, after a downgrade). Local text only, about a second per 100 000 messages. */
-export function fillSortKeys() {
-  const missing = db.prepare('SELECT rowid AS id, subject, from_name, from_addr, to_json FROM messages WHERE sort_subject IS NULL AND rowid > ? ORDER BY rowid LIMIT 5000');
-  const write = db.prepare('UPDATE messages SET sort_sender=?, sort_to=?, sort_subject=? WHERE rowid=?');
+ *  version, after a downgrade). Looking for them reads the whole table, even when there are
+ *  none, so that is done beside the main thread; here they are only written, a few at a time. */
+export async function fillSortKeys() {
+  const write = db.prepare('UPDATE messages SET sort_sender=?, sort_to=?, sort_subject=? WHERE rowid=? AND sort_subject IS NULL');
   const run = db.transaction((rows) => {
+    let n = 0;
     for (const r of rows) {
       let to = [];
       try { to = JSON.parse(r.to_json || '[]'); } catch { /* sorted as if it named nobody */ }
-      write.run(ListSort.senderKey({ name: r.from_name, address: r.from_addr }), ListSort.recipientKey(to), ListSort.subjectKey(r.subject), r.id);
+      n += write.run(ListSort.senderKey({ name: r.from_name, address: r.from_addr }), ListSort.recipientKey(to), ListSort.subjectKey(r.subject), r.id).changes;
     }
+    return n;
   });
   let filled = 0;
-  for (let rows = missing.all(-1); rows.length; rows = missing.all(rows[rows.length - 1].id)) { run(rows); filled += rows.length; }
+  for (let after = -1; after !== null;) {
+    const rows = await aside.all('SELECT rowid AS id, subject, from_name, from_addr, to_json FROM messages WHERE sort_subject IS NULL AND rowid > ? ORDER BY rowid LIMIT 500', after);
+    filled += run(rows);
+    after = rows.length ? rows[rows.length - 1].id : null;
+  }
   if (filled) clog.info(`Sort keys worked out for ${filled} cached message(s)`);
   return filled;
 }
-fillSortKeys();
+setTimeout(() => fillSortKeys().catch((e) => { if (db.open) clog.warn('Working out sort keys failed:', e.message); }), SORT_KEYS_AFTER_MS).unref();
 
 // ---------- search-box word index (see suggestWord() below) ----------
 

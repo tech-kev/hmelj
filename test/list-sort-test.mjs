@@ -123,7 +123,7 @@ same(cache.queryFolder(U, 'A', 'INBOX', { page: 1, pageSize: 50, sort: L.parse('
 
 console.log('\nBestand von vor dieser Version');
 cache.db.exec("UPDATE messages SET sort_sender=NULL, sort_to=NULL, sort_subject=NULL WHERE account_id='A'");
-ok(cache.fillSortKeys() === 271 && cache.fillSortKeys() === 0, 'bekommt seine Schlüssel einmal nachgetragen');
+ok(await cache.fillSortKeys() === 271 && await cache.fillSortKeys() === 0, 'bekommt seine Schlüssel einmal nachgetragen');
 ok(inOrder(cache.queryFolder(U, 'A', 'INBOX', { pageSize: 300, sort: asc }).messages, asc), 'und sortiert danach richtig');
 
 if (process.argv.includes('--bench')) {
@@ -140,7 +140,7 @@ if (process.argv.includes('--bench')) {
   cache.queryFolder(U, 'C', 'INBOX', { sort: L.parse('subject', 'asc'), subjectOf: strip });
   console.log(`  mit Betreff-Regel: ${(performance.now() - t).toFixed(0)} ms`);
   cache.db.exec("UPDATE messages SET sort_subject=NULL WHERE account_id='C'");
-  const f = performance.now(); cache.fillSortKeys(); console.log(`  Nachtragen: ${(performance.now() - f).toFixed(0)} ms`);
+  const f = performance.now(); await cache.fillSortKeys(); console.log(`  Nachtragen: ${(performance.now() - f).toFixed(0)} ms`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
