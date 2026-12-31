@@ -1,5 +1,7 @@
 // Fälle für die Aktionen der App, die sich nur an einem Mailserver zu prüfen lohnen (IMAP).
 // `t` ist der Prüfstand aus app-actions-kit.mjs.
+import fs from 'node:fs'; import path from 'node:path';
+import Database from 'better-sqlite3';
 import { PASS, USER, DAY, HOUR, api, ok, rfc, same, sleep, startImap, states, subjectOf, until, uuid } from './app-actions-kit.mjs';
 
 /** Was der Server nicht annimmt. */
@@ -38,6 +40,26 @@ export async function undoFirst(t) {
   same([states(run.body), states(back.body), box.see('Gleichzeitig')], [['done'], ['done'], ['INBOX:']], 'läuft sie noch, wartet die Rücknahme');
 }
 
+/** Die Wiederholung einer offenen Aktion trifft ein, während sie zurückgenommen wird. */
+export async function repeatDuringUndo(t) {
+  const { box, raw, fresh } = t;
+  console.log('die Wiederholung kommt während der Rücknahme');
+  for (const [kind, more] of [['delete', {}], ['move', { target: 'Projekte' }], ['snooze', { wakeAt: Date.now() + 5 * HOUR }]]) {
+    for (const ms of [60, 210]) {
+      const s = `Zurück ${kind} ${ms}`, req = { id: uuid(), kind, mails: [await fresh(s)], at: Date.now(), ...more };
+      const { changes } = t;
+      t.fault = 'dead'; // der Schritt beginnt und bleibt offen
+      until(() => t.changes > changes, 5000).then(() => { t.offline = true; });
+      const open = await raw(req);
+      t.offline = false; t.fault = 'slow';
+      const undone = raw({ id: uuid(), kind: 'undo', of: req.id });
+      await sleep(ms);
+      const repeated = await raw(req);
+      same([open.status, states((await undone).body), repeated.status, box.see(s), (await t.sleeping()).some((x) => x.subject === s)], [503, ['done'], 200, ['INBOX:'], false], `${kind}, ${ms} ms danach: die Mail bleibt im Posteingang`);
+    }
+  }
+}
+
 /** Die Mail ist nicht mehr dort, wo die App sie hatte. */
 export async function movedAway(t) {
   const { box, q, act, undo, fresh } = t;
@@ -58,6 +80,51 @@ export async function movedAway(t) {
   same([states(a), box.see('Nummern')], [['done'], ['Archiv:']], 'der Ordner ist neu nummeriert: an der Message-ID gefunden');
   same(states(await act('delete', [{ ...old, messageId: null }])), ['gone'], 'ohne Message-ID rührt er nichts an, was jetzt diese Nummer hat');
   await undo(a);
+}
+
+/** Dieselbe Mail gibt es zweimal, und nur eine davon war gemeint. */
+export async function copies(t) {
+  const { box, q, act, fresh } = t;
+  const web = (folder, what, body) => t.call('POST', `/api/messages/${folder}/${what}?${q}`, body);
+  const where = (s) => box.see(s).map((x) => x.split(':')[0]).sort();
+  const file = [path.join(t.dir, 'cache.sqlite'), path.join(t.dir, 'cache', 'cache.sqlite')].find((x) => fs.existsSync(x));
+  /** Alles, was das Änderungsprotokoll bis jetzt weiß, ist zwei Stunden her. */
+  const age = () => { const db = new Database(file); db.pragma('busy_timeout = 5000'); db.prepare('UPDATE change_log SET at = at - 7200').run(); db.close(); };
+  const twice = async (s) => {
+    const m = await fresh(s, { id: `${uuid()}@x` });
+    await web('INBOX', 'copy', { uids: [m.uid], target: 'Projekte' });
+    await t.call('GET', `/api/messages/Projekte?${q}&live=1`);
+    if (!await until(async () => { await t.call('POST', `/api/sync-now?${q}`); return t.mailIn(s, 'Projekte'); })) throw new Error('die Kopie ist nicht eingelesen');
+    return m;
+  };
+  const kinds = [['delete', {}], ['move', { target: 'Archiv' }], ['snooze', { wakeAt: Date.now() + 5 * HOUR }], ['refile', { box: 'archive' }], ['flags', { add: ['\\Flagged'] }]];
+  console.log('eine Kopie ist nicht die gemeinte Mail');
+  for (const [kind, more] of kinds) {
+    const s = `Kopie ${kind}`, m = await twice(s);
+    await web('INBOX', 'delete', { uids: [m.uid] });
+    const a = await act(kind, [m], more);
+    same([states(a), where(s), box.see(s).some((x) => x.includes('F'))], [['gone'], ['Projekte', 'Trash'], false], `${kind}: im Web gelöscht, die Kopie bleibt unberührt`);
+  }
+  for (const [kind, more] of kinds) {
+    const s = `Alte Kopie ${kind}`, m = await twice(s);
+    age();
+    await web('INBOX', 'delete', { uids: [m.uid] });
+    await web('Trash', 'delete', { uids: [box.server.getMailbox('Trash').messages.find((x) => subjectOf(x.raw) === s).uid] });
+    same([states(await act(kind, [m], more)), box.see(s)], [['gone'], ['Projekte:']], `${kind}: endgültig gelöscht, und die alte Kopie ist nicht der Ersatz`);
+  }
+  const s = 'Kopie und Archiv', m = await twice(s);
+  age();
+  await web('INBOX', 'refile', { uids: [m.uid], box: 'archive' });
+  const a = await act('flags', [m], { add: ['\\Flagged'] });
+  same([states(a), a.mails[0].now?.folder, box.see(s).sort()], [['done'], 'Archiv', ['Archiv:F', 'Projekte:']], 'im Web archiviert: genau die archivierte ist gemeint, nicht die alte Kopie');
+
+  // Zwei im Papierkorb, die gemeinte ist schon endgültig weg.
+  const one = await fresh('Zweimal im Papierkorb', { id: 'papierkorb@x' });
+  const first = (await act('delete', [one])).mails[0].now;
+  const two = await fresh('Zweimal im Papierkorb', { id: 'papierkorb@x' });
+  await act('delete', [two]);
+  await web('Trash', 'delete', { uids: [first.uid] });
+  same([states(await act('delete', [{ ...first, messageId: one.messageId }])), where('Zweimal im Papierkorb')], [['gone'], ['Trash']], 'endgültig gelöscht wird nur, was unter der genannten Adresse liegt');
 }
 
 /** Endgültig löschen. */
