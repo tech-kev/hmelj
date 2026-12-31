@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "7b6dfb51df2d17380be73a5c8425ada1",
+    "identityHash": "0001d717c72ee7ea7ede354e430e6e92",
     "entities": [
       {
         "tableName": "account",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `address` TEXT NOT NULL, `color` INTEGER NOT NULL, `position` INTEGER NOT NULL, `kind` TEXT NOT NULL, `offlineScope` TEXT NOT NULL DEFAULT 'all', PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `address` TEXT NOT NULL, `color` INTEGER NOT NULL, `position` INTEGER NOT NULL, `kind` TEXT NOT NULL, `offlineScope` TEXT NOT NULL DEFAULT 'all', `boxes` TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -50,6 +50,13 @@
             "affinity": "TEXT",
             "notNull": true,
             "defaultValue": "'all'"
+          },
+          {
+            "fieldPath": "boxes",
+            "columnName": "boxes",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'{}'"
           }
         ],
         "primaryKey": {
@@ -122,7 +129,7 @@
       },
       {
         "tableName": "folder",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `path` TEXT NOT NULL, `name` TEXT NOT NULL, `parentPath` TEXT, `role` TEXT, `hidden` INTEGER NOT NULL, `system` INTEGER NOT NULL, `countsUnread` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `sortRank` INTEGER NOT NULL, `uidValidity` TEXT, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, `rows` TEXT NOT NULL, `fetchRows` INTEGER NOT NULL, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `path` TEXT NOT NULL, `name` TEXT NOT NULL, `parentPath` TEXT, `role` TEXT, `specialUse` TEXT, `hidden` INTEGER NOT NULL, `system` INTEGER NOT NULL, `countsUnread` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `sortRank` INTEGER NOT NULL, `uidValidity` TEXT, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, `rows` TEXT NOT NULL, `fetchRows` INTEGER NOT NULL, `archiveKnown` INTEGER NOT NULL, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -156,6 +163,11 @@
           {
             "fieldPath": "role",
             "columnName": "role",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "specialUse",
+            "columnName": "specialUse",
             "affinity": "TEXT"
           },
           {
@@ -216,6 +228,12 @@
             "columnName": "fetchRows",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "archiveKnown",
+            "columnName": "archiveKnown",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -261,7 +279,7 @@
       },
       {
         "tableName": "mail",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `messageId` TEXT, `threadKey` INTEGER NOT NULL, `subject` TEXT NOT NULL, `subjectOriginal` TEXT, `fromName` TEXT NOT NULL, `fromAddress` TEXT NOT NULL, `recipients` TEXT NOT NULL, `date` INTEGER NOT NULL, `size` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `flagged` INTEGER NOT NULL, `answered` INTEGER NOT NULL, `forwarded` INTEGER NOT NULL, `draft` INTEGER NOT NULL, `attachmentCount` INTEGER NOT NULL, `preview` TEXT NOT NULL, `bodyState` INTEGER NOT NULL DEFAULT 0, `snoozedUntil` INTEGER, `returnedAt` INTEGER, `orphanedAt` INTEGER, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `messageId` TEXT, `threadKey` INTEGER NOT NULL, `subject` TEXT NOT NULL, `subjectOriginal` TEXT, `fromName` TEXT NOT NULL, `fromAddress` TEXT NOT NULL, `recipients` TEXT NOT NULL, `date` INTEGER NOT NULL, `size` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `flagged` INTEGER NOT NULL, `answered` INTEGER NOT NULL, `forwarded` INTEGER NOT NULL, `draft` INTEGER NOT NULL, `attachmentCount` INTEGER NOT NULL, `preview` TEXT NOT NULL, `bodyState` INTEGER NOT NULL DEFAULT 0, `bodyAttempts` INTEGER NOT NULL DEFAULT 0, `snoozedUntil` INTEGER, `returnedAt` INTEGER, `orphanedAt` INTEGER, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -372,6 +390,13 @@
           {
             "fieldPath": "bodyState",
             "columnName": "bodyState",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "bodyAttempts",
+            "columnName": "bodyAttempts",
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
@@ -683,7 +708,7 @@
       },
       {
         "tableName": "attachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`mailId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `size` INTEGER NOT NULL, `contentId` TEXT, `inline` INTEGER NOT NULL, `storedPath` TEXT, `openedAt` INTEGER, PRIMARY KEY(`mailId`, `position`), FOREIGN KEY(`mailId`) REFERENCES `mail`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`mailId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `size` INTEGER NOT NULL, `contentId` TEXT, `inline` INTEGER NOT NULL, `storedPath` TEXT, `openedAt` INTEGER, `attempts` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`mailId`, `position`), FOREIGN KEY(`mailId`) REFERENCES `mail`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "mailId",
@@ -735,6 +760,13 @@
             "fieldPath": "openedAt",
             "columnName": "openedAt",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1391,7 +1423,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7b6dfb51df2d17380be73a5c8425ada1')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0001d717c72ee7ea7ede354e430e6e92')"
     ]
   }
 }

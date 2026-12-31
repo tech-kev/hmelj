@@ -33,6 +33,8 @@ data class AccountEntity(
     val kind: String,
     /** Was offline liegen soll, siehe [OfflineScope]. */
     @ColumnInfo(defaultValue = "all") val offlineScope: String = OfflineScope.ALL,
+    /** Welche Ordner laut Kontoeinstellung Gesendet, Archiv usw. sind, als JSON: Rolle → Pfad. */
+    @ColumnInfo(defaultValue = "{}") val boxes: String = "{}",
 )
 
 object AccountKind {
@@ -77,8 +79,11 @@ data class FolderEntity(
     val path: String,
     val name: String,
     val parentPath: String?,
-    /** Siehe [FolderRole], null bei gewöhnlichen Ordnern. */
+    /** Siehe [FolderRole], null bei gewöhnlichen Ordnern. Ergibt sich aus [specialUse] und der
+     *  Einstellung des Kontos ([AccountEntity.boxes]). */
     val role: String?,
+    /** Wofür der Mailserver den Ordner hält, zum Beispiel `\\Sent`. */
+    val specialUse: String? = null,
     val hidden: Boolean = false,
     /** Führt hmelj selbst („Zurückgestellt“), gehört in keine Ordnerliste. */
     val system: Boolean = false,
@@ -95,6 +100,8 @@ data class FolderEntity(
     /** Vorgemerkt zum Nachholen: neu aufgetaucht und am Server schon vollständig. Seine Zeilen
      *  kommen dann nicht als Änderung, die App muss sie einmal selbst holen. */
     val fetchRows: Boolean = false,
+    /** Gmails „Alle Nachrichten“, wenn bekannt ist, welche Mails davon im Archiv liegen. */
+    val archiveKnown: Boolean = false,
 )
 
 object FolderRows {
@@ -116,6 +123,10 @@ object FolderRole {
     const val SENT = "sent"
     const val SPAM = "junk"
     const val TRASH = "trash"
+
+    /** Nur andere Ansichten, bei Gmail. */
+    const val FLAGGED = "flagged"
+    const val IMPORTANT = "important"
 }
 
 @Entity(
@@ -160,6 +171,8 @@ data class MailEntity(
     val attachmentCount: Int = 0,
     val preview: String = "",
     @ColumnInfo(defaultValue = "0") val bodyState: Int = BodyState.MISSING,
+    /** Vergebliche Versuche, den Text zu laden. */
+    @ColumnInfo(defaultValue = "0") val bodyAttempts: Int = 0,
     val snoozedUntil: Long? = null,
     /** Zurück aus dem Zurückstellen und noch nicht abgehakt („Wieder da“). */
     val returnedAt: Long? = null,
@@ -253,6 +266,8 @@ data class AttachmentEntity(
     /** Datei unter files/, null solange sie nur am Server liegt. */
     val storedPath: String?,
     val openedAt: Long?,
+    /** Vergebliche Versuche, die Datei zu laden. */
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
 )
 
 /**

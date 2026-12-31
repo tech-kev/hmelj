@@ -207,7 +207,7 @@ class DatabaseTest {
         apply("I", mail("1", "<a>"), mail("2", "<b>"))
         val a = idOf("I", "a")
         mails.storeBody(a, "A", "A", emptyList(), NOW)
-        applier.beginFull("I")
+        applier.beginFull("I", db.folders().ofAccount("I"), "k.0", listOf("INBOX", "Archiv"), NOW)
         apply("I", mail("2", "<b>"), mail("5", "<a>", path = "Archiv"))
         applier.removeUnconfirmed("I", emptyList(), NOW)
         assertEquals(a, idOf("I", "a"))

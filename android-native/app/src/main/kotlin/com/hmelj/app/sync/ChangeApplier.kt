@@ -7,6 +7,7 @@ import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.AccountSyncEntity
 import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.FolderEntity
+import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.FolderRows
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.KnownMail
@@ -15,6 +16,9 @@ import com.hmelj.app.data.db.MailEntity
 import com.hmelj.app.data.db.MailFlags
 import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.threadKeyOf
+import com.hmelj.app.data.net.ServerJson
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 
 /** Eine Zeile des Servers mit ihrer Adresse. Sie ist immer vollständig und ersetzt die alte. */
 data class RemoteMail(
@@ -40,6 +44,8 @@ data class RemoteMail(
     val attachmentNames: List<String> = emptyList(),
     val attachmentCount: Int = attachmentNames.size,
     val preview: String = "",
+    /** Gmail-Labels einer Zeile unter „Alle Nachrichten“. Null: nicht bekannt, nichts ändern. */
+    val labels: List<String>? = null,
 )
 
 data class RemovedMail(val folderPath: String, val uid: String)
@@ -75,8 +81,10 @@ data class ChangeBatch(
  */
 class ChangeApplier(private val db: HmeljDatabase) {
 
-    suspend fun apply(accountId: String, batch: ChangeBatch, now: Long) = transaction {
-        val account = db.accounts().byId(accountId) ?: return@transaction
+    suspend fun apply(accountId: String, batch: ChangeBatch, now: Long) = transaction { applyBatch(accountId, batch, now) }
+
+    private suspend fun applyBatch(accountId: String, batch: ChangeBatch, now: Long) {
+        val account = db.accounts().byId(accountId) ?: return
         val folders = db.folders().ofAccount(accountId).associateByTo(HashMap()) { it.path }
 
         // Die Reihenfolge gehört zum Vertrag mit dem Server.
@@ -96,9 +104,14 @@ class ChangeApplier(private val db: HmeljDatabase) {
             val old = folders[folder.path]
             // Beim ersten Bezug (ohne Stand) werden ohnehin alle Ordner geholt.
             val fetch = old?.fetchRows ?: (batch.cursor != null && folder.rows == FolderRows.COMPLETE)
-            folders[folder.path] = put(account, folder.copy(fetchRows = fetch), old)
+            folders[folder.path] = put(account, folder.copy(role = old?.role ?: folder.role, fetchRows = fetch), old)
         }
-        for (remote in batch.mails) folders[remote.folderPath]?.let { put(account, it, remote, now) }
+        if (batch.folders.isNotEmpty()) updateRoles(account, folders)
+        for (remote in batch.mails) {
+            // Den Ordner nennt der Server vielleicht erst auf einer späteren Seite.
+            val folder = folders[remote.folderPath] ?: unknownFolder(account, remote.folderPath, fetch = true).also { folders[it.path] = it }
+            put(account, folder, remote, now, folders)
+        }
         if (batch.ready) for (path in batch.foldersGone) folders.remove(path)?.let { drop(account, it, now) }
 
         if (batch.cursor != null) {
@@ -108,8 +121,51 @@ class ChangeApplier(private val db: HmeljDatabase) {
         db.outbox().refreshOverlays()
     }
 
-    /** Vor einem ganzen Vergleich: Alles bleibt sichtbar, muss aber neu bestätigt werden. */
-    suspend fun beginFull(accountId: String) = db.mails().unconfirmAll(accountId)
+    /**
+     * Beginnt den ersten Bezug oder einen ganzen Vergleich: Die Ordnerliste ist neu, alle Mails
+     * bleiben sichtbar, müssen aber neu bestätigt werden. [cursor] gilt erst, wenn alle Zeilen
+     * der Ordner in [paths] da sind.
+     */
+    suspend fun beginFull(accountId: String, new: List<FolderEntity>, cursor: String, paths: List<String>, now: Long) = transaction {
+        val account = db.accounts().byId(accountId) ?: return@transaction
+        db.mails().unconfirmAll(accountId)
+        val folders = db.folders().ofAccount(accountId).associateByTo(HashMap()) { it.path }
+        val wanted = new.mapTo(HashSet()) { it.path }
+        for (path in folders.keys.filter { it !in wanted }) folders.remove(path)?.let { drop(account, it, now) }
+        for (folder in new) folders[folder.path] = put(account, folder.copy(role = folders[folder.path]?.role, fetchRows = false), folders[folder.path])
+        updateRoles(account, folders)
+        val old = db.accounts().sync(accountId) ?: AccountSyncEntity(accountId)
+        db.accounts().upsertSync(old.copy(fullCursor = cursor, fullFolders = encodePaths(paths), fullAfter = null))
+        db.outbox().refreshOverlays()
+    }
+
+    /** Eine Seite des ersten Bezugs. [left] sind die Ordner, die noch kommen, [after] die Stelle im ersten davon. */
+    suspend fun applyFullPage(accountId: String, mails: List<RemoteMail>, left: List<String>, after: String?, now: Long) = transaction {
+        applyBatch(accountId, ChangeBatch(mails = mails), now)
+        val old = db.accounts().sync(accountId) ?: return@transaction
+        db.accounts().upsertSync(
+            if (left.isEmpty()) old.copy(cursor = old.fullCursor, fullCursor = null, fullFolders = null, fullAfter = null)
+            else old.copy(fullFolders = encodePaths(left), fullAfter = after),
+        )
+    }
+
+    /** Eine Seite beim Nachholen vorgemerkter Ordner. [done] sind damit erledigt. */
+    suspend fun applyFetched(accountId: String, mails: List<RemoteMail>, done: List<String>, now: Long) = transaction {
+        applyBatch(accountId, ChangeBatch(mails = mails), now)
+        db.folders().rowsFetched(accountId, done)
+    }
+
+    /** Nur die Ordnerliste auffrischen, zum Beispiel was ausgeblendet ist. Neue Ordner und Zeilen
+     *  kommen über die Änderungen, sonst würde ihr Nachholen übersehen. */
+    suspend fun refreshFolders(accountId: String, new: List<FolderEntity>) = transaction {
+        val account = db.accounts().byId(accountId) ?: return@transaction
+        val folders = db.folders().ofAccount(accountId).associateByTo(HashMap()) { it.path }
+        for (folder in new) {
+            val old = folders[folder.path] ?: continue
+            folders[folder.path] = put(account, folder.copy(role = old.role, rows = old.rows, uidValidity = old.uidValidity, fetchRows = old.fetchRows), old)
+        }
+        updateRoles(account, folders)
+    }
 
     /** Nach der letzten Seite: Was der Server nicht bestätigt hat, gibt es nicht mehr. [pending] liest er noch ein. */
     suspend fun removeUnconfirmed(accountId: String, pending: List<String>, now: Long) = transaction {
@@ -133,12 +189,30 @@ class ChangeApplier(private val db: HmeljDatabase) {
         return folder
     }
 
+    /** Platzhalter, bis der Server den Ordner beschreibt. [fetch]: Seine Zeilen vorsichtshalber noch einmal holen. */
+    private suspend fun unknownFolder(account: AccountEntity, path: String, fetch: Boolean, rows: String = FolderRows.PENDING) =
+        put(account, FolderEntity(accountId = account.id, path = path, name = path, parentPath = null, role = null, system = true, rows = rows, fetchRows = fetch), null)
+
+    private suspend fun updateRoles(account: AccountEntity, folders: MutableMap<String, FolderEntity>) {
+        val roles = assignRoles(account.boxes, folders.values)
+        for (folder in folders.values.toList()) {
+            val role = roles[folder.path]
+            if (folder.role != role) folders[folder.path] = folder.copy(role = role).also { db.folders().update(it) }
+        }
+    }
+
+    /** Nach geänderten Kontoeinstellungen. */
+    suspend fun updateRoles(accountId: String) = transaction {
+        val account = db.accounts().byId(accountId) ?: return@transaction
+        updateRoles(account, db.folders().ofAccount(accountId).associateByTo(HashMap()) { it.path })
+    }
+
     private suspend fun drop(account: AccountEntity, folder: FolderEntity, now: Long) {
         for (address in db.mails().addressesIn(folder.id)) release(account, address, now)
         db.folders().delete(folder.id)
     }
 
-    private suspend fun put(account: AccountEntity, folder: FolderEntity, raw: RemoteMail, now: Long) {
+    private suspend fun put(account: AccountEntity, folder: FolderEntity, raw: RemoteMail, now: Long, folders: MutableMap<String, FolderEntity>) {
         val mails = db.mails()
         val remote = raw.copy(messageId = raw.messageId?.trim()?.removeSurrounding("<", ">")?.ifEmpty { null })
         var place = mails.addressByUid(folder.id, remote.uid)
@@ -166,6 +240,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
             val merged = new.copy(
                 id = old.id,
                 bodyState = old.bodyState,
+                bodyAttempts = old.bodyAttempts,
                 snoozedUntil = old.snoozedUntil,
                 returnedAt = old.returnedAt,
                 preview = remote.preview.ifEmpty { old.preview },
@@ -185,6 +260,23 @@ class ChangeApplier(private val db: HmeljDatabase) {
         }
         val address = MailAddressEntity(folder.id, mailId, remote.uid, confirmed = true, flags, new.date, new.threadKey)
         if (address != place) mails.upsertAddress(address)
+        if (folder.role == FolderRole.ALL) putLabels(account, mailId, remote.labels, address, folders)
+    }
+
+    /** Gmail: Ordner ohne eigene Zeilen (`rows: none`) sind nur Labels der Mails unter „Alle Nachrichten“. */
+    private suspend fun putLabels(account: AccountEntity, mailId: Long, labels: List<String>?, own: MailAddressEntity, folders: MutableMap<String, FolderEntity>) {
+        val mails = db.mails()
+        if (labels == null) return mails.confirmLabels(mailId)
+        val wanted = labels.mapNotNull { label ->
+            folderOfLabel(label, folders)
+                ?: if (label.startsWith("\\")) null else unknownFolder(account, label, fetch = false, rows = FolderRows.NONE).also { folders[it.path] = it }
+        }.filter { it.rows == FolderRows.NONE }.mapTo(HashSet()) { it.id }
+        val known = mails.addressesOf(mailId).filter { it.folderId != own.folderId }.associateBy { it.folderId }
+        for (place in known.values) if (place.uid == null && place.folderId !in wanted) mails.deleteAddress(place.folderId, mailId)
+        for (id in wanted) {
+            val label = MailAddressEntity(id, mailId, uid = null, confirmed = true, own.flags, own.date, own.threadKey)
+            if (known[id] != label) mails.upsertAddress(label)
+        }
     }
 
     private suspend fun indexHead(mailId: Long, remote: RemoteMail) = db.useWriterConnection {
@@ -212,6 +304,8 @@ class ChangeApplier(private val db: HmeljDatabase) {
     private suspend fun release(account: AccountEntity, address: MailAddressEntity, now: Long) {
         val mails = db.mails()
         mails.deleteAddress(address.folderId, address.mailId)
+        // Verlässt eine Mail „Alle Nachrichten“, trägt sie auch keine Labels mehr.
+        if (address.uid != null) mails.deleteLabelsWithoutAll(address.mailId)
         if (mails.addressesOf(address.mailId).isNotEmpty()) return
         val old = mails.byId(address.mailId) ?: return
         mails.setOrphaned(old.id, now)
@@ -262,3 +356,9 @@ class ChangeApplier(private val db: HmeljDatabase) {
         preview = preview,
     )
 }
+
+private val PATHS = ListSerializer(String.serializer())
+
+private fun encodePaths(paths: List<String>) = ServerJson.encodeToString(PATHS, paths)
+
+fun decodePaths(json: String): List<String> = ServerJson.decodeFromString(PATHS, json)

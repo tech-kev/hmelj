@@ -31,8 +31,23 @@ interface AccountDao {
     @Query("SELECT * FROM account_sync")
     fun observeSync(): Flow<List<AccountSyncEntity>>
 
+    @Query("SELECT * FROM account ORDER BY position, id")
+    suspend fun all(): List<AccountEntity>
+
+    @Query("UPDATE account SET offlineScope = :scope WHERE id = :id")
+    suspend fun setOfflineScope(id: String, scope: String)
+
+    @Query("UPDATE account_sync SET error = :error WHERE accountId = :accountId")
+    suspend fun setError(accountId: String, error: String?)
+
     @Query("DELETE FROM account WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Upsert
+    suspend fun putDocument(document: ServerDocumentEntity)
+
+    @Query("SELECT json FROM server_document WHERE `key` = :key")
+    fun observeDocument(key: String): Flow<String?>
 }
 
 @Dao
@@ -118,6 +133,16 @@ interface MailDao {
     @Query("DELETE FROM mail_address WHERE folderId = :folderId AND mailId = :mailId")
     suspend fun deleteAddress(folderId: Long, mailId: Long)
 
+    /** Der Server weiß die Labels gerade nicht: Die bekannten gelten weiter. */
+    @Query("UPDATE mail_address SET confirmed = 1 WHERE mailId = :mailId AND uid IS NULL AND confirmed = 0")
+    suspend fun confirmLabels(mailId: Long)
+
+    @Query(
+        "DELETE FROM mail_address WHERE mailId = :mailId AND uid IS NULL AND NOT EXISTS (SELECT 1 FROM mail_address a " +
+            "JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND a.uid IS NOT NULL AND f.role = 'all')",
+    )
+    suspend fun deleteLabelsWithoutAll(mailId: Long)
+
     // Texte und Anhänge
 
     @Upsert
@@ -135,9 +160,30 @@ interface MailDao {
     @Query("SELECT * FROM attachment WHERE mailId = :mailId AND inline = 0 ORDER BY position")
     fun observeAttachments(mailId: Long): Flow<List<AttachmentEntity>>
 
-    /** Die neuesten Mails ohne Text. */
-    @Query("SELECT id FROM mail WHERE bodyState = 0 AND accountId = :accountId ORDER BY date DESC LIMIT :limit")
-    suspend fun missingBodies(accountId: String, limit: Int): List<Long>
+    /** Der Text ließ sich nicht laden. Bis zum nächsten Durchgang ist die Mail übersprungen. */
+    @Query("UPDATE mail SET bodyState = 2, bodyAttempts = bodyAttempts + 1 WHERE id IN (:ids)")
+    suspend fun bodiesFailed(ids: List<Long>)
+
+    @Query("UPDATE mail SET bodyState = 0 WHERE bodyState = 2 AND bodyAttempts < :maxAttempts")
+    suspend fun retryFailedBodies(maxAttempts: Int)
+
+    @Query("UPDATE mail SET attachmentCount = :count WHERE id = :id AND attachmentCount != :count")
+    suspend fun setAttachmentCount(id: Long, count: Int)
+
+    @Query("SELECT * FROM attachment WHERE mailId = :mailId AND position = :position")
+    suspend fun attachment(mailId: Long, position: Int): AttachmentEntity?
+
+    @Query("UPDATE attachment SET storedPath = :path, attempts = 0 WHERE mailId = :mailId AND position = :position")
+    suspend fun attachmentStored(mailId: Long, position: Int, path: String?)
+
+    @Query("UPDATE attachment SET attempts = attempts + 1 WHERE mailId = :mailId AND position = :position")
+    suspend fun attachmentFailed(mailId: Long, position: Int)
+
+    @Query("SELECT * FROM attachment WHERE mailId = :mailId AND contentId = :contentId AND storedPath IS NOT NULL LIMIT 1")
+    suspend fun inlineImage(mailId: Long, contentId: String): AttachmentEntity?
+
+    @Query("SELECT id FROM mail WHERE id IN (:ids)")
+    suspend fun existing(ids: List<Long>): List<Long>
 }
 
 @Dao

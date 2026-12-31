@@ -1,6 +1,8 @@
 package com.hmelj.app.data.net
 
+import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -11,52 +13,79 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.coroutines.executeAsync
 
 /** Antwort des Servers. Kein Netz ist ein gewöhnliches Ergebnis, keine Ausnahme. */
 sealed interface ServerResult<out T> {
     data class Success<T>(val value: T) : ServerResult<T>
 
+    sealed interface Failure : ServerResult<Nothing>
+
     /** Nicht erreichbar, zu langsam oder nur ein Proxy davor. Später noch einmal, nichts verändern. */
-    data object Offline : ServerResult<Nothing>
+    data object Offline : Failure
 
     /** Die Sitzung gilt nicht mehr. Der Nutzer muss sich neu anmelden. */
-    data object SignedOut : ServerResult<Nothing>
+    data object SignedOut : Failure
 
     /** Der Server hat abgelehnt. Nur auf [code] („resync“, „account-gone“) darf etwas folgen,
      *  das Daten verändert: Eine 404 ohne ihn kann auch von einem Proxy kommen. */
-    data class Rejected(val status: Int, val code: String?, val reason: String?) : ServerResult<Nothing>
+    data class Rejected(val status: Int, val code: String?, val reason: String?) : Failure
 }
 
 @Serializable
 private data class ErrorBody(val code: String? = null, val reason: String? = null)
 
+val ServerJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+/** Für Teile einer Adresse, auch mit `/` und Umlauten in Ordnernamen. */
+fun encodePath(part: String): String = URLEncoder.encode(part, "UTF-8").replace("+", "%20")
+
 /**
- * Spricht mit dem hmelj-Server. Nur der Abgleich benutzt ihn, die Oberfläche liest
+ * Spricht mit dem hmelj-Server. Nur Anmeldung und Abgleich benutzen ihn, die Oberfläche liest
  * ausschließlich aus der Datenbank.
  */
-class ServerClient(private val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES) {
-    private val http = OkHttpClient.Builder()
+class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES, private val onResult: (ServerResult<*>) -> Unit = {}) {
+    internal val http = OkHttpClient.Builder()
         .cookieJar(cookies)
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        // Inhalte sammelt der Server bis zu 15 Sekunden, und seine Platte ist manchmal langsam.
+        .readTimeout(45, TimeUnit.SECONDS)
         // Eine Weiterleitung führt zur Anmeldeseite eines Proxys, nie zu Daten.
         .followRedirects(false)
         .build()
-    private val json = Json { ignoreUnknownKeys = true }
 
     /** [path] ohne führenden Schrägstrich, zum Beispiel `api/accounts`. */
-    suspend fun <T> get(path: String, type: KSerializer<T>): ServerResult<T> = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(requireNotNull(base.resolve(path)) { "Ungültiger Pfad" }).build()
+    suspend fun <T> get(path: String, type: KSerializer<T>): ServerResult<T> = call(request(path).build()) { decode(it, type) }
+
+    suspend fun <T, B> post(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>): ServerResult<T> =
+        call(request(path).post(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
+
+    /** Lädt eine Datei nach [target]. Bricht es ab, bleibt höchstens ein Rest, der überschrieben wird. */
+    suspend fun download(path: String, target: File): ServerResult<Unit> = call(request(path).build()) { response ->
+        target.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+    }
+
+    internal fun request(path: String): Request.Builder = Request.Builder().url(requireNotNull(base.resolve(path)) { "Ungültiger Pfad" })
+
+    private fun <T> decode(response: Response, type: KSerializer<T>): T = ServerJson.decodeFromString(type, response.body.string())
+
+    private suspend fun <T> call(request: Request, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
         try {
             http.newCall(request).executeAsync().use { response ->
                 when {
                     response.code == 401 || response.isRedirect -> ServerResult.SignedOut
-                    response.isSuccessful -> ServerResult.Success(json.decodeFromString(type, response.body.string()))
+                    response.isSuccessful -> ServerResult.Success(read(response))
                     else -> {
-                        val error = json.decodeFromString(ErrorBody.serializer(), response.body.string())
+                        val error = decode(response, ErrorBody.serializer())
                         if (response.code >= 500 && error.code == null) ServerResult.Offline
                         else ServerResult.Rejected(response.code, error.code, error.reason)
                     }
@@ -70,5 +99,9 @@ class ServerClient(private val base: HttpUrl, cookies: CookieJar = CookieJar.NO_
         } catch (_: IOException) {
             ServerResult.Offline
         }
+    }.also(onResult)
+
+    private companion object {
+        val JSON_TYPE = "application/json".toMediaType()
     }
 }
