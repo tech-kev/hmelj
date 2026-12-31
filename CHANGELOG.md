@@ -16,6 +16,11 @@ set when the release is tagged — entries are never given one in advance.
 ### A forwarded attachment no longer has to be on the device: an app can name the message and the file, and the server attaches it, in sent and scheduled messages and in drafts
 
 ### The large answers an app reads the mailbox from are compressed when it asks for that, beside the server's main work
+## 1.17.1 — 2026-12-31
+
+### Fixed: four more kinds of oversized mail could each stop Hmelj for everybody, for ten seconds and far longer, one of them as soon as it arrived: a very long word in the headers about the sender check, very many `<` in the unsubscribe header, very many unfinished images, and a lot of text inside hundreds of nested boxes
+
+### Fixed: when a quoted message began with the same words as the reply above it, the reply could be folded away with it
 
 ## 1.17.0 — 2026-12-31
 

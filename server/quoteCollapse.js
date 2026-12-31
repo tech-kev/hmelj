@@ -64,8 +64,35 @@ function textOf(el) {
   return BREAKS.has(el.name) ? ` ${out} ` : out;
 }
 
-function headerBlock(el) {
-  const t = norm(textOf(el));
+/** The beginning of textOf(el), as much of it as headerBlock() looks at. Each element's is
+ *  put together from its children's and kept: headerBlock() asks for every element of the
+ *  message, and collecting the whole text for each again took half a minute for a megabyte
+ *  inside three hundred nested <div>. */
+const HEAD = 500;
+function headOf(el, heads) {
+  if (el.name === 'script' || el.name === 'style') return '';
+  if (heads.has(el)) return heads.get(el);
+  let out = '';
+  if (el.type === 'text') out = (el.data || '').replace(/\s+/g, ' ').slice(0, HEAD);
+  else {
+    if (BREAKS.has(el.name)) out = ' ';
+    for (const c of el.children || []) {
+      if (out.length >= HEAD) break;
+      out = (out + headOf(c, heads)).replace(/ {2,}/g, ' ');
+    }
+    out = out.slice(0, HEAD);
+    if (BREAKS.has(el.name) && !out.endsWith(' ')) out += ' ';
+  }
+  heads.set(el, out);
+  return out;
+}
+
+/** Whether a reader sees any text in it at all. */
+const hasText = (el) => el.name !== 'script' && el.name !== 'style'
+  && (el.type === 'text' ? /\S/.test(el.data || '') : (el.children || []).some(hasText));
+
+function headerBlock(el, heads) {
+  const t = norm(headOf(el, heads));
   if (!HDR_FIRST.test(t)) return false;
   // A second header label right after it — otherwise a message that merely
   // BEGINS with the word "From:" would take its own body with it.
@@ -73,14 +100,14 @@ function headerBlock(el) {
 }
 
 /** 0 = not a quote start. Lower is a stronger signal. */
-function quoteRank(el) {
+function quoteRank(el, heads) {
   const id = attr(el, 'id');
   const cls = classesOf(el);
   if (cls.some((c) => ['gmail_quote', 'moz-cite-prefix', 'yahoo_quoted', 'protonmail_quote'].includes(c))) return 1;
   if (['divRplyFwdMsg', 'appendonsend', 'OLK_SRC_BODY_SECTION'].includes(id)) return 1;
   if (id.startsWith('mail-editor-reference-message')) return 1;
   if (el.name === 'blockquote' && attr(el, 'type').toLowerCase() === 'cite') return 1;
-  if (headerBlock(el)) return 2;
+  if (headerBlock(el, heads)) return 2;
   if (el.name === 'blockquote') return 3;
   return 0;
 }
@@ -91,9 +118,7 @@ function quoteRank(el) {
 function hoist(el, root) {
   let cur = el;
   while (cur.parent && cur.parent !== root && isTag(cur.parent)) {
-    const parentText = norm(textOf(cur.parent));
-    const ownText = norm(textOf(cur));
-    if (!ownText || !parentText.startsWith(ownText)) break;
+    if (!hasText(cur) || cur.parent.children.slice(0, cur.parent.children.indexOf(cur)).some(hasText)) break;
     cur = cur.parent;
   }
   return cur;
@@ -171,8 +196,9 @@ export function collapseQuotedHtml(html) {
 
   const all = du.getElementsByTagName('*', doc, true);
   let start = null, bestRank = 99;
+  const heads = new Map();
   for (const el of all) {
-    const r = quoteRank(el);
+    const r = quoteRank(el, heads);
     // Strictly lower only: a tie keeps the FIRST match, which in document order
     // is the outermost one.
     if (r && r < bestRank) { start = el; bestRank = r; }

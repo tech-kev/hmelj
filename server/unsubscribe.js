@@ -98,7 +98,7 @@ export function rawHeaderValue(headerLines, name) {
 export function parseListUnsubscribe(header, postHeader) {
   const raw = typeof header === 'string' ? header : (header?.text || '');
   if (!raw) return null;
-  const targets = [...raw.matchAll(/<([^>]+)>/g)].map((m) => m[1].trim());
+  const targets = [...raw.matchAll(/<([^<>]+)>/g)].map((m) => m[1].trim());
   // A sender that forgot the angle brackets still meant a URL.
   if (!targets.length && /^\s*(https?|mailto):/i.test(raw)) targets.push(raw.trim());
 

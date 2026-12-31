@@ -84,7 +84,8 @@ const MARKED = {
 
 const GAP = 'https://spion.example/a' + ' '.repeat(100e3) + 'b';
 const WIDE = `<img src="${GAP}"><img src="a" srcset="${GAP}"><a href="${GAP}">x</a><p style="background:url('${GAP}')">x</p>`
-  + `<table background="${GAP}"><tr><td>x</td></tr></table><style>a{background:url("${GAP}")} b{background:image-set("${GAP}" 1x)}</style><p>Ende</p>`;
+  + `<table background="${GAP}"><tr><td>x</td></tr></table><style>a{background:url("${GAP}")} b{background:image-set("${GAP}" 1x)}</style>`
+  + `<style>${'<img '.repeat(40e3)} src=</style><p>Ende</p>`;
 
 const USER = 'me@test.local', PASS = 'geheim';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hmelj-css-'));
@@ -168,7 +169,7 @@ try {
   console.log('\neine Mail hält den Server nicht an');
   const started = Date.now();
   const wide = await read(names.length);
-  ok(wide.html.includes('Ende') && Date.now() - started < 4000, 'hunderttausend Leerzeichen in jeder Adresse', `${Date.now() - started} ms`);
+  ok(wide.html.includes('Ende') && Date.now() - started < 4000, 'hunderttausend Leerzeichen in jeder Adresse, vierzigtausend halbe Bilder', `${Date.now() - started} ms`);
 
   console.log('\nund der Browser sperrt noch einmal');
   const frame = fs.readFileSync(new URL('../public/js/messageFrame.js', import.meta.url), 'utf8');
