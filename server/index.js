@@ -99,6 +99,7 @@ import * as holidays from './holidays.js';
 import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as mailIndex from './mailIndex.js';
+import * as appSync from './appSync.js';
 import * as archiveSuggestions from './archiveSuggestions.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
@@ -392,7 +393,7 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
       });
     } catch { /* no session context (an unauthenticated route) — nothing to attribute it to */ }
   }
-  res.status(failStatus(e)).json({ error: e.message });
+  res.status(failStatus(e)).json({ error: e.message, ...e.answer });
 });
 
 /** The status a failed request answers with. Never 401: to the browser that means
@@ -3626,6 +3627,20 @@ app.get('/api/folders', wrap(async (req, res) => {
   // immediately instead of waiting for the next background sync tick.
   const live = req.query.live === '1';
   const acc = accounts.currentAccount();
+  const decorate = folderView(acc);
+  if (config.cacheEnabled && !live) {
+    const uKey = currentUser().userKey;
+    if (cache.hasSyncedBefore(uKey, acc.id, 'INBOX')) {
+      return res.json(decorate(cache.getFolders(uKey, acc.id)));
+    }
+  }
+  const folders = await imap.listFolders();
+  if (config.cacheEnabled) cache.upsertFolders(currentUser().userKey, acc.id, folders);
+  res.json(decorate(folders));
+}));
+
+/** The folders of an account as whoever is asking gets to see them. */
+function folderView(acc) {
   // A grantee's own additional hidden folders (server/accountOverrides.js)
   // never touch the owner's cached `hidden` flag (that stays whatever the
   // owner's own hiddenFolders says — see cache.js#setFoldersHidden) — they're
@@ -3665,7 +3680,7 @@ app.get('/api/folders', wrap(async (req, res) => {
   // Not where All Mail itself is the Archive: then everything is in it.
   const known = config.cacheEnabled ? cache.labelledFolder(acc.id)?.path : null;
   const labelled = known && refileFolderFor(acc, 'archive', currentUser().userKey) !== known ? known : null;
-  const decorate = (list, copied = scope.deviceCopyScope(list, acc)) => list.map((f) => {
+  return (list, copied = scope.deviceCopyScope(list, acc)) => list.map((f) => {
     const hidden = f.hidden || myHiddenSet.has(f.path);
     const system = systemFolders.has(f.path);
     return {
@@ -3687,16 +3702,7 @@ app.get('/api/folders', wrap(async (req, res) => {
         && !(muteCtx && schedule.isFolderMutedNow(acc, f.path, muteCtx)),
     };
   });
-  if (config.cacheEnabled && !live) {
-    const uKey = currentUser().userKey;
-    if (cache.hasSyncedBefore(uKey, acc.id, 'INBOX')) {
-      return res.json(decorate(cache.getFolders(uKey, acc.id)));
-    }
-  }
-  const folders = await imap.listFolders();
-  if (config.cacheEnabled) cache.upsertFolders(currentUser().userKey, acc.id, folders);
-  res.json(decorate(folders));
-}));
+}
 // The one authoritative unread number — per account and summed across all of
 // them ("All inboxes"). Everything that displays a count now reads this
 // instead of re-deriving its own: the sidebar, the tab title, the PWA app
@@ -3840,6 +3846,7 @@ app.post('/api/folders/:path/rename', wrap(async (req, res) => {
   // The same goes for every folder below it.
   if (config.cacheEnabled) {
     for (const p of [path, ...folders.map((f) => f.path).filter((p) => p.startsWith(path + delimiter))]) {
+      cache.changes.renamed(currentUser().userKey, currentUserAccountId(), p, req.body.newPath + p.slice(path.length));
       cache.removeFolder(currentUser().userKey, currentUserAccountId(), p);
     }
   }
@@ -5199,6 +5206,15 @@ app.post('/api/messages/:folder/rows', wrap(async (req, res) => {
   const uids = Array.isArray(req.body?.uids) ? req.body.uids.slice(0, idsOnly ? ROW_IDS_MAX : ROWS_MAX) : [];
   const messages = await runWithAccount(accountId, () => imap.getEnvelopes(folder, uids, { whole: true, idsOnly }), { purpose: 'sync' });
   res.json({ messages: idsOnly ? messages : shortenSubjects(messages, accountId) });
+}));
+
+/** What an app that keeps every message of an account on the device asks for: the
+ *  folders, all rows once, and from then on only what has changed. See server/appSync.js. */
+app.get('/api/changes', wrap(async (req, res) => {
+  res.json(await appSync.changes({ since: req.query.since, limit: req.query.limit }, { folderView, shortenSubjects }));
+}));
+app.post('/api/changes/rows', wrap(async (req, res) => {
+  res.json(await appSync.rows(req.body || {}, { shortenSubjects }));
 }));
 
 /** The address that identifies "this newsletter" — see store.getUnsubscribes. */
@@ -6918,6 +6934,7 @@ app.listen(config.port, config.host, () => {
 });
 
 sync.start();
+appSync.start();
 // Carries on with whatever a restart interrupted (server/jobs.js).
 jobs.start();
 // Deliberately not inside sync.start(), which returns early when the cache is

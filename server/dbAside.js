@@ -12,7 +12,8 @@ const alog = log.scope('cache');
 const CHECKPOINT_EVERY_MS = 20e3;
 const CHECKPOINT_FROM_BYTES = 1024 * 1024;
 
-export function dbAside(file) {
+/** `checkpoints: false`: ein weiterer Thread für dieselbe Datei, der nur liest. */
+export function dbAside(file, { checkpoints = true } = {}) {
   let worker = null;
   let nextId = 0;
   const waiting = new Map(); // id -> { resolve, reject }
@@ -48,6 +49,9 @@ export function dbAside(file) {
   /** Alle Zeilen einer Abfrage. Nur zum Lesen: geschrieben wird im Hauptprozess. */
   const all = (sql, ...params) => ask({ sql, params });
 
+  /** Mehrere Abfragen auf demselben Stand der Datenbank: [[sql, params], …] → Zeilen je Abfrage. */
+  const snapshot = (queries) => ask({ queries });
+
   let checkpointing = false;
   function checkpoint() {
     let size = 0;
@@ -56,7 +60,7 @@ export function dbAside(file) {
     checkpointing = true;
     ask({}).catch((e) => alog.warn('Checkpoint failed:', e.message)).finally(() => { checkpointing = false; });
   }
-  setInterval(checkpoint, CHECKPOINT_EVERY_MS).unref();
+  if (checkpoints) setInterval(checkpoint, CHECKPOINT_EVERY_MS).unref();
 
-  return { all, checkpoint };
+  return { all, snapshot, checkpoint };
 }
