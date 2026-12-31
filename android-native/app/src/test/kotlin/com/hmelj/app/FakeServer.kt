@@ -139,7 +139,10 @@ class FakeServer : Dispatcher() {
             files += parts.drop(2)
             return MockResponse.Builder().body("Inhalt von ${parts.last()}").build()
         }
-        val wanted = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject.getValue("uids").jsonArray.map { it.jsonPrimitive.int }
+        val body = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject
+        // Ohne diese Angabe käme die Fassung mit der Bilder-Regel des Benutzers, die darf nie gespeichert werden.
+        if (body["neutral"]?.jsonPrimitive?.content != "true") return json(ServerJson.parseToJsonElement("{}"), 400)
+        val wanted = body.getValue("uids").jsonArray.map { it.jsonPrimitive.int }
         bodies += wanted.map { parts[2] to it }
         val (here, gone) = wanted.partition { (parts[2] to it) in mails }
         return json(buildJsonObject {

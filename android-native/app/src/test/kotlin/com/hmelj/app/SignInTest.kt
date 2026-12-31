@@ -68,6 +68,8 @@ class SignInTest {
         assertTrue(session.cookies.single().startsWith("hmelj_session=abc"))
         val bodies = List(5) { web.takeRequest() }.map { it.body?.utf8().orEmpty() }
         assertTrue("eins" in bodies[1] && "zwei" in bodies[3])
+        // Sonst endet die Sitzung nach wenigen Tagen statt nach 90.
+        for (body in bodies.take(4)) assertTrue(body, "\"remember\":true" in body)
     }
 
     @Test

@@ -16,6 +16,8 @@ import com.hmelj.app.sync.ContentLoader
 import com.hmelj.app.sync.LoadOutcome
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.sync.SyncOutcome
+import com.hmelj.app.ui.mail.MailDocument
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -100,6 +102,10 @@ class RealServerTest {
         val status = OfflineStatusReader(db, files).read()
         assertEquals(0, status.missing)
         assertTrue(status.total > 10 && status.stored == status.total)
+        // Bilder aus dem Netz sind gekennzeichnet und gezählt, nicht schon entfernt oder freigegeben.
+        val newsletter = db.mails().addressesIn(folder("INBOX").id).map { db.mails().body(it.mailId)!! to MailRepository(db).body(it.mailId).first()!! }
+        val marked = newsletter.filter { (_, html) -> MailDocument.REMOTE in html }
+        assertTrue(marked.isNotEmpty() && marked.all { (body, _) -> body.blockedRemote > 0 })
         assertTrue(files.target(mail, 0).parentFile!!.parentFile!!.listFiles()!!.isNotEmpty())
     }
 }

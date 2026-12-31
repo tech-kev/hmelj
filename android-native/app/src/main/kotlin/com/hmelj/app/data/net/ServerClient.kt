@@ -43,6 +43,8 @@ private data class ErrorBody(val code: String? = null, val reason: String? = nul
 val ServerJson = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
+    // Sonst fehlen Angaben mit Vorgabewert in der Anfrage, zum Beispiel `neutral`.
+    encodeDefaults = true
     coerceInputValues = true
 }
 
