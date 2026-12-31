@@ -115,6 +115,7 @@ export const nextUid = async (...a) => client().nextUid?.(...a) ?? null;
 export const arrivedSince = async (...a) => client().arrivedSince?.(...a) ?? null;
 export const canFindByMessageId = () => !!client().uidOfMessageId;
 export const finishMove = async (...a) => client().finishMove?.(...a) ?? false;
+export const hasLabels = async () => await client().hasLabels?.() ?? false; // Gmail only
 export const uidsWithMessageId = (...a) => client().uidsWithMessageId(...a);
 export const uidOfMessageId = async (...a) => client().uidOfMessageId?.(...a) ?? null;
 export const appendMessage = (...a) => client().appendMessage(...a);

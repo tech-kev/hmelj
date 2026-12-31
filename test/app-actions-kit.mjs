@@ -4,6 +4,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import crypto from 'node:crypto'; import { Readable } from 'node:stream';
 import { startHmelj, startImap, startSmtp, api, freePort, sleep } from './filter-e2e-harness.mjs';
+import { ALL, startGmail } from './mock-gmail.mjs';
 import { startMockEws } from './mock-ews-server.js';
 import { startMockGraph } from './mock-graph-server.js';
 import { startMockOAuth } from './mock-oauth-server.js';
@@ -92,6 +93,21 @@ const BACKENDS = {
         return out;
       },
       close: () => imap.close(),
+    };
+  },
+  /** Gmail mit „Alle Nachrichten“ als Archiv. */
+  async gmail(t) {
+    const gmail = await startGmail({ user: USER, pass: PASS });
+    return {
+      input: {
+        type: 'imap', email: USER, sentFolder: '[Gmail]/Gesendet', trashFolder: '[Gmail]/Papierkorb', archiveFolder: ALL, junkFolder: '[Gmail]/Spam',
+        imap: { host: '127.0.0.1', port: gmail.port, secure: false, user: USER, pass: PASS, tlsRejectUnauthorized: false },
+        smtp: { sameServer: false, sameCredentials: false, host: '127.0.0.1', port: t.smtp.port, secure: false, user: USER, pass: PASS },
+      },
+      target: 'Projekte', archive: ALL, junk: '[Gmail]/Spam', trash: '[Gmail]/Papierkorb', gmail,
+      put: (subject, { under = ['INBOX'], id } = {}) => gmail.put(rfc(subject, id), under, []),
+      see: (subject) => ['INBOX', 'Projekte', 'Archiv', ALL, '[Gmail]/Papierkorb'].filter((f) => gmail.box(f).messages.some((m) => subjectOf(m.raw) === subject)),
+      close: () => gmail.close(),
     };
   },
   async ews(t) {

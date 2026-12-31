@@ -1194,6 +1194,11 @@ export async function refreshFlags(path, uids) {
   }, true, GIVEN);
 }
 
+/** Whether the folders here are Gmail's labels: one message can be in several of them. */
+export async function hasLabels() {
+  return (await getClient()).capabilities.has('X-GM-EXT-1');
+}
+
 /** Gmail's labels of these messages, [{ uid, labels: [path…] }], or null where the server
  *  has none. As folder paths, but the special ones by Gmail's own names ("\\Inbox"). */
 export async function fetchLabels(path, uids) {

@@ -535,7 +535,7 @@ async function carry(ctx, { folder, uidv, what, items }) {
     op: what.op, folder, uidv, target: null,
     // Der Stand vor dem ersten Versuch zählt: Auch ein gescheiterter kann sie schon als
     // gelesen markiert haben.
-    items: items.map(({ m, here }) => ({ i: rec.mails.indexOf(m), uid: here.uid, messageId: here.row.messageId || null, mark: MARK(here.row), before: (m.was ||= stateOf(here.row)), subject: here.row.subject, from: here.row.from })),
+    items: items.map(({ m, here }) => ({ i: rec.mails.indexOf(m), uid: here.uid, messageId: here.row.messageId || null, mid: here.row.mid, mark: MARK(here.row), before: (m.was ||= stateOf(here.row)), subject: here.row.subject, from: here.row.from })),
   };
   const intend = async (target, some = null) => {
     // Neu ab hier: Was am Ziel danach eintrifft, kann von diesem Schritt sein (nur IMAP).
@@ -649,11 +649,22 @@ async function landed(ctx, step, items, { onlyNew = false } = {}) {
     if (out.has(x)) continue;
     if (same.has(cache.uidKey(x.uid))) { out.set(x, x.uid); continue; }
     if (!x.messageId) continue;
+    const hits = (await quiet(imap.uidsWithMessageId(step.target, x.messageId), [])).filter((u) => !taken.has(u));
     // Weiß der Mailserver, was seitdem eintraf, ist alles andere dort eine ältere Kopie.
-    const uid = (await quiet(imap.uidsWithMessageId(step.target, x.messageId), [])).filter((u) => !taken.has(u) && (!arrived || arrived.has(u))).at(-1);
+    // Nur bei Gmail kann es sie selbst sein.
+    const uid = hits.filter((u) => !arrived || arrived.has(u)).at(-1) ?? await underLabel(step.target, x, hits);
     if (uid !== undefined) { taken.add(uid); out.set(x, uid); }
   }
   return out;
+}
+
+/** Bei Gmail sind Ordner Labels: In „Alle Nachrichten“ und unter einem Label, das sie schon
+ *  hatte, liegt eine Mail bereits vor dem Verschieben und behält dort ihre uid. Ob es
+ *  wirklich sie ist und keine Kopie, sagt Gmails eigene Kennung. Anderswo sagt die das
+ *  nicht: Dort dürfen Kopien dieselbe tragen (RFC 8474). */
+async function underLabel(folder, x, uids) {
+  if (!x.mid || !uids.length || !await imap.hasLabels()) return undefined;
+  return (await quiet(imap.getEnvelopes(folder, uids, { idsOnly: true }), [])).find((r) => r.mid === x.mid)?.uid;
 }
 
 /** settled() für [Eintrag, neue Adresse], …. Es schreibt Dateien, deshalb kommt
