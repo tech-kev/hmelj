@@ -1,7 +1,7 @@
 // Senden mit sendKey (server/scheduledSend.js): angenommen heißt auf der Platte, und wie
 // es ausging, ist danach abzufragen. Verschluckte Antworten, Ablehnungen, Verbindungen,
 // die mitten in der Übergabe abreißen oder hängen. Eine Mail darf dabei nie zweimal
-// ankommen und nie unbemerkt fehlen. Wo hmelj stirbt: app-send-kill- und -anytime-test.mjs,
+// ankommen und nie unbemerkt fehlen. Wo hmelj stirbt: app-send-accept-, -kill- und -anytime-test.mjs,
 // Mailserver über HTTP: app-send-http-test.mjs.
 //
 //   node --openssl-legacy-provider test/app-send-e2e-test.mjs

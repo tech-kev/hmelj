@@ -116,6 +116,26 @@ export const send = async (m, { signal, cookie = call.cookie() } = {}) => {
 export const status = async (m, who = call) => (await who('GET', `/api/sends?keys=${m.sendKey}`)).sends[0];
 export const ends = (m, ms) => until(async () => { const s = await status(m); return ['sent', 'failed', 'unclear', 'cancelled'].includes(s.state) && s; }, ms);
 
+let round = 0;
+/** Beendet hmelj je einmal so viele Millisekunden nach dem Senden, immer bei einer Mail aus
+ *  einem Entwurf. Danach wiederholt die App: Die Mail ist genau einmal da oder in Klärung. */
+export async function anyMoment(what, times, more = {}) {
+  const wrong = [], saw = {}, here = ++round, name = (i) => `Irgendwann ${here}-${i}`;
+  for (const [i, ms] of times.entries()) {
+    const m = mail(name(i), { draftId: uuid(), ...more });
+    const sending = send(m).catch(() => null);
+    await sleep(ms);
+    await t.kill(); const answered = await sending; await t.again();
+    if (answered && (await status(m)).state === 'unknown') wrong.push([i, 'angenommen und vergessen']);
+    const r = await send(m), s = await ends(m);
+    saw[s?.state] = (saw[s?.state] || 0) + 1;
+    if (r.status !== 200 || !s || (s.state === 'sent' && count(name(i)) !== 1)) wrong.push([ms, r, s, count(name(i))]);
+  }
+  await sleep(1500);
+  for (const i of times.keys()) if (count(name(i)) > 1) wrong.push([times[i], 'doppelt']);
+  same(wrong, [], `${what}, ${times.length}-mal: nie doppelt, nie unbemerkt verloren (${JSON.stringify(saw)})`);
+}
+
 /** Führt die Fälle aus, räumt auf und beendet den Prozess. */
 export async function run(cases) {
   const servers = [];
