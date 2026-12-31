@@ -67,7 +67,7 @@ const quiet = (p, otherwise) => p.catch((e) => { if (!refused(e)) throw e; retur
 
 const text = (v, max = 1000) => (typeof v === 'string' && v.length <= max ? v : null);
 
-function parseMail(m) {
+export function parseMail(m) {
   const folder = text(m?.folder);
   const uid = typeof m?.uid === 'number' && Number.isInteger(m.uid) && m.uid > 0 ? m.uid : text(m?.uid);
   const messageId = m?.messageId == null ? null : text(m.messageId);
@@ -332,8 +332,9 @@ const isMail = (row, messageId) => !!row && (!messageId || !row.messageId || row
 /**
  * Wo jede Mail gerade ist: { folder, uid, uidv, row, moved }. Zuerst dort, wo die App
  * sie vermutet, sonst nach ihrer Message-ID. `moved` heißt: woanders gefunden.
+ * Von `ctx` braucht es nur `owner` und `acc` (attachmentRefs.js).
  */
-async function locate(ctx, mails) {
+export async function locate(ctx, mails) {
   const out = new Map(), groups = new Map();
   for (const m of mails) {
     const a = m.now || m;

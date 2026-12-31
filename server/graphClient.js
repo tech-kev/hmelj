@@ -1000,8 +1000,13 @@ function messageIdOf(raw) {
  * itself — so, exactly like EWS's SendAndSaveCopy, there is no separate append
  * step and no Gmail-style duplicate-copy special case (see smtpClient.js).
  */
-export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}) {
+export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { onHandOver } = {}) {
   const mime = ensureBccHeader(raw, bcc);
+  if (onHandOver) {
+    // Everything that can fail without the message being out first.
+    await oauth.accessTokenFor(currentAccount(), currentUser().userKey);
+    await onHandOver();
+  }
   await gfetch('/me/sendMail', {
     method: 'POST',
     contentType: 'text/plain',

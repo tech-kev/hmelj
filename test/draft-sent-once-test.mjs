@@ -138,10 +138,10 @@ try {
   const { default: Database } = await import('better-sqlite3');
   app.close(); await sleep(500);
   const file = [path.join(dir, 'app', 'cache.sqlite'), path.join(dir, 'app', 'cache', 'cache.sqlite')].find((x) => fs.existsSync(x));
-  const db = new Database(file); db.prepare("UPDATE draft_fates SET state='sending' WHERE draft_id=?").run(p.id); db.close();
+  const db = new Database(file); db.prepare("UPDATE draft_fates SET state='sending' WHERE draft_id=?").run(w.id); db.close();
   app = await startHmelj({ dataDir: path.join(dir, 'app'), port });
   await call('POST', '/api/login', { username: 'demo', password: 'demo-passwort' });
-  ok((await send('Unterwegs', p.as)).draftFate?.state === 'unsure', 'sagt ehrlich, dass es niemand weiß');
+  ok((await send('Ersetzt', { draftId: w.id })).draftFate?.state === 'unsure', 'sagt ehrlich, dass es niemand weiß');
 
   console.log('\ngeteiltes Postfach');
   const guest = browser();

@@ -1077,7 +1077,7 @@ function messageIdOf(raw) {
  * `saveCopy: false` (read receipts — see smtpClient.js#sendRawMessage) destroys
  * the staged copy once it has gone out instead of filing it in Sent.
  */
-export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { saveCopy = true } = {}) {
+export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { saveCopy = true, onHandOver } = {}) {
   const acc = currentAccount();
   const mime = Buffer.from(raw);
   const fromAddr = addressIn(headerValue(mime, 'from')) || acc.email;
@@ -1095,6 +1095,7 @@ export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { saveCo
   const onSuccess = { 'keywords/$draft': null };
   if (sentId && sentId !== draftsId) { onSuccess[`mailboxIds/${draftsId}`] = null; onSuccess[`mailboxIds/${sentId}`] = true; }
 
+  await onHandOver?.();
   const [imp, sub] = await jcall([
     ['Email/import', { emails: { m: { blobId, mailboxIds: { [draftsId]: true }, keywords: { $draft: true, $seen: true } } } }, 'i'],
     ['EmailSubmission/set', {

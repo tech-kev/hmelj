@@ -1230,6 +1230,13 @@ export function claimFilterSend(userKey, accountId, messageKey, filterId) {
   return claimSendStmt.run(userKey, accountId || '', String(messageKey), String(filterId), now).changes > 0;
 }
 
+/** Whether it was claimed. For the sends of an outbox that an older Hmelj noted
+ *  here; since then they are kept in DATA_DIR (scheduledSend.js#statusOf). */
+export function wasFilterSendClaimed(userKey, accountId, messageKey, filterId) {
+  return !!db.prepare('SELECT 1 FROM filter_sends WHERE user_key=? AND account_id=? AND message_key=? AND filter_id=?')
+    .get(userKey, accountId || '', String(messageKey), String(filterId));
+}
+
 /** Undoes a claim whose send then failed, so a later run can retry it. Without
  *  this a transient SMTP error would silently mean the forward never happens at
  *  all — the claim would stand as if it had been delivered. */

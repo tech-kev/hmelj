@@ -1912,10 +1912,11 @@ async function createItem(raw, { disposition, savedFolderId, extraXml = '' }) {
  * would need a <t:DistinguishedFolderId> element, not the real-FolderId
  * <t:FolderId> createItem() builds here.
  */
-export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}) {
+export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { onHandOver } = {}) {
   const acc = currentAccount();
   const { id: folderId } = await resolveFolderId(acc.sentFolder);
   const recipientsBlock = recipientsXml('ToRecipients', to) + recipientsXml('CcRecipients', cc) + recipientsXml('BccRecipients', bcc);
+  await onHandOver?.();
   return createItem(raw, { disposition: 'SendAndSaveCopy', savedFolderId: folderId, extraXml: recipientsBlock });
 }
 
