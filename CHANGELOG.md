@@ -9,6 +9,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.20.1 — 2027-01-01
+
 ### Fixed: the copy a saved or sent draft replaces could stay in the Drafts list for up to half an hour
 
 ## 1.20.0 — 2027-01-01
