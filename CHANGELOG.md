@@ -9,6 +9,20 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.19.0 — 2027-01-01
+
+### An app that loads messages is told whether one could not be read because of the mail server or because of the message, and a file of a message is refused instead of that of another one when the mail server has renumbered the folder. When only the mail server is out of reach, a file is answered with "try again" instead of a plain failure
+
+### When the mail server rejects the login of an account, an app no longer has it try the old password again for every message it asks for, which can get the account locked at the provider. It is told so and when to ask again, after one minute at first and ten at the most. What the server has stored is still delivered, actions stay open, and everything goes on at once when the account is saved or signed in again or a login succeeds. The web app keeps asking whenever somebody opens something
+
+### Every notification says what it is (new mail, appointment, could not be sent, ...), so that an app does not take a failed message for a new one
+
+### Fixed: after a longer pause with more than five new messages, an app could skip appointments and failed messages among them, and a hundred newer notifications pushed them out altogether
+
+### Fixed: a message that Exchange, Microsoft or JMAP delivers without any content, or that Exchange refuses to change, no longer counts as a mail server that is out of reach, which an app would have asked again and again
+
+### Fixed: when a mail server refused the password of an IMAP account for a while, what an app had asked for in the meantime counted as failed instead of being tried again
+
 ## 1.18.0 — 2027-01-01
 
 ### What an app asks for without a connection happens exactly once, however often it has to ask: marking, moving, archiving, spam, deleting, snoozing and everything around it, each with its undo. The server remembers what became of every message and where it lies now, also when it was stopped in the middle, and finishes what was left open. For IMAP, Exchange, Microsoft and JMAP. The web app works as before

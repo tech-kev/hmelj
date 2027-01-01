@@ -93,6 +93,7 @@ try {
   ok(await until(() => dev.got.length === 1), 'new mail reaches the device', JSON.stringify(dev.titles()));
   const p = dev.got[0]?.payload || {};
   ok(/Erika/.test(p.title) && /One/.test(p.body) && p.data?.folder === 'INBOX' && p.data?.uid && p.actions?.length === 2, 'with sender, subject, target and buttons', JSON.stringify(p));
+  ok(p.notice === 'mail' && p.kind === undefined, 'and named as new mail', JSON.stringify(p));
   await sync(); await sleep(300);
   ok(dev.got.length === 1, 'and once');
 
@@ -186,6 +187,15 @@ try {
   await deliver('Into the empty one');
   ok(await until(() => dev.titles().some((t) => /Into the empty one/.test(t)), 30000), 'the next mail is announced at once, not with the next full scan', JSON.stringify(dev.titles()));
   ok((await all()).join() === 'Into the empty one', 'and is in All inboxes', JSON.stringify(await all()));
+
+  console.log('many at once');
+  const before = dev.got.length;
+  await call('PATCH', `/api/accounts/${acc.id}`, { monitorMode: 'poll' }); await sleep(500);
+  for (let i = 1; i <= 8; i++) imap.server.appendMessage('INBOX', [], new Date(), rawMail({ from: 'x@x.test', to: USER, subject: `Burst ${i}` }));
+  await sync();
+  const more = () => dev.got.slice(before).filter((g) => g.payload.notice === 'more');
+  ok(await until(() => more().length), 'the rest is one line', JSON.stringify(dev.got.slice(before)));
+  ok(more()[0]?.payload.data.uid === undefined && dev.got.slice(before).every((g) => g.payload.notice === (g.payload.data.uid ? 'mail' : 'more')), 'that names no message', JSON.stringify(dev.got.slice(before).map((g) => g.payload)));
 
   console.log('the end of a device');
   await call('DELETE', `/api/push/subscribe/${encodeURIComponent(reg.deviceId)}`);

@@ -26,6 +26,7 @@ import * as imap from './imapClient.js';
 import * as ews from './ewsClient.js';
 import * as graph from './graphClient.js';
 import * as jmap from './jmapClient.js';
+import * as loginPause from './loginPause.js';
 // Only for an IMAP account that signs in instead of storing a password (Gmail).
 import * as oauth from './oauth.js';
 import { log } from './log.js';
@@ -245,7 +246,7 @@ class ImapIdleWatcher extends BaseWatcher {
     conn.on('expunge', () => this.notify('INBOX', 'mail'));   // removed elsewhere
     conn.on('flags', () => this.notify('INBOX', 'flags'));    // read/unread/star changed — on another client, or by us (see notify)
 
-    await conn.connect();
+    await loginPause.attempt(this.account.id, () => conn.connect());
     // Not getMailboxLock(): the lock is meant to be held only for the duration
     // of a command, and this connection holds the mailbox open indefinitely.
     await conn.mailboxOpen('INBOX');

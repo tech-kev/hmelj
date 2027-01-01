@@ -40,6 +40,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { currentUser } from './session.js';
 import { currentAccount } from './accounts.js';
 import { sortFolderTree } from './folderTree.js';
+import * as loginPause from './loginPause.js';
 import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse.js';
 import { threadKeyFrom, normalizeId } from './threading.js';
 import { store } from './store.js';
@@ -126,12 +127,14 @@ function soapEnvelope(body) {
 // interactive request, the user) indefinitely instead of failing visibly.
 const REQUEST_TIMEOUT_MS = 30000;
 
-// Takes plain credentials ({url,user,pass,domain}) rather than a full stored
-// account object — so the same function serves both the normal per-account
-// calls throughout this file (pass acc.ews) AND accounts.js's wizard "test
-// connection" probe, which runs before any account row (or ALS accountId)
-// exists at all.
-async function soapRequest(creds, soapAction, soapBody, { beforeBody } = {}) {
+// Serves both the normal per-account calls throughout this file AND accounts.js's
+// wizard "test connection" probe, which runs before any account row (or ALS
+// accountId) exists at all and passes `{ ews }` without an id.
+function soapRequest(acc, ...rest) {
+  return acc.id ? loginPause.attempt(acc.id, () => soapCall(acc.ews, ...rest)) : soapCall(acc.ews, ...rest);
+}
+
+async function soapCall(creds, soapAction, soapBody, { beforeBody } = {}) {
   const options = { keepAlive: true, maxSockets: 1 };
   const agent = /^https:/i.test(creds.url) ? new https.Agent(options) : new http.Agent(options);
   let timer, late;
@@ -419,7 +422,7 @@ async function resolveWellKnown(acc) {
     <m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape>
     <m:FolderIds>${WELL_KNOWN.map((n) => `<t:DistinguishedFolderId Id="${n}"/>`).join('')}</m:FolderIds>
   </m:GetFolder>`;
-  const xml = await soapRequest(acc.ews, 'GetFolder', body);
+  const xml = await soapRequest(acc, 'GetFolder', body);
   const parsed = xmlParser.parse(xml);
   const messages = asArray(parsed?.Envelope?.Body?.GetFolderResponse?.ResponseMessages?.GetFolderResponseMessage);
   const result = {};
@@ -451,7 +454,7 @@ export async function listFolders() {
     </m:FolderShape>
     <m:ParentFolderIds><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderIds>
   </m:FindFolder>`;
-  const xml = await soapRequest(acc.ews, 'FindFolder', body);
+  const xml = await soapRequest(acc, 'FindFolder', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.FindFolderResponse?.ResponseMessages?.FindFolderResponseMessage)[0];
   checkResponseCode(msg, 'FindFolder');
@@ -558,7 +561,7 @@ export async function folderStatus(path) {
     </m:FolderShape>
     <m:FolderIds><t:FolderId Id="${escXml(id)}"/></m:FolderIds>
   </m:GetFolder>`;
-  const xml = await soapRequest(acc.ews, 'GetFolder', body);
+  const xml = await soapRequest(acc, 'GetFolder', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.GetFolderResponse?.ResponseMessages?.GetFolderResponseMessage)[0];
   checkResponseCode(msg, 'GetFolder');
@@ -710,7 +713,7 @@ export async function listMessages(path, { page = 1, pageSize = 50, query = '', 
     <m:ParentFolderIds><t:FolderId Id="${escXml(id)}"/></m:ParentFolderIds>
   </m:FindItem>`;
 
-  const xml = await soapRequest(acc.ews, 'FindItem', body);
+  const xml = await soapRequest(acc, 'FindItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
   checkResponseCode(msg, 'FindItem');
@@ -778,18 +781,19 @@ export async function getMessageSource(path, uid) {
     </m:ItemShape>
     <m:ItemIds><t:ItemId Id="${escXml(uid)}"/></m:ItemIds>
   </m:GetItem>`;
-  const xml = await soapRequest(acc.ews, 'GetItem', body);
+  const xml = await soapRequest(acc, 'GetItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage)[0];
   checkResponseCode(msg, 'GetItem');
   const item = itemsOf(msg?.Items)[0];
-  if (!item) throw new Error('Message not found');
+  if (!item) throw Object.assign(new Error('Message not found'), { notFound: true });
   // fast-xml-parser represents an attribute-bearing text node (MimeContent
   // carries a CharacterSet attribute) as {'@_CharacterSet': ..., '#text': ...}
   // rather than a plain string.
   const mime = item.MimeContent;
   const base64 = typeof mime === 'object' ? mime?.['#text'] : mime;
-  if (!base64) throw new Error('Exchange did not return message content (MimeContent)');
+  // It is there, but Exchange has nothing to give: asking again changes nothing.
+  if (!base64) throw Object.assign(new Error('Exchange did not return message content (MimeContent)'), { unreadable: true });
   rememberChangeKey(acc, path, uid, item.ItemId?.['@_ChangeKey']);
   const flags = [];
   if (boolOf(item.IsRead)) flags.push('\\Seen');
@@ -846,7 +850,7 @@ export async function imapStatus() {
  * WELL_KNOWN_PATH) rather than inspecting anything server-side for them.
  */
 export async function testConnection(ewsCreds) {
-  const xml = await soapRequest(ewsCreds, 'GetFolder', `<m:GetFolder>
+  const xml = await soapRequest({ ews: ewsCreds }, 'GetFolder', `<m:GetFolder>
     <m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape>
     <m:FolderIds><t:DistinguishedFolderId Id="inbox"/></m:FolderIds>
   </m:GetFolder>`);
@@ -916,7 +920,7 @@ export async function listContacts({ pageSize = 200, maxPages = 25 } = {}) {
     <m:IndexedPageItemView MaxEntriesReturned="${pageSize}" Offset="${offset}" BasePoint="Beginning"/>
     <m:ParentFolderIds><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderIds>
   </m:FindItem>`;
-    const xml = await soapRequest(acc.ews, 'FindItem', body);
+    const xml = await soapRequest(acc, 'FindItem', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
     checkResponseCode(msg, 'FindItem');
@@ -979,7 +983,7 @@ export async function listContactItems({ pageSize = 200, maxPages = 25 } = {}) {
     <m:IndexedPageItemView MaxEntriesReturned="${pageSize}" Offset="${offset}" BasePoint="Beginning"/>
     <m:ParentFolderIds><t:DistinguishedFolderId Id="contacts"/></m:ParentFolderIds>
   </m:FindItem>`;
-    const xml = await soapRequest(acc.ews, 'FindItem', body);
+    const xml = await soapRequest(acc, 'FindItem', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
     checkResponseCode(msg, 'FindItem');
@@ -1035,7 +1039,7 @@ export async function listCalendarFolders({ pageSize = 100 } = {}) {
   const def = { id: 'calendar', displayName: 'Calendar', distinguished: true, readOnly: false };
   let defaultRealId = '';
   try {
-    const xml = await soapRequest(acc.ews, 'GetFolder', `<m:GetFolder>
+    const xml = await soapRequest(acc, 'GetFolder', `<m:GetFolder>
       <m:FolderShape><t:BaseShape>Default</t:BaseShape></m:FolderShape>
       <m:FolderIds><t:DistinguishedFolderId Id="calendar"/></m:FolderIds>
     </m:GetFolder>`);
@@ -1064,7 +1068,7 @@ export async function listCalendarFolders({ pageSize = 100 } = {}) {
     <m:ParentFolderIds><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderIds>
   </m:FindFolder>`;
   try {
-    const xml = await soapRequest(acc.ews, 'FindFolder', body);
+    const xml = await soapRequest(acc, 'FindFolder', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.FindFolderResponse?.ResponseMessages?.FindFolderResponseMessage)[0];
     checkResponseCode(msg, 'FindFolder');
@@ -1121,7 +1125,7 @@ export async function calendarView(folderId, fromIso, toIso, { maxItems = 1000 }
     <m:CalendarView StartDate="${escXml(fromIso)}" EndDate="${escXml(toIso)}" MaxEntriesReturned="${maxItems}"/>
     <m:ParentFolderIds>${parent}</m:ParentFolderIds>
   </m:FindItem>`;
-  const xml = await soapRequest(acc.ews, 'FindItem', body);
+  const xml = await soapRequest(acc, 'FindItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
   checkResponseCode(msg, 'FindItem');
@@ -1184,7 +1188,7 @@ async function getCalendarItemWith(acc, itemId, extraProps) {
     </m:ItemShape>
     <m:ItemIds><t:ItemId Id="${escXml(itemId)}"/></m:ItemIds>
   </m:GetItem>`;
-  const xml = await soapRequest(acc.ews, 'GetItem', body);
+  const xml = await soapRequest(acc, 'GetItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage)[0];
   checkResponseCode(msg, 'GetItem');
@@ -1272,7 +1276,7 @@ export async function createCalendarItem(folderId, itemXml) {
     <m:SavedItemFolderId>${parent}</m:SavedItemFolderId>
     <m:Items><t:CalendarItem>${itemXml}</t:CalendarItem></m:Items>
   </m:CreateItem>`;
-  const xml = await soapRequest(acc.ews, 'CreateItem', body);
+  const xml = await soapRequest(acc, 'CreateItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.CreateItemResponse?.ResponseMessages?.CreateItemResponseMessage)[0];
   checkResponseCode(msg, 'CreateItem');
@@ -1284,7 +1288,7 @@ export async function createCalendarItem(folderId, itemXml) {
  *  rather than remembered: a stale one is a rejected update, and the item may
  *  have been touched in Outlook since the last sync. */
 async function changeKeyOf(acc, itemId) {
-  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
+  const xml = await soapRequest(acc, 'GetItem', `<m:GetItem>
     <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>
     <m:ItemIds><t:ItemId Id="${escXml(itemId)}"/></m:ItemIds>
   </m:GetItem>`);
@@ -1307,7 +1311,7 @@ export async function updateCalendarItem(itemId, fieldsXml) {
       </t:ItemChange>
     </m:ItemChanges>
   </m:UpdateItem>`;
-  const xml = await soapRequest(acc.ews, 'UpdateItem', body);
+  const xml = await soapRequest(acc, 'UpdateItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.UpdateItemResponse?.ResponseMessages?.UpdateItemResponseMessage)[0];
   checkResponseCode(msg, 'UpdateItem');
@@ -1321,7 +1325,7 @@ export async function deleteCalendarItem(itemId) {
   const body = `<m:DeleteItem DeleteType="MoveToDeletedItems" SendMeetingCancellations="SendToAllAndSaveCopy">
     <m:ItemIds><t:ItemId Id="${escXml(itemId)}"/></m:ItemIds>
   </m:DeleteItem>`;
-  const xml = await soapRequest(acc.ews, 'DeleteItem', body);
+  const xml = await soapRequest(acc, 'DeleteItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.DeleteItemResponse?.ResponseMessages?.DeleteItemResponseMessage)[0];
   checkResponseCode(msg, 'DeleteItem');
@@ -1348,7 +1352,7 @@ export async function recurringMasterOf(occurrenceId) {
     <m:ItemIds><t:RecurringMasterItemId OccurrenceId="${escXml(occurrenceId)}"/></m:ItemIds>
   </m:GetItem>`;
   try {
-    const xml = await soapRequest(acc.ews, 'GetItem', body);
+    const xml = await soapRequest(acc, 'GetItem', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage)[0];
     checkResponseCode(msg, 'GetItem');
@@ -1399,7 +1403,7 @@ async function resolveChangeKeys(acc, folder, uids, { forceRefresh = false } = {
       <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>
       <m:ItemIds>${need.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
     </m:GetItem>`;
-    const xml = await soapRequest(acc.ews, 'GetItem', body);
+    const xml = await soapRequest(acc, 'GetItem', body);
     const parsed = xmlParser.parse(xml);
     const messages = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
     messages.forEach((m, i) => {
@@ -1455,7 +1459,7 @@ export async function respondToMeeting(path, uid, { action, comment = '', sendRe
         </t:${item}>
       </m:Items>
     </m:CreateItem>`;
-    const xml = await soapRequest(acc.ews, 'CreateItem', body);
+    const xml = await soapRequest(acc, 'CreateItem', body);
     const parsed = xmlParser.parse(xml);
     return asArray(parsed?.Envelope?.Body?.CreateItemResponse?.ResponseMessages?.CreateItemResponseMessage)[0];
   };
@@ -1484,7 +1488,7 @@ export async function respondToMeeting(path, uid, { action, comment = '', sendRe
  *  since dropping a message from the cache on a network blip would be worse. */
 async function itemExists(acc, uid) {
   try {
-    const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
+    const xml = await soapRequest(acc, 'GetItem', `<m:GetItem>
       <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>
       <m:ItemIds><t:ItemId Id="${escXml(uid)}"/></m:ItemIds>
     </m:GetItem>`);
@@ -1507,7 +1511,7 @@ async function updateItems(acc, folder, uids, fieldXml) {
     const itemChanges = batchUids.map((uid) =>
       `<t:ItemChange><t:ItemId Id="${escXml(uid)}" ChangeKey="${escXml(changeKeys.get(uid) || '')}"/><t:Updates>${fieldXml}</t:Updates></t:ItemChange>`
     ).join('');
-    const xml = await soapRequest(acc.ews, 'UpdateItem', `<m:UpdateItem MessageDisposition="SaveOnly" ConflictResolution="AlwaysOverwrite">
+    const xml = await soapRequest(acc, 'UpdateItem', `<m:UpdateItem MessageDisposition="SaveOnly" ConflictResolution="AlwaysOverwrite">
       <m:ItemChanges>${itemChanges}</m:ItemChanges>
     </m:UpdateItem>`);
     const parsed = xmlParser.parse(xml);
@@ -1525,7 +1529,7 @@ async function updateItems(acc, folder, uids, fieldXml) {
     } else if (CHANGEKEY_CONFLICT_CODES.has(m.ResponseCode)) {
       conflicted.push(uid);
     } else {
-      throw new Error(`Exchange UpdateItem failed for one message: ${m.ResponseCode}${m.MessageText ? ' — ' + m.MessageText : ''}`);
+      throw Object.assign(new Error(`Exchange UpdateItem failed for one message: ${m.ResponseCode}${m.MessageText ? ' — ' + m.MessageText : ''}`), { ewsResponseCode: m.ResponseCode });
     }
   });
 
@@ -1538,7 +1542,7 @@ async function updateItems(acc, folder, uids, fieldXml) {
         const newCk = itemsOf(m.Items)[0]?.ItemId?.['@_ChangeKey'];
         if (newCk) rememberChangeKey(acc, folder, uid, newCk);
       } else {
-        throw new Error(`Exchange UpdateItem failed after ChangeKey retry: ${m.ResponseCode}${m.MessageText ? ' — ' + m.MessageText : ''}`);
+        throw Object.assign(new Error(`Exchange UpdateItem failed after ChangeKey retry: ${m.ResponseCode}${m.MessageText ? ' — ' + m.MessageText : ''}`), { ewsResponseCode: m.ResponseCode });
       }
     });
   }
@@ -1587,7 +1591,7 @@ export async function markAllRead(path) {
     <m:Restriction><t:IsEqualTo><t:FieldURI FieldURI="message:IsRead"/><t:FieldURIOrConstant><t:Constant Value="false"/></t:FieldURIOrConstant></t:IsEqualTo></m:Restriction>
     <m:ParentFolderIds><t:FolderId Id="${escXml(id)}"/></m:ParentFolderIds>
   </m:FindItem>`;
-  const xml = await soapRequest(acc.ews, 'FindItem', body);
+  const xml = await soapRequest(acc, 'FindItem', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
   checkResponseCode(msg, 'FindItem');
@@ -1641,7 +1645,7 @@ async function pageIds(path, restriction = '') {
       ${restriction}
       <m:ParentFolderIds><t:FolderId Id="${escXml(id)}"/></m:ParentFolderIds>
     </m:FindItem>`;
-    const xml = await soapRequest(acc.ews, 'FindItem', body);
+    const xml = await soapRequest(acc, 'FindItem', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
     checkResponseCode(msg, 'FindItem');
@@ -1720,7 +1724,7 @@ export async function refreshFlags(path, uids) {
     </m:ItemShape>
     <m:ItemIds>${uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('')}</m:ItemIds>
   </m:GetItem>`;
-  const xml = await soapRequest(acc.ews, 'GetItem', body);
+  const xml = await soapRequest(acc, 'GetItem', body);
   const parsed = xmlParser.parse(xml);
   const messages = asArray(parsed?.Envelope?.Body?.GetItemResponse?.ResponseMessages?.GetItemResponseMessage);
   const rows = [];
@@ -1744,7 +1748,7 @@ export async function refreshFlags(path, uids) {
 export async function getEnvelopes(path, uids) {
   if (!uids.length) return [];
   const acc = currentAccount();
-  const xml = await soapRequest(acc.ews, 'GetItem', `<m:GetItem>
+  const xml = await soapRequest(acc, 'GetItem', `<m:GetItem>
     <m:ItemShape>
       <t:BaseShape>IdOnly</t:BaseShape>
       <t:AdditionalProperties>
@@ -1764,7 +1768,7 @@ export async function uidsWithMessageId(path, messageId) {
   const { id } = await resolveFolderId(path);
   // Contains rather than IsEqualTo: only that one can be told to ignore case, and
   // the ids Hmelj compares by are in lower case.
-  const xml = await soapRequest(acc.ews, 'FindItem', `<m:FindItem Traversal="Shallow">
+  const xml = await soapRequest(acc, 'FindItem', `<m:FindItem Traversal="Shallow">
     <m:ItemShape>
       <t:BaseShape>IdOnly</t:BaseShape>
       <t:AdditionalProperties><t:FieldURI FieldURI="message:InternetMessageId"/></t:AdditionalProperties>
@@ -1787,7 +1791,7 @@ export async function moveMessages(path, uids, target) {
   if (!uids.length) return { ok: true };
   const { id: targetId } = await resolveFolderId(target);
   const itemIds = uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('');
-  const xml = await soapRequest(acc.ews, 'MoveItem', `<m:MoveItem>
+  const xml = await soapRequest(acc, 'MoveItem', `<m:MoveItem>
     <m:ToFolderId><t:FolderId Id="${escXml(targetId)}"/></m:ToFolderId>
     <m:ItemIds>${itemIds}</m:ItemIds>
   </m:MoveItem>`);
@@ -1813,7 +1817,7 @@ export async function copyMessages(path, uids, target) {
   if (!uids.length) return { ok: true };
   const { id: targetId } = await resolveFolderId(target);
   const itemIds = uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('');
-  const xml = await soapRequest(acc.ews, 'CopyItem', `<m:CopyItem>
+  const xml = await soapRequest(acc, 'CopyItem', `<m:CopyItem>
     <m:ToFolderId><t:FolderId Id="${escXml(targetId)}"/></m:ToFolderId>
     <m:ItemIds>${itemIds}</m:ItemIds>
   </m:CopyItem>`);
@@ -1827,7 +1831,7 @@ export async function hardDelete(path, uids) {
   const acc = currentAccount();
   if (!uids.length) return { ok: true };
   const itemIds = uids.map((uid) => `<t:ItemId Id="${escXml(uid)}"/>`).join('');
-  const xml = await soapRequest(acc.ews, 'DeleteItem', `<m:DeleteItem DeleteType="HardDelete">
+  const xml = await soapRequest(acc, 'DeleteItem', `<m:DeleteItem DeleteType="HardDelete">
     <m:ItemIds>${itemIds}</m:ItemIds>
   </m:DeleteItem>`);
   const parsed = xmlParser.parse(xml);
@@ -1895,7 +1899,7 @@ async function createItem(raw, { disposition, savedFolderId, extraXml = '', befo
       </t:Message>
     </m:Items>
   </m:CreateItem>`;
-  const xml = await soapRequest(acc.ews, 'CreateItem', body, { beforeBody });
+  const xml = await soapRequest(acc, 'CreateItem', body, { beforeBody });
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.CreateItemResponse?.ResponseMessages?.CreateItemResponseMessage)[0];
   checkResponseCode(msg, 'CreateItem');
@@ -2000,7 +2004,7 @@ export async function subscribePull(paths = ['INBOX'], timeoutMinutes = 30) {
       <t:Timeout>${timeoutMinutes}</t:Timeout>
     </m:PullSubscriptionRequest>
   </m:Subscribe>`;
-  const xml = await soapRequest(acc.ews, 'Subscribe', body);
+  const xml = await soapRequest(acc, 'Subscribe', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.SubscribeResponse?.ResponseMessages?.SubscribeResponseMessage)[0];
   checkResponseCode(msg, 'Subscribe');
@@ -2032,7 +2036,7 @@ export async function getEvents(subscriptionId, watermark) {
     <m:SubscriptionId>${escXml(subscriptionId)}</m:SubscriptionId>
     <m:Watermark>${escXml(watermark)}</m:Watermark>
   </m:GetEvents>`;
-  const xml = await soapRequest(acc.ews, 'GetEvents', body);
+  const xml = await soapRequest(acc, 'GetEvents', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.GetEventsResponse?.ResponseMessages?.GetEventsResponseMessage)[0];
   const code = msg?.ResponseCode;
@@ -2104,7 +2108,7 @@ export async function createFolder(path) {
       </t:Folder>
     </m:Folders>
   </m:CreateFolder>`;
-  const xml = await soapRequest(acc.ews, 'CreateFolder', body);
+  const xml = await soapRequest(acc, 'CreateFolder', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.CreateFolderResponse?.ResponseMessages?.CreateFolderResponseMessage)[0];
   checkResponseCode(msg, 'CreateFolder');
@@ -2127,7 +2131,7 @@ export async function deleteFolder(path) {
   const body = `<m:DeleteFolder DeleteType="MoveToDeletedItems">
     <m:FolderIds>${await folderIdXml(path, { withChangeKey: true })}</m:FolderIds>
   </m:DeleteFolder>`;
-  const xml = await soapRequest(acc.ews, 'DeleteFolder', body);
+  const xml = await soapRequest(acc, 'DeleteFolder', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.DeleteFolderResponse?.ResponseMessages?.DeleteFolderResponseMessage)[0];
   checkResponseCode(msg, 'DeleteFolder');
@@ -2159,7 +2163,7 @@ export async function renameFolder(path, newPath) {
         </t:FolderChange>
       </m:FolderChanges>
     </m:UpdateFolder>`;
-    const xml = await soapRequest(acc.ews, 'UpdateFolder', body);
+    const xml = await soapRequest(acc, 'UpdateFolder', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.UpdateFolderResponse?.ResponseMessages?.UpdateFolderResponseMessage)[0];
     checkResponseCode(msg, 'UpdateFolder');
@@ -2176,7 +2180,7 @@ export async function renameFolder(path, newPath) {
       <m:ToFolderId>${await folderIdXml(newParent)}</m:ToFolderId>
       <m:FolderIds>${await folderIdXml(movingPath, { withChangeKey: true })}</m:FolderIds>
     </m:MoveFolder>`;
-    const xml = await soapRequest(acc.ews, 'MoveFolder', body);
+    const xml = await soapRequest(acc, 'MoveFolder', body);
     const parsed = xmlParser.parse(xml);
     const msg = asArray(parsed?.Envelope?.Body?.MoveFolderResponse?.ResponseMessages?.MoveFolderResponseMessage)[0];
     checkResponseCode(msg, 'MoveFolder');
@@ -2200,7 +2204,7 @@ export async function emptyFolder(path) {
   const body = `<m:EmptyFolder DeleteType="HardDelete" DeleteSubFolders="false">
     <m:FolderIds>${await folderIdXml(path)}</m:FolderIds>
   </m:EmptyFolder>`;
-  const xml = await soapRequest(acc.ews, 'EmptyFolder', body);
+  const xml = await soapRequest(acc, 'EmptyFolder', body);
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.EmptyFolderResponse?.ResponseMessages?.EmptyFolderResponseMessage)[0];
   checkResponseCode(msg, 'EmptyFolder');
@@ -2222,7 +2226,7 @@ function oofHtml(text) {
 /** Exchange's current setting — it may have been changed in Outlook. */
 export async function getOof() {
   const acc = currentAccount();
-  const xml = await soapRequest(acc.ews, 'GetUserOofSettings', `<m:GetUserOofSettingsRequest>
+  const xml = await soapRequest(acc, 'GetUserOofSettings', `<m:GetUserOofSettingsRequest>
     <t:Mailbox><t:Address>${escXml(acc.email)}</t:Address></t:Mailbox>
   </m:GetUserOofSettingsRequest>`);
   const r = xmlParser.parse(xml)?.Envelope?.Body?.GetUserOofSettingsResponse;
@@ -2250,7 +2254,7 @@ export async function setOof({ enabled, start, end, message }) {
   const from = new Date(start || Date.now()).toISOString();
   const to = new Date(end || Date.now() + 86400e3).toISOString();
   const html = oofHtml(message);
-  const xml = await soapRequest(acc.ews, 'SetUserOofSettings', `<m:SetUserOofSettingsRequest>
+  const xml = await soapRequest(acc, 'SetUserOofSettings', `<m:SetUserOofSettingsRequest>
     <t:Mailbox><t:Address>${escXml(acc.email)}</t:Address></t:Mailbox>
     <t:UserOofSettings>
       <t:OofState>${state}</t:OofState>

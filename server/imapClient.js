@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { store } from './store.js';
 import { currentUser } from './session.js';
 import { currentAccount } from './accounts.js';
+import * as loginPause from './loginPause.js';
 // Only for an IMAP account that signs in instead of storing a password (Gmail):
 // accessTokenFor() hands back a bearer token to authenticate with via XOAUTH2.
 import * as oauth from './oauth.js';
@@ -321,16 +322,17 @@ async function getClient() {
   entry.lastUsed = Date.now();
   if (entry.client && entry.client.usable) return entry.client;
   if (entry.connecting) return entry.connecting;
+  loginPause.gate(accountId); // not inside: somebody else may be waiting for the same connection
   entry.connecting = (async () => {
     ilog.debug(`Connecting ${key} (${acc.imap.host}:${acc.imap.port}${acc.oauth ? ', xoauth2' : ''})`);
     // An ImapFlow connects once only, so every try gets its own.
-    const c = await dial(async () => {
+    const c = await loginPause.attempt(accountId, () => dial(async () => {
       const fresh = await newImapConnection(acc, userKey);
       fresh.on('error', (e) => { ilog.warn(`Connection error ${key}:`, e.message); if (entry.client === fresh) entry.client = null; });
       fresh.on('close', () => { ilog.debug(`Connection closed ${key}`); if (entry.client === fresh) entry.client = null; });
       await fresh.connect();
       return fresh;
-    }, { onRetry: (e) => ilog.debug(`Connecting ${key} failed (${e.code}), trying again`) });
+    }, { onRetry: (e) => ilog.debug(`Connecting ${key} failed (${e.code}), trying again`) }));
     ilog.debug(`Connected ${key}`);
     entry.client = c;
     entry.connecting = null;

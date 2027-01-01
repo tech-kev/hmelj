@@ -152,6 +152,7 @@ function payloadFor(uKey, ev, minutes, lang) {
   const lead = leadText(lang, minutes);
   const where = ev.location ? ` · ${ev.location}` : '';
   return {
+    notice: 'calendar',
     kind: 'calendar',
     title: ev.summary || pushI18n.t(lang, '(no title)'),
     body: `${lead}${where}`,

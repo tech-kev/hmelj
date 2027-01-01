@@ -73,7 +73,7 @@ for (const op of OPS) {
   // real server answers.
   ok(src.includes(`parsed?.Envelope?.Body?.${op}Response?.ResponseMessages?.${op}ResponseMessage`),
     `${op}: the module still uses this path`);
-  ok(src.includes(`soapRequest(acc.ews, '${op}', body)`), `${op}: and sends it as SOAPAction ${op}`);
+  ok(src.includes(`soapRequest(acc, '${op}', body)`), `${op}: and sends it as SOAPAction ${op}`);
   ok(src.includes(`'${op}ResponseMessage'`), `${op}ResponseMessage is declared to the parser as a collection`);
 }
 

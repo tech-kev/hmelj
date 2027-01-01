@@ -650,6 +650,7 @@ async function giveUp(uKey, user, rec, e, permanent) {
   events.sendFailed(uKey, { subject: rec.payload.subject || '', error: e.message, scheduled: !inDrafts, sendKey: rec.sendKey });
   const lang = store.getSettingsFor(uKey).language || 'en';
   await push.sendPushToUser(uKey, {
+    notice: inDrafts ? 'send-failed' : 'scheduled-failed',
     title: pushI18n.t(lang, 'Scheduled message failed'),
     body: `${rec.payload.subject || pushI18n.t(lang, '(no subject)')} — ${e.message}`,
     icon: '/icons/icon-192.png',

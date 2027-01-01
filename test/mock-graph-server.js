@@ -264,7 +264,7 @@ export function startMockGraph(port = 3077) {
     if ((m = /^\/me\/messages\/([^/]+)\/\$value$/.exec(p))) {
       const msg = messages.get(m[1]);
       if (!msg) return { status: 404, body: notFound('message') };
-      return { status: 200, body: Buffer.from(mimeFor(msg), 'utf8'), raw: true };
+      return { status: 200, body: Buffer.from(msg.noContent ? '' : mimeFor(msg), 'utf8'), raw: true };
     }
     if (method === 'GET' && (m = /^\/me\/messages\/([^/]+)$/.exec(p))) {
       const msg = messages.get(m[1]);

@@ -79,7 +79,7 @@ export function append(uKey, payload, { owner = uKey, messageId = null, target =
   const prev = [...data.entries].reverse().find((e) => !e.target)?.seq || 0;
   const entry = { seq: Math.max(data.last + 1, now), at: now, owner, messageId, target, payload };
   data.last = entry.seq;
-  data.entries = [...data.entries.filter((e) => now - e.at < MAX_AGE_MS), entry].slice(-MAX_ENTRIES);
+  data.entries = [...newest(data.entries.filter((e) => now - e.at < MAX_AGE_MS), MAX_ENTRIES - 1), entry];
   if (told.length) data.told = [...data.told, ...told].slice(-MAX_TOLD);
   save(uKey, data);
   return { ...entry, prev };
@@ -115,7 +115,29 @@ export function currentCursor(uKey, now = Date.now()) {
   return Math.max(load(uKey).last, now);
 }
 
-const isMail = (p) => p.kind !== 'calendar' && p.kind !== 'followup' && !!p.data?.accountId && p.data?.uid !== undefined;
+/* ---------- what a notification is about ----------
+ * `notice` names it, in every payload, for a receiver that treats them
+ * differently. `kind` and `data.kind` stay what they were: the Android shell and
+ * public/sw.js go by them.
+ *   mail              a new message
+ *   more              "N more new messages", no message in particular
+ *   returned          a snoozed message is back
+ *   return-failed     a snoozed message could not come back
+ *   send-failed       not sent; the message is in Drafts
+ *   scheduled-failed  not sent; the message is in Scheduled mail
+ *   calendar, followup, test
+ * Entries written before there was a `notice` are told apart as they used to be.
+ */
+const isMail = (p) => (p.notice ? p.notice === 'mail'
+  : p.kind !== 'calendar' && p.kind !== 'followup' && !!p.data?.accountId && p.data?.uid !== undefined);
+
+/** The newest `max`, where mail gives way first: that there was more of it is
+ *  easily said, but nothing stands in for an appointment or a failed message. */
+function newest(entries, max) {
+  let over = entries.length - max;
+  const kept = over > 0 ? entries.filter((e) => !(over > 0 && isMail(e.payload) && over--)) : entries;
+  return kept.slice(-max);
+}
 
 /**
  * An entry brought up to date, or null when it is not news any more.
@@ -164,10 +186,11 @@ export function missed(uKey, since, { deviceId = null } = {}, now = Date.now()) 
     const lang = store.getSettingsFor(uKey).language || 'en';
     const lastDropped = mail[extra - 1];
     events = events.filter((e) => !drop.has(e.seq));
-    events.unshift({
+    events.push({
       seq: lastDropped.seq,
       at: lastDropped.at,
       payload: {
+        notice: 'more',
         title: 'Hmelj',
         body: moreText(lang, extra),
         icon: '/icons/icon-192.png',
@@ -176,6 +199,8 @@ export function missed(uKey, since, { deviceId = null } = {}, now = Date.now()) 
       },
     });
   }
+  // By number, the summary too: a device skips what is below the last one it saw.
+  events.sort((a, b) => a.seq - b.seq);
   const unreadTotal = totalFor(uKey);
   // "N more new messages" from the time itself names nobody; once nothing is
   // unread any more it is about nothing either.

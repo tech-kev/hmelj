@@ -57,6 +57,17 @@ try {
     const dec = new TextDecoder(); for await (const c of r.body) events.push(dec.decode(c));
   }).catch(() => {});
 
+  // Und das Handy: was es nachholen würde.
+  const phone = await call('POST', '/api/push/devices', { installId: 'telefon', name: 'Pixel' });
+  const notice = async (subject) => {
+    const r = await until(async () => {
+      const { events: list } = await (await fetch(`${app.base}/api/device/pull?since=${phone.cursor}`, { headers: { authorization: `Bearer ${phone.token}` } })).json();
+      return list.find((e) => e.payload.body.startsWith(subject))?.payload;
+    });
+    return [r?.notice, Object.keys(r?.data || {}).join(), r?.data?.kind ?? r?.data?.folder, r?.kind];
+  };
+  const is = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m, a);
+
   console.log('der Mailserver lehnt ab');
   await later('Abgelehnt', 'refused@x.example', { draftId: 'test-entwurf-fail-1' });
   const r1 = await failed('Abgelehnt');
@@ -64,6 +75,7 @@ try {
   ok(!(await drafts()).includes('Abgelehnt'), 'keine zweite Kopie in den Entwürfen');
   const ev = await until(() => events.join('').includes('send-failed') && events.join(''));
   ok(/"scheduled":true/.test(ev || ''), 'das offene Fenster erfährt es', ev);
+  is(await notice('Abgelehnt'), ['scheduled-failed', 'kind', 'scheduled', undefined], 'das Handy auch, als „steht in Geplant“');
   await sleep(1500);
   ok((await row('Abgelehnt')).attempts === 1, 'wird nicht von selbst noch einmal versucht');
   ok((await call('GET', `/api/scheduled/${r1.id}`)).attachments?.[0]?.filename === 'a.txt', 'lässt sich öffnen, Anhang ist da');
@@ -79,11 +91,16 @@ try {
   const back = await call('DELETE', `/api/scheduled/${r1.id}`);
   ok(back.payload?.text === 'Inhalt' && back.payload.attachments.length === 1 && !back.payload.draftClaim, 'bearbeiten: voller Inhalt kommt zurück', back.payload);
 
+  console.log('\nsofort gesendet');
+  await later('Gleich', 'refused@x.example', { sendAt: undefined });
+  is(await notice('Gleich'), ['send-failed', 'accountId,folder,uid', 'Drafts', undefined], 'das Handy erfährt „nicht gesendet“, mit dem Entwurf, und hält es nicht für eine neue Mail');
+
   console.log('\nRückruf-Frist statt geplant');
   await settings({ undoSendSeconds: 5 });
   await later('Mit Rückruf', 'refused@x.example', { sendAt: undefined });
   ok(await until(async () => (await drafts()).includes('Mit Rückruf'), 20e3), 'liegt wie bisher in den Entwürfen');
   ok(!await row('Mit Rückruf'), 'und nicht zusätzlich in „Geplant“');
+  is(await notice('Mit Rückruf'), ['send-failed', '', undefined, undefined], 'so sagt es auch das Handy');
 
   console.log('\nkein Konto mehr');
   await later('Mit Absender', 'ziel@x.example', { sendAt: Date.now() + 4000 });

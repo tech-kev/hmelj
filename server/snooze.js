@@ -346,6 +346,7 @@ async function attemptWake(uKey, rec, now = Date.now()) {
     });
     snlog.info(`Woke "${rec.subject || '(no subject)'}" back into ${rec.fromFolder}`);
     await push.sendPushToUser(uKey, {
+      notice: 'returned',
       title: rec.subject || pushI18n.t(langOf(uKey), '(no subject)'),
       body: rec.fromName || rec.fromAddr || '',
       icon: '/icons/icon-192.png',
@@ -370,6 +371,7 @@ async function attemptWake(uKey, rec, now = Date.now()) {
           + `The message is safe — it is still in ${rec.snoozeFolder}, and you can move it back yourself.`,
       });
       await push.sendPushToUser(uKey, {
+        notice: 'return-failed',
         title: pushI18n.t(langOf(uKey), 'A snoozed message could not come back'),
         body: `${rec.subject || pushI18n.t(langOf(uKey), '(no subject)')} — ${pushI18n.t(langOf(uKey), 'it is still in {folder}').replace('{folder}', rec.snoozeFolder)}`,
         icon: '/icons/icon-192.png',
