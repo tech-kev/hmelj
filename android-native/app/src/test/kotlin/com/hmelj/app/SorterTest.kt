@@ -3,6 +3,8 @@ package com.hmelj.app
 import android.app.NotificationManager
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.hmelj.app.data.actions.ActionKind
 import com.hmelj.app.data.actions.Doing
 import com.hmelj.app.data.db.AccountEntity
@@ -43,6 +45,8 @@ class SorterTest {
 
     @Before
     fun setUp() = runBlocking {
+        // Hier legt Android ihn nicht selbst an. Ohne ihn endet jede Aktion beim Anmelden der Hintergrundarbeit.
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().setExecutor { }.build())
         db.accounts().upsert(listOf(AccountEntity("K", "Privat", "k@post.example", 0, 0, AccountKind.IMAP)))
         fun folder(path: String, use: String? = null) = FolderEntity(accountId = "K", path = path, name = path, parentPath = null, role = null, specialUse = use, rows = FolderRows.COMPLETE, uidValidity = "1")
         applier.apply("K", ChangeBatch(folders = listOf(folder("INBOX"), folder("Spam", "\\Junk"), folder("Trash", "\\Trash")), mails = (1..4).map { row("Spam", it) } + row("INBOX", 5) + row("Trash", 6), cursor = "1"), 1)
