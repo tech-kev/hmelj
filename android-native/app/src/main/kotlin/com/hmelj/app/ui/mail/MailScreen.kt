@@ -217,9 +217,10 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
                 HorizontalDivider(color = colors.outlineVariant)
             }
             val hidden = if (unfolded) emptySet() else Conversation.hidden(rows, isOpen)
+            val firstHidden = rows.firstOrNull { it.id in hidden }?.id
             for (row in rows) {
                 if (row.id in hidden) {
-                    if (row.id == hidden.minByOrNull { id -> rows.indexOfFirst { it.id == id } }) {
+                    if (row.id == firstHidden) {
                         Text(
                             "${hidden.size} weitere Mails zeigen",
                             Modifier.fillMaxWidth().clickable(role = Role.Button) { unfolded = true }.padding(horizontal = 20.dp, vertical = 16.dp),
