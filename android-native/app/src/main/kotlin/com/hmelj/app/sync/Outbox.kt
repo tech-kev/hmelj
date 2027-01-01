@@ -11,12 +11,12 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.hmelj.app.HmeljApplication
-import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.push.Awake
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -26,7 +26,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  * auch wenn Android die App längst beendet hat.
  */
 class Outbox(
-    private val db: HmeljDatabase,
     private val sender: Drain,
     private val scope: CoroutineScope,
     private val awake: Awake,
@@ -46,18 +45,30 @@ class Outbox(
         kick()
     }
 
-    suspend fun run() {
+    /** Je Reihe eine eigene Schleife, beim Sortieren also je Konto: Hängt ein Mailserver, geht bei den anderen alles sofort hinaus. */
+    suspend fun run(): Unit = coroutineScope {
+        val lines = HashMap<String, Channel<Unit>>()
+        while (true) {
+            for (lane in withDatabaseErrors({ emptyList() }) { sender.lanes() }) {
+                val line = lines.getOrPut(lane) { Channel<Unit>(Channel.CONFLATED).also { launch { run(lane, it) } } }
+                line.trySend(Unit)
+            }
+            signals.receive()
+        }
+    }
+
+    private suspend fun run(lane: String, signals: Channel<Unit>) {
         var failures = 0
-        var pause: Long? = 0
+        var pause: Long? = null
         while (true) {
             if (pause == null) signals.receive() else withTimeoutOrNull(pause) { signals.receive() }
-            val result = withDatabaseErrors({ DrainResult(Drained.OFFLINE, emptySet()) }) { awake.during { sender.drain() } }
+            val result = withDatabaseErrors({ DrainResult(Drained.OFFLINE, emptySet()) }) { awake.during { sender.drain(lane) } }
             for (account in result.touched) scope.launch { sync(account) }
             failures = if (result.state == Drained.OFFLINE) failures + 1 else 0
             pause = when (result.state) {
                 // Ohne Sitzung hilft Warten nicht, nach der Anmeldung kommt ein Zeichen.
                 Drained.EMPTY, Drained.SIGNED_OUT -> null
-                Drained.LATER -> sender.nextIn()?.coerceIn(200, LONGEST_PAUSE_MS) ?: FIRST_PAUSE_MS
+                Drained.LATER -> sender.nextIn(lane)?.coerceIn(200, LONGEST_PAUSE_MS) ?: FIRST_PAUSE_MS
                 Drained.OFFLINE -> (FIRST_PAUSE_MS shl failures.coerceAtMost(5)).coerceAtMost(LONGEST_PAUSE_MS)
             }
         }

@@ -146,6 +146,15 @@ class DatabaseTest {
         assertEquals(emptyList<String>(), mails.returned(MailListSpec(listOf(folder("G")))).first().map { it.subject })
     }
 
+    @Test
+    fun `Ohne Vorschau vom Server zeigt die Zeile den Anfang des Textes`() = runBlocking {
+        apply("I", mail("1"), mail("2"))
+        fun id(messageId: String) = runBlocking { db.mails().byMessageId("I", messageId).single().id }
+        db.mails().update(db.mails().byId(id("2"))!!.copy(preview = "Vom Server"))
+        for (messageId in listOf("1", "2")) mails.storeBody(id(messageId), "<p>x</p>", "  Hallo \n\n  Nora ", emptyList(), NOW)
+        assertEquals(listOf("Hallo Nora", "Vom Server"), listOf("1", "2").map { db.mails().byId(id(it))!!.preview })
+    }
+
     // Suche
 
     @Test
@@ -277,6 +286,34 @@ class DatabaseTest {
         assertEquals("<p>$a</p>", mails.body(at("1")).first())
         assertTrue(at("2") != b)
         assertNull(mails.body(at("2")).first())
+    }
+
+    @Test
+    fun `Kommt eine Zeile vor der Meldung über die neue Nummerierung, bleibt sie eine andere Mail`() = runBlocking {
+        apply("I", mail("1", "a@x").copy(size = 10))
+        val inbox = folders.getValue("I" to "INBOX")
+        val first = db.mails().addressByUid(inbox, "1")!!.mailId
+        // Dieselbe Nummer, aber schon aus der neuen Zählung und ohne Message-ID.
+        apply("I", mail("1", null, subject = "Ganz andere").copy(size = 77))
+        val second = db.mails().addressByUid(inbox, "1")!!.mailId
+        assertTrue(first != second)
+        apply("I", mail("1", null, subject = "Ganz andere").copy(size = 77), mail("2", "a@x").copy(size = 10), reset = listOf("INBOX"))
+        assertEquals(first, db.mails().addressByUid(inbox, "2")!!.mailId)
+        assertEquals(listOf("Mail 2", "Ganz andere"), subjects("I"))
+    }
+
+    @Test
+    fun `Zählt ein Ordner neu, gelten seine Nummern auch ohne die Meldung darüber nicht mehr`() = runBlocking {
+        val inbox = folders.getValue("I" to "INBOX")
+        suspend fun numbered(uidv: String, vararg mails: RemoteMail) {
+            val folder = db.folders().ofAccount("I").single { it.id == inbox }.copy(uidValidity = uidv)
+            applier.apply("I", ChangeBatch(folders = listOf(folder), mails = mails.toList(), cursor = "1"), NOW)
+        }
+        numbered("1", mail("1", "a@x"), mail("2", "b@x"))
+        numbered("2", mail("2", "a@x"))
+        assertEquals(mapOf(idOf("I", "a@x") to ("2" to true)), db.mails().addressesIn(inbox).filter { it.confirmed }.associate { it.mailId to (it.uid to true) })
+        numbered("2")
+        assertEquals(1, db.mails().addressesIn(inbox).count { it.confirmed })
     }
 
     @Test

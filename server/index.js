@@ -1282,6 +1282,7 @@ app.delete('/api/accounts/:id', requireOwnAccount, (req, res) => {
   accounts.deleteAccount(req.params.id);
   snooze.forgetAccount(req.params.id);
   returned.forgetAccount(req.params.id);
+  scheduledSend.forgetAccount(req.params.id).catch((e) => log.warn('Could not remove recalled messages:', e.message));
   sync.reschedule();
   others.forEach(events.broadcastAccounts);
   res.json({ ok: true });
@@ -6696,12 +6697,21 @@ app.patch('/api/scheduled/:id', wrap(async (req, res) => {
   res.json(scheduledSend.reschedule(currentUser().viewerKey, req.params.id, req.body?.sendAt));
 }));
 
+// With `?key=` the app can repeat it when the answer got lost, and gets the same
+// one (scheduledSend#recallWithKey), until it confirms with the route below.
 app.delete('/api/scheduled/:id', wrap(async (req, res) => {
-  const payload = await scheduledSend.recall(currentUser().viewerKey, req.params.id);
+  const { viewerKey } = currentUser();
+  const { payload, unclear } = req.query.key === undefined
+    ? { payload: await scheduledSend.recall(viewerKey, req.params.id) }
+    : await scheduledSend.recallWithKey(viewerKey, req.params.id, req.query.key);
   // Taken back: whoever has the draft open somewhere may send it again.
   releaseDraft(payload.draftClaim);
   delete payload.draftClaim;
-  res.json({ ok: true, payload });
+  res.json({ ok: true, payload, unclear });
+}));
+app.delete('/api/scheduled/:id/recalled', wrap(async (req, res) => {
+  await scheduledSend.confirmRecall(currentUser().viewerKey, req.params.id, req.query.key);
+  res.json({ ok: true });
 }));
 
 // scheduledSend.js can't import this file (cycle), so the two things it needs
@@ -7168,7 +7178,7 @@ snooze.start();
 // What the app had asked for when the server stopped is finished without it
 // having to ask again (server/appActions.js).
 appActions.start().catch((e) => log.warn('Resuming actions of the app failed:', e.message));
-sweepLoop([appActions.results, scheduledSend.results]);
+sweepLoop([appActions.results, scheduledSend.results, scheduledSend.recalledMail]);
 // Same reasoning again: contact sync writes to DATA_DIR, not to the message
 // cache, so it has nothing to do with whether the cache is on.
 contactSyncRunner.start();

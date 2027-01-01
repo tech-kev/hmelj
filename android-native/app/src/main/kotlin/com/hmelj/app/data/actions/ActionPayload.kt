@@ -8,6 +8,8 @@ object ActionKind {
     const val FLAGS = "flags"
     const val MOVE = "move"
     const val REFILE = "refile"
+
+    /** Endgültig, siehe [Doing.DELETE_FOR_GOOD]. In den Papierkorb geht es mit [MOVE]: Das löscht auch dann nichts, wenn sich inzwischen etwas geändert hat. */
     const val DELETE = "delete"
     const val SNOOZE = "snooze"
     const val RESNOOZE = "resnooze"
@@ -23,7 +25,7 @@ object ActionKind {
     val ON_RECORDS = setOf(RESNOOZE, WAKE, RETURNED_DONE)
 }
 
-/** Was eine Aktion außer ihren Mails braucht. Ab dem ersten Versuch ändert sich davon nichts mehr. */
+/** Was eine Aktion außer ihren Mails braucht. Was davon zum Server geht, ändert sich ab dem ersten Versuch nicht mehr. */
 @Serializable
 data class ActionPayload(
     /** Was der Nutzer getan hat, für den Postausgang: der Name aus [Doing]. */
@@ -45,6 +47,8 @@ data class ActionPayload(
     val wakeBefore: Long? = null,
     /** Eine Mail, die noch nicht auf dem Handy ist, zum Beispiel aus einer Benachrichtigung. */
     val unknown: MailAddress? = null,
+    /** Nur Beiwerk einer anderen Aktion aus demselben Zug: Misslingt es, erfährt der Nutzer davon nichts. */
+    val aside: Boolean = false,
     val subject: String = "",
     /** Serveraufgabe: was sie tut, ihre Kennung, sobald es sie gibt, und wie weit sie ist. */
     val op: String? = null,
@@ -56,6 +60,8 @@ data class ActionPayload(
     val done: Int = 0,
     val failed: Int = 0,
     val total: Int = 0,
+    /** So oft hintereinander kam auf sie keine brauchbare Antwort, obwohl der Server sonst antwortet. */
+    val stumbles: Int = 0,
 ) {
     fun encode(): String = ServerJson.encodeToString(serializer(), this)
 

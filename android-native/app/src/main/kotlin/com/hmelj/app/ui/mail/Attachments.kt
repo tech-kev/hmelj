@@ -3,7 +3,6 @@ package com.hmelj.app.ui.mail
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -28,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,10 +51,12 @@ import com.hmelj.app.data.storage.SharedFiles
 import com.hmelj.app.sync.LoadOutcome
 import com.hmelj.app.ui.settings.bytes
 import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.limited
 import com.hmelj.app.ui.theme.tabular
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -87,12 +89,24 @@ fun Attachments(app: HmeljApplication, attachments: List<AttachmentEntity>, say:
         }
     }
 
+    // Was der Nutzer gerade holt, und was dabei nicht gekommen ist. Die Leiste allein ist nach Sekunden weg.
+    val running = remember { mutableStateMapOf<Int, Job>() }
+    val failed = remember { mutableStateMapOf<Int, LoadOutcome>() }
+
     fun run(file: AttachmentEntity, action: FileAction) {
-        scope.launch {
-            val ready = when (val outcome = ensure(app, file)) {
-                LoadOutcome.DONE -> app.database.mails().attachment(file.mailId, file.position) ?: return@launch
-                else -> return@launch say(explain(outcome), "Erneut versuchen") { run(file, action) }
+        if (running[file.position]?.isActive == true) return
+        failed -= file.position
+        running[file.position] = scope.launch {
+            val outcome = try {
+                ensure(app, file)
+            } finally {
+                running -= file.position
             }
+            if (outcome != LoadOutcome.DONE) {
+                failed[file.position] = outcome
+                return@launch say(explain(outcome), "Erneut versuchen") { run(file, action) }
+            }
+            val ready = app.database.mails().attachment(file.mailId, file.position) ?: return@launch
             try {
                 when (action) {
                     FileAction.OPEN -> context.startActivity(viewer(app, ready))
@@ -118,46 +132,61 @@ fun Attachments(app: HmeljApplication, attachments: List<AttachmentEntity>, say:
 
     Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (file in attachments) {
-            AttachmentTile(file, progress[file.mailId to file.position], onOpen = { run(file, FileAction.OPEN) }, onShare = { run(file, FileAction.SHARE) }, onSave = { run(file, FileAction.SAVE) })
+            val job = running[file.position]
+            AttachmentTile(
+                file, progress[file.mailId to file.position] ?: 0f.takeIf { job != null && file.storedPath == null }, failed = file.position in failed, onCancel = job?.let { { it.cancel() } },
+                onOpen = { run(file, FileAction.OPEN) }, onShare = { run(file, FileAction.SHARE) }, onSave = { run(file, FileAction.SAVE) },
+            )
         }
     }
 }
 
 @Composable
-private fun AttachmentTile(file: AttachmentEntity, progress: Float?, onOpen: () -> Unit, onShare: () -> Unit, onSave: () -> Unit) {
+private fun AttachmentTile(
+    file: AttachmentEntity, progress: Float?, failed: Boolean,
+    /** Bricht ab, was der Nutzer selbst angestoßen hat. */
+    onCancel: (() -> Unit)?,
+    onOpen: () -> Unit, onShare: () -> Unit, onSave: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     val stored = file.storedPath != null
+    val cancel = onCancel.takeIf { progress != null }
     // So, wie die Datei auch beim Speichern heißt. Der Absender könnte sonst einen Pfad vortäuschen.
     val name = SafeFileName.of(file.name)
     Box {
         Row(
             Modifier.widthIn(max = 270.dp).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
                 .combinedClickable(
-                    role = Role.Button, onClickLabel = if (stored) "Öffnen" else "Laden und öffnen", onLongClickLabel = "Öffnen, teilen oder speichern",
-                    onLongClick = { menu = true }, onClick = { if (progress == null) onOpen() },
+                    role = Role.Button, onClickLabel = if (cancel != null) "Abbrechen" else if (stored) "Öffnen" else "Laden und öffnen", onLongClickLabel = "Öffnen, teilen oder speichern",
+                    onLongClick = { menu = true }, onClick = cancel ?: onOpen,
                 ).padding(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(38.dp, 42.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.extraSmall), contentAlignment = Alignment.Center) {
                 val extension = File(name).extension.take(4).uppercase()
                 if (extension.isEmpty()) Icon(painterResource(R.drawable.ic_file), contentDescription = null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
-                else Text(extension, style = HmeljTheme.badge, color = colors.onSurfaceVariant, maxLines = 1)
+                else Text(extension, style = HmeljTheme.badge.limited(1f), color = colors.onSurfaceVariant, maxLines = 1)
             }
             Column {
                 Text(name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (progress != null) CircularProgressIndicator({ progress }, Modifier.size(13.dp), color = colors.primary, strokeWidth = 2.dp, trackColor = colors.surfaceContainerHighest)
                     else Icon(
-                        painterResource(if (stored) R.drawable.ic_check else R.drawable.ic_download),
-                        contentDescription = if (stored) "auf dem Handy" else "noch nicht geladen", Modifier.size(13.dp), tint = colors.onSurfaceVariant,
+                        painterResource(if (stored) R.drawable.ic_check else if (failed) R.drawable.ic_alert else R.drawable.ic_download),
+                        contentDescription = if (stored) "auf dem Handy" else if (failed) null else "noch nicht geladen", Modifier.size(13.dp), tint = if (failed && !stored) colors.error else colors.onSurfaceVariant,
                     )
                     Text(
-                        (if (progress != null) "${(progress * 100).toInt()} % von " else "") + bytes(file.size),
+                        when {
+                            progress != null -> "${(progress * 100).toInt()} % von ${bytes(file.size)}"
+                            failed && !stored -> "Nicht geladen, ${bytes(file.size)}"
+                            else -> bytes(file.size)
+                        },
                         style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant,
                     )
                 }
             }
+            if (cancel != null) Icon(painterResource(R.drawable.ic_close), contentDescription = null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
         }
         HmeljMenu(
             menu, { menu = false },

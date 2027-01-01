@@ -1,116 +1,47 @@
 package com.hmelj.app
 
+import android.content.Context
+import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import com.hmelj.app.data.actions.ActionPayload
 import com.hmelj.app.data.actions.Doing
-import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.actions.Receipt
-import com.hmelj.app.data.db.AccountEntity
-import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.OutboxError
 import com.hmelj.app.data.db.OutboxState
-import com.hmelj.app.data.net.ServerClient
-import com.hmelj.app.sync.AccountGate
+import com.hmelj.app.data.mail.snoozedItems
+import com.hmelj.app.data.net.ServerJson
+import com.hmelj.app.push.Awake
+import com.hmelj.app.push.NoticeButton
+import com.hmelj.app.push.NoticePress
+import com.hmelj.app.push.press
 import com.hmelj.app.sync.Drained
-import com.hmelj.app.sync.MailSync
-import com.hmelj.app.sync.OutboxSender
+import com.hmelj.app.sync.Outbox
 import com.hmelj.app.sync.SyncOutcome
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.junit.After
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /** Aktionen vom Antippen bis zum Server und zurück, gegen den nachgestellten Server. */
 @RunWith(RobolectricTestRunner::class)
-class OutboxTest {
+class OutboxTest : OutboxFixture() {
     private companion object {
         /** Mehr Runden für eine gründliche Suche: HMELJ_ROUNDS=300. */
         val ROUNDS = System.getenv("HMELJ_ROUNDS")?.toIntOrNull() ?: 25
     }
-
-    private val server = FakeServer()
-    private val db = HmeljDatabase.inMemory(ApplicationProvider.getApplicationContext())
-    private var clock = 1_800_000_000_000L
-    private lateinit var client: ServerClient
-    private lateinit var sync: MailSync
-    private lateinit var sender: OutboxSender
-    private lateinit var actions: MailActions
-
-    @Before
-    fun setUp() {
-        for (path in listOf("INBOX", "Reisen", "Reisen/2027")) server.folder(path)
-        server.folder("Archive", specialUse = "\\Archive")
-        server.folder("Archive/Rechnungen")
-        server.folder("Spam", specialUse = "\\Junk")
-        server.folder("Trash", specialUse = "\\Trash")
-        for (i in 1..8) server.put(FakeServer.Row("INBOX", i, "m$i", "Betreff $i", seen = i % 2 == 0))
-        for (i in 1..3) server.put(FakeServer.Row("Reisen", i, "r$i", "Reise $i", date = 100L + i))
-        server.web.start()
-        client = ServerClient(server.web.url("/"))
-        restart()
-    }
-
-    /** Ein neuer Prozess: Nur die Datenbank bleibt. */
-    private fun restart() {
-        val gate = AccountGate()
-        sync = MailSync(db, { client }, gate)
-        sender = OutboxSender(db, { client }, gate, sync::syncAccount, sync::loadRemindersHeld, now = { clock })
-        actions = MailActions(db, now = { clock }, jobOf = { sender.jobs[it] })
-    }
-
-    @After
-    fun tearDown() {
-        db.close()
-        server.web.close()
-    }
-
-    private suspend fun folder(path: String) = db.folders().ofAccount("K").single { it.path == path }.id
-    private suspend fun mail(messageId: String) = db.mails().byMessageId("K", messageId).single().id
-
-    /** Was der Nutzer sieht: Ordner, Kennung, gelesen, markiert. */
-    private suspend fun shown(): Set<String> {
-        val folders = db.folders().ofAccount("K").associateBy { it.id }
-        val ids = db.mails().someOf("K", 10_000)
-        val mails = db.mails().byIds(ids).associateBy { it.id }
-        val overlays = db.mails().overlays(ids).associateBy { it.mailId }
-        return db.mails().visiblePlaces(ids).filter { folders.getValue(it.folderId).path != "Snoozed" }.map { place ->
-            val mail = mails.getValue(place.mailId)
-            val overlay = overlays[mail.id]
-            "${folders.getValue(place.folderId).path} ${mail.messageId} ${overlay?.seen ?: mail.seen} ${overlay?.flagged ?: mail.flagged}"
-        }.toSet()
-    }
-
-    private fun onServer() = server.mails.values.filter { it.folder != "Snoozed" }.map { "${it.folder} ${it.messageId} ${it.seen} ${it.flagged}" }.toSet()
-
-    /** Handy und Server sind sich einig, auch bei Nummern und Zahlen, und nichts ist offen. */
-    private suspend fun assertSame(hint: String = "") {
-        assertEquals(hint, onServer(), shown())
-        for (folder in db.folders().ofAccount("K")) {
-            val rows = server.mails.values.filter { it.folder == folder.path }
-            assertEquals("$hint ${folder.path}", rows.map { "${it.uid}" }.toSet(), db.mails().addressesIn(folder.id).map { it.uid }.toSet())
-            assertEquals("$hint Ungelesene in ${folder.path}", rows.count { !it.seen }, folder.unread)
-        }
-        assertEquals(hint, emptyList<String>(), db.outbox().accountsWaiting())
-        assertTrue(hint, db.mails().overlays(db.mails().someOf("K", 10_000)).isEmpty())
-    }
-
-    private suspend fun settle() {
-        repeat(20) {
-            clock += 1_000_000
-            if (sender.drain().state == Drained.EMPTY) return
-        }
-        error("Der Ausgang wird nicht leer: ${db.outbox().observeOpen().first()}")
-    }
-
-    private suspend fun start() = assertEquals(SyncOutcome.DONE, sync.syncAll())
 
     @Test
     fun `Jede Aktion wirkt sofort, kommt einmal an und springt danach nicht`() = runBlocking {
@@ -190,7 +121,8 @@ class OutboxTest {
         settle()
         sync.syncAccount("K")
         assertSame()
-        assertEquals(setOf(action.operationId), server.executed.keys)
+        assertEquals(1, server.executed[action.operationId])
+        assertTrue(server.executed.values.all { it == 1 })
     }
 
     @Test
@@ -308,6 +240,21 @@ class OutboxTest {
     }
 
     @Test
+    fun `Eine späte Antwort aus der alten Nummerierung verdrängt keine neue Nummer`() = runBlocking {
+        start()
+        // Der Server hat den Stern gesetzt, nur die Antwort fehlt. Danach zählt er neu.
+        server.fault = { FakeServer.HANG_UP }
+        actions.perform(Doing.STAR, listOf(mail("m1")))
+        sender.drain()
+        server.fault = { null }
+        server.renumber("INBOX") { it + 1 }
+        sync.syncAccount("K")
+        settle()
+        sync.syncAccount("K")
+        assertSame()
+    }
+
+    @Test
     fun `Mehrere Aktionen an einer Mail bleiben in ihrer Reihenfolge`() = runBlocking {
         start()
         val id = mail("m1")
@@ -369,6 +316,114 @@ class OutboxTest {
         assertNull(db.mails().byId(mail("m4"))!!.returnedAt)
     }
 
+    private suspend fun waiting(subject: String) = snoozedItems(db).first().single { it.subject == subject }
+
+    @Test
+    fun `Eine andere Zeit oder Jetzt zurückholen gilt nur dieser einen Mail`() = runBlocking {
+        start()
+        for (onTheWay in listOf(false, true)) {
+            val ids = listOf("m1", "m2", "m3").map { mail(it) }
+            actions.perform(Doing.SNOOZE, ids, wakeAt = clock + 50_000_000)
+            val time = clock + 50_000_000
+            if (onTheWay) {
+                // Der Server hat sie schon zurückgestellt, nur die Antwort fehlt.
+                server.fault = { FakeServer.HANG_UP }
+                assertEquals(Drained.OFFLINE, sender.drain().state)
+                server.fault = { null }
+            }
+            waiting("Betreff 1").let { actions.changeWaitingSnooze(it.waiting!!, it.mailId!!, time + 7) }
+            waiting("Betreff 2").let { actions.wakeWaiting(it.waiting!!, it.mailId!!) }
+            val expected = mapOf("Betreff 1" to time + 7, "Betreff 3" to time)
+            assertEquals("$onTheWay", expected, snoozedItems(db).first().associate { it.subject to it.wakeAt })
+            assertTrue(shown().any { it.startsWith("INBOX m2 ") })
+            settle()
+            sync.syncAccount("K")
+            assertEquals("$onTheWay", expected, server.snoozed.associate { it.subject to it.wakeAt })
+            assertEquals("$onTheWay", expected, snoozedItems(db).first().associate { it.subject to it.wakeAt })
+            assertSame("$onTheWay")
+            for (record in db.snoozed().ofAccount("K")) actions.wake(record)
+            settle()
+            sync.syncAccount("K")
+        }
+    }
+
+    @Test
+    fun `Eine Rücknahme wartet nur auf ein Zurückstellen, wenn sie selbst Zurückgestelltem gilt`() = runBlocking {
+        start()
+        actions.perform(Doing.SNOOZE, listOf(mail("m2")), wakeAt = clock + 90_000_000)
+        settle()
+        val resnoozed = actions.resnooze(db.snoozed().ofAccount("K").single(), clock + 95_000_000)
+        settle()
+        val starred = requireNotNull(actions.perform(Doing.STAR, listOf(mail("r1"))).receipt)
+        sender.drain()
+        // Das Zurückstellen kommt nicht durch.
+        server.stumbles = { if (it.url.encodedPath == "/api/actions" && "\"kind\":\"snooze\"" in it.body!!.utf8()) FakeServer.json(ServerJson.parseToJsonElement("""{"error":"x","code":"try-again"}"""), 503) else null }
+        actions.perform(Doing.SNOOZE, listOf(mail("m1")), wakeAt = clock + 90_000_000)
+        actions.undo(starred)
+        actions.undo(resnoozed)
+        assertEquals(Drained.LATER, sender.drain().state)
+        assertTrue(server.mails.values.none { it.flagged })
+        assertEquals(listOf("snooze", "undo"), db.outbox().observeOpen().first().map { it.kind })
+        server.stumbles = { null }
+        settle()
+        sync.syncAccount("K")
+        assertSame()
+    }
+
+    @Test
+    fun `Eine Rücknahme findet ihre Serveraufgabe auch in einem neuen Prozess`() = runBlocking {
+        for (i in 100..700) server.put(FakeServer.Row("INBOX", i, "v$i", "Viele $i"))
+        start()
+        val first = shown()
+        val receipt = actions.perform(Doing.ARCHIVE, db.mails().addressesIn(folder("INBOX")).map { it.mailId }).receipt!!
+        // Angelegt, aber das Handy erfährt es nicht.
+        server.fault = { if (server.requests[it - 1].startsWith("/api/jobs?account")) FakeServer.HANG_UP else null }
+        sender.drain()
+        server.fault = { null }
+        actions.undo(receipt)
+        // Jetzt findet es die Aufgabe wieder, und danach endet der Prozess, bevor die Rücknahme ankommt.
+        server.unreachable = { it.endsWith("/undo") }
+        while (db.outbox().observeOpen().first().size > 1) {
+            clock += 1_000_000
+            sender.drain()
+        }
+        restart()
+        server.unreachable = { false }
+        settle()
+        assertEquals(first, shown())
+        assertEquals(first, onServer())
+        assertSame()
+    }
+
+    @Test
+    fun `Ein hängendes Konto hält die Aktionen der anderen nicht auf`() = runBlocking {
+        server.accounts = listOf("K", "L")
+        start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val lock = ApplicationProvider.getApplicationContext<Context>().getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "test:ausgang")
+        val outbox = Outbox(sender, scope, Awake(lock), {}, {})
+        try {
+            server.hangs["K"] = 4_000
+            actions.perform(Doing.STAR, listOf(mail("m1")))
+            scope.launch { outbox.run() }
+            outbox.queued()
+            withTimeout(3_000) { while (db.outbox().observeOpen().first().single().state != OutboxState.RUNNING) delay(20) }
+            delay(200)
+            actions.perform(Doing.STAR, listOf(db.mails().byMessageId("L", "m2").single().id))
+            val began = System.nanoTime()
+            outbox.queued()
+            withTimeout(5_000) { while ("L" in db.outbox().accountsWaiting()) delay(20) }
+            val took = (System.nanoTime() - began) / 1_000_000
+            assertTrue("$took ms", took < 2_500)
+            assertEquals(listOf("K"), db.outbox().accountsWaiting())
+        } finally {
+            scope.cancel()
+            server.hangs.clear()
+            // Die hängende Anfrage läuft im Server noch zu Ende.
+            delay(4_000)
+        }
+    }
+
     @Test
     fun `Sehr viele Mails werden eine Serveraufgabe mit Fortschritt und Rücknahme`() = runBlocking {
         for (i in 100..700) server.put(FakeServer.Row("INBOX", i, "v$i", "Viele $i", seen = false))
@@ -412,23 +467,57 @@ class OutboxTest {
         repeat(ROUNDS) { round -> play(Random(1000 + round), strangers = true, hint = "Runde $round") }
     }
 
+    /** Dasselbe mit Serveraufgaben schon ab zwei Mails, von denen immer wieder ein Teil scheitert, und mit winzigen Seiten beim Abgleich. */
+    @Test
+    fun `Zufall - auch mit Serveraufgaben, die zum Teil scheitern`() = runBlocking {
+        jobFrom = 2
+        pageSize = 4
+        restart()
+        start()
+        repeat(ROUNDS) { round -> play(Random(2000 + round), strangers = true, hint = "Runde $round") }
+        // Sonst prüfte der Zufall nichts.
+        assertTrue("${server.purged.size} gelöscht, ${server.jobCount} Aufgaben", server.purged.size >= ROUNDS / 5 && server.jobCount > ROUNDS)
+    }
+
+    /** Betreffs, deren endgültiges Löschen bestätigt wurde. Alles andere darf kein Auftrag je verschwinden lassen. */
+    private val allowed = HashSet<String>()
+
+    /** Eine Benachrichtigung bleibt stehen, während sich die Mail längst bewegt. */
+    private val notices = ArrayList<NoticePress>()
+
+    private fun assertNothingLost(hint: String) =
+        assertEquals("$hint\nendgültig gelöscht ohne Bestätigung", emptyList<String>(), server.purged.map { it.subject }.filter { it !in allowed })
+
     private suspend fun play(random: Random, strangers: Boolean, hint: String) {
         var last: Receipt? = null
         var new = 0
         val trace = StringBuilder(hint)
-        repeat(3) { server.put(FakeServer.Row("INBOX", server.freshUid("INBOX"), "neu$hint${new++}", "Neu", seen = false)) }
-        server.changed("INBOX")
+        // Jede dritte ohne Message-ID. Dann schützt nur die richtige Nummer.
+        fun arrive(folder: String = "INBOX") = server.freshUid(folder).let { uid ->
+            val name = "$hint ${new++}"
+            server.put(FakeServer.Row(folder, uid, "neu$name".takeIf { !strangers || new % 3 != 0 }, name, seen = false, size = 200 + random.nextInt(100_000)))
+            server.changed(folder)
+        }
+        repeat(3) { arrive() }
+        if (strangers) repeat(2) { arrive("Trash") }
         sync.syncAccount("K")
-        repeat(12) {
-            when (random.nextInt(if (strangers) 14 else 10)) {
+        suspend fun anything() = db.mails().someOf("K", 1_000_000).let { ids -> ids.chunked(10_000).flatMap { db.mails().visiblePlaces(it) }.groupBy({ it.folderId }, { it.mailId }) }
+        suspend fun path(id: Long) = db.folders().ofAccount("K").firstOrNull { it.id == id }?.path
+        db.mails().addressesIn(folder("INBOX")).shuffled(random).take(2).forEach { place ->
+            val mail = db.mails().byId(place.mailId)!!
+            notices += NoticePress(NoticeButton.entries.random(random), "t", mail.id, "K", "INBOX", place.uid!!, mail.messageId, mail.subject, false)
+        }
+        // Eine Rückfrage, die eine Weile offen steht.
+        var question: Map<Long, Set<Long>>? = null
+        repeat(14) {
+            when (random.nextInt(if (strangers) 20 else 13)) {
                 in 0..5 -> {
-                    val ids = db.mails().someOf("K", 10_000)
-                    val visible = db.mails().visiblePlaces(ids).groupBy({ it.folderId }, { it.mailId })
-                    val from = visible.keys.filter { id -> db.folders().ofAccount("K").none { it.id == id && it.path in listOf("Trash", "Snoozed") } }.sorted()
+                    val visible = anything()
+                    val from = visible.keys.filter { path(it) !in listOf("Trash", "Snoozed") }.sorted()
                     if (from.isNotEmpty()) {
                         val view = from.random(random)
                         val chosen = visible.getValue(view).shuffled(random).take(random.nextInt(1, 4))
-                        val doing = listOf(Doing.ARCHIVE, Doing.DELETE, Doing.MOVE, Doing.SPAM, Doing.READ, Doing.UNREAD, Doing.STAR, Doing.UNSTAR, Doing.NOT_SPAM, Doing.SNOOZE).random(random)
+                        val doing = listOf(Doing.ARCHIVE, Doing.DELETE, Doing.DELETE, Doing.MOVE, Doing.SPAM, Doing.READ, Doing.UNREAD, Doing.STAR, Doing.UNSTAR, Doing.NOT_SPAM, Doing.SNOOZE).random(random)
                         val target = listOf("Reisen", "Reisen/2027", "INBOX").random(random)
                         last = actions.perform(doing, chosen, listOf(view), folder(target), clock + 99).receipt ?: last
                         trace.append("\n$doing $chosen $target")
@@ -462,25 +551,72 @@ class OutboxTest {
                     if (!strangers) assertEquals("$trace\nspringt beim Abgleich", before, shown())
                     trace.append("\nabgleichen")
                 }
-                10, 11 -> server.mails.values.filter { it.folder != "Snoozed" }.randomOrNull(random)?.let { row ->
-                    trace.append("\nfremd ${row.folder} ${row.messageId}")
-                    when (random.nextInt(4)) {
+                10 -> {
+                    val visible = anything()
+                    val from = visible.keys.filter { path(it) != "Snoozed" }.sortedByDescending { id -> visible.getValue(id).size }.take(3)
+                    val some = (visible.entries.filter { path(it.key) == "Trash" }.flatMap { it.value }.shuffled(random).take(2) + from.flatMap { visible.getValue(it) }.shuffled(random).take(1)).distinct()
+                    question = actions.permanent(some)
+                    trace.append("\nFrage ${question.keys}")
+                }
+                11 -> question?.let { confirmed ->
+                    val done = actions.perform(Doing.DELETE_FOR_GOOD, confirmed.keys, confirmed = confirmed).receipt
+                    done?.mailIds?.let { ids -> allowed += db.mails().byIds(ids).map { it.subject } }
+                    question = null
+                    trace.append("\nendgültig ${done?.mailIds}")
+                }
+                12 -> notices.randomOrNull(random)?.let { notice ->
+                    notices -= notice
+                    actions.press(db, notice)
+                    trace.append("\nBenachrichtigung ${notice.button} ${notice.mailId}")
+                }
+                13, 14 -> server.mails.values.filter { it.folder != "Snoozed" }.randomOrNull(random)?.let { row ->
+                    trace.append("\nfremd ${row.folder} ${row.subject}")
+                    when (random.nextInt(5)) {
                         0 -> server.remove(row.folder, row.uid).also { server.changed(row.folder) }
                         1 -> server.put(row.copy(seen = !row.seen)).also { server.changed(row.folder) }
-                        else -> server.moveTo(row.folder, row.uid, listOf("Reisen", "Archive", "INBOX", "Trash").random(random))
+                        else -> server.moveTo(row.folder, row.uid, listOf("Reisen", "Archive", "INBOX", "Trash", "Trash").random(random))
                     }
                 }
-                12 -> server.put(FakeServer.Row("INBOX", server.freshUid("INBOX"), "neu$hint${new++}", "Neu", seen = false)).also { server.changed("INBOX") }
-                13 -> server.renumber("INBOX") { it + 1000 }.also { trace.append("\nneu nummeriert") }
+                15 -> arrive()
+                16 -> {
+                    // Viele neue Nummern gehörten eben noch einer anderen Mail.
+                    val folder = listOf("INBOX", "Trash").random(random)
+                    server.renumber(folder) { it + 1 }
+                    trace.append("\nneu nummeriert $folder")
+                    if (random.nextBoolean()) {
+                        val from = server.requests.size
+                        val pages = random.nextInt(1, 4)
+                        server.fault = { n -> if (n > from + pages) FakeServer.HANG_UP else null }
+                        sync.syncAccount("K")
+                        server.fault = { null }
+                        trace.append(", halb abgeglichen")
+                    }
+                }
+                17 -> {
+                    db.outbox().observeOpen().first().filter { it.state == OutboxState.FAILED }.randomOrNull(random)?.let { actions.again(it.batch); trace.append("\nnoch einmal") }
+                }
+                18 -> {
+                    val some = random.nextInt(4)
+                    server.jobFails = { it.uid % 4 == some }
+                    if (random.nextInt(3) == 0) server.readOnly += listOf("Trash", "Reisen", "Archive").random(random) else server.readOnly.clear()
+                    trace.append("\nscheitert $some ${server.readOnly}")
+                }
+                // Jemand ändert im Web, was Löschen bedeutet. Das Handy weiß davon nichts.
+                19 -> server.deleteBehavior = listOf("trash", "expunge").random(random).also { trace.append("\n$it") }
             }
+            assertNothingLost("$trace")
         }
+        server.jobFails = { false }
+        server.readOnly.clear()
         val before = shown()
         settle()
         if (!strangers) assertEquals("$trace\nam Ende", before, shown())
+        assertNothingLost("$trace")
         for (open in db.outbox().observeOpen().first()) {
             assertTrue("$trace\n$open", strangers)
             actions.cancel(open.batch)
         }
+        server.deleteBehavior = "trash"
         assertEquals("$trace", SyncOutcome.DONE, sync.syncAccount("K"))
         assertSame("$trace")
         assertTrue("$trace\nzweimal geschehen", server.executed.values.all { it == 1 })

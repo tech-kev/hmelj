@@ -2,7 +2,9 @@ package com.hmelj.app.sync
 
 import android.util.Log
 import com.hmelj.app.data.db.DraftError
+import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerResult
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
@@ -44,4 +46,14 @@ internal fun noAnswer(result: ServerResult.Failure): Nothing = throw when (resul
     ServerResult.SignedOut -> Halt(Drained.SIGNED_OUT)
     ServerResult.Offline -> NoAnswer()
     is ServerResult.Rejected -> Refused(Trouble.of(result))
+}
+
+/**
+ * Was „offline“ heißt, für beide Ausgänge: Auf eine Anfrage kam nichts Brauchbares zurück, und auch
+ * nach den Konten gefragt antwortet hmelj nicht. Null: Es ist da, es lag an der einen Anfrage.
+ */
+internal suspend fun silenceOf(client: ServerClient): Drained? = when (client.get("api/accounts", JsonElement.serializer(), telling = true)) {
+    ServerResult.SignedOut -> Drained.SIGNED_OUT
+    ServerResult.Offline -> Drained.OFFLINE
+    else -> null
 }

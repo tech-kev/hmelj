@@ -145,10 +145,12 @@ class LiveConnection(
     private suspend fun stayConnected() = coroutineScope {
         val requests = Requests(this)
         // Kam die App nach vorn, soll sie gleich alles wissen, auch was der Server nicht von selbst sagt.
-        launch {
+        // UNDISPATCHED: Sonst ginge verloren, was sich bis zum ersten Blick auf isVisible ändert. Auch mitten im Verbinden zählt es.
+        launch(start = CoroutineStart.UNDISPATCHED) {
             visible.drop(1).collect { shown ->
                 if (!shown) return@collect
-                if (!established.value) retry() else requests.syncAll()
+                requests.syncAll()
+                if (!established.value) retry()
             }
         }
         launch { visible.collectLatest { if (it) watchSettings(requests) } }

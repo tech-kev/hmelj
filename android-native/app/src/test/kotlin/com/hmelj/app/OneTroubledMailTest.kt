@@ -173,7 +173,7 @@ class OneTroubledMailTest : SendingFixture() {
             var hits = 0
             val meddle = { request: RecordedRequest ->
                 // Was mehrere zusammen fragt, kann auch an einer einzelnen scheitern.
-                if (here != null || request.url.encodedPath == "/api/session" || marks.none { it in text(request) }) null
+                if (here != null || request.url.encodedPath == "/api/accounts" || marks.none { it in text(request) }) null
                 else (seen++).let { n -> if (n < from || once && n > from) null else answer.also { hits++ } }
             }
             if (executed) sending.after = meddle else sending.instead = meddle

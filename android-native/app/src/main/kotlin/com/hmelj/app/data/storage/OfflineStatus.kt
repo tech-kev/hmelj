@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 
 data class AccountProgress(val account: AccountEntity, val stored: Int, val total: Int)
 
@@ -40,6 +41,11 @@ suspend fun HmeljDatabase.offlineSince(account: AccountEntity, now: Long): Long 
 /** Was auf dem Handy liegt und was noch fehlt, immer aus der Datenbank gezählt. */
 class OfflineStatusReader(private val db: HmeljDatabase, private val files: FileStore, private val now: () -> Long = System::currentTimeMillis) {
 
+    /** Der letzte bekannte Stand. Neu zu zählen dauert bei sehr vielen Mails Sekunden. */
+    @Volatile
+    var last: OfflineStatus? = null
+        private set
+
     fun observe(): Flow<OfflineStatus> = db.invalidationTracker.createFlow("mail", "account", "attachment").conflate()
         .map { read() }
         .distinctUntilChanged()
@@ -47,7 +53,8 @@ class OfflineStatusReader(private val db: HmeljDatabase, private val files: File
         .onEach { delay(REFRESH_MS) }
         .flowOn(Dispatchers.IO)
 
-    suspend fun read(): OfflineStatus {
+    /** Fragt auch die Platte, deshalb nie auf dem Hauptfaden. */
+    suspend fun read(): OfflineStatus = withContext(Dispatchers.IO) {
         val accounts = db.accounts().all()
         var missing = 0
         var needed = 0L
@@ -75,14 +82,14 @@ class OfflineStatusReader(private val db: HmeljDatabase, private val files: File
         val database = db.useReaderConnection { connection ->
             connection.numbers("SELECT (SELECT page_count FROM pragma_page_count) - (SELECT freelist_count FROM pragma_freelist_count), (SELECT page_size FROM pragma_page_size)", emptyList())
         }
-        val files = db.useReaderConnection { connection ->
+        val attached = db.useReaderConnection { connection ->
             connection.numbers(
                 "SELECT COALESCE(SUM(CASE WHEN t.storedPath IS NOT NULL THEN t.size ELSE 0 END), 0), " +
                     "COALESCE(SUM(CASE WHEN t.storedPath IS NULL AND m.date >= ? THEN t.size ELSE 0 END), 0) FROM attachment t JOIN mail m ON m.id = t.mailId",
                 listOf(recent),
             )
         }
-        return OfflineStatus(progress, missing, database[0] * database[1] + files[0], needed + files[1], this.files.freeBytes())
+        OfflineStatus(progress, missing, database[0] * database[1] + attached[0], needed + attached[1], files.freeBytes()).also { last = it }
     }
 
     private suspend fun Transactor.numbers(sql: String, args: List<Any>): List<Long> = usePrepared(sql) { statement ->

@@ -58,6 +58,7 @@ import com.hmelj.app.R
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.AllAccountsMark
 import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.limited
 
 /** Die Konten am Daumen. Passen sie nicht mit je 60 dp nebeneinander, rollen sie seitlich.
  *  „Ordner“ bleibt immer rechts stehen. Im Querformat fehlen die Namen. */
@@ -70,7 +71,9 @@ fun AccountBar(state: ListState, foldersOpen: Boolean, onAccount: (String?) -> U
         BoxWithConstraints(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
             val showAll = state.showAll
             val entries = state.accounts.size + if (showAll) 1 else 0
-            val width = maxOf((maxWidth - 12.dp) / (entries + 1), MIN_WIDTH)
+            val room = maxWidth - 13.dp
+            val folders = maxOf(room / (entries + 1), FOLDERS_MIN)
+            val width = maxOf((room - folders) / entries.coerceAtLeast(1), MIN_WIDTH)
             Row(Modifier.padding(horizontal = 6.dp).heightIn(min = if (compact) 56.dp else 75.dp).height(IntrinsicSize.Min)) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                     if (showAll) {
@@ -86,7 +89,7 @@ fun AccountBar(state: ListState, foldersOpen: Boolean, onAccount: (String?) -> U
                 VerticalDivider(Modifier.fillMaxHeight().padding(vertical = 8.dp), color = colors.outlineVariant)
                 Entry(
                     "Ordner", foldersOpen, compact,
-                    Modifier.width(width).toggleable(foldersOpen, role = Role.Button, onValueChange = { onFolders() }),
+                    Modifier.width(folders).toggleable(foldersOpen, role = Role.Button, onValueChange = { onFolders() }),
                 ) {
                     val icon = if (foldersOpen) R.drawable.ic_chevron_down else R.drawable.ic_folder
                     Icon(painterResource(icon), contentDescription = if (compact) "Ordner" else null, Modifier.size(24.dp), tint = colors.onSurface)
@@ -112,11 +115,12 @@ private fun AccountEntry(
         if (unread > 0) {
             Text(
                 if (unread > 99) "99+" else "$unread",
-                Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-4).dp)
+                // Mehr Ziffern wachsen nach außen, sonst läge der Zähler auf dem Buchstaben.
+                Modifier.align(Alignment.TopEnd).offset(x = if (unread > 99) 9.dp else if (unread > 9) 6.dp else 2.dp, y = (-4).dp)
                     .background(colors.background, RoundedCornerShape(12.dp)).padding(2.dp)
                     .background(colors.onSurface, RoundedCornerShape(10.dp)).defaultMinSize(minWidth = 20.dp)
                     .padding(horizontal = if (unread > 99) 4.dp else 5.dp, vertical = 2.dp).clearAndSetSemantics {},
-                style = HmeljTheme.badge, color = colors.surfaceContainerLow, textAlign = TextAlign.Center,
+                style = HmeljTheme.badge.limited(if (unread > 99) 1f else 1.17f), color = colors.surfaceContainerLow, textAlign = TextAlign.Center,
             )
         }
     }
@@ -133,10 +137,9 @@ private fun Entry(label: String, selected: Boolean, compact: Boolean, modifier: 
             contentAlignment = Alignment.Center, content = mark,
         )
         if (!compact) {
-            // Der Name wächst nur bis 16 sp mit, sonst bleibt von ihm nichts übrig.
-            val size = minOf(13f, 16f / LocalDensity.current.fontScale).sp
+            // Alle Namen gleich groß: höchstens 16 sp, und ein zu langer wird gekürzt.
             Text(
-                label, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, fontSize = size,
+                label, Modifier.fillMaxWidth().padding(horizontal = 2.dp), style = MaterialTheme.typography.labelSmall, fontSize = minOf(13f, 16f / LocalDensity.current.fontScale).sp,
                 fontWeight = if (selected) FontWeight.Bold else null, color = if (selected) colors.onSurface else colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             )
@@ -145,3 +148,6 @@ private fun Entry(label: String, selected: Boolean, compact: Boolean, modifier: 
 }
 
 private val MIN_WIDTH = 60.dp
+
+/** Damit der Rahmen frei steht. */
+private val FOLDERS_MIN = 68.dp

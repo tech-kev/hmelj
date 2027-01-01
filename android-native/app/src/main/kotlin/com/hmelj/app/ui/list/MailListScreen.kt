@@ -1,7 +1,7 @@
 package com.hmelj.app.ui.list
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,6 +11,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +62,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -109,6 +114,7 @@ import com.hmelj.app.ui.sort.Wish
 import com.hmelj.app.ui.sort.longMoment
 import com.hmelj.app.ui.sort.shortMoment
 import com.hmelj.app.ui.theme.tabular
+import com.hmelj.app.ui.views.failedLine
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -119,7 +125,9 @@ fun MailListScreen(
     viewModel: MailListViewModel, app: HmeljApplication, onOpenMail: (Long, MailListSpec) -> Unit, onSettings: () -> Unit, onOffline: () -> Unit, onSignIn: () -> Unit,
     onSnoozed: () -> Unit, onOutbox: () -> Unit, onScheduled: () -> Unit, onFollowUps: () -> Unit,
     /** Mit dem gezeigten Konto, null bei „Alle“. */
-    onSearch: (String?) -> Unit, onVisible: () -> Unit,
+    onSearch: (String?) -> Unit,
+    /** Die Seite ist vollständig. Mit Wahr, wenn sie Mails zeigt. */
+    onVisible: (list: Boolean) -> Unit,
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -137,9 +145,10 @@ fun MailListScreen(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
 
-    // Gemessen wird der Start bis zu diesem Augenblick: Die Liste steht auf dem Bildschirm.
-    ReportDrawnWhen { items.itemCount > 0 }
-    LaunchedEffect(items.itemCount > 0) { if (items.itemCount > 0) onVisible() }
+    // Die Mails können vor der Seite da sein. Ohne sie bliebe der Bildschirm noch leer.
+    val full = state != null && items.itemCount > 0
+    val answered = full || (state != null && (state.firstLoad || items.loadState.refresh is LoadState.NotLoading))
+    LaunchedEffect(full, answered) { if (answered) onVisible(full) }
 
     // Solange die Datenbank noch nicht geantwortet hat, bleibt der leere Hintergrund stehen.
     if (state == null) return Box(Modifier.fillMaxSize().background(colors.background))
@@ -197,7 +206,7 @@ fun MailListScreen(
                     contentColor = colors.onPrimary,
                     elevation = FloatingActionButtonDefaults.elevation(3.dp, 3.dp, 3.dp, 3.dp),
                 ) { Icon(painterResource(R.drawable.ic_compose), contentDescription = "Schreiben", Modifier.size(27.dp)) }
-                MessageBar(app.messages, Modifier.fillMaxWidth())
+                if (!foldersOpen) MessageBar(app.messages, Modifier.fillMaxWidth())
                 // Unter der Meldung, damit sie weder das Rückgängig noch den Schreiben-Knopf verdeckt.
                 if (selected == null) status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier) }
             }
@@ -224,6 +233,8 @@ fun MailListScreen(
                     app = app,
                 )
             }
+            // Über dem Blatt, sonst sähe man die Antwort auf einen Tipp darin erst nach dem Schließen.
+            if (foldersOpen) MessageBar(app.messages, Modifier.align(Alignment.BottomCenter))
         }
         if (selected != null) SelectionBar(selectionActions(state, selected, act, onSnooze = { sorter.show(SortSheet.Snooze(it, view)) }, onMove = { sorter.chooseFolder(it, view) }), enabled = selected.rows.isNotEmpty())
         else AccountBar(
@@ -244,7 +255,7 @@ private fun ScrimAndSheet(open: Boolean, onClose: () -> Unit, sheet: @Composable
         )
     }
     AnimatedVisibility(open, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top = 48.dp)) { sheet() }
+        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 0.dp else 48.dp)) { sheet() }
     }
 }
 
@@ -253,7 +264,7 @@ private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, o
     var menuOpen by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 20.dp, top = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // Der ganze Titel ist der Knopf: So wird die Zeile darunter nicht höher und die Liste springt nicht.
-        val outbox = if (status.offline || status.waiting > 0) Modifier.clickable(role = Role.Button, onClickLabel = "Postausgang öffnen", onClick = onOutbox) else Modifier
+        val outbox = if (status.offline || status.waiting > 0 || status.failed > 0) Modifier.clickable(role = Role.Button, onClickLabel = "Postausgang öffnen", onClick = onOutbox) else Modifier
         Column(Modifier.weight(1f).then(outbox)) {
             Text(
                 state.title, Modifier.semantics { heading() },
@@ -264,6 +275,7 @@ private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, o
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (status.offline) Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else if (status.failed > 0) Icon(painterResource(R.drawable.ic_alert), contentDescription = null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
                 Text(stateLine(state, status), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -304,12 +316,15 @@ private fun MailList(
     val accounts = remember(state.accounts) { state.accounts.associateBy { it.id } }
     val swipeLeft by app.prefs.swipeLeft.collectAsStateWithLifecycle()
     val swipeRight by app.prefs.swipeRight.collectAsStateWithLifecycle()
+    val tap = remember { TapGuard() }
     val row: @Composable (MailRow, Color, (() -> Unit)?, Modifier) -> Unit = { row, ground, onTick, modifier ->
         SortableRow(
             if (row.id in started) row.copy(draft = true) else row, dates, accounts[row.accountId].takeIf { state.account == null }, state, app, if (selection == null) swipeLeft else SwipeAction.NONE, if (selection == null) swipeRight else SwipeAction.NONE,
-            selection, onSelect, { onOpenMail(row.id) }, onTick, ground, modifier,
+            selection, onSelect, { if (!tap.blocked) onOpenMail(row.id) }, onTick, ground, modifier,
         )
     }
+    // Das Blau der Auswahl reicht bis an die Liste, sonst klebte es am Suchfeld.
+    val ground = if (selection == null) colors.background else colors.primaryContainer
     val loaded = items.loadState.refresh is LoadState.NotLoading || state.accounts.isEmpty()
     // Jede Ansicht hat ihre eigene Stelle in der Liste.
     key(state.spec) {
@@ -318,15 +333,15 @@ private fun MailList(
         val shownReturned = if (allReturned || returned.size <= RETURNED_FOLDED) returned else returned.take(RETURNED_FOLDED)
         LaunchedEffect(toTop) { if (toTop > 0) list.animateScrollToItem(0) }
         PullToRefreshBox(refreshing, onRefresh, Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste"), state = list) {
+            LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste").onlyRealTaps(tap, list), state = list) {
                 item(key = "suche", contentType = "suche") {
-                    Column(Modifier.fillMaxWidth().background(colors.background)) {
+                    Column(Modifier.fillMaxWidth().background(ground)) {
                         SearchField(state, onSearch)
                         if (state.filterOpen) FilterChips(state, onFilter, onSubfolders)
                     }
                 }
                 if (returned.isNotEmpty()) {
-                    item(key = "wiederda", contentType = "wiederda") { ReturnedHeading() }
+                    item(key = "wiederda", contentType = "wiederda") { ReturnedHeading(behind = ground) }
                     items(shownReturned, key = { "r${it.id}" }, contentType = { "zurueck" }) { mail ->
                         row(mail, colors.tertiaryContainer, { app.sorter.perform(Wish(Doing.RETURNED_DONE, listOf(mail.id), SortView.of(state.spec))) }, Modifier.rowMotion(this))
                     }
@@ -344,10 +359,11 @@ private fun MailList(
                 items(localDrafts, key = { "e${it.id}" }, contentType = { "entwurf" }) { draft ->
                     LocalDraftRow(draft, dates, first = draft == localDrafts.first(), orphan = state.accounts.none { it.id == draft.accountId }) { app.outgoing.edit(draft.id) }
                 }
-                if (loaded && items.itemCount == 0 && state.firstLoad && !state.filtered) {
+                // Beim ersten Bezug ohne auf die Datenbank zu warten: Dass sie noch nichts hat, meldet Paging nicht immer.
+                if (items.itemCount == 0 && state.firstLoad && !state.filtered) {
                     items(PLACEHOLDERS, key = { "platz$it" }, contentType = { "platz" }) { PlaceholderRow(it) }
                 } else if (loaded && items.itemCount == 0 && localDrafts.isEmpty() && (returned.isEmpty() || state.filtered)) {
-                    item(key = "leer") { EmptyList(state, onClearFilters, nextReturn, onSnoozed, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer) }
+                    item(key = "leer") { EmptyList(state, onClearFilters, nextReturn, onSnoozed, behind = if (returned.isEmpty()) ground else colors.tertiaryContainer) }
                 }
                 items(
                     count = items.itemCount,
@@ -357,13 +373,40 @@ private fun MailList(
                     when (val item = items[index]) {
                         is ListItem.Mail -> row(item.row, colors.surfaceContainerLow, null, Modifier.rowMotion(this))
                         is ListItem.Heading ->
-                            DayHeading(item, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer, Modifier.rowMotion(this))
+                            DayHeading(item, behind = if (returned.isEmpty()) ground else colors.tertiaryContainer, Modifier.rowMotion(this))
                         null -> Unit
                     }
                 }
                 item(key = "ende") { Spacer(Modifier.size(88.dp)) }
             }
         }
+    }
+}
+
+/** Ob der Finger gerade wirklich eine Zeile antippt, oder nur die rollende Liste anhält oder anstößt. */
+private class TapGuard {
+    var blocked = false
+}
+
+/** Auch ein Wischen, von dem bei langsamen Bildern nur Anfang und Ende ankommen, ist kein Antippen. */
+private fun Modifier.onlyRealTaps(guard: TapGuard, list: LazyListState) = pointerInput(guard, list) {
+    var swiped = 0L
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+        guard.blocked = list.isScrollInProgress || down.uptimeMillis - swiped < FLING_MS
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                guard.blocked = true
+                swiped = change.uptimeMillis
+            }
+            if (change.pressed) continue
+            // Das Antippen selbst kommt zwischen diesen beiden Durchgängen an.
+            awaitPointerEvent(PointerEventPass.Final)
+            break
+        }
+        // TalkBack öffnet ohne Finger.
+        guard.blocked = false
     }
 }
 
@@ -550,9 +593,9 @@ private fun DayHeading(heading: ListItem.Heading, behind: Color, modifier: Modif
 }
 
 @Composable
-private fun ReturnedHeading() {
+private fun ReturnedHeading(behind: Color) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.background(colors.background)) {
+    Box(Modifier.background(behind)) {
         Row(
             Modifier.fillMaxWidth().background(colors.tertiaryContainer, SheetTop).padding(start = 20.dp, top = 13.dp, end = 20.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -609,6 +652,7 @@ private fun stateLine(state: ListState, status: SyncStatus): String = when {
         val stand = state.syncedAt?.let { ", ${standOf(it)}" }.orEmpty()
         "Offline$stand" + if (status.waiting > 0) " · ${status.waiting} im Postausgang" else ""
     }
+    status.failed > 0 -> failedLine(status.failed)
     state.firstLoad && !status.expired && !status.unsupported -> "Erste Mails kommen gerade an"
     status.waiting > 0 -> "${status.waiting} im Postausgang"
     state.unread > 0 -> "${state.unread} ungelesen"
@@ -626,6 +670,9 @@ private val STAND = DateTimeFormatter.ofPattern("HH:mm")
 private val STAND_DAY = DateTimeFormatter.ofPattern("dd.MM., HH:mm")
 private const val PLACEHOLDERS = 8
 private const val ROW_MS = 200
+
+/** So lange nach einem Wischen rollt die Liste vielleicht noch nicht, obwohl sie gleich losläuft. */
+private const val FLING_MS = 150L
 
 /** So viele Texte schafft der Server in einer Stunde etwa. */
 private const val MANY = 20_000

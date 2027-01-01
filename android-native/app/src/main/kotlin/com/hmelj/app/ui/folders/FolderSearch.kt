@@ -14,6 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,10 +39,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
+import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.net.ServerJson
-import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.components.IconAction
@@ -74,7 +77,7 @@ fun findFolders(folders: List<FolderEntity>, search: String): List<FolderHit> {
 }
 
 @Composable
-fun FolderSearchField(text: String, onText: (String) -> Unit, modifier: Modifier = Modifier) {
+fun FolderSearchField(field: TextFieldState, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier.fillMaxWidth().heightIn(min = 52.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.medium).padding(start = 16.dp, end = 2.dp),
@@ -82,13 +85,13 @@ fun FolderSearchField(text: String, onText: (String) -> Unit, modifier: Modifier
     ) {
         Icon(painterResource(R.drawable.ic_search), contentDescription = null, Modifier.size(21.dp), tint = colors.onSurfaceVariant)
         Box(Modifier.weight(1f)) {
-            if (text.isEmpty()) Text("Ordner finden", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            if (field.text.isEmpty()) Text("Ordner finden", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
             BasicTextField(
-                text, onText, Modifier.fillMaxWidth().semantics { contentDescription = "Ordner finden" }, singleLine = true,
+                field, Modifier.fillMaxWidth().semantics { contentDescription = "Ordner finden" }, lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )
         }
-        if (text.isNotEmpty()) IconAction(R.drawable.ic_close, "Leeren", { onText("") })
+        if (field.text.isNotEmpty()) IconAction(R.drawable.ic_close, "Leeren", { field.clearText() })
     }
 }
 

@@ -1,5 +1,6 @@
 package com.hmelj.app.ui.folders
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,12 +18,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,11 +33,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,7 +108,8 @@ fun FolderSheet(
     val nodes = remember(state.folders, closed, showHidden) {
         visibleFolders(state.folders.filter { showHidden || !it.hidden }, closed.toSet())
     }
-    var search by rememberSaveable(state.account?.id) { mutableStateOf("") }
+    val field = key(state.account?.id) { rememberTextFieldState() }
+    val search = field.text.toString()
     val snoozed by remember { snoozedItems(app.database).map { it.size } }.collectAsStateWithLifecycle(0)
     val waiting by remember { openCount(app).map { it.count } }.collectAsStateWithLifecycle(0)
     val scheduled by remember { scheduledItems(app.database).map { it.size } }.collectAsStateWithLifecycle(0)
@@ -111,6 +120,10 @@ fun FolderSheet(
         View(R.drawable.ic_bell, "Nachfassen", unanswered, onFollowUps),
         View(R.drawable.ic_outbox, "Postausgang", waiting, onOutbox),
     )
+    // Im Querformat ist für die Ordner nur Platz, wenn alles andere in zwei Zeilen passt.
+    val low = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // „Zurückgestellt“ samt Zahl muss in eine halbe Zeile passen, auch bei 360 dp.
+    val large = LocalDensity.current.fontScale.let { it >= 1.3f || LocalConfiguration.current.screenWidthDp / it < 340 }
     val hits = remember(search, state.folders) { if (search.isBlank()) null else findFolders(state.folders, search) }
     Column(
         Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(colors.surfaceContainerLow),
@@ -128,22 +141,23 @@ fun FolderSheet(
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (low && state.account != null) FolderSearchField(field, Modifier.weight(1f))
             IconAction(R.drawable.ic_settings, "Einstellungen", onSettings)
         }
         if (hits != null) FolderHits(hits, search, onOpenFolder, Modifier.weight(1f))
         else LazyColumn(Modifier.weight(1f)) {
             item(key = "ansichten") {
                 Column(Modifier.padding(horizontal = 8.dp)) {
-                    for (pair in views.chunked(2)) {
+                    for (pair in views.chunked(if (large) 1 else if (low) 4 else 2)) {
                         Row {
                             for (view in pair) {
                                 Row(
                                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = view.onClick)
-                                        .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                                        .heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(painterResource(view.icon), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
-                                    Text(view.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                    Text(view.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                                     if (view.count > 0) Text(number(view.count), style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant)
                                 }
                             }
@@ -182,7 +196,7 @@ fun FolderSheet(
                 }
             }
         }
-        if (state.account != null) FolderSearchField(search, { search = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).imePadding())
+        if (!low && state.account != null) FolderSearchField(field, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).imePadding())
     }
 }
 
@@ -223,11 +237,15 @@ private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, 
             .padding(start = (node.depth.coerceAtMost(MAX_INDENT) * 26).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val folders = "Unterordner von ${node.folder.name}"
         // Der Pfeil ist schmal gezeichnet, seine Tippfläche reicht über das Ordnersymbol.
         val toggle = if (node.hasChildren) {
             Modifier.clickable(
-                role = Role.Button, onClickLabel = if (node.open) "${node.folder.name} zuklappen" else "${node.folder.name} aufklappen", onClick = onToggle,
-            )
+                role = Role.Button, onClickLabel = if (node.open) "Zuklappen" else "Aufklappen", onClick = onToggle,
+            ).semantics(mergeDescendants = true) {
+                contentDescription = folders
+                stateDescription = if (node.open) "aufgeklappt" else "zugeklappt"
+            }
         } else {
             // Nur mehr Platz zum Antippen. Vorgelesen wird der Name daneben, nicht noch ein Knopf ohne Namen.
             Modifier.clearAndSetSemantics {}.clickable(role = Role.Button, onClick = onOpen)
@@ -235,7 +253,7 @@ private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, 
         Row(toggle.size(52.dp, 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
                 if (node.hasChildren) {
-                    Icon(painterResource(if (node.open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right), contentDescription = "Unterordner", Modifier.size(17.dp), tint = dim)
+                    Icon(painterResource(if (node.open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right), contentDescription = null, Modifier.size(17.dp), tint = dim)
                 }
             }
             Icon(painterResource(iconOf(node.folder.role)), contentDescription = null, Modifier.size(22.dp), tint = dim)

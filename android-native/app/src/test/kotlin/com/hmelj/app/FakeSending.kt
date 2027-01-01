@@ -82,7 +82,8 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
             val path = request.url.encodedPath
             val answer = instead(request) ?: answer(path, request).let { after(request) ?: it }
             if (answer != null) during(request.method, path)
-            if (answer != null && lose(request.method, path)) (if (request.method == "DELETE") LOST else FakeServer.HANG_UP) else answer
+            // Auch die Nachfrage, ob hmelj überhaupt da ist. Beantworten würde sie der [server].
+            if ((answer != null || path == "/api/accounts") && lose(request.method, path)) (if (request.method == "DELETE") LOST else FakeServer.HANG_UP) else answer
         }
     }
 
@@ -147,7 +148,6 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
         fun body() = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject
         val parts = request.url.pathSegments
         return when {
-            path == "/api/session" -> FakeServer.json(buildJsonObject { put("loggedIn", true) })
             path == "/api/send" -> refuse ?: body().let { refuseMail(it) ?: send(it) }
             path == "/api/sends" -> FakeServer.json(buildJsonObject { put("sends", JsonArray(request.url.queryParameter("keys")!!.split(',').map { view(sends[it], it) })) })
             path == "/api/drafts" -> body().let { refuseDraft(it) ?: save(it) }

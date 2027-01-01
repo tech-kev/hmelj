@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,14 +36,18 @@ class MainActivity : ComponentActivity() {
         app.windowOpened = true
         // Nur ein echter Start in die Liste zählt, nicht das Zurückkommen in die laufende App und nicht die Anmeldung.
         val started = Process.getStartElapsedRealtime()
-        val cold = savedInstanceState == null && app.sessions.session.value != null && !app.lock.locked.value && SystemClock.elapsedRealtime() - started < COLD_START_MS
+        measuring = savedInstanceState == null && app.sessions.session.value != null && !app.lock.locked.value && SystemClock.elapsedRealtime() - started < COLD_START_MS
+        holdSplash()
         setContent {
             HmeljTheme {
-                Lockable(app.lock) {
+                Lockable(app.lock, onLocked = { visible = true }) {
                     HmeljApp(
-                        onListVisible = {
-                            reportFullyDrawn()
-                            if (cold) app.prefs.addStartTime((SystemClock.elapsedRealtime() - started).toInt())
+                        onVisible = { list ->
+                            visible = true
+                            if (list) reportFullyDrawn()
+                            // Einmal je Prozess: Auch wer aus einer Mail zurückkommt, sieht die Liste neu.
+                            if (list && measuring) app.prefs.addStartTime((SystemClock.elapsedRealtime() - started).toInt())
+                            measuring = false
                         },
                     )
                 }
@@ -58,6 +63,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Wer vorher weggeht, hat nicht gewartet.
+        measuring = false
         super.onStop()
         if (isChangingConfigurations) return
         if (app.lock.enabled.value && !app.lock.locked.value) page.visibility = View.INVISIBLE
@@ -65,6 +72,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private val page get() = findViewById<View>(android.R.id.content)
+
+    private var measuring = false
+    private var visible = false
+
+    /** Das Startbild bleibt stehen, bis es etwas zu sehen gibt. Sonst läge dazwischen eine leere Fläche. */
+    private fun holdSplash() {
+        val content = findViewById<View>(android.R.id.content)
+        val until = SystemClock.uptimeMillis() + SPLASH_MS
+        content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val done = visible || SystemClock.uptimeMillis() > until
+                if (done) content.viewTreeObserver.removeOnPreDrawListener(this)
+                return done
+            }
+        })
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -82,5 +105,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val COLD_START_MS = 5_000L
+
+        /** Länger als jeder gewöhnliche Start. Hängt etwas, soll die App trotzdem zu sehen sein. */
+        const val SPLASH_MS = 5_000L
     }
 }

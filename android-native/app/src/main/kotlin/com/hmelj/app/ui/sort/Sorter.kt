@@ -48,13 +48,19 @@ data class Wish(
     val exact: Boolean = false,
     /** Ganzer Ordner, der geleert wird. */
     val emptied: FolderEntity? = null,
+    /** Ein gescheiterter Eintrag im Postausgang, den diese Aktion ersetzt. */
+    val replaces: String? = null,
 )
 
 /** Eine Rückfrage vor etwas, das sich nicht oder nur mühsam zurücknehmen lässt. */
-class Question(val title: String, val text: String?, val button: String, val dangerous: Boolean, val wish: Wish, val mails: List<Long>)
+class Question(
+    val title: String, val text: String?, val button: String, val dangerous: Boolean, val wish: Wish, val mails: List<Long>,
+    /** Was davon endgültig verschwindet, siehe [MailActions.permanent]. Nur das hat der Nutzer mit „Ja“ bestätigt. */
+    val forGood: Map<Long, Set<Long>> = emptyMap(),
+)
 
 sealed interface SortSheet {
-    data class Move(val rows: List<Long>, val view: SortView, val accountId: String) : SortSheet
+    data class Move(val rows: List<Long>, val view: SortView, val accountId: String, val replaces: String? = null) : SortSheet
 
     data class Snooze(val rows: List<Long>, val view: SortView) : SortSheet
 
@@ -111,11 +117,11 @@ class Sorter(private val app: HmeljApplication) {
     }
 
     /** Verschieben geht nur innerhalb eines Kontos. */
-    fun chooseFolder(rows: List<Long>, view: SortView) = inOrder {
+    fun chooseFolder(rows: List<Long>, view: SortView, replaces: String? = null) = inOrder {
         val accounts = rows.chunked(500).flatMap { app.database.mails().byIds(it) }.mapTo(HashSet()) { it.accountId }
         when (accounts.size) {
             0 -> Unit
-            1 -> open.value = SortSheet.Move(rows, view, accounts.single())
+            1 -> open.value = SortSheet.Move(rows, view, accounts.single(), replaces)
             else -> messages.say("Wähle nur Mails aus einem Konto, um sie zu verschieben")
         }
     }
@@ -129,7 +135,7 @@ class Sorter(private val app: HmeljApplication) {
     }
 
     fun confirm(question: Question) {
-        if (asked.compareAndSet(question, null)) inOrder { perform(question.wish, question.mails) }
+        if (asked.compareAndSet(question, null)) inOrder { perform(question.wish, question.mails, question.forGood) }
     }
 
     fun perform(wish: Wish) = inOrder {
@@ -139,32 +145,45 @@ class Sorter(private val app: HmeljApplication) {
         if (mails.isEmpty()) return@inOrder
         val count = mails.size
         val some = if (count == 1) "Diese Mail" else "${number(count)} Mails"
+        val forGood = if (wish.doing == Doing.DELETE) actions.permanent(mails) else emptyMap()
+        // Die Auswahl zählt Zeilen, die Rückfrage Mails.
+        val note = if (count > wish.rows.size) "Unterhaltungen zählen mit allen ihren Mails." else null
+        fun ask(title: String, text: String?, button: String, dangerous: Boolean) =
+            Question(title, listOfNotNull(text, note).joinToString(" ").ifEmpty { null }, button, dangerous, wish, mails, forGood)
         val question = when {
-            wish.doing == Doing.DELETE && actions.deletesForGood(mails) -> Question(
-                wish.emptied?.let { "„${it.name}“ leeren?" } ?: "$some endgültig löschen?", if (count == 1) "Sie lässt sich danach nicht zurückholen." else if (wish.emptied == null) "Sie lassen sich danach nicht zurückholen." else "$some ${if (count == 1) "verschwindet" else "verschwinden"} endgültig.",
-                "Endgültig löschen", true, wish, mails,
+            forGood.isNotEmpty() && forGood.size < count -> ask(
+                "${number(count)} Mails löschen?",
+                if (forGood.size == 1) "Eine davon verschwindet endgültig, der Rest kommt in den Papierkorb." else "${number(forGood.size)} davon verschwinden endgültig, der Rest kommt in den Papierkorb.",
+                "Löschen", true,
             )
-            wish.emptied != null -> Question("Alle Mails in „${wish.emptied.name}“ löschen?", "$some ${if (count == 1) "kommt" else "kommen"} in den Papierkorb.", "Löschen", true, wish, mails)
-            count >= MailActions.JOB_FROM -> Question("$some ${verb(wish.doing)}?", null, nameOf(wish.doing), wish.doing == Doing.DELETE, wish, mails)
+            forGood.isNotEmpty() -> ask(
+                wish.emptied?.let { "„${it.name}“ leeren?" } ?: "$some endgültig löschen?", if (count == 1) "Sie lässt sich danach nicht zurückholen." else if (wish.emptied == null) "Sie lassen sich danach nicht zurückholen." else "$some ${if (count == 1) "verschwindet" else "verschwinden"} endgültig.",
+                "Endgültig löschen", true,
+            )
+            wish.emptied != null -> ask("Alle Mails in „${wish.emptied.name}“ löschen?", "$some ${if (count == 1) "kommt" else "kommen"} in den Papierkorb.", "Löschen", true)
+            count >= MailActions.JOB_FROM -> ask("$some ${verb(wish.doing)}?", null, nameOf(wish.doing), wish.doing == Doing.DELETE)
             else -> null
         }
-        if (question != null) asked.value = question else perform(wish, mails)
+        if (question != null) asked.value = question else perform(wish, mails, emptyMap())
     }
 
-    private suspend fun perform(wish: Wish, mails: List<Long>) {
-        val forGood = wish.doing == Doing.DELETE && actions.deletesForGood(mails)
-        val result = actions.perform(
-            wish.doing, mails, wish.view.folders.ifEmpty { actions.foldersOf(wish.rows) }, wish.target, wish.wakeAt, conversation = wish.view.threaded && wish.rows.size == 1 && mails.size > 1,
-        )
+    /** [forGood]: was der Nutzer als endgültig bestätigt hat. Alles andere kommt höchstens in den Papierkorb. */
+    private suspend fun perform(wish: Wish, mails: List<Long>, forGood: Map<Long, Set<Long>>) {
+        val view = wish.view.folders.ifEmpty { actions.foldersOf(wish.rows) }
+        val conversation = wish.view.threaded && wish.rows.size == 1 && mails.size > 1
+        val gone = if (forGood.isEmpty()) null else actions.perform(Doing.DELETE_FOR_GOOD, forGood.keys, view, conversation = conversation && forGood.size == mails.size, confirmed = forGood).receipt
+        val result = actions.perform(wish.doing, if (forGood.isEmpty()) mails else mails.filter { it !in forGood }, view, wish.target, wish.wakeAt, conversation = conversation)
         if (wish.target != null) app.prefs.addTarget(wish.target)
         val receipt = result.receipt
-        if (receipt != null) done.emit(Handled(wish.doing, wish.rows, wish.exact))
+        if (receipt != null && wish.replaces != null) actions.acknowledge(wish.replaces)
+        if (receipt != null || gone != null) done.emit(Handled(wish.doing, wish.rows, wish.exact))
         when {
             result.withoutFolder && receipt == null ->
                 messages.say(if (wish.doing == Doing.SPAM) "Das Konto hat keinen Spamordner. Du legst ihn im Browser fest." else "Das Konto hat keinen Archivordner. Du legst ihn im Browser fest.")
-            receipt == null || wish.quiet -> Unit
-            forGood -> messages.say(doneText(listOf(receipt.copy(doing = Doing.DELETE_FOR_GOOD))))
-            else -> tell(receipt)
+            wish.quiet -> Unit
+            receipt != null -> tell(receipt)
+            gone != null -> messages.say(doneText(listOf(gone)))
+            forGood.isNotEmpty() -> messages.say(if (forGood.size == 1) "Nicht gelöscht, die Mail liegt inzwischen woanders" else "Nicht gelöscht, die Mails liegen inzwischen woanders")
         }
     }
 
@@ -181,7 +200,7 @@ class Sorter(private val app: HmeljApplication) {
     private suspend fun ticked(mailId: Long): String {
         val date = app.database.mails().byId(mailId)?.date ?: return "Abgehakt"
         val day = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()).toLocalDate()
-        return if (day == LocalDate.now()) "Abgehakt, steht jetzt bei heute" else "Abgehakt, steht jetzt beim ${DAY.format(day)}"
+        return if (day == LocalDate.now()) "Abgehakt, steht jetzt bei „Heute“" else "Abgehakt, steht jetzt beim ${DAY.format(day)}"
     }
 
     fun undo(receipts: List<Receipt>) = inOrder { for (receipt in receipts.asReversed()) actions.undo(receipt) }
@@ -208,8 +227,8 @@ class Sorter(private val app: HmeljApplication) {
     fun resnooze(item: SortSheet.Resnooze, wakeAt: Long) = inOrder {
         when {
             item.record != null -> tell(actions.resnooze(item.record, wakeAt))
-            item.waiting != null -> {
-                actions.changeWaitingSnooze(item.waiting, wakeAt)
+            item.waiting != null && item.mailId != null -> {
+                actions.changeWaitingSnooze(item.waiting, item.mailId, wakeAt)
                 messages.say("Zurückgestellt bis ${shortMoment(wakeAt)}")
             }
         }
@@ -218,9 +237,8 @@ class Sorter(private val app: HmeljApplication) {
     fun wake(item: SortSheet.Resnooze) = inOrder {
         when {
             item.record != null -> tell(actions.wake(item.record))
-            item.waiting != null -> {
-                val batch = app.database.outbox().byId(item.waiting)?.batch ?: return@inOrder
-                actions.cancel(batch)
+            item.waiting != null && item.mailId != null -> {
+                actions.wakeWaiting(item.waiting, item.mailId)
                 messages.say("Zurückgeholt")
             }
         }

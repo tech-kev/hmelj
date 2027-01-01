@@ -93,11 +93,14 @@ class ServerClient private constructor(val base: HttpUrl, cookies: CookieJar, pr
         .followRedirects(false)
         .build()
 
-    /** [path] ohne führenden Schrägstrich, zum Beispiel `api/accounts`. */
-    suspend fun <T> get(path: String, type: KSerializer<T>): ServerResult<T> = call(request(path).build()) { decode(it, type) }
+    /**
+     * [path] ohne führenden Schrägstrich, zum Beispiel `api/accounts`.
+     * @param telling Ob ein Ausbleiben der Antwort heißt, dass der Server weg ist. Sonst klärt das der Aufrufer.
+     */
+    suspend fun <T> get(path: String, type: KSerializer<T>, telling: Boolean = !exact): ServerResult<T> = call(request(path).build(), telling = telling) { decode(it, type) }
 
-    suspend fun <T, B> post(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>): ServerResult<T> =
-        call(request(path).post(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
+    suspend fun <T, B> post(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>, telling: Boolean = !exact): ServerResult<T> =
+        call(request(path).post(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build(), telling = telling) { decode(it, type) }
 
     suspend fun <T, B> put(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>): ServerResult<T> =
         call(request(path).put(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
@@ -220,7 +223,8 @@ class ServerClient private constructor(val base: HttpUrl, cookies: CookieJar, pr
 
     private fun <T> decode(response: Response, type: KSerializer<T>): T = ServerJson.decodeFromString(type, response.body.string())
 
-    private suspend fun <T> call(request: Request, over: OkHttpClient = http, read: (Response) -> T): ServerResult<T> = exchange(over.newCall(request), read = read).also(onResult)
+    private suspend fun <T> call(request: Request, over: OkHttpClient = http, telling: Boolean = !exact, read: (Response) -> T): ServerResult<T> =
+        exchange(over.newCall(request), read = read).also { if (telling || it != ServerResult.Offline) onResult(it) }
 
     private suspend fun <T> exchange(call: Call, ended: Boolean = false, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
         try {

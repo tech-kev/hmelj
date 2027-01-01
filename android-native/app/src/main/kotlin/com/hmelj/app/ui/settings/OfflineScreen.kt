@@ -9,19 +9,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -63,7 +57,7 @@ import kotlinx.coroutines.launch
 fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val status by remember { app.offline.observe() }.collectAsStateWithLifecycle(null)
+    val status by remember { app.offline.observe() }.collectAsStateWithLifecycle(app.offline.last)
     val choice by app.prefs.download.collectAsStateWithLifecycle()
     val speed by app.content.perSecond.collectAsStateWithLifecycle()
     val starts by app.prefs.startTimes.collectAsStateWithLifecycle()
@@ -71,7 +65,14 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
 
     val now = status
     SettingsPage(app, "Offline und Speicher", onBack) {
-        if (now == null) return@SettingsPage
+        if (now == null) {
+            return@SettingsPage Row(
+                Modifier.padding(horizontal = 20.dp, vertical = 16.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text("Zählt, was auf dem Handy liegt", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            }
+        }
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text(
                 if (now.total == 1) "${now.stored} von 1 Mail ist auf dem Handy" else "${number(now.stored)} von ${number(now.total)} Mails sind auf dem Handy", Modifier.padding(top = 8.dp, bottom = 16.dp),

@@ -31,6 +31,7 @@ sealed interface SignInResult {
 enum class SignInError(val text: String) {
     WRONG_PASSWORD("Benutzername oder Passwort stimmt nicht."),
     WRONG_CODE("Der Code passt nicht. Nimm den nächsten."),
+    START_OVER("Der Code hat nicht gepasst. Gib noch einmal dein Passwort ein."),
     LOCKED("Zu viele Versuche. Warte ein paar Minuten."),
     NOT_ALLOWED("Mit diesem Konto geht die Anmeldung hier nicht."),
     OFFLINE("Der Server antwortet gerade nicht. Versuch es gleich noch einmal."),
@@ -40,8 +41,21 @@ enum class SignInError(val text: String) {
     NO_BROWSER("Für SSO brauchst du einen Browser auf dem Handy."),
 }
 
-/** Anmeldung bis zum Code. Das Passwort bleibt im Speicher: Der Server verbraucht das Ticket mit jedem falschen Code. */
-class CodeAttempt(val base: HttpUrl, val username: String, internal val password: String, internal val ticket: String, internal val cookies: SessionCookies)
+/**
+ * Anmeldung bis zum Code. Das Passwort bleibt im Speicher: Der Server verbraucht das Ticket mit
+ * jedem falschen Code. Beendet Android die App, während der Nutzer den Code holt, bleibt nur
+ * [saved]. Für einen Versuch reicht das.
+ */
+class CodeAttempt(val base: HttpUrl, val username: String, internal val password: String?, internal val ticket: String, internal val cookies: SessionCookies) {
+    fun saved(): ArrayList<String> = arrayListOf(base.toString(), username, ticket).apply { addAll(cookies.all()) }
+
+    companion object {
+        fun restored(saved: List<String>): CodeAttempt? {
+            val base = saved.firstOrNull()?.toHttpUrlOrNull()?.takeIf { saved.size >= 3 } ?: return null
+            return CodeAttempt(base, saved[1], null, saved[2], SessionCookies(base, saved.drop(3)))
+        }
+    }
+}
 
 /** Die Wege zu einer Sitzung. Speichert nichts, das macht der Aufrufer mit dem Ergebnis. */
 class SignIn(private val connect: (HttpUrl, SessionCookies) -> ServerClient = { base, cookies -> ServerClient(base, cookies) }) {
@@ -69,7 +83,7 @@ class SignIn(private val connect: (HttpUrl, SessionCookies) -> ServerClient = { 
         return finish(base, cookies)
     }
 
-    /** Ein falscher Code liefert mit dem Fehler gleich einen neuen Versuch, sofern der Server mitmacht. */
+    /** Ein falscher Code liefert mit dem Fehler gleich einen neuen Versuch, sofern der Server mitmacht und das Passwort noch da ist. */
     suspend fun withCode(attempt: CodeAttempt, code: String): Pair<SignInResult, CodeAttempt> {
         val client = connect(attempt.base, attempt.cookies)
         val failure = when (val result = client.post("api/login/totp", CodeRequest(attempt.ticket, code), CodeRequest.serializer(), LoginAnswer.serializer())) {
@@ -77,7 +91,7 @@ class SignIn(private val connect: (HttpUrl, SessionCookies) -> ServerClient = { 
             is ServerResult.Failure -> SignInResult.Failed(errorOf(result, SignInError.WRONG_CODE))
         }
         if (failure.reason != SignInError.WRONG_CODE) return failure to attempt
-        val next = withPassword(attempt.base, attempt.username, attempt.password)
+        val next = withPassword(attempt.base, attempt.username, attempt.password ?: return SignInResult.Failed(SignInError.START_OVER) to attempt)
         return failure to ((next as? SignInResult.CodeNeeded)?.attempt ?: attempt)
     }
 

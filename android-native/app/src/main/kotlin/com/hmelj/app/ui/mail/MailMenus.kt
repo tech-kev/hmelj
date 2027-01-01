@@ -132,7 +132,7 @@ fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, a
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onReply).padding(start = 12.dp),
+                Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onReply).padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Bei großer Schrift braucht das Wort den Platz allein, sonst bricht es mittendrin um.

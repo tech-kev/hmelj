@@ -18,6 +18,8 @@ data class OutboxEntry(
     val failed: Boolean,
     /** Siehe OutboxError, nur bei [failed]. */
     val error: String?,
+    /** Sie wartet, weil der Server gerade an ihr mehrmals gescheitert ist. */
+    val stuck: Boolean,
     val running: Boolean,
     val count: Int,
     val subject: String,
@@ -26,6 +28,8 @@ data class OutboxEntry(
     val wakeAt: Long?,
     /** Eine Serveraufgabe meldet, wie weit sie ist. */
     val progress: Pair<Int, Int>?,
+    /** Bei [failed]: wie viele Mails derselben Aktion erledigt sind. */
+    val succeeded: Int,
     val mailIds: List<Long>,
     /** Wo die erste Mail jetzt wieder liegt, nur bei [failed]. */
     val home: String?,
@@ -41,7 +45,12 @@ fun outboxEntries(db: HmeljDatabase): Flow<List<OutboxEntry>> = combine(db.outbo
         .map { (key, group) -> entry(db, key.first, key.second, group, known) }.sortedByDescending { it.failed }
 }.distinctUntilChanged()
 
-private suspend fun entry(db: HmeljDatabase, batch: String, failed: Boolean, group: List<OutboxEntity>, known: Map<Long, OutboxSummary>): OutboxEntry {
+/** Ein, zwei Aussetzer kommen vor, etwa während der Server neu startet. */
+private const val STUCK_AFTER = 3
+
+private suspend fun entry(db: HmeljDatabase, batch: String, failed: Boolean, whole: List<OutboxEntity>, known: Map<Long, OutboxSummary>): OutboxEntry {
+    // Beiwerk nennt dieselben Mails noch einmal.
+    val group = whole.filterNot { ActionPayload.of(it.payload).aside }.ifEmpty { whole }
     val payloads = group.map { ActionPayload.of(it.payload) }
     val first = payloads.first()
     val summary = group.firstNotNullOfOrNull { known[it.id] }
@@ -54,13 +63,15 @@ private suspend fun entry(db: HmeljDatabase, batch: String, failed: Boolean, gro
         undo = first.of != null,
         failed = failed,
         error = group.firstNotNullOfOrNull { it.error }.takeIf { failed },
-        running = group.any { it.state == OutboxState.RUNNING },
+        stuck = !failed && payloads.any { it.stumbles >= STUCK_AFTER },
+        running = whole.any { it.state == OutboxState.RUNNING },
         count = group.sumOf { known[it.id]?.count ?: 0 }.coerceAtLeast(1),
         subject = summary?.subject ?: first.subject,
         sender = summary?.sender.orEmpty(),
         targetName = first.targetName,
         wakeAt = first.wakeAt,
         progress = if (jobs.isEmpty() || failed) null else jobs.sumOf { it.done } to jobs.sumOf { it.total },
+        succeeded = if (failed) jobs.sumOf { it.done } else 0,
         mailIds = mailIds,
         home = mailIds.firstOrNull()?.let { db.mails().folderNameOf(it) },
     )

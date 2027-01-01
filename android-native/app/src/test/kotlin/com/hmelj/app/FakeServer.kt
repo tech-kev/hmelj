@@ -84,6 +84,12 @@ class FakeServer : Dispatcher() {
     /** Was statt der Antwort Nummer n geschieht. Die Anfrage kam an, die App erfährt nur nichts davon. */
     var fault: (request: Int) -> MockResponse? = { null }
 
+    /** Was statt jeder Ausführung als Antwort kommt, etwa von einem Filter davor. */
+    var stumbles: (RecordedRequest) -> MockResponse? = { null }
+
+    /** Anfragen an diese Adressen kommen gar nicht erst an. */
+    var unreachable: (path: String) -> Boolean = { false }
+
     fun folder(path: String, rows: String = "complete", specialUse: String? = null) {
         folders[path] = Folder(rows, specialUse, folders.size)
         log += Entry.Changed(path)
@@ -147,7 +153,8 @@ class FakeServer : Dispatcher() {
 
     // Aktionen aus dem Ausgang, wie server/appActions.js
 
-    private data class Spot(val folder: String, val uid: Int)
+    /** Mit der Nummerierung von damals: Eine wiederholte Antwort nennt sie, auch wenn der Ordner inzwischen neu zählt. */
+    private data class Spot(val folder: String, val uid: Int, val moved: Boolean = false, val uidv: Int? = null)
 
     private class Entry2(val before: Row?, val from: Spot, var now: Spot?, var status: String, val reason: String? = null, var snoozeId: String? = null, val undo: (() -> Unit)? = null)
 
@@ -170,6 +177,24 @@ class FakeServer : Dispatcher() {
     /** Lehnt jede neue Aktion so ab: Status und Code. */
     var refuse: Pair<Int, String?>? = null
 
+    /** Was Löschen außerhalb des Papierkorbs bedeutet: die Einstellung des Kontoeigentümers, trash oder expunge. */
+    var deleteBehavior = "trash"
+
+    /** Was ein Auftrag endgültig gelöscht hat. Niemand bekommt es zurück. */
+    val purged: MutableList<Row> = Collections.synchronizedList(ArrayList())
+
+    private fun purge(folder: String, uid: Int) {
+        purged += mails.getValue(folder to uid)
+        remove(folder, uid)
+        changed(folder)
+    }
+
+    /** So lange hängt der Mailserver eines Kontos an jeder Aktion. */
+    val hangs = HashMap<String, Long>()
+
+    /** Mails, an denen eine Serveraufgabe scheitert. */
+    var jobFails: (Row) -> Boolean = { false }
+
     /** Ordner, in die der Mailserver nichts aufnimmt. */
     val readOnly = HashSet<String>()
 
@@ -184,15 +209,20 @@ class FakeServer : Dispatcher() {
         changed(to)
     }
 
+    private fun spot(folder: String, uid: Int, moved: Boolean = false) = Spot(folder, uid, moved, folders[folder]?.uidv)
+
+    /** Was heute unter dieser Adresse liegt, oder nichts, wenn der Ordner seither neu nummeriert ist. */
+    private fun rowAt(spot: Spot) = mails[spot.folder to spot.uid]?.takeIf { spot.uidv == folders[spot.folder]?.uidv }
+
     private fun find(mail: JsonObject): Spot? {
         val folder = mail["folder"]!!.jsonPrimitive.content
         val uid = mail["uid"]!!.jsonPrimitive.content.toLong().toInt()
         val messageId = mail["messageId"]?.jsonPrimitive?.contentOrNull
         val uidv = mail["uidv"]?.jsonPrimitive?.contentOrNull
         val here = mails[folder to uid]?.takeIf { (uidv == null || uidv == "${folders[folder]?.uidv}") && (messageId == null || it.messageId == messageId) }
-        if (here != null) return Spot(folder, uid)
+        if (here != null) return spot(folder, uid)
         if (messageId == null) return null
-        return mails.values.filter { it.messageId == messageId && it.folder != "Trash" }.singleOrNull()?.let { Spot(it.folder, it.uid) }
+        return mails.values.singleOrNull { it.messageId == messageId }?.let { spot(it.folder, it.uid, moved = it.folder != folder) }
     }
 
     private fun actions(body: JsonObject, account: String?): MockResponse {
@@ -237,15 +267,17 @@ class FakeServer : Dispatcher() {
             if (kind == "resnooze") {
                 val before = record.wakeAt
                 record.wakeAt = body["wakeAt"]!!.jsonPrimitive.content.toLong()
-                return Entry2(null, Spot("", 0), Spot(record.folder, record.uid), "done", undo = { record.wakeAt = before })
+                return Entry2(null, Spot("", 0), spot(record.folder, record.uid), "done", undo = { record.wakeAt = before })
             }
             snoozed -= record
             val row = mails.getValue(record.folder to record.uid)
-            val at = Spot(record.from, moveTo(record.folder, record.uid, record.from))
-            return Entry2(row, Spot(record.folder, record.uid), at, "done", undo = { snoozed += record })
+            val at = spot(record.from, moveTo(record.folder, record.uid, record.from))
+            return Entry2(row, spot(record.folder, record.uid), at, "done", undo = { snoozed += record })
         }
         val at = find(mail) ?: return Entry2(null, Spot("", 0), null, "gone")
         val row = mails.getValue(at.folder to at.uid)
+        // Inzwischen auf einem anderen Gerät gelöscht: Das gilt.
+        if (kind != "delete" && at.moved && at.folder == "Trash") return Entry2(null, at, at, "gone")
         fun to(target: String, after: (Int) -> Unit = {}, id: String? = null, undo: (() -> Unit)? = null): Entry2 {
             if (target !in folders) return Entry2(row, at, at, "failed", "folder-gone")
             if (target in readOnly) return Entry2(row, at, at, "failed", "refused")
@@ -253,7 +285,7 @@ class FakeServer : Dispatcher() {
             val was = returned.remove(row.messageId)
             val uid = moveTo(at.folder, at.uid, target)
             after(uid)
-            return Entry2(row, at, Spot(target, uid), "done", snoozeId = id, undo = { undo?.invoke(); if (was != null) returned[row.messageId!!] = "r${++counter}" to was.second })
+            return Entry2(row, at, spot(target, uid), "done", snoozeId = id, undo = { undo?.invoke(); if (was != null) returned[row.messageId!!] = "r${++counter}" to was.second })
         }
         return when (kind) {
             "flags" -> {
@@ -274,12 +306,14 @@ class FakeServer : Dispatcher() {
                 val box = body["box"]!!.jsonPrimitive.content
                 to(if (revert) "INBOX" else if (box == "junk") "Spam" else archiveFilter?.takeIf { it.first in row.subject }?.second ?: "Archive")
             }
-            "delete" -> if (at.folder == "Trash") {
-                if (mail["folder"]!!.jsonPrimitive.content != "Trash") return Entry2(null, at, at, "already")
-                remove(at.folder, at.uid)
-                changed(at.folder)
-                Entry2(null, at, null, "done")
-            } else to("Trash", after = { uid -> put(mails.getValue("Trash" to uid).copy(seen = true)) })
+            "delete" -> when {
+                at.folder == "Trash" && at.moved -> Entry2(null, at, at, "already")
+                at.folder != "Trash" && deleteBehavior == "trash" -> to("Trash", after = { uid -> put(mails.getValue("Trash" to uid).copy(seen = true)) })
+                at.moved -> Entry2(null, at, at, "failed", "moved")
+                // Nur genau die Mail unter der genannten Adresse.
+                mail["uid"]!!.jsonPrimitive.content != "${at.uid}" -> Entry2(null, at, null, "gone")
+                else -> Entry2(null, at, null, "done").also { purge(at.folder, at.uid) }
+            }
             "snooze" -> {
                 if ("Snoozed" !in folders) folder("Snoozed")
                 val id = "s${++counter}"
@@ -292,15 +326,15 @@ class FakeServer : Dispatcher() {
     private fun takeBack(entry: Entry2): Entry2 {
         if (entry.status != "done") return Entry2(null, entry.from, null, "gone")
         val before = entry.before ?: return Entry2(null, entry.from, entry.now, "done").also { entry.undo?.invoke() }
-        val now = entry.now?.let { at -> mails[at.folder to at.uid]?.takeIf { it.messageId == before.messageId }?.let { at } }
-            ?: mails.values.filter { it.messageId == before.messageId }.singleOrNull()?.let { Spot(it.folder, it.uid) } ?: return Entry2(null, entry.from, null, "gone")
+        val now = entry.now?.let { at -> rowAt(at)?.takeIf { it.messageId == before.messageId }?.let { at } }
+            ?: mails.values.filter { it.messageId != null && it.messageId == before.messageId }.singleOrNull()?.let { spot(it.folder, it.uid) } ?: return Entry2(null, entry.from, null, "gone")
         val after = entry.now
         // Inzwischen hat jemand sie woanders hingelegt: Das gilt.
         if (after != null && now.folder != after.folder) return Entry2(null, now, now, "failed", "moved")
         entry.undo?.invoke()
         val uid = if (now.folder == before.folder) now.uid else moveTo(now.folder, now.uid, before.folder)
         if (mails.getValue(before.folder to uid).seen != before.seen || entry.from == after) put(mails.getValue(before.folder to uid).copy(seen = before.seen, flagged = before.flagged)).also { changed(before.folder) }
-        return Entry2(before, now, Spot(before.folder, uid), "done")
+        return Entry2(before, now, spot(before.folder, uid), "done")
     }
 
     private fun answerOf(id: String, kind: String, entries: List<Entry2>, cancelled: Boolean) = json(buildJsonObject {
@@ -312,7 +346,7 @@ class FakeServer : Dispatcher() {
                 entry.reason?.let { put("reason", it) }
                 entry.snoozeId?.let { put("snoozeId", it) }
                 val now = entry.now
-                if (now == null) put("now", null as String?) else put("now", buildJsonObject { put("folder", now.folder); put("uid", now.uid); put("uidv", "${folders[now.folder]?.uidv}") })
+                if (now == null) put("now", null as String?) else put("now", buildJsonObject { put("folder", now.folder); put("uid", now.uid); put("uidv", "${now.uidv}") })
             }
         }))
     })
@@ -326,7 +360,7 @@ class FakeServer : Dispatcher() {
 
     // Serveraufgaben: fertig beim zweiten Nachsehen
 
-    private class Job(val id: String, val account: String, val total: Int, val kind: String, val undo: List<Pair<Spot, String>>, var polls: Int = 0)
+    private class Job(val id: String, val account: String, val total: Int, val kind: String, val undo: List<Pair<Spot, String>>, val failed: Int = 0, var polls: Int = 0)
 
     private val jobs = ArrayList<Job>()
     val jobCount get() = jobs.size
@@ -334,32 +368,52 @@ class FakeServer : Dispatcher() {
     private fun jobs(request: RecordedRequest, path: String, account: String?): MockResponse {
         fun view(job: Job) = buildJsonObject {
             put("id", job.id); put("accountId", job.account); put("type", "mail"); put("total", job.total)
-            put("status", if (job.polls > 1) "done" else "running"); put("done", if (job.polls > 1) job.total else 0); put("failed", 0)
+            put("status", if (job.polls > 1) "done" else "running"); put("done", if (job.polls > 1) job.total - job.failed else 0); put("failed", if (job.polls > 1) job.failed else 0)
         }
         if (path == "/api/jobs" && request.method == "GET") return json(buildJsonObject { put("jobs", JsonArray(jobs.map(::view))) })
         if (path.endsWith("/undo")) {
             val job = jobs.first { it.id == path.split('/')[3] }
             if (job.polls < 2) return json(ServerJson.parseToJsonElement("{}"), 409)
-            job.undo.forEach { (at, home) -> moveTo(at.folder, at.uid, home) }
+            job.undo.forEach { (at, home) -> if (rowAt(at) != null) moveTo(at.folder, at.uid, home) }
             return json(view(Job("j${++counter}", job.account, job.undo.size, "undo", emptyList()).also { jobs += it }), 202)
         }
         if (path != "/api/jobs") return json(view(jobs.first { it.id == path.split('/')[3] }.also { if (!path.endsWith("/cancel")) it.polls++ }))
         val body = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject
-        val spots = body.getValue("groups").jsonArray.map { it.jsonObject }.flatMap { group -> group.getValue("uids").jsonArray.map { Spot(group["folder"]!!.jsonPrimitive.content, it.jsonPrimitive.int) } }
+        val groups = body.getValue("groups").jsonArray.map { it.jsonObject }
+        if (groups.any { group -> group["uidv"]?.jsonPrimitive?.contentOrNull.let { it != null && it != "${folders[group["folder"]!!.jsonPrimitive.content]?.uidv}" } }) return json(ServerJson.parseToJsonElement("""{"error":"renumbered"}"""), 409)
+        val spots = groups.flatMap { group -> group.getValue("uids").jsonArray.map { spot(group["folder"]!!.jsonPrimitive.content, it.jsonPrimitive.int) } }
         val op = body["op"]!!.jsonPrimitive.content
         val back = ArrayList<Pair<Spot, String>>()
+        var failed = 0
         for (at in spots) {
-            val row = mails.getValue(at.folder to at.uid)
+            // Unter der Nummer liegt nichts mehr: Dann gibt es auch nichts zu tun.
+            val row = mails[at.folder to at.uid] ?: continue
+            if (jobFails(row)) {
+                failed++
+                continue
+            }
+            // Nennt jemand den Papierkorb, löscht der Server dort endgültig.
+            if (op == "delete" && (at.folder == "Trash" || deleteBehavior != "trash")) {
+                purge(at.folder, at.uid)
+                continue
+            }
             if (op == "delete" && !row.seen) put(row.copy(seen = true))
             if (op == "flags") put(row.copy(seen = "Seen" in body["add"].toString())).also { changed(at.folder) }
-            else (if (op == "delete") "Trash" else body["target"]!!.jsonPrimitive.content).let { to -> back += Spot(to, moveTo(at.folder, at.uid, to)) to at.folder }
+            else (if (op == "delete") "Trash" else body["target"]!!.jsonPrimitive.content).let { to -> back += spot(to, moveTo(at.folder, at.uid, to)) to at.folder }
         }
-        return json(view(Job("j${++counter}", account!!, spots.size, op, back).also { jobs += it }), 202)
+        return json(view(Job("j${++counter}", account!!, spots.size, op, back, failed).also { jobs += it }), 202)
     }
 
-    override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this) {
+    override fun dispatch(request: RecordedRequest): MockResponse {
+        if (request.url.encodedPath == "/api/actions") hangs[request.url.queryParameter("account")]?.let(Thread::sleep)
+        return inTurn(request)
+    }
+
+    private fun inTurn(request: RecordedRequest): MockResponse = synchronized(this) {
         val path = request.url.encodedPath
         requests += path + "?" + request.url.encodedQuery.orEmpty()
+        if (unreachable(path)) return HANG_UP
+        stumbles(request)?.let { return it }
         val answer = extra(request) ?: answer(path, request)
         return fault(requests.size) ?: answer
     }

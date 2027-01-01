@@ -14,8 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +48,8 @@ import com.hmelj.app.ui.theme.tabular
 fun FindInMail(row: MailRow, page: MailPage, onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val body by remember(row.id) { page.app.mails.body(row.id) }.collectAsLoaded()
-    var text by rememberSaveable { mutableStateOf("") }
+    val field = rememberTextFieldState()
+    val text = field.text.toString()
     var web by remember { mutableStateOf<MailWebView?>(null) }
     /** Der wievielte von wie vielen. */
     var hits by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -72,9 +73,9 @@ fun FindInMail(row: MailRow, page: MailPage, onClose: () -> Unit) {
             Box(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                 if (text.isEmpty()) Text("In der Mail suchen", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
                 BasicTextField(
-                    text, { text = it }, Modifier.focusRequester(focus).semantics { contentDescription = "In der Mail suchen" }, singleLine = true,
+                    field, Modifier.focusRequester(focus).semantics { contentDescription = "In der Mail suchen" }, lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { web?.findNext(true) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onKeyboardAction = { web?.findNext(true) },
                 )
             }
             hits?.let { (active, count) ->

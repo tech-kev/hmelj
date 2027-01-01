@@ -32,7 +32,6 @@ import com.hmelj.app.data.net.ListPage
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.net.ServerResult
-import com.hmelj.app.data.net.SessionInfo
 import com.hmelj.app.data.net.encodePath
 import com.hmelj.app.data.storage.DraftFiles
 import java.io.File
@@ -92,11 +91,16 @@ class MailSender(
     /** Nicht einmal die Wartezeit ließ sich festhalten. Der Ausgang versucht es dann selbst in wachsenden Abständen. */
     private var unsaved = false
 
+    /** Eine einzige Reihe über alle Konten. Auch ohne Arbeit: Nach dem Start ist nachzusehen, was liegen blieb. */
+    override suspend fun lanes() = listOf("")
+    override suspend fun nextIn(lane: String) = nextIn()
+    override suspend fun drain(lane: String) = drain()
+
     /** Wann wieder etwas an der Reihe ist, in Millisekunden. */
-    override suspend fun nextIn(): Long? = dao.nextDue(after = lastRun)?.let { (it - now()).coerceAtLeast(0) }
+    suspend fun nextIn(): Long? = dao.nextDue(after = lastRun)?.let { (it - now()).coerceAtLeast(0) }
 
     /** Ein Durchgang durch alles, was ansteht. */
-    override suspend fun drain(): DrainResult = running.withLock {
+    suspend fun drain(): DrainResult = running.withLock {
         lastRun = now()
         dao.requeueInterrupted()
         val touched = HashSet<String>()
@@ -165,7 +169,7 @@ class MailSender(
         } catch (e: Halt) {
             throw e
         } catch (_: NoAnswer) {
-            if (!reachable(client)) throw Halt(Drained.OFFLINE)
+            silenceOf(client)?.let { throw Halt(it) }
             Trouble(DraftError.NO_ANSWER)
         } catch (e: Refused) {
             e.trouble
@@ -185,9 +189,6 @@ class MailSender(
     }
 
     private suspend fun alone(client: ServerClient, draft: DraftEntity, work: suspend () -> Unit) = alone(client, { rest(draft, it) }, work)
-
-    /** Lag es an dieser einen Mail oder an der Verbindung? Das zeigt eine kleine Anfrage, die immer geht. */
-    private suspend fun reachable(client: ServerClient) = client.get("api/session", SessionInfo.serializer()).let { it is ServerResult.Success && it.value.loggedIn != null || it is ServerResult.Rejected }
 
     /** [draft], wie sie vor dem Versuch war. */
     private suspend fun rest(draft: DraftEntity, trouble: Trouble) {

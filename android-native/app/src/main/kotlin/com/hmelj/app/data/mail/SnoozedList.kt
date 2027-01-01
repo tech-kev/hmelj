@@ -30,7 +30,7 @@ data class SnoozedItem(
 
 /** Alles Zurückgestellte aller Konten, das Nächste zuerst. */
 fun snoozedItems(db: HmeljDatabase): Flow<List<SnoozedItem>> = combine(
-    db.snoozed().observeAll(), db.outbox().observeOpen(), db.outbox().observeTargets(listOf(ActionKind.SNOOZE, ActionKind.UNDO)),
+    db.snoozed().observeAll(), db.outbox().observeOpen(), db.outbox().observeTargets(listOf(ActionKind.SNOOZE, ActionKind.RESNOOZE, ActionKind.WAKE, ActionKind.UNDO)),
 ) { records, actions, targets -> snoozedItems(db, records, actions.filter { it.state != OutboxState.FAILED }, targets.groupBy { it.outboxId }) }.distinctUntilChanged()
 
 private suspend fun snoozedItems(db: HmeljDatabase, records: List<SnoozedEntity>, actions: List<OutboxEntity>, targets: Map<Long, List<OutboxTargetEntity>>): List<SnoozedItem> {
@@ -44,9 +44,16 @@ private suspend fun snoozedItems(db: HmeljDatabase, records: List<SnoozedEntity>
     for (action in actions) {
         val payload = ActionPayload.of(action.payload)
         fun setTime(wakeAt: Long?) = payload.records.forEach { id -> items.computeIfPresent(id) { _, item -> item.copy(wakeAt = wakeAt ?: item.wakeAt, failed = false) } }
+        val about = targets[action.id].orEmpty().mapTo(HashSet()) { it.mailId }
         when (action.kind) {
-            ActionKind.WAKE -> payload.records.forEach(items::remove)
-            ActionKind.RESNOOZE -> setTime(payload.wakeAt)
+            ActionKind.WAKE -> {
+                payload.records.forEach(items::remove)
+                items.values.removeAll { it.mailId in about }
+            }
+            ActionKind.RESNOOZE -> {
+                setTime(payload.wakeAt)
+                items.replaceAll { _, item -> if (item.mailId in about) item.copy(wakeAt = payload.wakeAt ?: item.wakeAt) else item }
+            }
             ActionKind.SNOOZE -> {
                 val mails = targets[action.id].orEmpty()
                 val known = mails.map { it.mailId }.chunked(500).flatMap { db.mails().byIds(it) }
@@ -60,10 +67,7 @@ private suspend fun snoozedItems(db: HmeljDatabase, records: List<SnoozedEntity>
                 ActionKind.WAKE -> records.filter { it.id in payload.records }.forEach { record ->
                     items[record.id] = SnoozedItem(record.id, record.accountId, null, record.fromName.ifBlank { record.fromAddress }, record.fromAddress, record.subject, record.wakeAt, record, null)
                 }
-                ActionKind.SNOOZE -> {
-                    val back = targets[action.id].orEmpty().mapTo(HashSet()) { it.mailId }
-                    items.values.removeAll { it.mailId in back }
-                }
+                ActionKind.SNOOZE -> items.values.removeAll { it.mailId in about }
             }
         }
     }

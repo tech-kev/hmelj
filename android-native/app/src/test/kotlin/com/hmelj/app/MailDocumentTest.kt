@@ -39,13 +39,32 @@ class MailDocumentTest {
         assertTrue("img-src data: ${MailDocument.INLINE_BASE};" in build("x"))
         assertTrue("img-src data: https: http:;" in build("x", ImagePermission.ALL))
         val marked = "<img src=\"hmelj-remote:https://a.example/b.png?a=1&amp;b=2\"><p style=\"background:url(&quot;hmelj-remote:https://a.example/c&quot;)\">x</p>"
-        // Kein Zeichen für ein kaputtes Bild, ein Alternativtext bleibt.
+        // Kein Zeichen für ein kaputtes Bild.
         assertTrue("<img alt=\"\">" in build(marked))
-        assertTrue("<img alt=\"Logo\">" in build("<img alt=Logo src=\"hmelj-remote:https://a.example/b.png\">"))
         assertEquals(2, MailDocument.blocked(marked, ImagePermission.NONE))
         assertFalse(MailDocument.REMOTE in build(marked, ImagePermission.ALL))
         assertEquals(0, MailDocument.blocked(marked, ImagePermission.ALL))
         assertTrue("src=\"${MailDocument.INLINE_BASE}logo@a\"" in build("<img src='cid:logo@a'>"))
+    }
+
+    @Test
+    fun `Statt eines gesperrten Bildes steht sein Alternativtext, mit Erlaubnis das Bild`() {
+        fun image(attributes: String) = "<a href=\"https://a.example\"><img $attributes src=\"hmelj-remote:https://a.example/b.png\"></a>"
+        fun body(html: String, images: ImagePermission = ImagePermission.NONE) = build(html, images).substringAfter("<body>")
+        val title = image("class=breit alt=\"Titel &lt;script&gt;a()&lt;/script&gt; &amp;amp; mehr\"")
+        assertTrue("<a href=\"https://a.example\"><span class=\"breit hmelj-alt\">Titel &lt;script&gt;a()&lt;/script&gt; &amp;amp; mehr</span></a>" in body(title))
+        assertFalse("<img" in body(title))
+        for (allowed in listOf(ImagePermission.ALL, ImagePermission(all = false, listOf("a.example")))) {
+            assertTrue("src=\"https://a.example/b.png\"" in body(title, allowed))
+            assertFalse("hmelj-alt" in body(title, allowed))
+        }
+        // Nur für Maschinen gedacht: bleibt unsichtbar.
+        for (hidden in listOf("alt=\" \"", "alt=Zählbild width=1 height=1", "alt=Zählbild style=\"display:none\"", "alt=Zählbild hidden")) {
+            assertFalse(hidden, "hmelj-alt" in body(image(hidden)))
+            assertTrue(hidden, "alt=\"\"" in body(image(hidden)))
+        }
+        // Eingebettete und fehlende Bilder betrifft das nicht.
+        assertTrue("<img" in body("<img alt=Logo src=\"cid:logo@a\">"))
     }
 
     @Test
@@ -129,5 +148,17 @@ class MailDocumentTest {
         assertTrue(start.lastIndexOf('>') > start.lastIndexOf('<'))
         assertEquals("kurz", MailDocument.beginning("kurz"))
         assertEquals("a", MailDocument.beginning("a<style>nie zu"))
+    }
+
+    @Test
+    fun `Bilder behalten die Form, die der Absender nennt`() {
+        fun image(attributes: String) = Regex("<img[^>]*>").find(build("<img $attributes>").substringAfter("<body>"))!!.value
+        // Ein gestrecktes Abstandsbild, auch wenn das Bild selbst quadratisch ist.
+        assertTrue("aspect-ratio:600/4!important" in image("width=600 height=4"))
+        assertTrue("HEIGHT:20.5px;aspect-ratio:300/20.5!important" in image("style=\"color:red; width: 300px; HEIGHT:20.5px;\""))
+        // Nur die Höhe: Sie gilt, und das Bild wird darin nicht gezerrt.
+        assertTrue("height:20px!important;object-fit:contain" in image("height=20"))
+        assertTrue("height:4px!important" in image("width=100% height=4"))
+        for (free in listOf("width=600", "width=600 height=400 style=\"width:100%;height:auto\"", "height=50%", "width=0 height=auto")) assertFalse(free, "!important" in image(free))
     }
 }

@@ -161,6 +161,13 @@ fun MailRowView(
                         Text(dates.returned(row.returnedAt), style = type.labelSmall.tabular(), fontWeight = FontWeight.SemiBold, color = colors.onTertiaryContainer)
                     }
                     Text(shown(hit?.snippet ?: row.preview, false), Modifier.weight(1f), style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!timeBelow) {
+                        if (hit?.folder != null) FolderName(hit.folder, Modifier.widthIn(max = 120.dp))
+                        if (account != null) AccountDot(account)
+                    }
+                }
+                // Bei großer Schrift bliebe von beidem nur der Anfang.
+                if (timeBelow) {
                     if (hit?.folder != null) FolderName(hit.folder)
                     if (account != null) AccountDot(account)
                 }
@@ -184,8 +191,8 @@ private fun marked(text: String, places: List<IntRange>, style: SpanStyle): Anno
     }
 
 @Composable
-private fun FolderName(name: String) {
-    Row(Modifier.widthIn(max = 120.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun FolderName(name: String, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_folder), contentDescription = null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

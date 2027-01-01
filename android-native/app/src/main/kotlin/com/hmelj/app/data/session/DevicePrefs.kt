@@ -185,7 +185,7 @@ class DevicePrefs(context: Context) {
         private const val ANNOUNCED_MAILS = "angesagte-mails"
         private const val HELD_DRAFTS = "offene-entwuerfe"
         private const val DOWNLOAD = "laden"
-        private const val STARTS = "starts"
+        private const val STARTS = "kaltstarts"
         private const val STARTS_KEPT = 10
     }
 }

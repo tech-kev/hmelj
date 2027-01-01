@@ -40,8 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
-import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.data.mail.Conversation
+import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.data.mail.MailDetails
 import com.hmelj.app.data.mail.MailRow
 import com.hmelj.app.data.mail.People
@@ -146,7 +146,7 @@ fun OpenMail(
     val outcome = loadMissing(app, row.id, missing = body != null && html == null)
 
     val hints = buildList {
-        if (blocked > 0) add(Hint(R.drawable.ic_image, if (blocked == 1) "1 Bild nicht geladen" else "$blocked Bilder nicht geladen", "Anzeigen", "Bilder anzeigen") { allImages = true })
+        if (blocked > 0) add(Hint(R.drawable.ic_image, if (blocked == 1) "1 Bild nicht geladen" else "$blocked Bilder nicht geladen", "Anzeigen", "Bilder anzeigen") { if (page.offline) page.say(NEEDS_CONNECTION) else allImages = true })
         if (known.newsletter && page.settings?.unsubscribeButton != false) add(Hint(R.drawable.ic_mail, "Newsletter", "Abbestellen", "Newsletter abbestellen") { if (page.offline) page.say(NEEDS_CONNECTION) else leaving = true })
         if (known.wantsReceipt && !page.people.isMe(row.fromAddress)) {
             add(Hint(R.drawable.ic_receipt, "Der Absender möchte eine Lesebestätigung", "Senden", "Lesebestätigung senden") { sendReceipt(row.id, page) })

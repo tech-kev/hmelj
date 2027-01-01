@@ -5,6 +5,7 @@ import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.data.mail.ImagePermission
@@ -50,7 +52,7 @@ fun MailBody(
 ) {
     if (view.original) {
         HmeljTheme(dark = false) {
-            Body(html, images, modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerLow), view, inlineImage, onLink, onView)
+            Body(html, images, modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(12.dp), view, inlineImage, onLink, onView)
         }
     } else {
         Body(html, images, modifier, view, inlineImage, onLink, onView)

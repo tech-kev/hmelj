@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -48,10 +49,11 @@ import com.hmelj.app.data.session.AppLock
  * weiter. Wo der Nutzer war, bleibt gemerkt.
  */
 @Composable
-fun Lockable(lock: AppLock, content: @Composable () -> Unit) {
+fun Lockable(lock: AppLock, onLocked: () -> Unit = {}, content: @Composable () -> Unit) {
     // Ohne Rücksicht auf den Lebenslauf: Beim Zurückkommen darf kein einziges Bild den Inhalt zeigen.
     val locked by lock.locked.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val kept = rememberSaveableStateHolder()
+    if (locked) LaunchedEffect(Unit) { onLocked() }
     if (locked) LockScreen(lock) else kept.SaveableStateProvider("app", content)
 }
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,11 +14,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -95,10 +100,20 @@ private fun AskFirst(question: Question, onYes: () -> Unit, onNo: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onNo,
+        // Sonst wird er bei kurzem Text so schmal, dass die Knöpfe untereinander rutschen.
+        modifier = Modifier.widthIn(min = 336.dp),
         title = { Text(question.title, style = MaterialTheme.typography.titleLarge) },
         text = question.text?.let { { Text(it, style = MaterialTheme.typography.bodyLarge) } },
         confirmButton = {
-            TextButton(onClick = onYes) { Text(question.button, style = MaterialTheme.typography.labelLarge, color = if (question.dangerous) colors.error else colors.onPrimaryContainer) }
+            // Was nicht zurückkommt, sieht anders aus als der Weg in den Papierkorb.
+            if (question.forGood.isNotEmpty()) {
+                Button(
+                    onYes, Modifier.heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError), contentPadding = PaddingValues(horizontal = 16.dp),
+                ) { Text(question.button, style = MaterialTheme.typography.labelLarge) }
+            } else {
+                TextButton(onClick = onYes) { Text(question.button, style = MaterialTheme.typography.labelLarge, color = if (question.dangerous) colors.error else colors.onPrimaryContainer) }
+            }
         },
         dismissButton = { TextButton(onClick = onNo) { Text("Abbrechen", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) } },
         containerColor = colors.surfaceContainerLow,
@@ -230,14 +245,15 @@ private fun MoveSheet(app: HmeljApplication, sheet: SortSheet.Move, onClose: () 
     val colors = MaterialTheme.colorScheme
     val all by remember { app.mails.folders() }.collectAsStateWithLifecycle(emptyList())
     val recent by app.prefs.recentTargets.collectAsStateWithLifecycle()
-    var search by rememberSaveable { mutableStateOf("") }
+    val field = rememberTextFieldState()
+    val search = field.text.toString()
     val folders = remember(all, sheet) { all.filter { it.accountId == sheet.accountId && !it.system && canReceive(it) && it.id !in sheet.view.folders } }
     val byPath = remember(all, sheet) { all.filter { it.accountId == sheet.accountId }.associateBy { it.path } }
     Sheet(onClose) { leave ->
         Column(Modifier.fillMaxHeight().imePadding().navigationBarsPadding()) {
             SheetTitle(if (sheet.rows.size == 1) "Verschieben nach" else "${sheet.rows.size} Mails verschieben nach", null)
-            FolderSearchField(search, { search = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            val choose: (FolderEntity) -> Unit = { folder -> leave { app.sorter.perform(Wish(Doing.MOVE, sheet.rows, sheet.view, target = folder.id)) } }
+            FolderSearchField(field, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            val choose: (FolderEntity) -> Unit = { folder -> leave { app.sorter.perform(Wish(Doing.MOVE, sheet.rows, sheet.view, target = folder.id, replaces = sheet.replaces)) } }
             LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
                 if (search.isBlank()) {
                     val latest = recent.mapNotNull { id -> folders.firstOrNull { it.id == id } }.take(RECENT)
