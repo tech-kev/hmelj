@@ -6,6 +6,7 @@ Kotlin, Jetpack Compose, Room. Löst später die WebView-App unter `Android/` ab
 
 | Ordner unter `app/src/main/kotlin/com/hmelj/app` | Aufgabe |
 |---|---|
+| `data/actions` | Was der Nutzer mit Mails tut: eintragen, zurücknehmen, Postausgang |
 | `data/db` | Datenmodell, Abfragen, Volltextsuche |
 | `data/mail` | Zugang der Oberfläche zu den Mails. Kennt nur die Datenbank |
 | `data/net` | Verbindung zum Server. Nur Anmeldung und Abgleich benutzen sie |
@@ -24,11 +25,19 @@ Der Vertrag mit dem Server steht in `docs/` und `server/appSync.js` im Hauptordn
 | `PushReceiver` | nach Neustart und Update, alle 15 Minuten | startet den Dienst und prüft, ob die Verbindung noch lebt |
 | `PushWorker` | alle 15 Minuten | holt Meldungen ab, falls Android den Dienst nicht laufen lässt |
 | `SyncWorker` | alle 30 Minuten | gleicht alle Konten ab, lädt neue Texte, räumt auf |
+| `Outbox` | sofort nach jeder Aktion, solange der Prozess lebt | schickt den Ausgang an `POST /api/actions` |
+| `OutboxWorker` | sobald es Netz gibt, auch bei beendeter App | schickt, was noch wartet |
 | `DownloadJobService` | nach Zustimmung, im WLAN | lädt alle Texte und die Anhänge der letzten 30 Tage |
+
+## Aktionen und Ausgang
+
+`mail` und `mail_address` enthalten nur, was der Server sagt. Was der Nutzer tut, steht als Zeile in `outbox` und wirkt über `overlay` und `overlay_place` sofort in der Anzeige. Jede Aktion hat eine eigene Kennung und wird mit ihr wiederholt, bis der Server antwortet, deshalb geschieht nichts doppelt. Der Abgleich fasst offene Aktionen nicht an. Zurückgenommen wird, was noch nie unterwegs war, durch Entfernen, sonst durch eine eigene Aktion. `OutboxTest` prüft zufällige Folgen gegen den nachgestellten Server, gründlicher mit `HMELJ_ROUNDS=300`.
+
+Lehnt der Mailserver eine Anmeldung ab, ruht nur dieses Konto (`LoginPauses`).
 
 ## Benachrichtigungen
 
-Ohne Google-Dienste. Eine Meldung löst zuerst den Abgleich und das Laden der Mail aus, danach zeichnet `Notifier` sie aus der Datenbank. Ob ein Ordner stumm ist oder Ruhezeit gilt, entscheidet der Server und schickt dann nichts. Nach jedem Abgleich verschwindet, was woanders gelesen oder verschoben wurde. Testen: `POST /api/push/test` am Testserver, oder dort eine Mail einwerfen.
+Ohne Google-Dienste. Eine Meldung löst zuerst den Abgleich und das Laden der Mail aus, danach zeichnet `Notifier` sie aus der Datenbank. Ob ein Ordner stumm ist oder Ruhezeit gilt, entscheidet der Server und schickt dann nichts. Die Knöpfe darunter nimmt `NoticeReceiver` entgegen und trägt sie in den Ausgang ein. Nach jedem Abgleich verschwindet, was woanders gelesen oder verschoben wurde. Testen: `POST /api/push/test` am Testserver, oder dort eine Mail einwerfen.
 
 ## Bauen und testen
 
