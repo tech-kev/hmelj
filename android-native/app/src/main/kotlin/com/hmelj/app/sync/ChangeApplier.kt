@@ -51,6 +51,8 @@ data class RemoteMail(
     val deleted: Boolean = false,
     val attachmentNames: List<String> = emptyList(),
     val attachmentCount: Int = attachmentNames.size,
+    /** Falsch: Der Server weiß nur, dass es Anhänge gibt, nicht wie sie heißen. */
+    val namesKnown: Boolean = attachmentNames.size >= attachmentCount,
     val preview: String = "",
     /** Gmail-Labels einer Zeile unter „Alle Nachrichten“. Null: nicht bekannt, nichts ändern. */
     val labels: List<String>? = null,
@@ -284,6 +286,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
                 returnedAt = old.returnedAt,
                 preview = remote.preview.ifEmpty { old.preview },
                 attachmentCount = maxOf(remote.attachmentCount, old.attachmentCount),
+                namesKnown = remote.namesKnown || (old.namesKnown && old.attachmentCount > 0),
                 seen = if (news) new.seen else old.seen,
                 flagged = if (news) new.flagged else old.flagged,
                 answered = if (news) new.answered else old.answered,
@@ -294,7 +297,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
             if (merged != old) mails.update(merged)
             // Dieselbe Mail unter mehreren Labels muss überall gleich alt sein, sonst steht sie zweimal in der Liste.
             if (merged.date != old.date || merged.threadKey != old.threadKey) mails.updateAddresses(old.id, merged.date, merged.threadKey)
-            if (merged.subject != old.subject || merged.recipients != old.recipients || merged.attachmentCount != old.attachmentCount) {
+            if (merged.subject != old.subject || merged.recipients != old.recipients || merged.attachmentCount != old.attachmentCount || merged.namesKnown != old.namesKnown) {
                 // Die Namen aus der Mail selbst sind vollständiger als die der Zeile.
                 indexHead(old.id, mails.fileNames(old.id).ifEmpty { null }?.let { remote.copy(attachmentNames = it) } ?: remote)
             }
@@ -340,7 +343,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
         SearchIndex.removeHead(it, mailId)
         SearchIndex.putHead(
             it, mailId, listOfNotNull(remote.subject, remote.subjectOriginal).joinToString(" "), "${remote.fromName} ${remote.fromAddress}",
-            remote.recipients, remote.attachmentNames.joinToString(" "),
+            namesOf(remote.recipients), remote.attachmentNames.joinToString(" "),
         )
     }
 
@@ -555,6 +558,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
         forwarded = forwarded,
         draft = draft,
         attachmentCount = attachmentCount,
+        namesKnown = namesKnown,
         preview = preview,
     )
 }

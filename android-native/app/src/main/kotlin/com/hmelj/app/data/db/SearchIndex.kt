@@ -3,6 +3,7 @@ package com.hmelj.app.data.db
 import androidx.room.PooledConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
+import com.hmelj.app.data.search.SearchTerm
 import java.text.Normalizer
 
 /**
@@ -25,7 +26,7 @@ object SearchIndex {
                 "content='', contentless_delete=1, tokenize='trigram remove_diacritics 1')",
         )
         connection.execSQL(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS mail_start_fts USING fts5(words, " +
+            "CREATE VIRTUAL TABLE IF NOT EXISTS mail_start_fts USING fts5(subject, sender, recipients, attachments, " +
                 "content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2', prefix='1 2')",
         )
         connection.execSQL(
@@ -34,20 +35,22 @@ object SearchIndex {
         )
     }
 
-    /** Neu eintragen. Eine schon vorhandene Mail vorher entfernen, sonst bleiben ihre alten Wörter stehen. */
+    /**
+     * Neu eintragen. Eine schon vorhandene Mail vorher entfernen, sonst bleiben ihre alten Wörter stehen.
+     *
+     * @param attachments Alle Namen mit Leerzeichen dazwischen.
+     */
     suspend fun putHead(connection: PooledConnection, mailId: Long, subject: String, sender: String, recipients: String, attachments: String) {
-        connection.usePrepared("INSERT INTO mail_head_fts(rowid, subject, sender, recipients, attachments) VALUES (?, ?, ?, ?, ?)") {
-            it.bindLong(1, mailId)
-            it.bindText(2, subject)
-            it.bindText(3, sender)
-            it.bindText(4, recipients)
-            it.bindText(5, attachments)
-            it.step()
-        }
-        connection.usePrepared("INSERT INTO mail_start_fts(rowid, words) VALUES (?, ?)") {
-            it.bindLong(1, mailId)
-            it.bindText(2, "$subject $sender $recipients $attachments")
-            it.step()
+        for (table in listOf("mail_head_fts", "mail_start_fts")) {
+            connection.usePrepared("INSERT INTO $table(rowid, subject, sender, recipients, attachments) VALUES (?, ?, ?, ?, ?)") {
+                it.bindLong(1, mailId)
+                it.bindText(2, subject)
+                it.bindText(3, sender)
+                it.bindText(4, recipients)
+                // Am Leerzeichen dahinter erkennt „filetype:“ das Ende eines Namens.
+                it.bindText(5, if (attachments.isEmpty()) "" else "$attachments ")
+                it.step()
+            }
         }
     }
 
@@ -80,21 +83,12 @@ object SearchIndex {
         }
     }
 
-    /** Was der Nutzer tippt, in Suchausdrücke übersetzt. Jedes Wort muss vorkommen, egal wo. */
-    fun terms(input: String): List<Term> = words(input).map { word ->
-        // Das Trigramm-Verzeichnis kennt nichts Kürzeres als drei Zeichen.
-        if (word.codePointCount(0, word.length) >= 3) Term("mail_head_fts", quote(word), quote(word) + "*")
-        // So kurz beginnt im Mailtext fast alles damit. Dort zählt nur das ganze Wort.
-        else Term("mail_start_fts", quote(word) + "*", quote(word))
-    }
+    /** Gewöhnliche Wörter als Suchbegriffe. Jedes muss vorkommen, egal wo. */
+    fun terms(input: String): List<SearchTerm> = words(input).map { SearchTerm(null, it) }
 
     /** Die gesuchten Wörter in Kleinschreibung. Satz- und Sonderzeichen trennen nur. */
     fun words(input: String): List<String> =
         WORD.findAll(Normalizer.normalize(input.take(LONGEST_INPUT), Normalizer.Form.NFC).lowercase()).map { it.value }.distinct().take(MOST_WORDS).toList()
-
-    data class Term(val headTable: String, val head: String, val text: String)
-
-    private fun quote(word: String) = "\"" + word.replace("\"", "\"\"") + "\""
 
     private const val LONGEST_INPUT = 300
     private const val MOST_WORDS = 12

@@ -1,5 +1,7 @@
 package com.hmelj.app.data.db
 
+import com.hmelj.app.data.search.SearchSql
+import com.hmelj.app.data.search.SearchTerm
 import kotlinx.serialization.Serializable
 
 /** Ein Ordner als Teil einer Liste. */
@@ -257,14 +259,10 @@ object MailListQuery {
     }
 
     private fun matches(spec: SearchSpec, args: MutableList<Any>): MutableList<String> {
-        require(spec.terms.isNotEmpty())
         // Mails, die gerade in keinem Ordner liegen, lassen sich nicht zeigen.
         val where = mutableListOf("d.id NOT IN (SELECT id FROM mail WHERE orphanedAt IS NOT NULL)")
-        for (term in spec.terms) {
-            args += term.head
-            args += term.text
-            where += "d.id IN (SELECT rowid FROM ${term.headTable} WHERE ${term.headTable} MATCH ? UNION ALL SELECT rowid FROM mail_text_fts WHERE mail_text_fts MATCH ?)"
-        }
+        for (term in spec.terms) where += SearchSql.required(term, args)
+        for (term in spec.excluded) where += SearchSql.excluded(term, args)
         if (spec.accountId != null) {
             where += "d.accountId = ?"
             args += spec.accountId
@@ -280,11 +278,20 @@ object MailListQuery {
 
 /** Was gesucht wird und wo. */
 data class SearchSpec(
-    val terms: List<SearchIndex.Term>,
+    val terms: List<SearchTerm>,
     /** Null: in allen Konten. */
     val accountId: String? = null,
     /** Leer: in allen Ordnern. */
     val folderIds: List<Long> = emptyList(),
     val unread: Boolean = false,
     val withAttachment: Boolean = false,
-)
+    val excluded: List<SearchTerm> = emptyList(),
+) {
+    /** Ohne Begriff und ohne Ordner gibt es nichts zu suchen: Das wäre der ganze Bestand. */
+    val isEmpty: Boolean get() = terms.isEmpty() && excluded.isEmpty() && folderIds.isEmpty()
+
+    companion object {
+        /** Kein Ordner trägt diese Nummer: für `in:` mit einem Namen, den es nicht gibt. */
+        const val NOWHERE = -1L
+    }
+}

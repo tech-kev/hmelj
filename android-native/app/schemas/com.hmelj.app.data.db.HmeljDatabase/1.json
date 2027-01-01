@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "542a758bd269434d48216c8b6b76f4ce",
+    "identityHash": "38856a53f58a14dfceb6174abce107b0",
     "entities": [
       {
         "tableName": "account",
@@ -280,7 +280,7 @@
       },
       {
         "tableName": "mail",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `messageId` TEXT, `threadKey` INTEGER NOT NULL, `subject` TEXT NOT NULL, `subjectOriginal` TEXT, `fromName` TEXT NOT NULL, `fromAddress` TEXT NOT NULL, `recipients` TEXT NOT NULL, `date` INTEGER NOT NULL, `size` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `flagged` INTEGER NOT NULL, `answered` INTEGER NOT NULL, `forwarded` INTEGER NOT NULL, `draft` INTEGER NOT NULL, `attachmentCount` INTEGER NOT NULL, `preview` TEXT NOT NULL, `bodyState` INTEGER NOT NULL DEFAULT 0, `bodyAttempts` INTEGER NOT NULL DEFAULT 0, `bodyRetryAt` INTEGER NOT NULL DEFAULT 0, `returnedAt` INTEGER, `returnedIds` TEXT, `orphanedAt` INTEGER, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `messageId` TEXT, `threadKey` INTEGER NOT NULL, `subject` TEXT NOT NULL, `subjectOriginal` TEXT, `fromName` TEXT NOT NULL, `fromAddress` TEXT NOT NULL, `recipients` TEXT NOT NULL, `date` INTEGER NOT NULL, `size` INTEGER NOT NULL, `seen` INTEGER NOT NULL, `flagged` INTEGER NOT NULL, `answered` INTEGER NOT NULL, `forwarded` INTEGER NOT NULL, `draft` INTEGER NOT NULL, `attachmentCount` INTEGER NOT NULL, `namesKnown` INTEGER NOT NULL DEFAULT 1, `preview` TEXT NOT NULL, `bodyState` INTEGER NOT NULL DEFAULT 0, `bodyAttempts` INTEGER NOT NULL DEFAULT 0, `bodyRetryAt` INTEGER NOT NULL DEFAULT 0, `returnedAt` INTEGER, `returnedIds` TEXT, `orphanedAt` INTEGER, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -381,6 +381,13 @@
             "columnName": "attachmentCount",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "namesKnown",
+            "columnName": "namesKnown",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
           },
           {
             "fieldPath": "preview",
@@ -512,6 +519,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_mail_orphanedAt` ON `${TABLE_NAME}` (`orphanedAt`)"
+          },
+          {
+            "name": "index_mail_size",
+            "unique": false,
+            "columnNames": [
+              "size"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mail_size` ON `${TABLE_NAME}` (`size`)"
           }
         ],
         "foreignKeys": [
@@ -1700,7 +1716,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '542a758bd269434d48216c8b6b76f4ce')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '38856a53f58a14dfceb6174abce107b0')"
     ]
   }
 }

@@ -8,6 +8,7 @@ import androidx.room.immediateTransaction
 import androidx.room.useReaderConnection
 import androidx.room.useWriterConnection
 import androidx.sqlite.SQLiteStatement
+import com.hmelj.app.sync.namesOf
 import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.BodyCodec
 import com.hmelj.app.data.db.BodyState
@@ -61,7 +62,7 @@ class MailRepository(private val db: HmeljDatabase) {
 
     /** Alle Treffer, neueste zuerst. */
     fun search(spec: SearchSpec): Flow<PagingData<MailRow>> =
-        if (spec.terms.isEmpty()) flowOf(PagingData.empty()) else paged(SEARCH_PAUSE_MS) { key, size, newer -> searchPage(spec, key, size, newer) }
+        if (spec.isEmpty) flowOf(PagingData.empty()) else paged(SEARCH_PAUSE_MS) { key, size, newer -> searchPage(spec, key, size, newer) }
 
     suspend fun searchPage(spec: SearchSpec, key: ListKey?, limit: Int, newer: Boolean = false): List<MailRow> =
         query(MailListQuery.search(spec, limit, key, newer)) { it.toRow() }
@@ -150,7 +151,7 @@ class MailRepository(private val db: HmeljDatabase) {
                     SearchIndex.removeHead(this, mailId)
                     SearchIndex.putHead(
                         this, mailId, listOfNotNull(mail.subject, mail.subjectOriginal).joinToString(" "), "${mail.fromName} ${mail.fromAddress}",
-                        mail.recipients, names.joinToString(" "),
+                        namesOf(mail.recipients), names.joinToString(" "),
                     )
                 }
             }

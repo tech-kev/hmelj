@@ -323,7 +323,7 @@ interface MailDao {
     @Query("UPDATE mail SET bodyState = 0 WHERE id IN (:ids)")
     suspend fun bodiesRemoved(ids: List<Long>)
 
-    @Query("UPDATE mail SET attachmentCount = :count WHERE id = :id AND attachmentCount != :count")
+    @Query("UPDATE mail SET attachmentCount = :count, namesKnown = 1 WHERE id = :id AND (attachmentCount != :count OR namesKnown = 0)")
     suspend fun setAttachmentCount(id: Long, count: Int)
 
     @Query("SELECT * FROM attachment WHERE mailId = :mailId AND position = :position")

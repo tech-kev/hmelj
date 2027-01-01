@@ -148,6 +148,8 @@ object FolderRole {
         Index("threadKey", "date"),
         Index("returnedAt"),
         Index("orphanedAt"),
+        // Suche nach Größe.
+        Index("size"),
     ],
 )
 data class MailEntity(
@@ -172,6 +174,8 @@ data class MailEntity(
     val forwarded: Boolean = false,
     val draft: Boolean = false,
     val attachmentCount: Int = 0,
+    /** Ob das Suchverzeichnis die Namen der Anhänge kennt. Manche Server melden nur, dass es welche gibt. */
+    @ColumnInfo(defaultValue = "1") val namesKnown: Boolean = true,
     val preview: String = "",
     @ColumnInfo(defaultValue = "0") val bodyState: Int = BodyState.MISSING,
     /** Vergebliche Versuche, den Text zu laden. */

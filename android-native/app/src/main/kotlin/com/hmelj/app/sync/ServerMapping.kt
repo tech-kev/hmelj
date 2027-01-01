@@ -80,6 +80,7 @@ fun WireRow.toMail() = RemoteMail(
     deleted = deleted,
     attachmentNames = listOfNotNull(attachmentNames?.trim()?.ifEmpty { null }),
     attachmentCount = if (hasAttachment) 1 else 0,
+    namesKnown = attachmentNames != null || !hasAttachment,
     preview = preview.orEmpty(),
     labels = labels,
 )
@@ -97,6 +98,9 @@ fun ChangesPage.toBatch(accountId: String) = ChangeBatch(
 )
 
 fun parsePeople(json: String): List<WirePerson> = runCatching { ServerJson.decodeFromString(PEOPLE, json) }.getOrDefault(emptyList())
+
+/** Namen und Adressen als Text, für das Suchverzeichnis. */
+fun namesOf(json: String): String = if (json.length < 3) "" else parsePeople(json).joinToString(" ") { "${it.name.orEmpty()} ${it.address.orEmpty()}" }
 
 fun parseDate(iso: String): Long? = try {
     Instant.parse(iso).toEpochMilli()
