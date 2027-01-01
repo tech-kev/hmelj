@@ -52,7 +52,7 @@ object SearchText {
 
     /** Ein Wert mit Leerzeichen braucht Anführungszeichen, und eigene darf er dann nicht haben. */
     fun term(field: String, value: String): String {
-        val clean = value.replace('"', ' ').trim()
+        val clean = value.replace(Regex("[\\s\"]+"), " ").trim()
         return if (clean.any { it.isWhitespace() }) "$field:\"$clean\"" else "$field:$clean"
     }
 

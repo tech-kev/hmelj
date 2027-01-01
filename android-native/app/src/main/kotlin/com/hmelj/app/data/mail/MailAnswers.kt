@@ -66,7 +66,14 @@ class MailAnswers(private val db: HmeljDatabase, private val client: () -> Serve
     ): Result = turns.withLock {
         val client = client() ?: return Result(Outcome.NEEDS_CONNECTION)
         val address = address(mailId) ?: return Result(Outcome.GONE)
+        // Ein Versuch riss ab: erst nachsehen. Solange der Server noch daran arbeiten kann, gibt es keinen zweiten.
+        if (details(mailId).pending != null) {
+            look(mailId, ended = false)
+            if (details(mailId).pending != null) return Result(Outcome.UNCLEAR)
+        }
         val since = now()
+        // Die Antwort von eben ist schon da, das zweite Antippen meinte dieselbe.
+        if (body["comment"].let { it == null || it == JsonPrimitive("") } && body["sendResponse"] != JsonPrimitive(false) && isDone(details(mailId), since)) return Result(Outcome.DONE)
         change(mailId) { it + ("pending" to ServerJson.encodeToJsonElement(PendingAnswer.serializer(), PendingAnswer(kind, since))) }
         // Ab hier zu Ende, auch wenn der Nutzer die Mail schließt: Die Antwort gehört an die Mail.
         withContext(NonCancellable) {

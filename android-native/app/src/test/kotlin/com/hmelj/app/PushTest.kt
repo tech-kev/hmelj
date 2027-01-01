@@ -414,7 +414,7 @@ class PushTest {
         notifier.show(PushPayload.parse(json("""{"title":"Zahnarzt","body":"In 15 Minuten","tag":"c","kind":"calendar","data":{"calendarId":"x","uid":"y","start":1}}""")), null, false)
         mails().single().notification.contentIntent.send()
         val browser = shadowOf(context as Application).nextStartedActivity
-        assertEquals("https://post.example/mail/?view=calendar", browser.dataString)
+        assertEquals("https://post.example/mail/#/all/~calendar", browser.dataString)
         assertEquals(Intent.ACTION_VIEW, browser.action)
     }
 

@@ -3,6 +3,7 @@ package com.hmelj.app
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.hmelj.app.data.net.ServerJson
@@ -48,8 +49,8 @@ class SearchScreenTest : ScreenFixture() {
     private fun openSearch() {
         launch()
         awaitText("Reise nach Trient")
-        tap("Suchen")
-        awaitText("In K suchen")
+        tap("In K suchen")
+        await { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun type(text: String) {
@@ -131,6 +132,8 @@ class SearchScreenTest : ScreenFixture() {
         type("miete in:gartenbau")
         awaitText("Kein Ordner heißt „gartenbau“")
         type("miete")
+        awaitText("2 Treffer auf dem Handy")
+        node("Ordner").performScrollTo()
         tap("Ordner")
         tap("Auch Papierkorb und Spam")
         awaitText("3 Treffer auf dem Handy")
