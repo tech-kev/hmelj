@@ -167,7 +167,7 @@ class WritingScreenTest {
         editor { it.text.append(" Bitte.") }
         scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         awaitDraft { "Bitte." in it.bodyHtml }
-        assertEquals("Der Entwurf, der beim Zurückkommen wieder aufgeht", all().single().id, app.prefs.openDraft)
+        assertEquals("Der Entwurf, der beim Zurückkommen wieder aufgeht", setOf(all().single().id), app.prefs.heldDrafts)
     }
 
     @Test

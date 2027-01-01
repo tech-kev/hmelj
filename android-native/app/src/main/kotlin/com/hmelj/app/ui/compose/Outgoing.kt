@@ -21,6 +21,7 @@ import com.hmelj.app.sync.MailNews
 import com.hmelj.app.ui.mail.NEEDS_CONNECTION
 import com.hmelj.app.ui.sort.Message
 import com.hmelj.app.ui.sort.shortMoment
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,6 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** Eine Rückfrage, bevor es ans Schreiben geht. */
 sealed interface ComposeAsk {
@@ -45,6 +47,15 @@ sealed interface ComposeAsk {
 
     /** Der Entwurf vom Desktop enthält Formatierung, die der Editor nicht kennt. */
     data class LosesFormatting(val mailId: Long) : ComposeAsk
+
+    /** Dasselbe für einen Entwurf, der schon auf dem Handy liegt. */
+    data class LosesHere(val draftId: Long) : ComposeAsk
+
+    /** Und für eine geplante Mail. Sie bleibt geplant, solange der Nutzer nicht zustimmt. */
+    data class LosesPlanned(val item: WireScheduled) : ComposeAsk
+
+    /** „Allen antworten“, aber an wen sie ging, steht noch nicht auf dem Handy. */
+    data class UnknownOthers(val mailId: Long) : ComposeAsk
 
     /** Eine andere Zeit für eine geplante Mail. Genau eins von beidem ist gesetzt: auf dem Handy geschrieben oder woanders. */
     data class NewTime(val subject: String, val sendAt: Long, val draftId: Long?, val serverId: String?) : ComposeAsk
@@ -73,7 +84,7 @@ class Outgoing(private val app: HmeljApplication) {
         app.scope.launch {
             app.mailSender.news.collect {
                 when (it) {
-                    MailNews.ALREADY_SENT -> messages.say("Zu spät, die Mail ist schon verschickt")
+                    MailNews.ALREADY_SENT -> messages.say(TOO_LATE)
                     MailNews.TWO_VERSIONS -> messages.say("Der Entwurf wurde auch woanders geändert oder gelöscht. Deine Fassung vom Handy ist gesichert.")
                     MailNews.RECALLED_ELSEWHERE -> messages.say("Ein anderes Gerät hat diese Mail schon zurückgeholt. Hier liegt sie als Entwurf.")
                 }
@@ -107,7 +118,8 @@ class Outgoing(private val app: HmeljApplication) {
         if (wanted.value != null || !starting.compareAndSet(false, true)) return
         app.scope.launch {
             try {
-                withDatabaseErrors({ null.also { messages.say(FULL) } }) { block() }?.let { wanted.value = it }
+                // Gehört ab jetzt dem Fenster, das gleich aufgeht. Bis dahin räumt ihn niemand weg.
+                withDatabaseErrors({ null.also { messages.say(FULL) } }) { block()?.also(app.prefs::holdDraft) }?.let { wanted.value = it }
             } finally {
                 starting.set(false)
             }
@@ -124,20 +136,31 @@ class Outgoing(private val app: HmeljApplication) {
     /** Geteiltes aus einer anderen App. Dateien werden gleich kopiert, das Leserecht endet mit der Seite. */
     fun share(prefill: Prefill, files: List<Uri>) = start {
         val id = drafts.blank(null, prefill)
+        app.prefs.holdDraft(id)
         attach(id, files)
         id
     }
 
-    fun edit(id: Long) = start { id }
+    /** @param plain Der Nutzer weiß, dass aufwendige Formatierung verloren geht. */
+    fun edit(id: Long, plain: Boolean = false) = start {
+        val draft = dao.byId(id)
+        if (draft != null && drafts.losesFormatting(draft)) {
+            if (!plain) return@start null.also { question.value = ComposeAsk.LosesHere(id) }
+            drafts.simplify(id)
+        }
+        id
+    }
 
-    /** @param all null: wie es zur Mail passt, notfalls mit Nachfrage. */
+    /** @param sure Der Nutzer weiß, dass die Mail an mehrere ging, und will nur dem Absender antworten. */
     fun reply(mailId: Long, all: Boolean, sure: Boolean = false) = start {
         val source = source(mailId) ?: return@start null.also { messages.say(GONE) }
+        // An wen sie ging und wohin Antworten sollen, kommt erst mit dem Text.
+        if (all && source.html == null) return@start null.also { question.value = ComposeAsk.UnknownOthers(mailId) }
         if (!all && !sure && drafts.settings().replyAllNudge) {
             val others = drafts.others(source)
             if (others.isNotEmpty()) return@start null.also { question.value = ComposeAsk.ReplyWho(mailId, others) }
         }
-        if (source.html == null) messages.say("Ohne Zitat, denn der Text dieser Mail ist noch nicht auf dem Handy")
+        if (source.html == null) messages.say("Ohne Zitat, denn diese Mail ist noch nicht ganz auf dem Handy. Prüfe den Empfänger.")
         drafts.reply(source, all)
     }
 
@@ -192,7 +215,9 @@ class Outgoing(private val app: HmeljApplication) {
     }
 
     suspend fun add(draftId: Long, file: DraftFiles.Taken) {
-        dao.addAttachment(DraftAttachmentEntity(draftId, 0, file.name, file.mimeType, file.size, storedPath = file.path), System.currentTimeMillis())
+        val kept = dao.addAttachment(DraftAttachmentEntity(draftId, 0, file.name, file.mimeType, file.size, storedPath = file.path), System.currentTimeMillis())
+        // Inzwischen verworfen: Dann braucht auch die Kopie niemand mehr.
+        if (!kept) withContext(Dispatchers.IO) { File(file.path).delete() }
     }
 
     // Senden
@@ -212,6 +237,7 @@ class Outgoing(private val app: HmeljApplication) {
         val seconds = drafts.settings().undoSendSeconds
         messages.show(
             when {
+                app.sessions.session.value?.expired == true -> Message("Geht raus, sobald du dich wieder angemeldet hast", UNDO, onButton = undo)
                 at != null && offline -> Message("Geplant für ${shortMoment(at)}. Der Server übernimmt, sobald er wieder da ist.", UNDO, onButton = undo)
                 at != null -> Message("Geplant für ${shortMoment(at)}", UNDO, onButton = undo)
                 offline -> Message("Geht raus, sobald der Server da ist", UNDO, onButton = undo)
@@ -227,36 +253,43 @@ class Outgoing(private val app: HmeljApplication) {
         app.scope.launch { takeBack(id) }
     }
 
-    private suspend fun takeBack(id: Long) {
-        val state = dao.byId(id)?.state ?: return messages.say("Zu spät, die Mail ist schon verschickt")
-        if (state == DraftState.EDITING) return edit(id)
+    private suspend fun takeBack(id: Long) = withdraw(id) { edit(id) }
+
+    /**
+     * Nimmt sie zurück. [done] läuft erst, wenn feststeht, dass sie nicht hinausgeht. Bis dahin
+     * sagt die App, dass sie es noch kann.
+     */
+    private suspend fun withdraw(id: Long, done: () -> Unit) {
+        val state = dao.byId(id)?.state ?: return messages.say(TOO_LATE)
+        if (state == DraftState.EDITING) return done()
         // Gescheitertes liegt nicht mehr beim Server, es sei denn, er hat es in seiner Warteschlange behalten.
-        if (dao.takeBack(id) > 0 || dao.takeBackFailed(id, UUID.randomUUID().toString(), System.currentTimeMillis()) > 0) return edit(id)
-        if (dao.recall(id, discard = false) == 0 && dao.byId(id)?.state != DraftState.RECALLING) return messages.say("Zu spät, die Mail ist schon verschickt")
+        if (dao.takeBack(id) > 0 || dao.takeBackFailed(id, UUID.randomUUID().toString(), System.currentTimeMillis()) > 0) return done()
+        if (dao.recall(id, discard = false) == 0 && dao.byId(id)?.state != DraftState.RECALLING) return messages.say(TOO_LATE)
         app.mailOutbox.queued()
-        val end = withTimeoutOrNull(RECALL_MS) { Recalled(dao.observe(id).first { it?.state != DraftState.RECALLING }) }
-        when {
-            end == null -> messages.say("Wird zurückgeholt, sobald der Server da ist")
-            end.draft?.state == DraftState.EDITING -> edit(id)
+        val waiting = dao.observe(id)
+        val end = withTimeoutOrNull(RECALL_MS) { Recalled(waiting.first { it?.state != DraftState.RECALLING }) }
+        if (end != null) {
+            // Ging sie doch noch hinaus oder ist es unklar, sagt das die Meldung dafür.
+            if (end.draft?.state == DraftState.EDITING) done()
+            return
         }
+        messages.say(NOT_YET_BACK)
+        val late = waiting.first { it?.state != DraftState.RECALLING }
+        if (late?.state == DraftState.EDITING) messages.say("„${subjectOf(late.subject)}“ ist zurück und bleibt als Entwurf", "Öffnen") { edit(id) }
     }
 
     private class Recalled(val draft: DraftEntity?)
 
     /** Zurück zu den Entwürfen, ohne sie zu öffnen. */
     fun keepAsDraft(id: Long) {
-        app.scope.launch {
-            val back = dao.takeBack(id) > 0 || dao.takeBackFailed(id, UUID.randomUUID().toString(), System.currentTimeMillis()) > 0
-            if (!back && dao.recall(id, discard = false) == 0) return@launch
-            app.mailOutbox.queued()
-            messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { editAgain(id) }
-        }
+        app.scope.launch { withdraw(id) { messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(id) } } }
     }
 
     /** „Noch einmal senden“ nach einem Fehler. Ein neuer Versuch beginnt nur hier, nie von selbst. */
     fun again(id: Long) {
         app.scope.launch {
             val draft = dao.byId(id) ?: return@launch
+            if (draft.plannedElsewhere) return@launch
             val started = if (draft.sendId != null) dao.repeat(id) else dao.queue(id, UUID.randomUUID().toString(), null, System.currentTimeMillis(), draft.resend)
             if (started > 0) app.mailOutbox.queued()
         }
@@ -279,10 +312,17 @@ class Outgoing(private val app: HmeljApplication) {
         app.scope.launch {
             val draft = dao.byId(draftId) ?: return@launch
             val waiting = dao.changeTime(draftId, at) > 0
+            if (!waiting && draft.sendId == null) return@launch underWay()
             val done = waiting || draft.sendId?.let { reschedule(it, at) } == true
             if (!waiting && done) dao.newTime(draftId, at)
             if (done) messages.say("Geplant für ${shortMoment(at)}")
         }
+    }
+
+    /** Ein Versuch blieb ohne Antwort. Ob der Server sie schon hat, klärt erst der nächste. */
+    private fun underWay() {
+        app.mailOutbox.queued()
+        messages.say("Die Mail ist gerade auf dem Weg zum Server. Versuch es gleich noch einmal.")
     }
 
     fun newTime(serverId: String, at: Long) {
@@ -309,7 +349,7 @@ class Outgoing(private val app: HmeljApplication) {
         app.scope.launch {
             val now = System.currentTimeMillis()
             if (draft != null && dao.changeTime(draft.id, null) > 0) return@launch app.mailOutbox.queued()
-            val id = draft?.sendId ?: serverId ?: return@launch
+            val id = draft?.sendId ?: serverId ?: return@launch underWay()
             if (!reschedule(id, now)) return@launch
             if (draft != null) dao.newTime(draft.id, null)
             app.mailOutbox.kick()
@@ -323,13 +363,16 @@ class Outgoing(private val app: HmeljApplication) {
     /**
      * Eine geplante Mail, die woanders geschrieben wurde, aufs Handy holen. Kommt die Antwort
      * nicht, läuft es im Hintergrund weiter: Verschickt wird sie dann schon nicht mehr.
-     * @param open false: „Nicht senden“, sie bleibt als Entwurf
+     * @param open false: „Nicht senden“, sie bleibt als Entwurf, so wie sie ist
+     * @param plain Der Nutzer weiß, dass aufwendige Formatierung verloren geht.
      */
-    fun editScheduled(item: WireScheduled, open: Boolean) = start {
+    fun editScheduled(item: WireScheduled, open: Boolean, plain: Boolean = false) = start {
         val client = app.link.client() ?: return@start null.also { messages.say(NEEDS_CONNECTION) }
         val key = dao.recallFor(item.id)?.key ?: run {
             val before = client.get("api/scheduled/${encodePath(item.id)}", JsonObject.serializer())
             if (before !is ServerResult.Success) return@start null.also { explain(before) }
+            // Gefragt wird vorher. Danach hätte der Server das Original schon hergegeben.
+            if (open && !plain && drafts.losesFormatting((before.value["html"] as? JsonPrimitive)?.contentOrNull.orEmpty())) return@start null.also { question.value = ComposeAsk.LosesPlanned(item) }
             UUID.randomUUID().toString().also {
                 dao.putRecall(RecallEntity(it, item.id, open = open, preview = before.value.toString(), subject = item.subject, createdAt = System.currentTimeMillis()))
             }
@@ -344,7 +387,7 @@ class Outgoing(private val app: HmeljApplication) {
                 ended.await()
                 withTimeoutOrNull(SETTLE_MS) { back.await() }
             }
-            if (result == null && !ended.isCompleted) messages.say("Wird zurückgeholt, sobald der Server da ist")
+            if (result == null && !ended.isCompleted) messages.say(NOT_YET_BACK)
             back.cancel()
             ended.cancel()
             result
@@ -354,7 +397,10 @@ class Outgoing(private val app: HmeljApplication) {
         app.scope.launch { app.documents.refresh(ComposeDocuments.MOVING) }
         if (end.withoutFiles) messages.say("Die Anhänge gingen verloren. Hänge sie bitte neu an.")
         if (end.maybeSent) return@start null
-        if (open) return@start end.draftId
+        if (open) {
+            if (plain) drafts.simplify(end.draftId)
+            return@start end.draftId
+        }
         if (!end.withoutFiles) messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(end.draftId) }
         null
     }
@@ -372,10 +418,13 @@ class Outgoing(private val app: HmeljApplication) {
         }
     }
 
-    fun discard(id: Long) {
+    /** @param hereOnly Nur die Fassung auf dem Handy. Was am Server liegt oder dort geplant ist, bleibt. */
+    fun discard(id: Long, hereOnly: Boolean = false) {
         app.scope.launch {
+            // Inzwischen wieder geöffnet: Verwerfen kann ihn dann nur sein eigenes Fenster.
+            if (drafts.held(id)) return@launch
+            if (hereOnly) dao.forgetUpload(id)
             val draft = dao.byId(id) ?: return@launch
-            drafts.open -= id
             if (draft.serverUid == null && drafts.isEmpty(draft)) return@launch drafts.delete(id)
             if (draft.state == DraftState.EDITING || draft.state == DraftState.FAILED && draft.sendId == null) {
                 if (dao.discard(id, System.currentTimeMillis() + DISCARD_MS, UUID.randomUUID().toString()) == 0) return@launch
@@ -390,6 +439,8 @@ class Outgoing(private val app: HmeljApplication) {
     companion object {
         const val UNDO = "Rückgängig"
         const val FULL = "Das Handy ist voll. Schaffe Platz, dann geht es weiter."
+        private const val TOO_LATE = "Zu spät, die Mail ist schon verschickt"
+        private const val NOT_YET_BACK = "Wird zurückgeholt, sobald der Server antwortet. Bis dahin kann sie noch hinausgehen."
         private const val GONE = "Diese Mail gibt es nicht mehr"
         private const val TOO_BIG = "Die Datei ist zu groß. In eine Mail passen höchstens 37 MB."
         private const val LOAD_MS = 4_000L

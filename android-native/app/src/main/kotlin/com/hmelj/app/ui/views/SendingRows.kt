@@ -29,10 +29,13 @@ import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.sync.LoginPauses
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.TextAction
+import com.hmelj.app.ui.compose.MAY_STILL_GO
 import com.hmelj.app.ui.compose.failedTitle
+import com.hmelj.app.ui.compose.plannedElsewhere
 import com.hmelj.app.ui.compose.reasonOf
 import com.hmelj.app.ui.compose.subjectOf
 import com.hmelj.app.ui.compose.toLine
+import com.hmelj.app.ui.compose.troubleOf
 import com.hmelj.app.ui.compose.waitingTitle
 import com.hmelj.app.ui.theme.tabular
 
@@ -43,6 +46,7 @@ fun FailedMail(app: HmeljApplication, draft: DraftEntity) {
     val ways = when {
         draft.state == DraftState.PARTLY -> listOf("Noch einmal an diese" to { outgoing.onlyRejected(draft.id) }, "Verstanden" to { outgoing.understood(draft.id) })
         draft.state == DraftState.UNCLEAR -> listOf("Noch einmal senden" to { outgoing.again(draft.id) }, "Verwerfen" to { outgoing.discard(draft.id) })
+        draft.plannedElsewhere -> listOf("Bearbeiten" to { outgoing.editAgain(draft.id) }, "Hier verwerfen" to { outgoing.discard(draft.id, hereOnly = true) })
         draft.error == DraftError.FATE -> listOf("Trotzdem senden" to { outgoing.again(draft.id) }, "Bearbeiten" to { outgoing.editAgain(draft.id) })
         draft.error == DraftError.MAYBE_SENT -> listOf("Bearbeiten" to { outgoing.editAgain(draft.id) }, "Noch einmal senden" to { outgoing.again(draft.id) }, "Verwerfen" to { outgoing.discard(draft.id) })
         draft.error == DraftError.MAIL_SERVER || draft.error == DraftError.REFUSED -> listOf("Bearbeiten" to { outgoing.editAgain(draft.id) }, "Noch einmal senden" to { outgoing.again(draft.id) })
@@ -83,6 +87,8 @@ fun WaitingMail(app: HmeljApplication, draft: DraftEntity) {
                 Text(waitingTitle(draft), style = MaterialTheme.typography.bodyLarge.tabular(), color = colors.onSurface)
                 Text("${subjectOf(draft.subject)}, ${toLine(draft.recipientsTo)}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (draft.error == LoginPauses.CODE) Text("Der Mailserver lehnt die Anmeldung ab. Es geht weiter, sobald sie wieder gelingt.", style = MaterialTheme.typography.bodySmall, color = colors.error)
+                troubleOf(draft)?.let { Text("$it hmelj versucht es weiter.", style = MaterialTheme.typography.bodySmall, color = colors.error) }
+                if (recalling && !draft.discard) Text(MAY_STILL_GO, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
         if (!recalling) IconAction(R.drawable.ic_close, "Nicht senden: ${subjectOf(draft.subject)}", { app.outgoing.keepAsDraft(draft.id) }, tint = colors.onSurfaceVariant)

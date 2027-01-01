@@ -17,7 +17,12 @@ fun reasonOf(draft: DraftEntity): String = when (draft.state) {
     DraftState.PARTLY -> "Abgelehnt für ${draft.errorText.orEmpty()}. Alle anderen haben sie bekommen."
     DraftState.UNCLEAR -> "Die Verbindung zum Mailserver riss beim Senden ab. Vielleicht kam sie trotzdem an. Sieh unter „Gesendet“ nach oder frag nach, bevor du sie noch einmal sendest."
     else -> when (draft.error) {
-        DraftError.FATE -> if (draft.errorText == "sent") "Dieser Entwurf wurde schon von einem anderen Gerät aus verschickt." else "Dieser Entwurf wurde auf einem anderen Gerät verworfen."
+        DraftError.FATE -> when (draft.errorText) {
+            "sent" -> "Dieser Entwurf wurde schon von einem anderen Gerät aus verschickt."
+            "discarded" -> "Dieser Entwurf wurde auf einem anderen Gerät verworfen."
+            "scheduled" -> "Dieser Entwurf ist schon auf einem anderen Gerät geplant und geht von dort hinaus. Du findest ihn unter „Geplant“."
+            else -> "Dieser Entwurf geht gerade von einem anderen Gerät hinaus."
+        }
         DraftError.ATTACHMENT_GONE -> "Der Anhang „${draft.errorText.orEmpty()}“ liegt nicht mehr am Server."
         DraftError.FILE_MISSING -> "Der Anhang „${draft.errorText.orEmpty()}“ fehlt auf dem Handy."
         DraftError.TOO_BIG -> "Die Anhänge sind zusammen zu groß."
@@ -29,9 +34,16 @@ fun reasonOf(draft: DraftEntity): String = when (draft.state) {
     }
 }
 
+/** Solange das Zurückholen nicht feststeht. */
+const val MAY_STILL_GO = "Bis der Server antwortet, kann sie noch hinausgehen."
+
+/** Was der Server schon mehrmals nicht annahm. Aufgegeben ist es nicht. */
+fun troubleOf(draft: DraftEntity): String? =
+    if (draft.error != DraftError.TROUBLE) null else "Der Server nimmt sie gerade nicht an" + draft.errorText?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
+
 fun failedTitle(draft: DraftEntity): String = when (draft.state) {
     DraftState.UNCLEAR -> "Vielleicht nicht gesendet"
-    DraftState.FAILED -> if (draft.error == DraftError.MAYBE_SENT) "Vielleicht nicht gesendet" else "Nicht gesendet"
+    DraftState.FAILED -> if (draft.error == DraftError.MAYBE_SENT) "Vielleicht nicht gesendet" else if (draft.plannedElsewhere) "Nicht noch einmal gesendet" else "Nicht gesendet"
     DraftState.PARTLY -> "Nicht bei allen angekommen"
     else -> "Nicht gesendet"
 }
@@ -43,5 +55,8 @@ fun waitingTitle(draft: DraftEntity): String = when (draft.state) {
     DraftState.ACCEPTED -> draft.sendAt?.let { "Geplant für ${shortMoment(it)}" } ?: "Wird gesendet"
     else -> "Wird gesendet"
 }
+
+/** Sie geht von woanders hinaus. Von hier aus noch einmal hieße: zweimal beim Empfänger. */
+val DraftEntity.plannedElsewhere: Boolean get() = state == DraftState.FAILED && error == DraftError.FATE && errorText != "sent" && errorText != "discarded"
 
 val DraftEntity.hasFailed: Boolean get() = state == DraftState.FAILED || state == DraftState.UNCLEAR || state == DraftState.PARTLY

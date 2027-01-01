@@ -73,15 +73,28 @@ fun ComposeOverlay(app: HmeljApplication) {
             if (ask.others.size == 1) "Die Mail ging auch an ${ask.others.single()}." else "Die Mail ging auch an ${ask.others.take(3).joinToString()}${if (ask.others.size > 3) " und ${ask.others.size - 3} weitere" else ""}.",
             listOf("Allen antworten" to { outgoing.reply(ask.mailId, all = true) }, "Nur dem Absender" to { outgoing.reply(ask.mailId, all = false, sure = true) }), outgoing::closeAsk,
         )
-        is ComposeAsk.LosesFormatting -> Ask(
-            "Dieser Entwurf ist aufwendig gestaltet", "Tabellen, Farben oder Bilder im Text kann die App nicht bearbeiten. Hier bliebe nur einfacher Text übrig.",
-            listOf("Im Browser öffnen" to { openServer(context, app, BrowserPage.START) }, "Als einfachen Text öffnen" to { outgoing.openDraft(ask.mailId, plain = true) }), outgoing::closeAsk,
+        is ComposeAsk.UnknownOthers -> Ask(
+            "Wem sie noch ging, fehlt hier", "Diese Mail ist noch nicht ganz auf dem Handy. Ohne Verbindung kennt hmelj die anderen Empfänger nicht. Allen antworten geht, sobald der Server antwortet.",
+            listOf("Nur dem Absender antworten" to { outgoing.reply(ask.mailId, all = false, sure = true) }), outgoing::closeAsk,
         )
+        is ComposeAsk.LosesFormatting -> AskPlain("Dieser Entwurf", "", app, { outgoing.openDraft(ask.mailId, plain = true) })
+        is ComposeAsk.LosesHere -> AskPlain("Dieser Entwurf", "", app, { outgoing.edit(ask.draftId, plain = true) })
+        is ComposeAsk.LosesPlanned -> AskPlain("Diese Mail", " Bis du dich entscheidest, bleibt sie geplant.", app, { outgoing.editScheduled(ask.item, open = true, plain = true) })
         is ComposeAsk.NewTime -> LaterSheet(
             ask.subject.ifBlank { "Kein Betreff" }, "Geht bisher ${longMoment(ask.sendAt)} raus.", outgoing::closeAsk, current = ask.sendAt,
         ) { at -> if (ask.draftId != null) outgoing.newTime(ask.draftId, at) else outgoing.newTime(ask.serverId!!, at) }
         null -> Unit
     }
+}
+
+/** Der Editor kennt ihre Formatierung nicht. Ohne Zustimmung bleibt alles, wie es ist. */
+@Composable
+private fun AskPlain(what: String, more: String, app: HmeljApplication, onPlain: () -> Unit) {
+    val context = LocalContext.current
+    Ask(
+        "$what ist aufwendig gestaltet", "Tabellen, Farben oder Bilder im Text kann die App nicht bearbeiten. Hier bliebe nur einfacher Text übrig.$more",
+        listOf("Im Browser öffnen" to { openServer(context, app, BrowserPage.START) }, "Als einfachen Text öffnen" to onPlain), app.outgoing::closeAsk,
+    )
 }
 
 /** Eine Frage mit mehreren Antworten untereinander, dazu „Abbrechen“. */

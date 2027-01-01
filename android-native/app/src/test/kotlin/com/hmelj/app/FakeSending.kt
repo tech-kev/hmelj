@@ -16,6 +16,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 
 /** Senden, Geplantes und Entwürfe wie server/scheduledSend.js, aus dem Speicher. */
 class FakeSending(private val server: FakeServer, private val now: () -> Long) {
@@ -48,6 +49,24 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
     /** Antwortet auf jede Anfrage an `/api/send` so. */
     var refuse: MockResponse? = null
 
+    /** Läuft, während die App noch auf die Antwort wartet. Der Server hat die Anfrage da schon ausgeführt. */
+    var during: (String, String) -> Unit = { _, _ -> }
+
+    /** Antwortet auf das Senden dieser Mail so. */
+    var refuseMail: (JsonObject) -> MockResponse? = { null }
+
+    /** Antwortet auf das Sichern dieses Entwurfs so. */
+    var refuseDraft: (JsonObject) -> MockResponse? = { null }
+
+    /** Ein Server von früher: kennt `key` beim Zurückholen nicht. */
+    var old = false
+
+    private class Recalled(val key: String, val payload: JsonObject, val unclear: Boolean)
+    private val recalled = HashMap<String, Recalled>()
+
+    /** Was er für die App noch aufhebt, bis sie es bestätigt. */
+    val kept get() = synchronized(server) { recalled.size }
+
     /** Die Anfrage kommt an, die Antwort nicht. */
     var lose: (String, String) -> Boolean = { _, _ -> false }
 
@@ -56,7 +75,8 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
         server.extra = { request ->
             val path = request.url.encodedPath
             val answer = answer(path, request)
-            if (answer != null && lose(request.method, path)) FakeServer.HANG_UP else answer
+            if (answer != null) during(request.method, path)
+            if (answer != null && lose(request.method, path)) (if (request.method == "DELETE") LOST else FakeServer.HANG_UP) else answer
         }
     }
 
@@ -121,9 +141,9 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
         fun body() = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject
         val parts = request.url.pathSegments
         return when {
-            path == "/api/send" -> refuse ?: send(body())
+            path == "/api/send" -> refuse ?: body().let { refuseMail(it) ?: send(it) }
             path == "/api/sends" -> FakeServer.json(buildJsonObject { put("sends", JsonArray(request.url.queryParameter("keys")!!.split(',').map { view(sends[it], it) })) })
-            path == "/api/drafts" -> save(body())
+            path == "/api/drafts" -> body().let { refuseDraft(it) ?: save(it) }
             path == "/api/scheduled" -> FakeServer.json(JsonArray(sends.values.filter { it.state == "accepted" || it.state == "unclear" }.map { send ->
                 buildJsonObject {
                     put("id", send.id); put("sendAt", send.sendAt); put("state", if (send.state == "unclear") "unresolved" else "pending"); put("subject", send.subject); put("to", send.body.text("to"))
@@ -134,7 +154,7 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
                 followUps.removeAll { it.text("id") == parts[2] }
                 FakeServer.json(buildJsonObject { put("ok", true) })
             }
-            path.startsWith("/api/scheduled/") -> scheduled(parts.last(), request)
+            path.startsWith("/api/scheduled/") -> if (request.method == "DELETE") recall(parts[2], parts.getOrNull(3) == "recalled", request.url.queryParameter("key")) else scheduled(parts[2], request)
             parts.size == 3 && parts[1] == "messages" && parts[2] == "Drafts" && request.method == "GET" ->
                 FakeServer.json(buildJsonObject { put("messages", JsonArray(drafts.keys.sortedDescending().map { uid -> buildJsonObject { put("uid", uid) } })) })
             parts.size == 4 && parts[2] == "Drafts" && parts[3] == "bodies" -> bodies(body())
@@ -182,13 +202,33 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
         when (request.method) {
             // Die Vorschau nennt Anhänge, ihren Inhalt aber nicht.
             "GET" -> return FakeServer.json(JsonObject(send.body + ("attachments" to JsonArray(send.body["attachments"]?.jsonArray.orEmpty().map { JsonObject(it.jsonObject - "contentBase64") }))))
-            "DELETE" -> send.state = "cancelled"
             "PATCH" -> {
                 send.sendAt = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject["sendAt"]!!.jsonPrimitive.longOrNull!!
                 send.state = "accepted"
             }
         }
-        return FakeServer.json(buildJsonObject { put("ok", true); put("payload", send.body) })
+        return FakeServer.json(buildJsonObject { put("ok", true) })
+    }
+
+    /** server/scheduledSend.js, recallWithKey und confirmRecall. */
+    private fun recall(id: String, confirmed: Boolean, key: String?): MockResponse {
+        if (old && confirmed) return MockResponse.Builder().code(404).addHeader("Content-Type", "text/html").body("<!DOCTYPE html><pre>Cannot DELETE</pre>").build()
+        if (!old && key != null && !KEY.matches(key)) return error(400)
+        val before = recalled[id]?.takeIf { it.key == key }
+        if (confirmed) {
+            if (before != null) recalled -= id
+            return FakeServer.json(buildJsonObject { put("ok", true) })
+        }
+        val send = sends.values.firstOrNull { it.id == id && it.state in listOf("accepted", "unclear", "sending") }
+        val mail = before ?: run {
+            if (send == null) return if (old) error(404) else error(404, "scheduled-gone")
+            if (send.state == "sending") return if (old) error(409) else error(409, "sending")
+            Recalled(key.orEmpty(), send.body, send.state == "unclear").also {
+                send.state = "cancelled"
+                if (!old && key != null) recalled[id] = it
+            }
+        }
+        return FakeServer.json(buildJsonObject { put("ok", true); put("payload", mail.payload); if (mail.unclear && !old) put("unclear", true) })
     }
 
     private fun bodies(request: JsonObject): MockResponse {
@@ -209,6 +249,10 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
     }
 
     companion object {
+        /** Ohne Inhalt in der Anfrage reißt die Verbindung erst bei der Antwort ab. */
+        private val LOST = MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build()
+        private val KEY = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
         fun JsonObject.text(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
     }
 }

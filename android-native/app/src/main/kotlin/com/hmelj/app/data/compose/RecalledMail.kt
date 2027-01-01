@@ -23,8 +23,8 @@ class RecalledMail(
     val unclear: Boolean,
 ) {
     companion object {
-        /** Nur die Angabe [unclear]. Den Inhalt eigener Mails hat das Handy selbst. */
-        fun unclear(answer: File): Boolean = try {
+        /** Nur die Angabe [unclear]. Den Inhalt eigener Mails hat das Handy selbst. Null: Das war nicht die Antwort des Servers, oder sie riss ab. */
+        fun unclear(answer: File): Boolean? = try {
             JsonReader(answer.reader().buffered()).use { json ->
                 var unclear = false
                 json.beginObject()
@@ -32,10 +32,9 @@ class RecalledMail(
                 unclear
             }
         } catch (_: IOException) {
-            // Unlesbar heißt nicht: sicher nicht gesendet.
-            true
+            null
         } catch (_: IllegalStateException) {
-            true
+            null
         }
 
         @Throws(IOException::class)

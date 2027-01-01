@@ -341,7 +341,7 @@ private fun MailList(
                     }
                 }
                 items(localDrafts, key = { "e${it.id}" }, contentType = { "entwurf" }) { draft ->
-                    LocalDraftRow(draft, dates, first = draft == localDrafts.first()) { app.outgoing.edit(draft.id) }
+                    LocalDraftRow(draft, dates, first = draft == localDrafts.first(), orphan = state.accounts.none { it.id == draft.accountId }) { app.outgoing.edit(draft.id) }
                 }
                 if (loaded && items.itemCount == 0 && state.firstLoad && !state.filtered) {
                     items(PLACEHOLDERS, key = { "platz$it" }, contentType = { "platz" }) { PlaceholderRow(it) }

@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -87,7 +88,13 @@ abstract class ScreenFixture {
 
     private fun shows(text: String) = hasText(text, substring = true) or hasContentDescription(text, substring = true)
     protected fun isShown(text: String): Boolean = compose.onAllNodes(shows(text)).fetchSemanticsNodes().isNotEmpty()
-    protected fun await(what: () -> Boolean) = compose.waitUntil(WAIT) { later(); what() }
+    protected fun await(what: () -> Boolean) = try {
+        compose.waitUntil(WAIT) { later(); what() }
+    } catch (error: ComposeTimeoutException) {
+        // Was stattdessen zu sehen war, sagt mehr als der Stapel.
+        runCatching { picture("fehler-${javaClass.simpleName}-${error.stackTrace.firstOrNull { it.fileName == "${javaClass.simpleName}.kt" }?.lineNumber}") }
+        throw error
+    }
     protected fun awaitText(text: String) = await { isShown(text) }
     protected fun awaitGone(text: String) = await { !isShown(text) }
 

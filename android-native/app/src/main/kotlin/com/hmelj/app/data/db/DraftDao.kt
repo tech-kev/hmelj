@@ -48,6 +48,17 @@ abstract class DraftDao {
     @Update(entity = DraftEntity::class)
     abstract suspend fun saveContent(content: DraftContent): Int
 
+    /**
+     * Sichert, was im Editor steht, in jedem Fall: Ist die Zeile wider Erwarten weg, entsteht sie neu,
+     * und ein verworfener Entwurf, an dem jemand weiterschreibt, ist nicht mehr verworfen.
+     */
+    @Transaction
+    open suspend fun keep(content: DraftContent, lost: DraftEntity) {
+        if (saveContent(content) == 0) insert(lost)
+        else undiscard(content.id)
+        saveContent(content)
+    }
+
     /** Unter welcher Kennung ein Entwurf des Servers schon auf dem Handy liegt. */
     @Query("SELECT * FROM draft WHERE serverDraftId = :serverDraftId ORDER BY id DESC LIMIT 1")
     abstract suspend fun byServerId(serverDraftId: String): DraftEntity?
@@ -77,8 +88,10 @@ abstract class DraftDao {
     @Query("SELECT * FROM draft ORDER BY id")
     abstract suspend fun all(): List<DraftEntity>
 
-    /** Was mit dem Abmelden verloren ginge. */
-    @Query("SELECT COUNT(*) FROM draft WHERE state IN ('waiting', 'running') OR (state IN ('editing', 'failed') AND sendId IS NULL AND (savedAt IS NULL OR updatedAt > savedAt))")
+    /** Was mit dem Abmelden verloren ginge. Auch was gerade zurückkommt: Ohne die App ginge es doch noch hinaus. */
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM recall WHERE stage = 'asked' AND draftId IS NULL) + (SELECT COUNT(*) FROM draft WHERE state IN ('waiting', 'running', 'recalling') OR (state IN ('editing', 'failed') AND sendId IS NULL AND (savedAt IS NULL OR updatedAt > savedAt)))",
+    )
     abstract suspend fun onlyHere(): Int
 
     /** Nach einem Abbruch mitten im Versuch. Der Server erkennt `sendKey` wieder. */
@@ -88,11 +101,12 @@ abstract class DraftDao {
     @Query("UPDATE draft SET notBefore = 0 WHERE notBefore > 0 AND state != 'discarded'")
     abstract suspend fun retryNow()
 
+    /** Das Nächste, das erst nach [after] an der Reihe ist. Was früher dran war und noch dasteht, kann gerade nicht weiter. */
     @Query(
         "SELECT MIN(notBefore) FROM (SELECT notBefore FROM draft WHERE state IN ('waiting', 'accepted', 'recalling', 'repeating', 'unclear', 'discarded', 'editing') " +
-            "UNION ALL SELECT notBefore FROM recall WHERE stage IN ('asked', 'kept')) WHERE notBefore > 0",
+            "UNION ALL SELECT notBefore FROM recall WHERE stage IN ('asked', 'kept')) WHERE notBefore > :after",
     )
-    abstract suspend fun nextDue(): Long?
+    abstract suspend fun nextDue(after: Long): Long?
 
     // Senden
 
@@ -107,13 +121,17 @@ abstract class DraftDao {
     @Query("UPDATE draft SET state = 'running', attempts = attempts + 1, handed = 1 WHERE id = :id AND state = 'waiting'")
     abstract suspend fun begin(id: Long): Int
 
-    @Query("UPDATE draft SET state = CASE state WHEN 'running' THEN 'waiting' ELSE state END, notBefore = :notBefore, handed = :handed, error = :error WHERE id = :id AND state IN ('running', 'recalling')")
-    abstract suspend fun postpone(id: Long, notBefore: Long, handed: Boolean, error: String? = null)
+    /** Wer sie inzwischen zurücknimmt, wartet nicht mit. */
+    @Query(
+        "UPDATE draft SET notBefore = CASE state WHEN 'recalling' THEN 0 ELSE :notBefore END, state = CASE state WHEN 'running' THEN 'waiting' ELSE state END, handed = :handed, error = :error, errorText = :text " +
+            "WHERE id = :id AND state IN ('running', 'waiting', 'recalling')",
+    )
+    abstract suspend fun postpone(id: Long, notBefore: Long, handed: Boolean, error: String? = null, text: String? = null)
 
-    /** Der Server hat sie. Die Fassung unter den Entwürfen hat er dabei weggeräumt. */
+    /** Der Server hat sie. Die Fassung unter den Entwürfen hat er dabei weggeräumt. Ist sie inzwischen zurückgenommen, ist sie sofort wieder an der Reihe. */
     @Query(
         "UPDATE draft SET state = CASE state WHEN 'running' THEN 'accepted' WHEN 'waiting' THEN 'accepted' WHEN 'repeating' THEN 'accepted' WHEN 'unclear' THEN 'accepted' ELSE state END, " +
-            "sendId = :sendId, sendAt = CASE WHEN :scheduled THEN :sendAt ELSE NULL END, notBefore = :notBefore, error = :error, errorText = NULL, handed = 1, attempts = :checks, " +
+            "sendId = :sendId, sendAt = CASE WHEN :scheduled THEN :sendAt ELSE NULL END, notBefore = CASE state WHEN 'recalling' THEN 0 ELSE :notBefore END, error = :error, errorText = NULL, handed = 1, attempts = :checks, " +
             "serverAccountId = NULL, serverFolder = NULL, serverUid = NULL, serverUidv = NULL, uploadMark = NULL WHERE id = :id",
     )
     abstract suspend fun accepted(id: Long, sendId: String?, scheduled: Boolean, sendAt: Long?, notBefore: Long, error: String?, checks: Int)
@@ -225,7 +243,8 @@ abstract class DraftDao {
 
     /** [savedAt] ist der Stand, der hochgeladen wurde. Ist inzwischen weitergeschrieben worden, bleibt der Entwurf ungesichert. */
     @Query(
-        "UPDATE draft SET serverAccountId = :accountId, serverFolder = :folder, serverUid = :uid, serverUidv = :uidv, savedAt = :savedAt, uploadMark = NULL, notBefore = 0, attempts = 0 WHERE id = :id",
+        "UPDATE draft SET serverAccountId = :accountId, serverFolder = :folder, serverUid = :uid, serverUidv = :uidv, savedAt = :savedAt, uploadMark = NULL, notBefore = 0, attempts = 0, " +
+            "error = NULL, errorText = NULL WHERE id = :id",
     )
     abstract suspend fun uploaded(id: Long, accountId: String, folder: String, uid: String, uidv: String?, savedAt: Long)
 
@@ -240,8 +259,9 @@ abstract class DraftDao {
     @Query("UPDATE draft SET uploadMark = NULL WHERE id = :id")
     abstract suspend fun forgetMark(id: Long)
 
-    @Query("UPDATE draft SET notBefore = :notBefore, attempts = attempts + 1 WHERE id = :id AND state IN ('editing', 'discarded')")
-    abstract suspend fun uploadLater(id: Long, notBefore: Long)
+    /** [reason]: warum der Server ihn nicht annahm, für die Liste. */
+    @Query("UPDATE draft SET notBefore = :notBefore, attempts = attempts + 1, error = :error, errorText = :reason WHERE id = :id AND state IN ('editing', 'discarded')")
+    abstract suspend fun uploadLater(id: Long, notBefore: Long, error: String? = null, reason: String? = null)
 
     /** Erst nach [until] wirklich, so lange lässt es sich zurückholen. */
     @Query("UPDATE draft SET state = 'discarded', notBefore = :until, sendKey = :key, attempts = 0 WHERE id = :id AND state IN ('editing', 'failed')")
@@ -283,13 +303,22 @@ abstract class DraftDao {
     @Query("UPDATE draft SET updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
     abstract suspend fun touch(id: Long, now: Long)
 
+    /** Falsch, wenn es den Entwurf inzwischen nicht mehr gibt. */
     @Transaction
-    open suspend fun addAttachment(attachment: DraftAttachmentEntity, now: Long): Int {
+    open suspend fun addAttachment(attachment: DraftAttachmentEntity, now: Long): Boolean {
+        if (!exists(attachment.draftId)) return false
         val position = nextPosition(attachment.draftId)
         putAttachment(attachment.copy(position = position))
         touch(attachment.draftId, now)
-        return position
+        return true
     }
+
+    @Query("SELECT EXISTS(SELECT 1 FROM draft WHERE id = :id)")
+    protected abstract suspend fun exists(id: Long): Boolean
+
+    /** Nach der Zustimmung: nur noch, was der Editor auch bearbeiten kann. */
+    @Query("UPDATE draft SET bodyHtml = :html, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id AND state = 'editing'")
+    abstract suspend fun simplify(id: Long, html: String, now: Long)
 
     @Query("DELETE FROM draft_attachment WHERE draftId = :draftId AND position = :position")
     protected abstract suspend fun deleteAttachment(draftId: Long, position: Int)

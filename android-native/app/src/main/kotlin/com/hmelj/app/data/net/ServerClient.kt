@@ -71,8 +71,16 @@ fun encodePath(part: String): String = URLEncoder.encode(part, "UTF-8").replace(
  * Spricht mit dem hmelj-Server. Nur Anmeldung und Abgleich benutzen ihn, die Oberfläche liest
  * ausschließlich aus der Datenbank.
  */
-class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES, private val onResult: (ServerResult<*>) -> Unit = {}) {
-    internal val http = OkHttpClient.Builder()
+class ServerClient private constructor(val base: HttpUrl, cookies: CookieJar, private val onResult: (ServerResult<*>) -> Unit, private val exact: Boolean, shared: OkHttpClient?) {
+    constructor(base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES, onResult: (ServerResult<*>) -> Unit = {}) : this(base, cookies, onResult, exact = false, shared = null)
+
+    /**
+     * Derselbe Zugang, aber auch ein Fehler 500 ist eine Ablehnung, solange er vom Server selbst kommt.
+     * Für Wege, auf denen eine einzelne Mail nie alle anderen aufhalten darf.
+     */
+    fun exact() = ServerClient(base, CookieJar.NO_COOKIES, onResult, exact = true, shared = http)
+
+    internal val http = shared ?: OkHttpClient.Builder()
         .cookieJar(cookies)
         .connectTimeout(10, TimeUnit.SECONDS)
         // Inhalte sammelt der Server bis zu 15 Sekunden, und seine Platte ist manchmal langsam.
@@ -94,6 +102,15 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
         call(request(path).patch(body.toString().toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
 
     suspend fun <T> delete(path: String, type: KSerializer<T>): ServerResult<T> = call(request(path).delete().build()) { decode(it, type) }
+
+    /** Löscht, ohne dass es auf die Antwort ankommt. Wahr, sobald es eine endgültige gibt: Ein älterer Server kennt die Adresse nicht und schickt eine HTML-Seite. */
+    suspend fun tell(path: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            http.newCall(request(path).delete().build()).executeAsync().use { it.isSuccessful || it.code in 400..499 && it.code != 401 && it.code != 429 }
+        } catch (_: IOException) {
+            false
+        }
+    }
 
     /** Wie [delete], die Antwort geht ungelesen nach [target]: Darin können große Dateien stecken. */
     suspend fun deleteTo(path: String, target: File): ServerResult<Unit> = call(request(path).delete().build()) { response ->
@@ -197,7 +214,7 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
                             if (response.code == 413) JsonObject(emptyMap()) else throw e
                         }
                         val error = ServerJson.decodeFromJsonElement(ErrorBody.serializer(), details)
-                        if (response.code >= 500 && error.code == null && !(ended && "error" in details)) ServerResult.Offline
+                        if (response.code >= 500 && error.code == null && !((ended || exact) && "error" in details)) ServerResult.Offline
                         else ServerResult.Rejected(response.code, error.code, error.reason, error.retryAfter).also { it.details = details }
                     }
                 }

@@ -41,14 +41,17 @@ import com.hmelj.app.ui.editor.RichHtml
 import com.hmelj.app.ui.editor.RichText
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -171,6 +174,7 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
     private var lastSaved = 0L
     private val saving = Mutex()
     private val changes = Channel<Unit>(Channel.CONFLATED)
+    private val copies = ArrayList<Job>()
 
     val id: Long get() = draft?.id ?: -1
     lateinit var attachments: StateFlow<List<DraftAttachmentEntity>>
@@ -179,16 +183,16 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
     fun open(id: Long) {
         if (draft != null || gone) return
         drafts.open += id
+        app.prefs.holdDraft(id)
         attachments = dao.observeAttachments(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
         viewModelScope.launch {
             val found = withDatabaseErrors({ null }) { dao.byId(id) }
             if (found == null || found.state != DraftState.EDITING) {
                 drafts.open -= id
-                if (app.prefs.openDraft == id) app.prefs.openDraft = null
+                app.prefs.releaseDraft(id)
                 gone = true
                 return@launch
             }
-            app.prefs.openDraft = id
             kinds = drafts.kinds()
             accounts = app.database.accounts().all()
             identities = drafts.identities()
@@ -206,7 +210,8 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
             quote = found.quoteHtml
             quoteAbove = found.quoteAbove
             fromAddress = found.fromAddress
-            identity = identities.firstOrNull { it.id == found.identityId }
+            // Von einem Konto, das es nicht mehr gibt, geht nichts mehr hinaus. Dann wählt der Nutzer neu.
+            identity = identities.firstOrNull { it.id == found.identityId }.takeIf { accounts.any { it.id == found.accountId } }
             accountId = found.accountId
             body = found.bodyHtml
             bodyStyle = found.bodyStyle
@@ -291,7 +296,7 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
         val before = identity
         identity = new
         fromAddress = address?.takeIf { !it.equals(new.email, ignoreCase = true) }
-        accountId = new.accountId.ifEmpty { accountId }
+        accountId = new.accountId.ifEmpty { accountId.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id.orEmpty() }
         if (before?.id != new.id && (had || before == null || !Signatures.wanted(before, mode) || before.signatures.isEmpty())) {
             chooseSignature(new.takeIf { Signatures.wanted(it, mode) }?.let { Signatures.choose(it) })
         }
@@ -350,7 +355,7 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
         if (uris.isEmpty()) return
         attaching++
         // Kopiert weiter, auch wenn der Nutzer inzwischen schließt.
-        app.scope.launch {
+        copies += app.scope.launch {
             try {
                 withDatabaseErrors({ app.messages.say(Outgoing.FULL) }) { app.outgoing.attach(id, uris) }
             } finally {
@@ -362,7 +367,7 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
     /** Die Kamera hat [photo] geschrieben. */
     fun attachPhoto(photo: File) {
         attaching++
-        app.scope.launch {
+        copies += app.scope.launch {
             try {
                 val used = dao.attachments(id).sumOf { it.size }
                 val outcome = withContext(Dispatchers.IO) { photo.inputStream().use { app.draftFiles.store(it, photoName(), "image/jpeg", DraftFiles.LIMIT - used) } }
@@ -402,7 +407,8 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
             priority, receipt, followUpDays, at,
         )
         val done = withDatabaseErrors({ false }) {
-            dao.saveContent(content)
+            // Was zum Server gehörte, weiß nur die Zeile selbst. Fehlt sie, beginnt der Text als neuer Entwurf.
+            dao.keep(content, old.copy(sendKey = UUID.randomUUID().toString(), savedAt = null, serverAccountId = null, serverFolder = null, serverUid = null, serverUidv = null, uploadMark = null))
             true
         }
         if (done) lastSaved = at else changed = true
@@ -437,9 +443,12 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
                 app.messages.say(Outgoing.FULL)
                 delay(RETRY_MS)
             }
+            // Ein Anhang, der noch kopiert, gehört dazu. Ohne ihn sähe der Entwurf leer aus und verschwände.
+            if (!discard) copies.toList().joinAll()
             if (over) return@launch
             over = true
-            app.prefs.openDraft = null
+            drafts.open -= id
+            app.prefs.releaseDraft(id)
             if (discard) app.outgoing.discard(id) else app.outgoing.closed(id)
         }
     }
@@ -456,6 +465,7 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
         return when {
             !valid -> "„${all.first { !it.valid }.label}“ ist keine Mailadresse"
             all.isEmpty() -> "Trage zuerst einen Empfänger ein"
+            identity == null && accounts.none { it.id == accountId } -> "Wähle zuerst einen Absender"
             attaching > 0 -> "Der Anhang wird noch kopiert"
             else -> null
         }
@@ -474,7 +484,7 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
         if (over || !save() || !app.outgoing.send(id, at)) return false
         over = true
         drafts.open -= id
-        app.prefs.openDraft = null
+        app.prefs.releaseDraft(id)
         return true
     }
 

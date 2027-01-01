@@ -547,7 +547,7 @@ object DraftState {
 }
 
 object DraftError {
-    /** Derselbe Entwurf wurde anderswo verschickt oder verworfen. */
+    /** Derselbe Entwurf wurde anderswo verschickt, geplant oder verworfen. */
     const val FATE = "fate"
     const val ATTACHMENT_GONE = "attachment-gone"
     const val FILE_MISSING = "file-missing"
@@ -555,6 +555,9 @@ object DraftError {
     const val ACCOUNT_GONE = "account-gone"
     const val EXPIRED = "expired"
     const val REFUSED = "refused"
+
+    /** Der Server hat sie mehrmals nicht angenommen, hmelj versucht es weiter. */
+    const val TROUBLE = "trouble"
 
     /** Der Mailserver hat sie abgelehnt. Beim Server gespeichert oder in der Warteschlange geblieben. */
     const val MAIL_SERVER = "mail-server"

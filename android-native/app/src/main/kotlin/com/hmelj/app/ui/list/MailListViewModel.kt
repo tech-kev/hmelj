@@ -193,7 +193,11 @@ class MailListViewModel(
 
     /** Entwürfe auf dem Handy, in der Entwurfsansicht über den Mails. */
     val localDrafts: StateFlow<List<DraftEntity>> = state.filterNotNull().map { it.account?.id to (it.role == FolderRole.DRAFTS) }.distinctUntilChanged()
-        .flatMapLatest { (account, drafts) -> if (drafts) db.drafts().observeWritten().map { all -> all.filter { account == null || it.accountId == account } } else flowOf(emptyList()) }
+        .flatMapLatest { (account, drafts) ->
+            if (!drafts) return@flatMapLatest flowOf(emptyList())
+            // Was zu keinem Konto mehr gehört, steht bei jedem. Sonst wäre es nirgends zu finden.
+            combine(db.drafts().observeWritten(), db.accounts().observeAll()) { all, accounts -> all.filter { draft -> account == null || draft.accountId == account || accounts.none { it.id == draft.accountId } } }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Mails mit einer angefangenen Antwort. */

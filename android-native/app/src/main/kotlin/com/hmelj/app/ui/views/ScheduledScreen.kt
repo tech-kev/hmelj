@@ -47,6 +47,7 @@ import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.PageHeader
 import com.hmelj.app.ui.components.PageSurface
 import com.hmelj.app.ui.compose.ComposeAsk
+import com.hmelj.app.ui.compose.MAY_STILL_GO
 import com.hmelj.app.ui.compose.subjectOf
 import com.hmelj.app.ui.compose.toLine
 import com.hmelj.app.ui.mail.HmeljMenu
@@ -99,8 +100,8 @@ private fun ScheduledLine(app: HmeljApplication, item: ScheduledItem) {
             Text(shortMoment(item.sendAt), style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant)
             Text(subjectOf(item.subject), style = MaterialTheme.typography.titleMedium, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(toLine(item.to), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (item.recalling) Text("Wird zurückgeholt", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            if (item.draft != null && item.draft.state != DraftState.ACCEPTED) Text("Noch nicht am Server", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (item.recalling) Text((if (item.draft?.discard == true) "Wird verworfen. " else "Wird zurückgeholt. ") + MAY_STILL_GO, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (item.draft != null && item.draft.state != DraftState.ACCEPTED && !item.recalling) Text("Noch nicht am Server", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         if (!item.recalling) Box {
             IconAction(R.drawable.ic_more, "Mehr zu ${subjectOf(item.subject)}", { menu = true }, iconModifier = Modifier.rotate(90f), tint = colors.onSurfaceVariant)

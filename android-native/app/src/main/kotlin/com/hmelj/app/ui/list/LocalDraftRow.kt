@@ -27,6 +27,7 @@ import com.hmelj.app.data.compose.dirty
 import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.ui.compose.subjectOf
 import com.hmelj.app.ui.compose.toLine
+import com.hmelj.app.ui.compose.troubleOf
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 /** Ein Entwurf, der in dieser Fassung nur auf dem Handy liegt. Sieht aus wie die Zeilen vom Server. */
 @Composable
-fun LocalDraftRow(draft: DraftEntity, dates: MailDates, first: Boolean, onOpen: () -> Unit) {
+fun LocalDraftRow(draft: DraftEntity, dates: MailDates, first: Boolean, /** Sein Konto gibt es nicht mehr. */ orphan: Boolean = false, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val person = Recipients.parse(draft.recipientsTo).firstOrNull()
@@ -54,6 +55,8 @@ fun LocalDraftRow(draft: DraftEntity, dates: MailDates, first: Boolean, onOpen: 
                 Text(subjectOf(draft.subject), Modifier.weight(1f), style = type.bodyMedium, color = if (draft.subject.isBlank()) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("Entwurf", style = type.labelSmall, color = colors.error)
             }
+            if (orphan) Text("Sein Konto gibt es hier nicht mehr. Wähle beim Weiterschreiben einen Absender.", style = type.bodySmall, color = colors.error)
+            else troubleOf(draft)?.let { Text(it, style = type.bodySmall, color = colors.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             Text(if (draft.dirty) "Nur auf dem Handy" + if (preview.isEmpty()) "" else " · $preview" else preview, style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

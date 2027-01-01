@@ -61,13 +61,16 @@ class Drafts(
     private val db: HmeljDatabase,
     private val files: DraftFiles,
     private val now: () -> Long = System::currentTimeMillis,
-    /** Der Entwurf, den der Nutzer offen ließ. Beendet Android die App, kommt er beim Zurückkehren wieder und muss dann noch da sein. */
-    val resumed: () -> Long? = { null },
+    /** Alle mit einem eigenen Fenster, auch unter einer anderen Mail oder nachdem Android die App beendet hat. */
+    private val windows: () -> Set<Long> = { emptySet() },
 ) {
     private val dao = db.drafts()
 
     /** Gerade im Editor. Solange geht keine Fassung zum Server, jedes Speichern dort legt eine neue an. */
     val open: MutableSet<Long> = Collections.synchronizedSet(HashSet())
+
+    /** Ein Fenster zeigt ihn oder kehrt zu ihm zurück. Nur dieses darf seine Zeile löschen. */
+    fun held(id: Long) = id in open || id in windows()
 
     suspend fun identities(): List<WireIdentity> = document(IDENTITIES, ListSerializer(WireIdentity.serializer())).orEmpty()
     suspend fun templates(): List<WireTemplate> = document(TEMPLATES, ListSerializer(WireTemplate.serializer())).orEmpty()
@@ -241,7 +244,7 @@ class Drafts(
         if (known != null) {
             if (known.state == DraftState.DISCARDED && dao.undiscard(known.id) > 0) return OpenedDraft.Ready(known.id)
             if (known.state != DraftState.EDITING) return OpenedDraft.InOutbox
-            if (known.serverUid == place.uid.content || known.dirty || known.id in open) return OpenedDraft.Ready(known.id)
+            if (known.serverUid == place.uid.content || known.dirty || held(known.id)) return OpenedDraft.Ready(known.id)
         }
         val html = source.html ?: return OpenedDraft.NotLoaded
         if (source.mail.bodyState != BodyState.STORED) return OpenedDraft.NotLoaded
@@ -295,7 +298,16 @@ class Drafts(
     }
 
     /** Was der Editor nicht ohne Verlust bearbeiten kann, darf er auch nach dem Zurückholen nicht still verändern. */
-    fun losesFormatting(draft: DraftEntity) = RichHtml.losesFormatting(draft.bodyHtml)
+    suspend fun losesFormatting(draft: DraftEntity) = withContext(Dispatchers.Default) { RichHtml.losesFormatting(draft.bodyHtml) }
+
+    /** Dasselbe für eine Mail, die noch beim Server wartet. [html] steht so in ihrer Vorschau. */
+    suspend fun losesFormatting(html: String) = withContext(Dispatchers.Default) { RichHtml.losesFormatting(ComposeHtml.split(QuoteHtml.clean(html)).body) }
+
+    /** Der Nutzer will ihn trotzdem hier bearbeiten: nur noch einfacher Text, Zitat und Signatur bleiben. */
+    suspend fun simplify(id: Long) {
+        val draft = dao.byId(id) ?: return
+        dao.simplify(id, withContext(Dispatchers.Default) { RichHtml.write(RichHtml.read(draft.bodyHtml)) }, now())
+    }
 
     // Aufräumen
 

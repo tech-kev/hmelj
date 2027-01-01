@@ -242,9 +242,9 @@ fun HmeljApp(onListVisible: () -> Unit) {
     val draft by app.outgoing.toOpen.collectAsStateWithLifecycle()
     LaunchedEffect(draft) {
         val id = draft ?: return@LaunchedEffect
-        // Jede Mail hat ihre eigene Seite. Derselbe Entwurf steht höchstens einmal oben.
+        // Jede Mail hat genau ein Fenster. Steht ihres schon unter einem anderen, geht es dorthin zurück.
         val top = navigation.currentBackStackEntry?.takeIf { it.destination.hasRoute<ComposeRoute>() }?.toRoute<ComposeRoute>()
-        if (top?.draftId != id) navigation.navigate(ComposeRoute(id))
+        if (top?.draftId != id && !navigation.popBackStack(ComposeRoute(id), inclusive = false)) navigation.navigate(ComposeRoute(id))
         app.outgoing.opened(id)
     }
     AnnounceRecalls(app)

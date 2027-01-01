@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /** Eine woanders geschriebene Mail liegt jetzt auf dem Handy. */
@@ -72,6 +71,10 @@ class Recalls(private val db: HmeljDatabase, private val drafts: Drafts, private
                     // Das Handy ist voll oder die Antwort riss ab. Der Server hat sie noch.
                     dao.recallLater(row.key, now() + pause(row.attempts))
                     return null
+                } catch (_: IllegalStateException) {
+                    // Gültiges JSON, aber nicht die Antwort des Servers.
+                    dao.recallLater(row.key, now() + pause(row.attempts))
+                    return null
                 }
                 val id = drafts.fromPayload(mail.fields, mail.files, row.key, mail.unclear)
                 events.emit(Recalled(row.key, id, row.open, mail.unclear))
@@ -102,9 +105,8 @@ class Recalls(private val db: HmeljDatabase, private val drafts: Drafts, private
     suspend fun confirm(client: ServerClient) {
         for (row in dao.recalls()) {
             if (row.stage != RecallStage.KEPT || row.notBefore > now()) continue
-            val result = client.delete("api/scheduled/${encodePath(row.serverId)}/recalled?key=${row.key}", JsonElement.serializer())
-            val later = result is ServerResult.Failure && (result !is ServerResult.Rejected || result.status >= 500 || result.status == 429)
-            if (!later || row.attempts >= MOST_CONFIRMS) dao.recallDone(row.key) else dao.recallLater(row.key, now() + pause(row.attempts))
+            val told = client.tell("api/scheduled/${encodePath(row.serverId)}/recalled?key=${row.key}")
+            if (told || row.attempts >= MOST_CONFIRMS) dao.recallDone(row.key) else dao.recallLater(row.key, now() + pause(row.attempts))
         }
     }
 

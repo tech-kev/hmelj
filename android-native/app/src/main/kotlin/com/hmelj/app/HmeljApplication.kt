@@ -104,7 +104,7 @@ class HmeljApplication : Application() {
         }
     }
     val draftFiles by lazy { DraftFiles(this) }
-    val drafts by lazy { Drafts(database, draftFiles) { prefs.openDraft } }
+    val drafts by lazy { Drafts(database, draftFiles) { prefs.heldDrafts } }
     val mailSender by lazy { MailSender(database, drafts, draftFiles, link::client, content::loadNow, content::loadAttachment, pauses = loginPauses) }
 
     /** Eigener Ausgang für Geschriebenes: Ein großer Anhang soll kein Archivieren aufhalten. */

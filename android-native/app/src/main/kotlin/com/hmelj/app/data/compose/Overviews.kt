@@ -31,12 +31,12 @@ data class ScheduledItem(val key: String, val subject: String, val to: String, v
 
 fun scheduledItems(db: HmeljDatabase): Flow<List<ScheduledItem>> =
     combine(db.drafts().observeSending(), db.documentOf(Drafts.SCHEDULED, ListSerializer(WireScheduled.serializer())), db.drafts().observeRecalls()) { drafts, there, recalls ->
-        val here = drafts.filter { it.sendAt != null }.map { ScheduledItem("h${it.id}", it.subject, it.recipientsTo, it.sendAt ?: 0, draft = it) }
-        // Was gerade zurückgenommen wird oder nur die Frist zum Zurücknehmen abwartet, ist nicht geplant.
+        val here = drafts.filter { it.sendAt != null }.map { ScheduledItem("h${it.id}", it.subject, it.recipientsTo, it.sendAt ?: 0, draft = it, recalling = it.state == DraftState.RECALLING) }
+        // Was gerade zurückgenommen wird, bleibt stehen, bis es feststeht. Was nur die Frist zum Zurücknehmen abwartet, ist nicht geplant.
         val known = drafts.mapNotNullTo(HashSet()) { it.sendId } + recalls.filter { it.stage != RecallStage.ASKED }.map { it.serverId }
         val recalling = recalls.mapTo(HashSet()) { it.serverId }
         val others = there.orEmpty().filter { !it.undo && it.id !in known }.map { ScheduledItem("s${it.id}", it.subject, it.to, it.sendAt, server = it, recalling = it.id in recalling) }
-        (here.filter { it.draft?.state != DraftState.RECALLING } + others).sortedWith(compareBy({ !it.failed }, { it.sendAt }))
+        (here + others).sortedWith(compareBy({ !it.failed }, { it.sendAt }))
     }
 
 fun followUps(db: HmeljDatabase): Flow<WireFollowUps> = db.documentOf(Drafts.FOLLOW_UPS, WireFollowUps.serializer()).map { it ?: WireFollowUps() }

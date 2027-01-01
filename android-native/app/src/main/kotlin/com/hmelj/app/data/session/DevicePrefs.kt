@@ -107,14 +107,22 @@ class DevicePrefs(context: Context) {
         get() = prefs.getStringSet(ANNOUNCED_MAILS, null).orEmpty()
         set(value) = prefs.edit { putStringSet(ANNOUNCED_MAILS, value) }
 
-    /** Der Entwurf im Editor. Er bleibt stehen, wenn Android die App beendet. */
-    var openDraft: Long?
-        get() = prefs.getLong(OPEN_DRAFT, -1).takeIf { it >= 0 }
-        set(value) = prefs.edit { if (value == null) remove(OPEN_DRAFT) else putLong(OPEN_DRAFT, value) }
+    /** Jeder Entwurf mit einem eigenen Fenster, auch unter anderen. Die Fenster bleiben stehen, wenn Android die App beendet. */
+    val heldDrafts: Set<Long> get() = prefs.getStringSet(HELD_DRAFTS, null).orEmpty().mapTo(HashSet()) { it.toLong() }
+
+    @Synchronized
+    fun holdDraft(id: Long) = prefs.edit { putStringSet(HELD_DRAFTS, (heldDrafts + id).mapTo(HashSet()) { "$it" }) }
+
+    @Synchronized
+    fun releaseDraft(id: Long) = prefs.edit { putStringSet(HELD_DRAFTS, (heldDrafts - id).mapTo(HashSet()) { "$it" }) }
+
+    /** Die App beginnt von vorn, kein Fenster kommt wieder. */
+    @Synchronized
+    fun releaseDrafts() = prefs.edit { remove(HELD_DRAFTS) }
 
     /** Meldet sich jemand anderes an: Was hier gesucht wurde und wohin Mails wanderten, geht ihn nichts an. */
     fun forgetUser() {
-        prefs.edit { remove(SEARCHES).remove(TARGETS).remove(ANNOUNCED).remove(ANNOUNCED_MAILS).remove(OPEN_DRAFT) }
+        prefs.edit { remove(SEARCHES).remove(TARGETS).remove(ANNOUNCED).remove(ANNOUNCED_MAILS).remove(HELD_DRAFTS) }
         searches.value = emptyList()
         targets.value = emptyList()
     }
@@ -143,7 +151,7 @@ class DevicePrefs(context: Context) {
         private const val TARGETS_KEPT = 20
         private const val ANNOUNCED = "angesagt"
         private const val ANNOUNCED_MAILS = "angesagte-mails"
-        private const val OPEN_DRAFT = "offener-entwurf"
+        private const val HELD_DRAFTS = "offene-entwuerfe"
         private const val DOWNLOAD = "laden"
         private const val STARTS = "starts"
         private const val STARTS_KEPT = 10

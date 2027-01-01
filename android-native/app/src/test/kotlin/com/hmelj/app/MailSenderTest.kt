@@ -1,31 +1,17 @@
 package com.hmelj.app
 
-import android.app.Application
-import androidx.test.core.app.ApplicationProvider
 import com.hmelj.app.data.compose.Drafts
 import com.hmelj.app.data.compose.OpenedDraft
-import com.hmelj.app.data.compose.Prefill
-import com.hmelj.app.data.compose.WireIdentity
 import com.hmelj.app.data.db.DraftAttachmentEntity
-import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.DraftError
 import com.hmelj.app.data.db.DraftState
-import com.hmelj.app.data.db.HmeljDatabase
-import com.hmelj.app.data.db.ServerDocumentEntity
-import com.hmelj.app.data.mail.MailRepository
-import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.net.WirePerson
 import com.hmelj.app.data.storage.DraftFiles
-import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.FakeSending.Companion.text
-import com.hmelj.app.sync.ContentLoader
 import com.hmelj.app.sync.Drained
 import com.hmelj.app.sync.LoadOutcome
 import com.hmelj.app.sync.MailNews
-import com.hmelj.app.sync.MailSender
-import com.hmelj.app.sync.MailSync
-import com.hmelj.app.sync.SyncOutcome
 import com.hmelj.app.ui.compose.reasonOf
 import java.io.File
 import java.util.UUID
@@ -33,101 +19,21 @@ import kotlin.random.Random
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /** Der Weg einer geschriebenen Mail vom Handy zum Server, mit allem, was unterwegs schiefgeht. */
-@RunWith(RobolectricTestRunner::class)
-class MailSenderTest {
+class MailSenderTest : SendingFixture() {
     private companion object {
         val ROUNDS = System.getenv("HMELJ_ROUNDS")?.toIntOrNull() ?: 25
     }
-
-    private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val server = FakeServer()
-    private var clock = 1_800_000_000_000L
-    private val sending = FakeSending(server) { clock }
-    private val db = HmeljDatabase.inMemory(context)
-    private val dao get() = db.drafts()
-    private val files = DraftFiles(context)
-    private lateinit var client: ServerClient
-    private lateinit var sync: MailSync
-    private lateinit var drafts: Drafts
-    private lateinit var content: ContentLoader
-    private lateinit var sender: MailSender
-    private var signedIn = true
-
-    @Before
-    fun setUp() = runBlocking {
-        server.folder("INBOX")
-        server.folder("Trash", specialUse = "\\Trash")
-        server.put(FakeServer.Row("INBOX", 1, "m1", "Reise nach Trient"))
-        server.attachments["INBOX" to 1] = ServerJson.parseToJsonElement("""[{"index":0,"filename":"Plan.txt","contentType":"text/plain","size":12}]""").jsonArray
-        server.web.start()
-        client = ServerClient(server.web.url("/"))
-        db.accounts().putDocument(ServerDocumentEntity(Drafts.IDENTITIES, ServerJson.encodeToString(ListSerializer(WireIdentity.serializer()), listOf(WireIdentity("i", "Alex", "alex@post.example", "K", default = true))), 0))
-        restart()
-        assertEquals(SyncOutcome.DONE, sync.syncAll())
-    }
-
-    /** Ein neuer Prozess: Nur Datenbank und Dateien bleiben. */
-    private fun restart() {
-        sync = MailSync(db, { client })
-        drafts = Drafts(db, files, { clock })
-        content = ContentLoader(db, MailRepository(db), FileStore(context), { client }, { true }, { true })
-        sender = MailSender(db, drafts, files, { client.takeIf { signedIn } }, content::loadNow, content::loadAttachment, now = { clock })
-    }
-
-    @After
-    fun tearDown() {
-        db.close()
-        server.web.close()
-    }
-
-    private suspend fun write(subject: String, text: String = "Hallo"): Long {
-        val id = drafts.blank("K", Prefill(to = "nora@post.example", subject = subject, text = text))
-        drafts.open += id
-        return id
-    }
-
-    private suspend fun queue(id: Long, at: Long? = null, resend: String? = null) {
-        assertEquals(1, dao.queue(id, UUID.randomUUID().toString(), at, clock, resend))
-        drafts.open -= id
-    }
-
-    private suspend fun change(id: Long, text: String) {
-        clock += 1_000
-        update(dao.byId(id)!!.copy(bodyHtml = "<div>$text</div>", updatedAt = clock))
-    }
-
-    private suspend fun update(draft: DraftEntity) = dao.saveContent(
-        com.hmelj.app.data.db.DraftContent(
-            draft.id, draft.accountId, draft.identityId, draft.fromAddress, draft.fromName, draft.recipientsTo, draft.recipientsCc, draft.recipientsBcc, draft.subject, draft.bodyHtml, draft.bodyStyle,
-            draft.signatureHtml, draft.signatureId, draft.quoteHtml, draft.quoteAbove, draft.priority, draft.requestReceipt, draft.followUpDays, draft.updatedAt,
-        ),
-    )
-
-    /** Lässt die Zeit laufen, bis nichts mehr von selbst weitergeht. */
-    private suspend fun settle(rounds: Int = 30) = repeat(rounds) {
-        clock += 1_000_000
-        sending.tick()
-        sender.drain()
-        sync.syncAll()
-    }
-
-    private fun count(subject: String) = sending.delivered.count { it == subject }
 
     // Genau einmal
 
@@ -614,7 +520,7 @@ class MailSenderTest {
             settle(12)
             for ((subject, id) in ids) {
                 val draft = dao.byId(id)
-                val context = "$hint, $subject ${draft?.state} gesendet ${count(subject)}, am Server ${sending.drafts.values.count { it.body.text("subject") == subject }}\n${trace.joinToString("\n")}"
+                val context = "$hint, $subject ${draft?.state}/${draft?.error} gesendet ${count(subject)}, am Server ${sending.drafts.values.count { it.body.text("subject") == subject }}\n${trace.joinToString("\n")}"
                 assertTrue("Höchstens einmal: $context", count(subject) <= 1)
                 val kept = (draft != null && draft.state == DraftState.EDITING) || sending.drafts.values.any { it.body.text("subject") == subject }
                 assertTrue("Angekommen oder noch da: $context", count(subject) == 1 || kept)
