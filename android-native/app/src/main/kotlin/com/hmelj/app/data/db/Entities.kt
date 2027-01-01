@@ -558,6 +558,44 @@ object DraftError {
 
     /** Der Mailserver hat sie abgelehnt. Beim Server gespeichert oder in der Warteschlange geblieben. */
     const val MAIL_SERVER = "mail-server"
+
+    /** Beim Zurückholen war sie gerade unterwegs. Beim Server wartet sie nicht mehr, vielleicht kam sie an. */
+    const val MAYBE_SENT = "maybe-sent"
+}
+
+/**
+ * Eine Mail, die aus der Warteschlange des Servers zurückkommen soll. Steht hier, bevor die App
+ * fragt: Nur wer denselben [key] noch einmal schickt, bekommt sie nach einer verlorenen Antwort.
+ */
+@Entity(tableName = "recall", indices = [Index("draftId")])
+data class RecallEntity(
+    @PrimaryKey val key: String,
+    val serverId: String,
+    /** Der Entwurf auf diesem Handy. Null: woanders geschrieben, ihr Inhalt kommt erst. */
+    val draftId: Long? = null,
+    /** Danach gleich in den Editor. */
+    val open: Boolean = false,
+    /** Siehe [RecallStage]. */
+    val stage: String = RecallStage.ASKED,
+    /** Eine Anfrage war schon unterwegs. */
+    val asked: Boolean = false,
+    /** Empfänger und Text, wie sie der Server vorher gezeigt hat, als JSON. */
+    val preview: String? = null,
+    val subject: String = "",
+    val createdAt: Long,
+    val notBefore: Long = 0,
+    val attempts: Int = 0,
+)
+
+object RecallStage {
+    const val ASKED = "asked"
+
+    /** Liegt auf dem Handy, der Server weiß es noch nicht. */
+    const val KEPT = "kept"
+
+    /** Der Server hat sie nicht mehr. Steht da, bis der Nutzer es gelesen hat. */
+    const val GONE = "gone"
+    const val REFUSED = "refused"
 }
 
 @Entity(

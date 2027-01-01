@@ -69,7 +69,7 @@ fun ScheduledScreen(app: HmeljApplication, onBack: () -> Unit) {
             if (items != null && items.isEmpty()) EmptyView(R.drawable.ic_send, "Nichts geplant", "Beim Schreiben findest du „Später senden“ neben dem Sendeknopf.")
             LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
                 items(items.orEmpty(), key = { it.key }) { item ->
-                    if (!item.failed) ScheduledLine(app, item)
+                    if (!item.failed || item.recalling) ScheduledLine(app, item)
                     else if (item.draft != null) FailedMail(app, item.draft)
                     else if (item.server != null) FailedRow(
                         (if (item.server.state == "unresolved") "Vielleicht nicht gesendet: " else "Nicht gesendet: ") + subjectOf(item.subject),
@@ -93,15 +93,16 @@ private fun ScheduledLine(app: HmeljApplication, item: ScheduledItem) {
     val edit = { if (item.draft != null) outgoing.editAgain(item.draft.id) else outgoing.editScheduled(item.server!!, open = true) }
     Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(
-            Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Bearbeiten", onClick = edit).padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
+            Modifier.weight(1f).clickable(enabled = !item.recalling, role = Role.Button, onClickLabel = "Bearbeiten", onClick = edit).padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(shortMoment(item.sendAt), style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant)
             Text(subjectOf(item.subject), style = MaterialTheme.typography.titleMedium, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(toLine(item.to), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (item.recalling) Text("Wird zurückgeholt", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             if (item.draft != null && item.draft.state != DraftState.ACCEPTED) Text("Noch nicht am Server", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        Box {
+        if (!item.recalling) Box {
             IconAction(R.drawable.ic_more, "Mehr zu ${subjectOf(item.subject)}", { menu = true }, iconModifier = Modifier.rotate(90f), tint = colors.onSurfaceVariant)
             HmeljMenu(
                 menu, { menu = false },

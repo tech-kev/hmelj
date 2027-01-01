@@ -44,6 +44,7 @@ fun FailedMail(app: HmeljApplication, draft: DraftEntity) {
         draft.state == DraftState.PARTLY -> listOf("Noch einmal an diese" to { outgoing.onlyRejected(draft.id) }, "Verstanden" to { outgoing.understood(draft.id) })
         draft.state == DraftState.UNCLEAR -> listOf("Noch einmal senden" to { outgoing.again(draft.id) }, "Verwerfen" to { outgoing.discard(draft.id) })
         draft.error == DraftError.FATE -> listOf("Trotzdem senden" to { outgoing.again(draft.id) }, "Bearbeiten" to { outgoing.editAgain(draft.id) })
+        draft.error == DraftError.MAYBE_SENT -> listOf("Bearbeiten" to { outgoing.editAgain(draft.id) }, "Noch einmal senden" to { outgoing.again(draft.id) }, "Verwerfen" to { outgoing.discard(draft.id) })
         draft.error == DraftError.MAIL_SERVER || draft.error == DraftError.REFUSED -> listOf("Bearbeiten" to { outgoing.editAgain(draft.id) }, "Noch einmal senden" to { outgoing.again(draft.id) })
         else -> listOf("Bearbeiten" to { outgoing.editAgain(draft.id) }, "Verwerfen" to { outgoing.discard(draft.id) })
     }

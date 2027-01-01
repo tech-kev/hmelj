@@ -6,6 +6,7 @@ import com.hmelj.app.data.compose.MailRequest
 import com.hmelj.app.data.compose.MissingFile
 import com.hmelj.app.data.compose.OriginalRef
 import com.hmelj.app.data.compose.PlainBody
+import com.hmelj.app.data.compose.RecalledMail
 import com.hmelj.app.data.compose.SendAnswer
 import com.hmelj.app.data.compose.SendsAnswer
 import com.hmelj.app.data.compose.WireDraftState
@@ -19,6 +20,7 @@ import com.hmelj.app.data.db.DraftError
 import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.data.db.RecallEntity
 import com.hmelj.app.data.mail.MailDetails
 import com.hmelj.app.data.mail.MailText
 import com.hmelj.app.data.net.ActionAnswer
@@ -53,6 +55,9 @@ enum class MailNews {
 
     /** Ein Entwurf wurde auch anderswo verändert, es gibt jetzt zwei. */
     TWO_VERSIONS,
+
+    /** Die eigene Mail hat schon ein anderes Gerät zurückgeholt. */
+    RECALLED_ELSEWHERE,
 }
 
 /**
@@ -75,6 +80,7 @@ class MailSender(
 ) : Drain {
     private val dao = db.drafts()
     private val running = Mutex()
+    val recalls = Recalls(db, drafts, files, now)
     private val told = MutableSharedFlow<MailNews>(extraBufferCapacity = 8)
     val news: SharedFlow<MailNews> = told
 
@@ -90,9 +96,10 @@ class MailSender(
         dao.requeueInterrupted()
         val touched = HashSet<String>()
         val before = dao.all()
-        if (before.isEmpty()) return DrainResult(Drained.EMPTY, touched)
+        if (before.isEmpty() && dao.recalls().isEmpty()) return DrainResult(Drained.EMPTY, touched)
         val client = client() ?: return DrainResult(Drained.SIGNED_OUT, touched)
         val state = try {
+            recalls.fetch(client)?.let(::halt)
             check(client, before, touched)
             // Nach dem Nachsehen ist manches schon erledigt, deshalb jeden frisch lesen.
             for (id in before.map { it.id }) {
@@ -105,6 +112,7 @@ class MailSender(
                     DraftState.DISCARDED -> discard(client, draft, touched)
                 }
             }
+            recalls.confirm(client)
             if (waiting()) Drained.LATER else Drained.EMPTY
         } catch (halt: Halt) {
             halt.state
@@ -113,7 +121,7 @@ class MailSender(
     }
 
     /** Geht von selbst weiter, ohne dass der Nutzer etwas tut. */
-    private suspend fun waiting() = dao.all().any {
+    private suspend fun waiting() = recalls.waiting() || dao.all().any {
         when (it.state) {
             DraftState.WAITING, DraftState.RECALLING, DraftState.REPEATING, DraftState.ACCEPTED, DraftState.UNCLEAR, DraftState.DISCARDED -> true
             DraftState.EDITING -> it.id !in drafts.open && it.dirty && !drafts.isEmpty(it)
@@ -122,7 +130,7 @@ class MailSender(
     }
 
     /** Ob etwas so bald dran ist, dass auch ein Auftrag im Hintergrund darauf warten sollte. Eine geplante Mail verschickt der Server allein. */
-    suspend fun urgent() = dao.all().any {
+    suspend fun urgent() = recalls.waiting() || dao.all().any {
         when (it.state) {
             DraftState.WAITING, DraftState.RECALLING, DraftState.REPEATING, DraftState.DISCARDED -> true
             DraftState.ACCEPTED -> it.sendAt == null && it.attempts < URGENT_CHECKS
@@ -299,6 +307,7 @@ class MailSender(
 
     /** Erst fragen, dann zurücknehmen: Ohne Antwort weiß die App nicht, ob und unter welcher Kennung die Mail angekommen ist. */
     private suspend fun recall(client: ServerClient, draft: DraftEntity) {
+        dao.recallOf(draft.id)?.let { return takeBack(client, draft, it) }
         val send = stateOf(client, draft) ?: return
         when (send.state) {
             "unknown", "cancelled" -> back(draft)
@@ -310,22 +319,44 @@ class MailSender(
                     return back(dao.byId(draft.id) ?: return)
                 }
                 val id = send.id ?: return dao.checkAgain(draft.id, now() + FAST_MS)
-                when (val result = client.delete("api/scheduled/${encodePath(id)}", JsonElement.serializer())) {
-                    is ServerResult.Success -> back(draft)
-                    is ServerResult.Rejected -> {
-                        // 409: geht gerade raus. 404: schon fort, beim nächsten Nachsehen steht fest, wohin.
-                        dao.checkAgain(draft.id, now() + FAST_MS)
-                    }
-                    is ServerResult.Failure -> halt(result)
-                }
+                val row = RecallEntity(UUID.randomUUID().toString(), id, draft.id, createdAt = now())
+                dao.putRecall(row)
+                takeBack(client, draft, row)
             }
         }
     }
 
-    private suspend fun back(draft: DraftEntity) {
-        dao.editAgain(draft.id, UUID.randomUUID().toString(), now())
-        if (draft.discard) dao.discard(draft.id, now(), UUID.randomUUID().toString())
+    /** Ab hier hält der Server sie zurück, auch wenn seine Antwort verloren geht. Text und Anhänge sind noch auf dem Handy. */
+    private suspend fun takeBack(client: ServerClient, draft: DraftEntity, row: RecallEntity) {
+        val (result, unclear) = recalls.ask(client, row) { result, answer -> result to (result is ServerResult.Success && RecalledMail.unclear(answer)) }
+        when (result) {
+            is ServerResult.Success -> back(draft, row.key, unclear)
+            is ServerResult.Rejected -> {
+                // 409: geht gerade raus. 404: schon fort, und hier steht, wohin.
+                val send = (if (result.status == 404) stateOf(client, draft) else null) ?: return dao.checkAgain(draft.id, now() + FAST_MS)
+                val gone = result.code == Recalls.GONE
+                when (send.state) {
+                    "sent" -> tooLate(draft, send)
+                    "cancelled" -> {
+                        back(draft)
+                        if (gone && !draft.discard) told.emit(MailNews.RECALLED_ELSEWHERE)
+                    }
+                    // Angenommen hatte er sie. Was daraus wurde, weiß er nicht mehr.
+                    "unknown" -> back(draft, maybeSent = true)
+                    "failed" -> if (send.keptIn == "scheduled") return dao.checkAgain(draft.id, now() + FAST_MS) else {
+                        settle(draft, send)
+                        back(dao.byId(draft.id) ?: return)
+                    }
+                    else -> return dao.checkAgain(draft.id, now() + FAST_MS)
+                }
+                dao.recallDone(row.key)
+            }
+            is ServerResult.Failure -> halt(result)
+        }
     }
+
+    private suspend fun back(draft: DraftEntity, key: String? = null, maybeSent: Boolean = false) =
+        dao.recalled(draft, key, UUID.randomUUID().toString(), UUID.randomUUID().toString(), now(), maybeSent)
 
     private suspend fun tooLate(draft: DraftEntity, send: WireSend) {
         settle(draft, send)

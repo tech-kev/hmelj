@@ -23,6 +23,7 @@ fun reasonOf(draft: DraftEntity): String = when (draft.state) {
         DraftError.TOO_BIG -> "Die Anhänge sind zusammen zu groß."
         DraftError.ACCOUNT_GONE -> "Das Konto gibt es nicht mehr."
         DraftError.EXPIRED -> "Sie wartet seit über 80 Tagen. Ob sie doch verschickt wurde, lässt sich nicht mehr feststellen."
+        DraftError.MAYBE_SENT -> "Sie war gerade unterwegs, als du sie zurückgeholt hast. Vielleicht kam sie an. Sieh unter „Gesendet“ nach oder frag nach, bevor du sie noch einmal sendest."
         DraftError.MAIL_SERVER -> "Der Mailserver hat sie abgelehnt" + draft.errorText?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
         else -> "Der Server hat sie abgelehnt" + draft.errorText?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
     }
@@ -30,6 +31,7 @@ fun reasonOf(draft: DraftEntity): String = when (draft.state) {
 
 fun failedTitle(draft: DraftEntity): String = when (draft.state) {
     DraftState.UNCLEAR -> "Vielleicht nicht gesendet"
+    DraftState.FAILED -> if (draft.error == DraftError.MAYBE_SENT) "Vielleicht nicht gesendet" else "Nicht gesendet"
     DraftState.PARTLY -> "Nicht bei allen angekommen"
     else -> "Nicht gesendet"
 }

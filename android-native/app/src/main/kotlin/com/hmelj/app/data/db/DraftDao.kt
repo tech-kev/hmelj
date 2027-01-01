@@ -88,7 +88,10 @@ abstract class DraftDao {
     @Query("UPDATE draft SET notBefore = 0 WHERE notBefore > 0 AND state != 'discarded'")
     abstract suspend fun retryNow()
 
-    @Query("SELECT MIN(notBefore) FROM draft WHERE notBefore > 0 AND state IN ('waiting', 'accepted', 'recalling', 'repeating', 'unclear', 'discarded', 'editing')")
+    @Query(
+        "SELECT MIN(notBefore) FROM (SELECT notBefore FROM draft WHERE state IN ('waiting', 'accepted', 'recalling', 'repeating', 'unclear', 'discarded', 'editing') " +
+            "UNION ALL SELECT notBefore FROM recall WHERE stage IN ('asked', 'kept')) WHERE notBefore > 0",
+    )
     abstract suspend fun nextDue(): Long?
 
     // Senden
@@ -166,6 +169,54 @@ abstract class DraftDao {
             "notBefore = 0, handed = 0, error = NULL, errorText = NULL, sendId = NULL, resend = NULL, savedAt = NULL, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id AND state = 'partly'",
     )
     abstract suspend fun onlyFor(id: Long, to: String, serverDraftId: String, key: String, now: Long): Int
+
+    // Zurückholen
+
+    @Insert
+    abstract suspend fun putRecall(recall: RecallEntity)
+
+    @Query("SELECT * FROM recall ORDER BY createdAt, `key`")
+    abstract suspend fun recalls(): List<RecallEntity>
+
+    @Query("SELECT * FROM recall ORDER BY createdAt, `key`")
+    abstract fun observeRecalls(): Flow<List<RecallEntity>>
+
+    @Query("SELECT * FROM recall WHERE draftId = :draftId AND stage = 'asked'")
+    abstract suspend fun recallOf(draftId: Long): RecallEntity?
+
+    @Query("SELECT * FROM recall WHERE serverId = :serverId AND draftId IS NULL AND stage = 'asked'")
+    abstract suspend fun recallFor(serverId: String): RecallEntity?
+
+    @Query("UPDATE recall SET asked = 1, attempts = attempts + 1 WHERE `key` = :key")
+    abstract suspend fun recallAsked(key: String)
+
+    @Query("UPDATE recall SET notBefore = :notBefore, attempts = attempts + 1 WHERE `key` = :key")
+    abstract suspend fun recallLater(key: String, notBefore: Long)
+
+    @Query("UPDATE recall SET stage = :stage, notBefore = 0, attempts = 0 WHERE `key` = :key")
+    abstract suspend fun recallStage(key: String, stage: String)
+
+    @Query("DELETE FROM recall WHERE `key` = :key")
+    abstract suspend fun recallDone(key: String)
+
+    @Query("DELETE FROM recall")
+    abstract suspend fun deleteRecalls()
+
+    /** Entweder liegt die Mail ganz auf dem Handy und der Server darf sie vergessen, oder beides nicht. */
+    @Transaction
+    open suspend fun insertRecalled(draft: DraftEntity, attachments: List<DraftAttachmentEntity>, key: String): Long {
+        val id = insert(draft, attachments)
+        recallStage(key, RecallStage.KEPT)
+        return id
+    }
+
+    /** Die eigene Mail wartet beim Server nicht mehr. [maybeSent]: Vielleicht ging sie trotzdem hinaus. */
+    @Transaction
+    open suspend fun recalled(draft: DraftEntity, key: String?, sendKey: String, discardKey: String, now: Long, maybeSent: Boolean) {
+        editAgain(draft.id, sendKey, now)
+        if (draft.discard) discard(draft.id, now, discardKey) else if (maybeSent) setState(draft.id, DraftState.FAILED, DraftError.MAYBE_SENT)
+        if (key != null) recallStage(key, RecallStage.KEPT)
+    }
 
     // Die Fassung am Server
 

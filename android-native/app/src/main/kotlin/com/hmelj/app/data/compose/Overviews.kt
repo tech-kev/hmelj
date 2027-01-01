@@ -3,6 +3,7 @@ package com.hmelj.app.data.compose
 import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.data.db.RecallStage
 import com.hmelj.app.data.net.ServerJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -19,7 +20,7 @@ private fun <T> HmeljDatabase.documentOf(key: String, type: KSerializer<T>): Flo
     accounts().observeDocument(key).distinctUntilChanged().map { json -> json?.let { runCatching { ServerJson.decodeFromString(type, it) }.getOrNull() } }
 
 /** Eine geplante Mail. Genau eins von beidem: auf diesem Handy geschrieben ([draft]) oder woanders ([server]). */
-data class ScheduledItem(val key: String, val subject: String, val to: String, val sendAt: Long, val draft: DraftEntity? = null, val server: WireScheduled? = null) {
+data class ScheduledItem(val key: String, val subject: String, val to: String, val sendAt: Long, val draft: DraftEntity? = null, val server: WireScheduled? = null, val recalling: Boolean = false) {
     val failed: Boolean get() = draft?.state in FAILED || server?.state in FAILED_THERE
 
     private companion object {
@@ -29,11 +30,12 @@ data class ScheduledItem(val key: String, val subject: String, val to: String, v
 }
 
 fun scheduledItems(db: HmeljDatabase): Flow<List<ScheduledItem>> =
-    combine(db.drafts().observeSending(), db.documentOf(Drafts.SCHEDULED, ListSerializer(WireScheduled.serializer()))) { drafts, there ->
+    combine(db.drafts().observeSending(), db.documentOf(Drafts.SCHEDULED, ListSerializer(WireScheduled.serializer())), db.drafts().observeRecalls()) { drafts, there, recalls ->
         val here = drafts.filter { it.sendAt != null }.map { ScheduledItem("h${it.id}", it.subject, it.recipientsTo, it.sendAt ?: 0, draft = it) }
         // Was gerade zurückgenommen wird oder nur die Frist zum Zurücknehmen abwartet, ist nicht geplant.
-        val known = drafts.mapNotNullTo(HashSet()) { it.sendId }
-        val others = there.orEmpty().filter { !it.undo && it.id !in known }.map { ScheduledItem("s${it.id}", it.subject, it.to, it.sendAt, server = it) }
+        val known = drafts.mapNotNullTo(HashSet()) { it.sendId } + recalls.filter { it.stage != RecallStage.ASKED }.map { it.serverId }
+        val recalling = recalls.mapTo(HashSet()) { it.serverId }
+        val others = there.orEmpty().filter { !it.undo && it.id !in known }.map { ScheduledItem("s${it.id}", it.subject, it.to, it.sendAt, server = it, recalling = it.id in recalling) }
         (here.filter { it.draft?.state != DraftState.RECALLING } + others).sortedWith(compareBy({ !it.failed }, { it.sendAt }))
     }
 

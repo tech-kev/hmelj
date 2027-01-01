@@ -17,19 +17,46 @@ import kotlinx.serialization.json.JsonPrimitive
  * Liest, was der Server beim Zurücknehmen einer geplanten Mail herausgibt. Die Anhänge stehen
  * mitten im JSON und können zusammen sehr groß sein, deshalb liegt immer nur einer im Speicher.
  */
-class RecalledMail(val fields: Map<String, JsonElement>, val files: List<Pair<DraftFiles.Taken, String?>>) {
+class RecalledMail(
+    val fields: Map<String, JsonElement>, val files: List<Pair<DraftFiles.Taken, String?>>,
+    /** Sie war beim Abbruch gerade unterwegs und ist vielleicht doch angekommen. */
+    val unclear: Boolean,
+) {
     companion object {
+        /** Nur die Angabe [unclear]. Den Inhalt eigener Mails hat das Handy selbst. */
+        fun unclear(answer: File): Boolean = try {
+            JsonReader(answer.reader().buffered()).use { json ->
+                var unclear = false
+                json.beginObject()
+                while (json.hasNext()) if (json.nextName() == "unclear" && json.peek() == JsonToken.BOOLEAN) unclear = json.nextBoolean() else json.skipValue()
+                unclear
+            }
+        } catch (_: IOException) {
+            // Unlesbar heißt nicht: sicher nicht gesendet.
+            true
+        } catch (_: IllegalStateException) {
+            true
+        }
+
         @Throws(IOException::class)
         suspend fun read(answer: File, store: DraftFiles): RecalledMail {
             val fields = HashMap<String, JsonElement>()
             val files = ArrayList<Pair<DraftFiles.Taken, String?>>()
+            var unclear = false
+            var whole = false
             JsonReader(answer.reader().buffered()).use { json ->
                 json.beginObject()
                 while (json.hasNext()) {
-                    if (json.nextName() != "payload" || json.peek() != JsonToken.BEGIN_OBJECT) {
+                    val part = json.nextName()
+                    if (part == "unclear" && json.peek() == JsonToken.BOOLEAN) {
+                        unclear = json.nextBoolean()
+                        continue
+                    }
+                    if (part != "payload" || json.peek() != JsonToken.BEGIN_OBJECT) {
                         json.skipValue()
                         continue
                     }
+                    whole = true
                     json.beginObject()
                     while (json.hasNext()) {
                         val name = json.nextName()
@@ -44,7 +71,8 @@ class RecalledMail(val fields: Map<String, JsonElement>, val files: List<Pair<Dr
                     json.endObject()
                 }
             }
-            return RecalledMail(fields, files)
+            if (!whole) throw IOException("Antwort ohne Mail")
+            return RecalledMail(fields, files, unclear)
         }
 
         private suspend fun attachment(json: JsonReader, store: DraftFiles): Pair<DraftFiles.Taken, String?>? {

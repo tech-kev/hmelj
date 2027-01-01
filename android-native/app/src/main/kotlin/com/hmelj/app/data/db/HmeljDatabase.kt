@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
         SnoozedEntity::class,
         DraftEntity::class,
         DraftAttachmentEntity::class,
+        RecallEntity::class,
         ServerDocumentEntity::class,
     ],
 )

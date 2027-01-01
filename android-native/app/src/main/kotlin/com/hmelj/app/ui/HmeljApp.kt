@@ -27,8 +27,10 @@ import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.DraftError
 import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.MailListSpec
+import com.hmelj.app.data.db.RecallStage
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.push.OpenRequest
+import com.hmelj.app.sync.ComposeDocuments
 import com.hmelj.app.ui.compose.ComposeOverlay
 import com.hmelj.app.ui.compose.ComposeScreen
 import com.hmelj.app.ui.compose.ComposeViewModel
@@ -141,8 +143,29 @@ private fun AnnounceUnsent(app: HmeljApplication, onShow: () -> Unit) {
                 when {
                     new.isEmpty() -> Unit
                     one == null -> app.messages.say("${new.size} Mails wurden nicht gesendet", "Ansehen") { show() }
-                    one.state == DraftState.FAILED && one.sendId == null && one.error != DraftError.FATE -> app.messages.say("Nicht gesendet: ${subjectOf(one.subject)}. ${reasonOf(one)}", "Bearbeiten") { app.outgoing.editAgain(one.id) }
+                    one.state == DraftState.FAILED && one.sendId == null && one.error != DraftError.FATE && one.error != DraftError.MAYBE_SENT -> app.messages.say("Nicht gesendet: ${subjectOf(one.subject)}. ${reasonOf(one)}", "Bearbeiten") { app.outgoing.editAgain(one.id) }
                     else -> app.messages.say("${failedTitle(one)}: ${subjectOf(one.subject)}", "Ansehen") { show() }
+                }
+            }
+        }
+    }
+}
+
+/** Was sich nicht zurückholen ließ. Es steht in der Datenbank, denn erfahren kann die App es auch ohne Nutzer. */
+@Composable
+private fun AnnounceRecalls(app: HmeljApplication) {
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            app.database.drafts().observeRecalls().collect { all ->
+                for (row in all) {
+                    if (row.stage != RecallStage.GONE && row.stage != RecallStage.REFUSED) continue
+                    app.messages.say(
+                        if (row.stage == RecallStage.GONE) "„${subjectOf(row.subject)}“ wurde schon gesendet oder auf einem anderen Gerät zurückgeholt"
+                        else "Der Server gibt „${subjectOf(row.subject)}“ nicht zurück",
+                    )
+                    app.database.drafts().recallDone(row.key)
+                    app.documents.refresh(ComposeDocuments.MOVING)
                 }
             }
         }
@@ -224,6 +247,7 @@ fun HmeljApp(onListVisible: () -> Unit) {
         if (top?.draftId != id) navigation.navigate(ComposeRoute(id))
         app.outgoing.opened(id)
     }
+    AnnounceRecalls(app)
     AnnounceUnsent(app) { navigation.navigate(OutboxRoute) { launchSingleTop = true } }
     AnnounceFailures(app) { navigation.navigate(OutboxRoute) { launchSingleTop = true } }
     LaunchedEffect(request) {

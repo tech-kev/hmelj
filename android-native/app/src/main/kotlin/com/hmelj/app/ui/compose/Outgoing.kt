@@ -5,12 +5,13 @@ import com.hmelj.app.HmeljApplication
 import com.hmelj.app.data.compose.Drafts
 import com.hmelj.app.data.compose.OpenedDraft
 import com.hmelj.app.data.compose.Prefill
-import com.hmelj.app.data.compose.RecalledMail
 import com.hmelj.app.data.compose.Recipients
 import com.hmelj.app.data.compose.WireScheduled
 import com.hmelj.app.data.db.DraftAttachmentEntity
 import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.DraftState
+import com.hmelj.app.data.db.RecallEntity
+import com.hmelj.app.data.db.RecallStage
 import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.data.net.ServerResult
 import com.hmelj.app.data.net.encodePath
@@ -20,11 +21,13 @@ import com.hmelj.app.sync.MailNews
 import com.hmelj.app.ui.mail.NEEDS_CONNECTION
 import com.hmelj.app.ui.sort.Message
 import com.hmelj.app.ui.sort.shortMoment
-import java.io.File
-import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -66,13 +69,24 @@ class Outgoing(private val app: HmeljApplication) {
     val asking: StateFlow<ComposeAsk?> = question
 
     init {
+        app.scope.launch { announceLate() }
         app.scope.launch {
             app.mailSender.news.collect {
                 when (it) {
                     MailNews.ALREADY_SENT -> messages.say("Zu spät, die Mail ist schon verschickt")
                     MailNews.TWO_VERSIONS -> messages.say("Der Entwurf wurde auch woanders geändert oder gelöscht. Deine Fassung vom Handy ist gesichert.")
+                    MailNews.RECALLED_ELSEWHERE -> messages.say("Ein anderes Gerät hat diese Mail schon zurückgeholt. Hier liegt sie als Entwurf.")
                 }
             }
+        }
+    }
+
+    /** Fertig geworden, als niemand mehr darauf wartete. Was vielleicht hinausging, meldet der Postausgang. */
+    private suspend fun announceLate() {
+        app.mailSender.recalls.done.collect { end ->
+            if (end.key in awaited || end.maybeSent) return@collect
+            val subject = subjectOf(dao.byId(end.draftId)?.subject ?: return@collect)
+            messages.say(if (end.withoutFiles) "„$subject“ ist zurück, aber ohne ihre Anhänge" else "„$subject“ ist zurück und bleibt als Entwurf", "Öffnen") { edit(end.draftId) }
         }
     }
 
@@ -303,51 +317,46 @@ class Outgoing(private val app: HmeljApplication) {
         }
     }
 
+    /** Welches Zurückholen gerade jemand abwartet. Alles andere meldet sich, wenn es fertig ist. */
+    private val awaited = ConcurrentHashMap.newKeySet<String>()
+
     /**
-     * Eine geplante Mail, die woanders geschrieben wurde, aufs Handy holen. Der Server gibt sie
-     * dabei aus der Hand, deshalb liegt ihr Text schon vorher hier.
+     * Eine geplante Mail, die woanders geschrieben wurde, aufs Handy holen. Kommt die Antwort
+     * nicht, läuft es im Hintergrund weiter: Verschickt wird sie dann schon nicht mehr.
      * @param open false: „Nicht senden“, sie bleibt als Entwurf
      */
     fun editScheduled(item: WireScheduled, open: Boolean) = start {
         val client = app.link.client() ?: return@start null.also { messages.say(NEEDS_CONNECTION) }
-        val path = "api/scheduled/${encodePath(item.id)}"
-        val before = client.get(path, JsonObject.serializer())
-        if (before !is ServerResult.Success) return@start null.also { explain(before) }
-        val answer = File(app.noBackupFilesDir, "zurueckgeholt-${UUID.randomUUID()}.json")
-        val id = try {
-            when (val result = client.deleteTo(path, answer)) {
-                is ServerResult.Success -> try {
-                    RecalledMail.read(answer, app.draftFiles).let { drafts.fromPayload(it.fields, it.files) }
-                } catch (_: IOException) {
-                    withoutFiles(before.value)
-                }
-                // Ohne Antwort kann sie trotzdem weg sein. Dann bleibt wenigstens der Text.
-                is ServerResult.Failure -> if (gone(path)) withoutFiles(before.value) else null.also { explain(result) }
-                is ServerResult.Rejected -> null.also { explain(result) }
+        val key = dao.recallFor(item.id)?.key ?: run {
+            val before = client.get("api/scheduled/${encodePath(item.id)}", JsonObject.serializer())
+            if (before !is ServerResult.Success) return@start null.also { explain(before) }
+            UUID.randomUUID().toString().also {
+                dao.putRecall(RecallEntity(it, item.id, open = open, preview = before.value.toString(), subject = item.subject, createdAt = System.currentTimeMillis()))
             }
-        } finally {
-            withContext(Dispatchers.IO) { answer.delete() }
-        } ?: return@start null
-        app.scope.launch { app.documents.refresh(ComposeDocuments.MOVING) }
-        if (open) return@start id
-        app.mailOutbox.queued()
-        messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(id) }
-        null
-    }
-
-    private suspend fun withoutFiles(preview: JsonObject): Long {
-        if ((preview["attachments"] as? kotlinx.serialization.json.JsonArray)?.isNotEmpty() == true) messages.say("Die Anhänge gingen verloren. Hänge sie bitte neu an.")
-        return drafts.fromPayload(preview - "attachments", emptyList())
-    }
-
-    private suspend fun gone(path: String): Boolean {
-        repeat(3) {
-            val again = app.link.client()?.get(path, JsonObject.serializer())
-            if (again is ServerResult.Success) return false
-            if (again is ServerResult.Rejected) return again.status == 404
-            kotlinx.coroutines.delay(2_000)
         }
-        return false
+        awaited += key
+        val end = coroutineScope {
+            val back = async(start = CoroutineStart.UNDISPATCHED) { app.mailSender.recalls.done.first { it.key == key } }
+            // Hat der Server sie nicht mehr, sagt das die Seite selbst (AnnounceRecalls).
+            val ended = async(start = CoroutineStart.UNDISPATCHED) { dao.observeRecalls().first { all -> all.none { it.key == key && it.stage == RecallStage.ASKED } } }
+            app.mailOutbox.queued()
+            val result = withTimeoutOrNull(RECALL_MS) {
+                ended.await()
+                withTimeoutOrNull(SETTLE_MS) { back.await() }
+            }
+            if (result == null && !ended.isCompleted) messages.say("Wird zurückgeholt, sobald der Server da ist")
+            back.cancel()
+            ended.cancel()
+            result
+        }
+        awaited -= key
+        if (end == null) return@start null
+        app.scope.launch { app.documents.refresh(ComposeDocuments.MOVING) }
+        if (end.withoutFiles) messages.say("Die Anhänge gingen verloren. Hänge sie bitte neu an.")
+        if (end.maybeSent) return@start null
+        if (open) return@start end.draftId
+        if (!end.withoutFiles) messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(end.draftId) }
+        null
     }
 
     // Schließen und verwerfen
@@ -385,6 +394,7 @@ class Outgoing(private val app: HmeljApplication) {
         private const val TOO_BIG = "Die Datei ist zu groß. In eine Mail passen höchstens 37 MB."
         private const val LOAD_MS = 4_000L
         private const val RECALL_MS = 6_000L
+        private const val SETTLE_MS = 500L
         private const val MARGIN_MS = 1_000
 
         /** Etwas länger als das Angebot steht, sonst wäre es beim letzten Antippen schon gelöscht. */

@@ -97,6 +97,9 @@ class DraftFiles(private val context: Context) {
     /** Ein Ziel für die Kamera, das sie über den FileProvider beschreibt. */
     fun photoTarget(): File = File(File(context.cacheDir, "kamera").apply { mkdirs() }, "${UUID.randomUUID()}.jpg")
 
+    /** Für eine Antwort des Servers, die zu groß für den Speicher ist. Wer sie anlegt, löscht sie auch. */
+    fun scratch(name: String) = File(context.noBackupFilesDir, name)
+
     /** Räumt Kopien weg, zu denen es keinen Entwurf mehr gibt. Junge bleiben: Ihre Zeile entsteht vielleicht gerade. */
     suspend fun deleteUnused(db: HmeljDatabase) {
         val old = System.currentTimeMillis() - 1.hours.inWholeMilliseconds
