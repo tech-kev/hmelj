@@ -74,7 +74,7 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
         if (now == null) return@SettingsPage
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text(
-                "${number(now.stored)} von ${number(now.total)} Mails sind auf dem Handy", Modifier.padding(top = 8.dp, bottom = 16.dp),
+                if (now.total == 1) "${now.stored} von 1 Mail ist auf dem Handy" else "${number(now.stored)} von ${number(now.total)} Mails sind auf dem Handy", Modifier.padding(top = 8.dp, bottom = 16.dp),
                 style = MaterialTheme.typography.headlineSmall, color = colors.onSurface,
             )
             ProgressBar(now.fraction(), 10.dp)
@@ -109,7 +109,7 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
 
             if (starts.isNotEmpty()) {
                 Section("Startzeit")
-                Value(if (starts.size == 1) "Beim letzten Start" else "Mittel aus den letzten ${starts.size} Starts", "%.1f Sekunden".format(Locale.GERMANY, starts.average() / 1000))
+                Value("Start von hmelj", "%.1f Sekunden".format(Locale.GERMANY, starts.average() / 1000), if (starts.size == 1) "Beim letzten Start" else "Mittel aus den letzten ${starts.size} Starts")
             }
         }
     }

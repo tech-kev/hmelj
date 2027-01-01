@@ -106,6 +106,25 @@ class PushTest {
 
     private fun StatusBarNotification.text(name: String) = notification.extras.getCharSequence(name)?.toString()
 
+    /** Mit App-Sperre oder ohne „Betreff und Vorschau zeigen“. */
+    private val hiding = Notifier(context, db, prefs, { true }) { "https://post.example/mail/" }
+
+    @Test
+    fun `Mit Sperre steht nur das Konto da, auch bei dem, was schon zu sehen war`() = runBlocking {
+        show(7)
+        assertEquals("Nora Winter", mails().single().text(Notification.EXTRA_TITLE))
+        notifier.hideShown()
+        hiding.show(PushPayload.parse(mail(8)), NoticeMail(db.mails().idAt("K", "INBOX", "8")!!, "Nora Winter", "Hallo", "Bis morgen", false), false)
+        assertEquals(2, mails().size)
+        for (one in mails()) {
+            assertEquals("Neue Mail in Privat", one.text(Notification.EXTRA_TITLE))
+            val everything = one.notification.extras.keySet().map { one.notification.extras.get(it).toString() } + one.notification.publicVersion?.extras.toString()
+            for (secret in listOf("Nora", "Hallo", "Bis morgen", "Betreff")) assertTrue("$secret in $everything", everything.none { secret in it })
+            assertTrue("Löschen fehlt", one.notification.actions.orEmpty().none { it.title == "Löschen" })
+            assertTrue("Gelesen bleibt", one.notification.actions.orEmpty().any { it.title == "Gelesen" })
+        }
+    }
+
     private suspend fun show(uid: Int, mail: Boolean = true) {
         val id = db.mails().idAt("K", "INBOX", "$uid")
         notifier.show(PushPayload.parse(mail(uid)), if (mail) NoticeMail(id!!, "Nora Winter", "Hallo", "Bis morgen", false) else null, false)

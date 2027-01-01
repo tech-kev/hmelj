@@ -45,6 +45,8 @@ import com.hmelj.app.ui.login.LoginViewModel
 import com.hmelj.app.ui.mail.MailScreen
 import com.hmelj.app.ui.search.SearchScreen
 import com.hmelj.app.ui.search.SearchViewModel
+import com.hmelj.app.ui.settings.AppearanceScreen
+import com.hmelj.app.ui.settings.LockSettingsScreen
 import com.hmelj.app.ui.settings.NotificationsScreen
 import com.hmelj.app.ui.settings.OfflineScreen
 import com.hmelj.app.ui.settings.ReadingScreen
@@ -101,6 +103,12 @@ object SwipesRoute
 
 @Serializable
 object ReadingRoute
+
+@Serializable
+object AppearanceRoute
+
+@Serializable
+object LockRoute
 
 @Serializable
 object OfflineRoute
@@ -176,7 +184,8 @@ private fun AnnounceRecalls(app: HmeljApplication) {
 fun HmeljApp(onListVisible: () -> Unit) {
     val app = LocalContext.current.applicationContext as HmeljApplication
     val session by app.sessions.session.collectAsStateWithLifecycle()
-    if (session == null) return LoginScreen(viewModel(factory = LoginViewModel.Factory))
+    // Aus der früheren App kam nur die Adresse: Ohne Anmeldung gibt es noch nichts zu zeigen.
+    if (session == null || session?.let { it.expired && it.username.isEmpty() } == true) return LoginScreen(viewModel(factory = LoginViewModel.Factory))
     val navigation = rememberNavController()
     val request by app.push.requested.collectAsStateWithLifecycle()
     // Nur die Seite, die gerade zu sehen ist, geht zurück. Zweimal schnell getippt verschwände sonst auch die Liste.
@@ -226,8 +235,11 @@ fun HmeljApp(onListVisible: () -> Unit) {
                 onNotifications = { navigation.navigate(NotificationsRoute) { launchSingleTop = true } },
                 onSwipes = { navigation.navigate(SwipesRoute) { launchSingleTop = true } }, onReading = { navigation.navigate(ReadingRoute) { launchSingleTop = true } },
                 onWriting = { navigation.navigate(WritingRoute) { launchSingleTop = true } },
+                onAppearance = { navigation.navigate(AppearanceRoute) { launchSingleTop = true } }, onLock = { navigation.navigate(LockRoute) { launchSingleTop = true } },
             )
         }
+        composable<AppearanceRoute> { entry -> AppearanceScreen(app, onBack = { leave(entry) }) }
+        composable<LockRoute> { entry -> LockSettingsScreen(app, onBack = { leave(entry) }) }
         composable<SwipesRoute> { entry -> SwipesScreen(app, onBack = { leave(entry) }) }
         composable<ReadingRoute> { entry -> ReadingScreen(app, onBack = { leave(entry) }) }
         composable<NotificationsRoute> { entry -> NotificationsScreen(app, onBack = { leave(entry) }) }

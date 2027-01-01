@@ -1,5 +1,6 @@
 package com.hmelj.app.data.session
 
+import android.app.UiModeManager
 import android.content.Context
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,17 @@ enum class SwipeAction { ARCHIVE, DELETE, READ, SNOOZE, NONE }
 /** Wohin es geht, wenn die offene Mail weggeräumt ist. */
 enum class AfterRemoval { LIST, NEXT }
 
+/** Farbschema der App. */
+enum class ThemeChoice(val label: String, private val mode: Int) {
+    SYSTEM("Wie Android", UiModeManager.MODE_NIGHT_AUTO),
+    LIGHT("Hell", UiModeManager.MODE_NIGHT_NO),
+    DARK("Dunkel", UiModeManager.MODE_NIGHT_YES),
+    ;
+
+    /** Android merkt es sich selbst und zeigt schon den Startbildschirm in der richtigen Farbe. */
+    fun apply(context: Context) = context.getSystemService(UiModeManager::class.java).setApplicationNightMode(mode)
+}
+
 /** Entscheidungen, die nur für dieses Handy gelten. */
 class DevicePrefs(context: Context) {
     private val prefs = context.getSharedPreferences("geraet", Context.MODE_PRIVATE)
@@ -42,6 +54,24 @@ class DevicePrefs(context: Context) {
     fun setTextSize(value: Int) {
         prefs.edit { putInt(TEXT_SIZE, value) }
         mailText.value = value
+    }
+
+    private val scheme = MutableStateFlow(prefs.getString(THEME, null)?.let { name -> ThemeChoice.entries.firstOrNull { it.name == name } } ?: ThemeChoice.SYSTEM)
+    val theme: StateFlow<ThemeChoice> = scheme
+
+    fun setTheme(value: ThemeChoice) {
+        prefs.edit { putString(THEME, value.name) }
+        scheme.value = value
+    }
+
+    private val darken = MutableStateFlow(prefs.getBoolean(DARKEN, true))
+
+    /** Im dunklen Farbschema auch helle Mails dunkel zeigen. */
+    val darkenMails: StateFlow<Boolean> = darken
+
+    fun setDarkenMails(value: Boolean) {
+        prefs.edit { putBoolean(DARKEN, value) }
+        darken.value = value
     }
 
     private val searches = MutableStateFlow(prefs.getString(SEARCHES, "").orEmpty().split('\n').filter { it.isNotBlank() })
@@ -142,6 +172,8 @@ class DevicePrefs(context: Context) {
         val TEXT_SIZES = listOf(14 to "Klein", 16 to "Normal", 19 to "Groß", 22 to "Sehr groß")
         const val NORMAL_TEXT = 16
         private const val TEXT_SIZE = "textgroesse"
+        private const val THEME = "farbschema"
+        private const val DARKEN = "mails-abdunkeln"
         private const val SEARCHES = "suchen"
         private const val SEARCHES_KEPT = 8
         private const val TO_LEFT = "nach-links"

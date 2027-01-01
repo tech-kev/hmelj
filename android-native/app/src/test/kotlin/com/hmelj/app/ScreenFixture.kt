@@ -3,10 +3,12 @@ package com.hmelj.app
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.AndroidUiDispatcher
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -22,6 +24,7 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.hmelj.app.data.session.Session
 import com.hmelj.app.sync.SyncOutcome
+import com.hmelj.app.ui.editor.RichEditText
 import java.io.File
 import java.time.Duration
 import kotlin.coroutines.ContinuationInterceptor
@@ -112,6 +115,16 @@ abstract class ScreenFixture {
         compose.onAllNodes(hasText(text) or hasContentDescription(text)).onLast().performClick()
         later()
     }
+
+    /** Der eigene Text beim Schreiben ist ein natives Feld, von dem Compose nichts weiß. */
+    private fun find(view: View): RichEditText? = view as? RichEditText ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+    protected fun <T> editor(act: (RichEditText) -> T): T? {
+        var out: T? = null
+        scenario!!.onActivity { activity -> out = find(activity.window.decorView)?.let(act) }
+        return out
+    }
+
+    protected fun awaitBody(text: String) = await { editor { it.text.toString() }.orEmpty().contains(text) }
 
     protected fun picture(name: String) {
         later()

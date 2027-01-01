@@ -101,7 +101,7 @@ fun MailScreen(
     val people by remember { knownPeople(app) }.collectAsLoaded()
     val offlineSince by app.link.offlineSince.collectAsStateWithLifecycle()
     val textSize by app.prefs.textSize.collectAsStateWithLifecycle()
-    var original by rememberSaveable { mutableStateOf(false) }
+    var original by rememberSaveable { mutableStateOf(!app.prefs.darkenMails.value) }
     // Welche Mail gerade durchsucht wird.
     var finding by rememberSaveable { mutableStateOf<Long?>(null) }
 
@@ -131,7 +131,7 @@ fun MailScreen(
     }
 
     val page = MailPage(
-        app, people?.value ?: People(), known?.value, remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }, BodyView(textSize, original),
+        app, people?.value ?: People(), known?.value, remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }, BodyView(textSize, original && isSystemInDarkTheme()),
         offline = offlineSince != null, say = say,
         onLink = { uri ->
             val letter = Mailto.parse(uri.toString())
@@ -248,7 +248,7 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
                     },
                     MenuEntry(R.drawable.ic_search, "In der Mail suchen") { onFind(if (isOpen(main.id)) main.id else newest.id) },
                     MenuEntry(R.drawable.ic_text_size, "Textgröße") { sizes = true },
-                    MenuEntry(R.drawable.ic_sun, if (page.view.original) "Wieder abdunkeln" else "Original zeigen", onClick = onOriginal).takeIf { dark },
+                    MenuEntry(R.drawable.ic_sun, if (page.view.original) "Abdunkeln" else "Original zeigen", onClick = onOriginal).takeIf { dark },
                 ) + extras + listOf(null, browserEntry(page) { browse(main.id) }),
             )
         }

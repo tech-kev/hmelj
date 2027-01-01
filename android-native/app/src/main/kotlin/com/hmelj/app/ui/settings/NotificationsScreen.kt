@@ -25,12 +25,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -146,6 +143,7 @@ fun NotificationsScreen(app: HmeljApplication, onBack: () -> Unit) {
     val mutes by remember { app.database.accounts().observeDocument(MailSync.FOLDER_MUTES) }.collectAsStateWithLifecycle(null)
     val silent by app.push.prefs.silent.collectAsStateWithLifecycle()
     val showContent by app.push.prefs.showContent.collectAsStateWithLifecycle()
+    val locks by app.lock.enabled.collectAsStateWithLifecycle()
     val last by app.push.prefs.lastShown.collectAsStateWithLifecycle()
     val state = pushState(app)
     val say: (String) -> Unit = { app.messages.say(it) }
@@ -165,7 +163,21 @@ fun NotificationsScreen(app: HmeljApplication, onBack: () -> Unit) {
             }
         }
         SettingsHeading("Anzeige")
-        SwitchLine("Betreff und Vorschau zeigen", if (showContent) null else "Es steht nur da, in welchem Konto eine Mail ankam", showContent, app.push.prefs::setShowContent)
+        // Der eigene Wert bleibt stehen und gilt wieder, sobald die Sperre aus ist.
+        SwitchLine(
+            "Betreff und Vorschau zeigen",
+            when {
+                locks -> "Bleibt verborgen, solange die App-Sperre an ist"
+                showContent -> null
+                else -> "Es steht nur da, in welchem Konto eine Mail ankam"
+            },
+            showContent && !locks,
+            { show ->
+                app.push.prefs.setShowContent(show)
+                if (!show) app.scope.launch { app.push.notifier.hideShown() }
+            },
+            enabled = !locks,
+        )
         SettingsLine(R.drawable.ic_bell, "Ton und Vibration", "In den Einstellungen von Android", leaves = true, onClick = { openNotificationSettings(context) })
         SettingsLine(R.drawable.ic_snooze, "Ruhezeiten", "Im Browser, gelten auch am Desktop", leaves = true, onClick = { openServer(context, app, BrowserPage.QUIET_HOURS) })
         SettingsLine(R.drawable.ic_send, "Testbenachrichtigung senden", null, onClick = {
@@ -200,22 +212,6 @@ private fun StateBlock(state: PushState, last: Long?, context: Context) {
             }
             HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
         }
-    }
-}
-
-@Composable
-private fun SwitchLine(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit, leading: (@Composable () -> Unit)? = null) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading?.invoke()
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        }
-        Switch(on, onCheckedChange = null)
     }
 }
 

@@ -21,6 +21,8 @@ import com.hmelj.app.data.db.OfflineScope
 import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.data.mail.MailAnswers
 import com.hmelj.app.data.mail.MailRepository
+import com.hmelj.app.data.net.ServerResult
+import com.hmelj.app.data.net.SessionInfo
 import com.hmelj.app.data.search.SavedSearches
 import com.hmelj.app.data.search.ServerSearch
 import com.hmelj.app.data.session.AppLock
@@ -33,6 +35,7 @@ import com.hmelj.app.data.storage.DraftFiles
 import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.data.storage.LocalData
 import com.hmelj.app.data.storage.OfflineStatusReader
+import com.hmelj.app.data.storage.OldApp
 import com.hmelj.app.data.storage.SharedFiles
 import com.hmelj.app.data.storage.offlineSince
 import com.hmelj.app.login.SignIn
@@ -141,6 +144,7 @@ class HmeljApplication : Application() {
         super.onCreate()
         // Ein Abmelden, das nicht fertig wurde, geht jeder anderen Arbeit vor.
         LocalData.finishDeletion(this)
+        OldApp(this, sessions, push.prefs).moveIn()
         scope.launch { live.run() }
         scope.launch { outbox.run() }
         scope.launch { mailOutbox.run() }
@@ -148,6 +152,7 @@ class HmeljApplication : Application() {
         scope.launch {
             live.connected.collect {
                 if (!it) return@collect
+                learnUser()
                 retryOutbox()
                 withDatabaseErrors({ }) { documents.refresh(maxAge = ComposeDocuments.AGE_MS) }
             }
@@ -166,6 +171,13 @@ class HmeljApplication : Application() {
                 }
             }
         }
+    }
+
+    /** Nach dem Umstieg von der früheren App fehlt der Name: Die Sitzung stammt aus ihrer Webansicht. */
+    internal suspend fun learnUser() {
+        val session = sessions.session.value?.takeIf { it.username.isEmpty() && !it.expired } ?: return
+        val info = (link.client()?.get("api/session", SessionInfo.serializer()) as? ServerResult.Success)?.value ?: return
+        sessions.update { now -> if (now.cookies.isEmpty() || now.server != session.server) now else if (info.loggedIn == true) now.copy(username = info.username) else now.copy(expired = true) }
     }
 
     /** „Jetzt versuchen“, ohne eine Wartezeit abzuwarten. */

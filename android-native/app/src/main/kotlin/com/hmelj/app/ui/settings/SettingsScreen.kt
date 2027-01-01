@@ -5,10 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,7 +45,7 @@ import com.hmelj.app.data.session.SwipeAction
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit, onSwipes: () -> Unit, onReading: () -> Unit, onWriting: () -> Unit) {
+fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit, onSwipes: () -> Unit, onReading: () -> Unit, onWriting: () -> Unit, onAppearance: () -> Unit, onLock: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val session by app.sessions.session.collectAsStateWithLifecycle()
     val open by app.database.outbox().observeWaiting().collectAsStateWithLifecycle(OutboxCount(0, null))
@@ -51,14 +54,22 @@ fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> U
     var leaving by rememberSaveable { mutableStateOf(false) }
     val left by app.prefs.swipeLeft.collectAsStateWithLifecycle()
     val right by app.prefs.swipeRight.collectAsStateWithLifecycle()
+    val theme by app.prefs.theme.collectAsStateWithLifecycle()
+    val locks by app.lock.enabled.collectAsStateWithLifecycle()
+    val stored by remember { app.offline.observe() }.collectAsStateWithLifecycle(null)
     SettingsPage(app, "Einstellungen", onBack) {
+        SettingsHeading("In der App")
+        SettingsLine(R.drawable.ic_theme, "Darstellung", theme.label, onClick = onAppearance)
         SettingsLine(R.drawable.ic_swipe, "Wischgesten", "Nach links: ${swipeName(left)}, nach rechts: ${swipeName(right)}", onClick = onSwipes)
-        SettingsLine(R.drawable.ic_mail_open, "Lesen", "Textgröße, als gelesen markieren", onClick = onReading)
+        SettingsLine(R.drawable.ic_reading, "Lesen", "Textgröße, Bilder, als gelesen markieren", onClick = onReading)
         SettingsLine(R.drawable.ic_compose, "Schreiben", "Senden zurücknehmen, Nachfragen, Zitat", onClick = onWriting)
         SettingsLine(R.drawable.ic_bell, "Benachrichtigungen", pushSummary(pushState(app)), onClick = onNotifications)
-        SettingsLine(R.drawable.ic_storage, "Offline und Speicher", "Was auf dem Handy liegt", onClick = onOffline)
+        SettingsLine(R.drawable.ic_storage, "Offline und Speicher", stored?.let { if (it.total == 0) null else "${it.stored * 100L / it.total} % der Mails auf dem Handy" }, onClick = onOffline)
+        SettingsLine(R.drawable.ic_lock, "App-Sperre", if (locks && app.lock.deviceIsSecure()) "An" else "Aus", onClick = onLock)
+        BrowserBlock(app, BROWSER_PAGES)
+        Spacer(Modifier.height(20.dp))
         SettingsLine(
-            R.drawable.ic_logout, "Abmelden und alles vom Handy löschen", session?.let { "${it.username} bei ${it.server.substringAfter("://").trimEnd('/')}" },
+            R.drawable.ic_logout, "Abmelden und alles vom Handy löschen", session?.let { listOf(it.username, it.server.substringAfter("://").trimEnd('/')).filter(String::isNotEmpty).joinToString(" bei ") },
             tint = colors.error, onClick = { asking = true },
         )
     }

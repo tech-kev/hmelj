@@ -471,7 +471,7 @@ private fun DownloadQuestion(status: OfflineStatus, onLoad: () -> Unit, onLater:
     ) {
         Text("Alle Mails aufs Handy laden?", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
         Text(
-            "${number(status.total)} Mails, etwa ${bytes(status.neededBytes)}. Frei sind ${bytes(status.freeBytes)}. Nur im WLAN" +
+            (if (status.total == 1) "1 Mail" else "${number(status.total)} Mails") + ", etwa ${bytes(status.neededBytes)}. Frei sind ${bytes(status.freeBytes)}. Nur im WLAN" +
                 if (status.missing > MANY) ", dauert mehrere Stunden." else ".",
             style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant,
         )

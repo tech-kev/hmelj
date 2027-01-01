@@ -1,6 +1,7 @@
 package com.hmelj.app.data.storage
 
 import android.content.Context
+import com.hmelj.app.data.session.ThemeChoice
 import com.hmelj.app.push.Notifier
 import java.io.File
 import kotlin.concurrent.thread
@@ -26,6 +27,8 @@ object LocalData {
             context.externalCacheDir?.deleteRecursively()
             // Im alten Prozess kann nach dem Aufräumen noch eine Meldung angekommen sein.
             Notifier.forgetEverything(context)
+            // Das Farbschema merkt sich Android, nicht die App.
+            ThemeChoice.SYSTEM.apply(context)
             marker(context).delete()
         }
         val discarded = context.noBackupFilesDir.listFiles { file -> file.name.startsWith(DISCARDED) }.orEmpty()
@@ -35,7 +38,7 @@ object LocalData {
 
     private fun marker(context: Context) = File(context.noBackupFilesDir, "abmelden")
 
-    private const val DISCARDED = "weg-"
+    internal const val DISCARDED = "weg-"
 
     /** Nichts davon enthält Mails oder Zugangsdaten: Aufträge von WorkManager, übersetzter Programmcode, Bibliotheken. */
     private val KEPT = setOf("no_backup", "code_cache", "lib")

@@ -144,10 +144,17 @@ class Notifier(
                 manager.cancel(shown.tag, MAIL_ID)
                 continue
             }
-            val builder = Notification.Builder.recoverBuilder(context, old)
-                .setContentTitle(hiddenTitle(kind, account.name)).setContentText(null).setStyle(null).setPublicVersion(null).setOnlyAlertOnce(true)
+            // Ganz neu gebaut statt die alte geändert: So kann kein Feld übrig bleiben, in dem noch Text der Mail steht.
+            val builder = Notification.Builder(context, old.channelId)
+                .setSmallIcon(R.drawable.ic_notification).setColor(old.color).setContentTitle(hiddenTitle(kind, account.name)).setSubText(account.name)
+                .setContentIntent(old.contentIntent).setAutoCancel(true).setCategory(old.category)
+                .setGroup(old.group).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)
+                .setWhen(old.`when`).setShowWhen(true)
                 .setActions(*old.actions.orEmpty().filter { it.title != NoticeButton.DELETE.label }.toTypedArray())
-            builder.extras.remove(Notification.EXTRA_BIG_TEXT)
+            builder.extras.apply {
+                for (key in listOf(ACCOUNT, FOLDER, UID, KIND)) putString(key, old.extras.getString(key))
+                if (old.extras.containsKey(MAIL)) putLong(MAIL, old.extras.getLong(MAIL))
+            }
             manager.notify(shown.tag, MAIL_ID, builder.build())
         }
     }

@@ -27,10 +27,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +37,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
@@ -48,12 +46,8 @@ import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.data.session.SwipeAction
 import com.hmelj.app.ui.components.PageHeader
 import com.hmelj.app.ui.components.PageSurface
-import com.hmelj.app.ui.list.serverSettings
 import com.hmelj.app.ui.list.swipeLook
-import com.hmelj.app.ui.mail.NEEDS_CONNECTION
-import com.hmelj.app.ui.mail.TextSizeDialog
 import com.hmelj.app.ui.sort.MessageBar
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -147,26 +141,38 @@ private fun Preview(action: SwipeAction, toLeft: Boolean) {
 
 @Composable
 fun ReadingScreen(app: HmeljApplication, onBack: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     val after by app.prefs.afterRemoval.collectAsStateWithLifecycle()
     val size by app.prefs.textSize.collectAsStateWithLifecycle()
-    val settings by remember { serverSettings(app) }.collectAsStateWithLifecycle(null)
-    var sizes by rememberSaveable { mutableStateOf(false) }
+    val choices = remember { ServerChoices(app) }
+    val known = rememberServerSettings(app, choices)
     SettingsPage(app, "Lesen", onBack) {
         SettingsHeading("Nach dem Archivieren oder Löschen")
-        Choices(listOf(AfterRemoval.LIST to "Zurück zur Liste", AfterRemoval.NEXT to "Nächste Mail"), after, app.prefs::setAfterRemoval)
-        SettingsHeading("Anzeige")
-        SettingsLine(R.drawable.ic_text_size, "Textgröße in Mails", DevicePrefs.TEXT_SIZES.firstOrNull { it.first == size }?.second, onClick = { sizes = true })
-        val known = settings ?: return@SettingsPage
-        SettingsHeading("Als gelesen markieren")
-        Text("Gilt auch am Desktop", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Choices(listOf(AfterRemoval.LIST to "Zurück zur Liste", AfterRemoval.NEXT to "Nächste Mail öffnen"), after, app.prefs::setAfterRemoval)
+        SettingsHeading("Textgröße in Mails")
+        Segments(DevicePrefs.TEXT_SIZES, size, app.prefs::setTextSize)
+        Text(
+            "Ab sechs ist die Tür offen.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = (size * 1.5f).sp), color = colors.onSurface,
+        )
+        if (known == null) return@SettingsPage
+        SettingsHeading("Beim Öffnen")
         val now = ReadMark.of(known.autoMarkRead, known.autoMarkReadDelay)
-        Choices((listOf(ReadMark.AtOnce, ReadMark.After(2.0), ReadMark.ByHand) + now).distinct().map { it to it.label }, now, { chosen ->
-            if (app.link.offlineSince.value != null) return@Choices app.messages.say(NEEDS_CONNECTION)
-            app.scope.launch { if (!app.sync.changeSettings(chosen.change())) app.messages.say("Das hat der Server nicht übernommen") }
-        })
+        ChoiceLine(
+            "Als gelesen markieren", EVERYWHERE, (listOf(ReadMark.AtOnce, ReadMark.After(2.0), ReadMark.ByHand) + now).distinct().map { it to it.label }, now, { choices.change(it.change()) },
+        )
+        ChoiceLine(
+            "Bilder aus dem Internet", EVERYWHERE, (IMAGES + (known.externalImages to known.externalImages)).distinctBy { it.first }, known.externalImages, { choices.change("externalImages", it) },
+            explains = "Der Absender kann daran sehen, dass du die Mail geöffnet hast.",
+            longNames = mapOf("always" to "Immer laden", "trusted" to "Nur von Absendern, denen du vertraust", "never" to "Nie laden"),
+        )
+        SwitchLine("Unterhaltung ganz aufklappen", "Sonst nur die neueste und ungelesene Mails. $EVERYWHERE", known.conversationExpandAll, { choices.change("conversationExpandAll", it) })
+        SwitchLine("Absender prüfen", "Zeigt ein Schild oder eine Warnung beim Namen. $EVERYWHERE", known.senderAuthBadge, { choices.change("senderAuthBadge", it) })
+        SwitchLine("„Abbestellen“ bei Newslettern", EVERYWHERE, known.unsubscribeButton, { choices.change("unsubscribeButton", it) })
     }
-    if (sizes) TextSizeDialog(size, app.prefs::setTextSize) { sizes = false }
 }
+
+private val IMAGES = listOf("always" to "Immer", "trusted" to "Von Vertrauten", "ask" to "Jedes Mal fragen", "never" to "Nie")
 
 /** Wann eine geöffnete Mail als gelesen gilt, wie es der Server speichert. */
 sealed interface ReadMark {

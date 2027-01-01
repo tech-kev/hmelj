@@ -1,6 +1,6 @@
 # hmelj für Android, nativ
 
-Kotlin, Jetpack Compose, Room. Löst später die WebView-App unter `Android/` ab. Aussehen und Texte: `DESIGN.md` im Hauptordner.
+Kotlin, Jetpack Compose, Room. Löst die WebView-App unter `Android/` ab. Aussehen und Texte: `DESIGN.md` im Hauptordner.
 
 ## Aufbau
 
@@ -11,7 +11,7 @@ Kotlin, Jetpack Compose, Room. Löst später die WebView-App unter `Android/` ab
 | `data/mail` | Zugang der Oberfläche zu den Mails. Kennt nur die Datenbank |
 | `data/net` | Verbindung zum Server. Nur Anmeldung und Abgleich benutzen sie |
 | `data/session` | Sitzung und Entscheidungen, die nur für dieses Handy gelten |
-| `data/storage` | Anhänge, Speicherbedarf, Löschen beim Abmelden |
+| `data/storage` | Anhänge, Speicherbedarf, Löschen beim Abmelden, Umstieg von der alten App |
 | `data/compose` | Schreiben: Entwürfe, Identität, Zitat, Nachfragen vor dem Senden |
 | `login` | Anmeldung mit Passwort, Code und SSO |
 | `sync` | Abgleich mit dem Server, Laden der Texte und Anhänge |
@@ -55,6 +55,14 @@ curl -s http://127.0.0.1:4720/_pruefstand/ende
 
 Ohne Google-Dienste. Eine Meldung löst zuerst den Abgleich und das Laden der Mail aus, danach zeichnet `Notifier` sie aus der Datenbank. Ob ein Ordner stumm ist oder Ruhezeit gilt, entscheidet der Server und schickt dann nichts. Die Knöpfe darunter nimmt `NoticeReceiver` entgegen und trägt sie in den Ausgang ein. Nach jedem Abgleich verschwindet, was woanders gelesen oder verschoben wurde. Testen: `POST /api/push/test` am Testserver, oder dort eine Mail einwerfen.
 
+## App-Sperre
+
+Ab Werk aus. Solange sie gesperrt ist, baut `MainActivity` keine Seite auf, auch nicht nach Teilen, `mailto:` oder einer Benachrichtigung. Entsperrt wird mit Fingerabdruck, Gesicht oder der Sperre des Handys. Benachrichtigungen zeigen dann nur das Konto.
+
+## Umstieg von der alten App
+
+`OldApp.moveIn()` läuft beim ersten Start über der WebView-App: übernimmt Serveradresse, Sitzung und Push-Zugang, räumt alte Kanäle, Benachrichtigungen und Dateien weg und löscht zuletzt die alten Einstellungen. Endet die App dazwischen, beginnt der nächste Start von vorn. Den WebView-Ordner löscht erst der Start danach.
+
 ## Bauen und testen
 
 Braucht JDK 17 und das Android-SDK. Die Version kommt aus `package.json` im Hauptordner.
@@ -76,6 +84,10 @@ HMELJ_TESTSERVER=http://127.0.0.1:4712 ./gradlew testDebugUnitTest        # nimm
 Dafür dürfen dort „Unterhaltungen zusammenfassen“ nicht eingeschaltet sein, sonst nennt die Liste des Servers weniger Mails.
 
 Die Editor-Probe startet mit `adb shell am start -n com.hmelj.app.debug/com.hmelj.app.beispiel.EditorProbeActivity`.
+
+## Veröffentlichen
+
+Ein Tag `v<Version aus package.json>` startet `release-android.yml`. Hat sich `android-native/` seit dem letzten Tag geändert, hängt am Release genau eine APK, `com.hmelj.app-<Version>.apk`. Vorher prüft der Workflow, dass sie sich über die letzte veröffentlichte installieren lässt: gleiche Kennung, gleiches Zertifikat, höherer Versionscode.
 
 ## Messen
 
