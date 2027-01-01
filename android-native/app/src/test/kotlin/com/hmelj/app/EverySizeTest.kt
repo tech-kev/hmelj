@@ -102,6 +102,8 @@ class EverySizeTest : ScreenFixture() {
         }
         back()
         awaitText("Posteingang")
+        // „Als Entwurf gesichert“ läge sonst im Querformat über den Zeilen.
+        app.messages.current.value?.let(app.messages::dismiss)
         tap("Ordner")
         awaitText("Einstellungen")
         look("ordner")
@@ -112,7 +114,7 @@ class EverySizeTest : ScreenFixture() {
             "Benachrichtigungen" to "Konten", "Offline und Speicher" to "Je Konto", "App-Sperre" to "hmelj sperren",
         )) {
             scrollTap(line)
-            visit(line.lowercase().replace(' ', '-'), landmark)
+            visit("einstellung-" + line.lowercase().replace(' ', '-'), landmark)
             back()
             awaitText("In der App")
         }

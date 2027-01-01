@@ -229,7 +229,8 @@ private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, 
                 role = Role.Button, onClickLabel = if (node.open) "${node.folder.name} zuklappen" else "${node.folder.name} aufklappen", onClick = onToggle,
             )
         } else {
-            Modifier.clickable(role = Role.Button, onClick = onOpen).clearAndSetSemantics {}
+            // Nur mehr Platz zum Antippen. Vorgelesen wird der Name daneben, nicht noch ein Knopf ohne Namen.
+            Modifier.clearAndSetSemantics {}.clickable(role = Role.Button, onClick = onOpen)
         }
         Row(toggle.size(52.dp, 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {

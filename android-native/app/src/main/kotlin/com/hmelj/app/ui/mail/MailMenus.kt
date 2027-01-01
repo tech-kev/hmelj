@@ -36,10 +36,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hmelj.app.R
@@ -133,8 +135,9 @@ fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, a
                 Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onReply).padding(start = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(if (draft) R.drawable.ic_compose else if (repliesToAll) R.drawable.ic_reply_all else R.drawable.ic_reply), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary)
-                Text(if (draft) "Weiterschreiben" else if (repliesToAll) "Allen antworten" else "Antworten", style = MaterialTheme.typography.labelLarge, color = colors.onPrimary)
+                // Bei großer Schrift braucht das Wort den Platz allein, sonst bricht es mittendrin um.
+                if (LocalDensity.current.fontScale < 1.3f) Icon(painterResource(if (draft) R.drawable.ic_compose else if (repliesToAll) R.drawable.ic_reply_all else R.drawable.ic_reply), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary)
+                Text(if (draft) "Weiterschreiben" else if (repliesToAll) "Allen antworten" else "Antworten", style = MaterialTheme.typography.labelLarge.copy(hyphens = Hyphens.Auto), color = colors.onPrimary)
             }
             if (!draft) Box(Modifier.width(1.dp).height(28.dp).background(colors.onPrimary.copy(alpha = .35f)))
             if (!draft) Box(

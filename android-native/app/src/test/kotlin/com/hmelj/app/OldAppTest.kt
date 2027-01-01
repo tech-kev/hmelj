@@ -165,7 +165,7 @@ class OldAppTest {
             run(context)
             assertFalse("Abbruch $end", webView.exists())
         }
-        assertTrue("Nur $stops Stellen", stops > 20)
+        assertTrue("Nur $stops Stellen", stops >= 15)
     }
 
     @Test

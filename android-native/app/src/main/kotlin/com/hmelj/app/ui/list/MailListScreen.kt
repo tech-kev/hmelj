@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -90,17 +91,17 @@ import com.hmelj.app.data.session.SwipeAction
 import com.hmelj.app.data.storage.OfflineStatus
 import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.components.ActionButton
+import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.NoticeBlock
 import com.hmelj.app.ui.components.TextAction
-import com.hmelj.app.ui.settings.PushNotice
-import com.hmelj.app.ui.settings.bytes
-import com.hmelj.app.ui.settings.number
-import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.folders.FolderSheet
 import com.hmelj.app.ui.folders.mutedUntil
 import com.hmelj.app.ui.mail.HmeljMenu
-import com.hmelj.app.ui.openServer
 import com.hmelj.app.ui.mail.MenuEntry
+import com.hmelj.app.ui.openServer
+import com.hmelj.app.ui.settings.PushNotice
+import com.hmelj.app.ui.settings.bytes
+import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.sort.MessageBar
 import com.hmelj.app.ui.sort.SortSheet
 import com.hmelj.app.ui.sort.SortView
@@ -239,7 +240,7 @@ private fun ScrimAndSheet(open: Boolean, onClose: () -> Unit, sheet: @Composable
     AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
         Box(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)
-                .clickable(interactionSource = null, indication = null, onClickLabel = "Ordner schließen", onClick = onClose),
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClose).semantics { contentDescription = "Ordner schließen" },
         )
     }
     AnimatedVisibility(open, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
