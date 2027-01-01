@@ -33,7 +33,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -105,7 +105,7 @@ fun SwipeRow(left: SwipeAction, right: SwipeAction, seen: Boolean, role: String?
                 armed = false
 
                 fun follow(change: PointerInputChange) {
-                    finger += change.positionChange().x
+                    finger += change.positionChangeIgnoreConsumed().x
                     change.consume()
                     val action = if (finger < 0) toLeft else toRight
                     val shown = if (action == SwipeAction.NONE) sign(finger) * minOf(abs(finger) * .3f, give) else finger
@@ -115,15 +115,13 @@ fun SwipeRow(left: SwipeAction, right: SwipeAction, seen: Boolean, role: String?
                     motion = scope.launch { offset.snapTo(shown) }
                 }
                 follow(first)
-                var lifted = false
-                while (true) {
+                var lifted = !first.pressed
+                while (!lifted) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        // Bricht Android die Geste ab (Drehen, Zurück-Geste, Anruf), kommt das Loslassen schon verbraucht an.
-                        lifted = !change.isConsumed
-                        break
-                    }
+                    // Bricht Android die Geste ab (Drehen, Zurück-Geste, Anruf), kommt das Loslassen schon verbraucht an.
+                    if (!change.pressed && change.isConsumed) break
                     follow(change)
+                    lifted = !change.pressed
                 }
                 val action = if (finger < 0) toLeft else toRight
                 val fires = armed && lifted
@@ -164,17 +162,21 @@ fun SwipeRow(left: SwipeAction, right: SwipeAction, seen: Boolean, role: String?
     }
 }
 
-/** Die erste Bewegung, die klar zur Seite geht. Null, wenn die Liste rollt oder der Finger weg ist. */
+/**
+ * Die erste Bewegung, die klar zur Seite geht. Null, wenn die Liste rollt oder der Finger weg ist.
+ * Ruckelt das Bild, kommt der ganze Weg erst mit dem Loslassen an. Das hat dann schon das
+ * Antippen für sich verbraucht, gilt aber trotzdem als Wischen.
+ */
 private suspend fun AwaitPointerEventScope.awaitSideways(id: PointerId, slop: Float): PointerInputChange? {
     var x = 0f
     var y = 0f
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return null
-        if (!change.pressed || change.isConsumed) return null
-        x += change.positionChange().x
-        y += change.positionChange().y
+        if (change.pressed && change.isConsumed) return null
+        x += change.positionChangeIgnoreConsumed().x
+        y += change.positionChangeIgnoreConsumed().y
         if (abs(x) > slop && abs(x) > abs(y) * SIDEWAYS) return change
-        if (abs(y) > slop) return null
+        if (!change.pressed || abs(y) > slop) return null
     }
 }
 
