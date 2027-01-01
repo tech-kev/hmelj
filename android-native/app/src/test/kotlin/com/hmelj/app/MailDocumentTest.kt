@@ -25,6 +25,16 @@ class MailDocumentTest {
     }
 
     @Test
+    fun `Zwanzigtausend Webadressen in einem Absatz kosten keine Minute`() {
+        val addresses = (1..20_000).joinToString("<br>") { "https://a.example/$it" }
+        val started = System.nanoTime()
+        val out = build("<p>$addresses</p><p>${addresses.replace("<br>", " ")}</p>")
+        assertTrue("${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 5_000_000_000)
+        assertEquals(40_000, Regex("<a href=\"https://a.example/").findAll(out).count())
+        assertTrue(out.indexOf("/77\"") < out.indexOf("/78\""))
+    }
+
+    @Test
     fun `Bilder nur mit Erlaubnis`() {
         assertTrue("img-src data: ${MailDocument.INLINE_BASE};" in build("x"))
         assertTrue("img-src data: https: http:;" in build("x", ImagePermission.ALL))

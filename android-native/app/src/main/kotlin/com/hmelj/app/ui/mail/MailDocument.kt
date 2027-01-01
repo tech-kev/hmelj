@@ -5,6 +5,7 @@ import com.hmelj.app.data.mail.PlainText
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
 /** Farben und Schrift, mit denen eine Mail gezeigt wird, als CSS-Werte. */
@@ -103,20 +104,29 @@ object MailDocument {
 
     /** Eine Webadresse, die nur als Text dasteht, wird zum Link. */
     private fun linkBareAddresses(body: Element) {
-        val texts = mutableListOf<TextNode>()
-        body.traverse { node, _ -> if (node is TextNode && PlainText.WEB_ADDRESS.containsMatchIn(node.wholeText)) texts += node }
-        for (node in texts) {
-            if (generateSequence(node.parent()) { it.parent() }.any { it.normalName() in NOT_LINKED }) continue
-            val text = node.wholeText
-            var at = 0
-            for (match in PlainText.WEB_ADDRESS.findAll(text)) {
-                if (match.range.first > at) node.before(TextNode(text.substring(at, match.range.first)))
-                node.before(Element("a").attr("href", PlainText.linkTarget(match.value)).text(match.value))
-                at = match.range.last + 1
-            }
-            if (at < text.length) node.before(TextNode(text.substring(at)))
-            node.remove()
+        val parents = LinkedHashSet<Element>()
+        body.traverse { node, _ -> if (node is TextNode && PlainText.WEB_ADDRESS.containsMatchIn(node.wholeText)) node.parent()?.let(parents::add) }
+        for (parent in parents) {
+            if (generateSequence(parent) { it.parent() }.any { it.normalName() in NOT_LINKED }) continue
+            // In einem Zug: Jeder Link, der einzeln zwischen Tausende käme, würde alle dahinter verschieben.
+            val children = parent.childNodes().flatMap { if (it is TextNode) linked(it) else listOf(it) }
+            parent.empty()
+            parent.appendChildren(children)
         }
+    }
+
+    private fun linked(node: TextNode): List<Node> {
+        val text = node.wholeText
+        var at = 0
+        val parts = ArrayList<Node>()
+        for (match in PlainText.WEB_ADDRESS.findAll(text)) {
+            if (match.range.first > at) parts += TextNode(text.substring(at, match.range.first))
+            parts.add(Element("a").attr("href", PlainText.linkTarget(match.value)).text(match.value))
+            at = match.range.last + 1
+        }
+        if (parts.isEmpty()) return listOf(node)
+        if (at < text.length) parts += TextNode(text.substring(at))
+        return parts
     }
 
     /**
