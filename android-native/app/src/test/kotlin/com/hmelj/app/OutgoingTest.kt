@@ -126,6 +126,8 @@ class OutgoingTest : ScreenFixture() {
         await { all().size == 1 }
         assertTrue(all().single().bodyHtml, "<table" in all().single().bodyHtml)
         await { said().startsWith("Wird nicht gesendet") }
+        Thread.sleep(300)
+        assertTrue("Dabei bleibt es: ${said()}", said().startsWith("Wird nicht gesendet"))
         tap("Öffnen")
         awaitText("Dieser Entwurf ist aufwendig gestaltet")
         assertTrue("<table" in all().single().bodyHtml)
