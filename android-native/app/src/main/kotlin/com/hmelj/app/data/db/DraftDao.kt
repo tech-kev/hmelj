@@ -248,7 +248,7 @@ abstract class DraftDao {
     )
     abstract suspend fun uploaded(id: Long, accountId: String, folder: String, uid: String, uidv: String?, savedAt: Long)
 
-    @Query("UPDATE draft SET serverAccountId = NULL, serverFolder = NULL, serverUid = NULL, serverUidv = NULL, uploadMark = NULL WHERE id = :id")
+    @Query("UPDATE draft SET serverAccountId = NULL, serverFolder = NULL, serverUid = NULL, serverUidv = NULL, uploadMark = NULL, savedAt = NULL WHERE id = :id")
     abstract suspend fun forgetUpload(id: Long)
 
     /** Diese Fassung hat die App selbst abgelegt, nur die Antwort kam nicht an. */

@@ -409,6 +409,8 @@ class MailSender(
         var draft = dao.byId(first.id) ?: return
         if (!draft.dirty) return settled(client, draft)
         if (drafts.isEmpty(draft)) return
+        // Sein Konto gibt es nicht mehr. Er bleibt auf dem Handy, bis der Nutzer einen Absender wählt.
+        if (db.accounts().byId(draft.accountId) == null) return dao.uploadLater(draft.id, now() + LONGEST_MS)
         if (pauses.of(draft.accountId) != null) return dao.uploadLater(draft.id, pauses.of(draft.accountId) ?: 0)
         if (!ownFiles(draft)) return dao.uploadLater(draft.id, now() + pause(draft.attempts))
         draft = previous(client, draft) ?: return dao.uploadLater(draft.id, now() + pause(draft.attempts))

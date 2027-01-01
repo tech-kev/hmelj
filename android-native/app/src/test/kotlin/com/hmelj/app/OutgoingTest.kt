@@ -138,9 +138,8 @@ class OutgoingTest : ScreenFixture() {
 
     @Test
     fun `Entwürfe und Ausgang eines entfernten Kontos bleiben erreichbar und gehen von einem anderen hinaus`() {
-        server.folder("Entwürfe", specialUse = "\\Drafts")
         val id = runBlocking {
-            app.drafts.blank("W", Prefill(to = "kim@post.example", subject = "Aus dem Werk", text = "Hallo")).also { dao.adopt(it, "W", "Entwürfe", "77") }
+            app.drafts.blank("W", Prefill(to = "kim@post.example", subject = "Aus dem Werk", text = "Hallo")).also { dao.adopt(it, "W", "Drafts", "77") }
         }
         assertEquals("W", all().single().accountId)
         server.accounts = listOf("K")
