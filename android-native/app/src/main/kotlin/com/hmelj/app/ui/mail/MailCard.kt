@@ -163,7 +163,7 @@ fun OpenMail(
             add(
                 MenuEntry(R.drawable.ic_image, "Bilder von $domain immer laden") {
                     if (page.offline) return@MenuEntry page.say(NEEDS_CONNECTION)
-                    scope.launch { if (trustDomain(app, page.settings!!, domain)) allImages = false else page.say("Das hat nicht geklappt. Versuche es später noch einmal.") }
+                    scope.launch { if (trustDomain(app, page.settings, domain)) allImages = false else page.say("Das hat nicht geklappt. Versuche es später noch einmal.") }
                 },
             )
         }

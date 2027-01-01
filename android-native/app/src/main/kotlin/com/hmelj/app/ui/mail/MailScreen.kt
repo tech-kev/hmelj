@@ -133,8 +133,9 @@ fun MailScreen(
     val page = MailPage(
         app, people?.value ?: People(), known?.value, remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }, BodyView(textSize, original),
         offline = offlineSince != null, say = say, onNotYet = { say("$it kommt in einer späteren Etappe") },
-        onLink = { uri -> 
-            if (uri.scheme.equals("mailto", ignoreCase = true)) Mailto.parse(uri.toString())?.let { app.outgoing.write(it, rows?.firstOrNull()?.accountId) } else openLink(context, uri, say)
+        onLink = { uri ->
+            val letter = Mailto.parse(uri.toString())
+            if (letter != null) app.outgoing.write(letter, rows?.firstOrNull()?.accountId) else openLink(context, uri, say)
         },
     )
     val shown = rows?.takeIf { people != null }

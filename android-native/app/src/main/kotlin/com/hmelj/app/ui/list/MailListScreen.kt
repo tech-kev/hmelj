@@ -196,8 +196,9 @@ fun MailListScreen(
                     elevation = FloatingActionButtonDefaults.elevation(3.dp, 3.dp, 3.dp, 3.dp),
                 ) { Icon(painterResource(R.drawable.ic_compose), contentDescription = "Schreiben", Modifier.size(27.dp)) }
                 MessageBar(app.messages, Modifier.fillMaxWidth())
+                // Unter der Meldung, damit sie weder das Rückgängig noch den Schreiben-Knopf verdeckt.
+                if (selected == null) status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier) }
             }
-            if (selected == null) status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier.align(Alignment.BottomCenter)) }
             ScrimAndSheet(
                 open = foldersOpen,
                 onClose = { foldersOpen = false },

@@ -54,6 +54,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hmelj.app.R
 import com.hmelj.app.data.compose.Recipient
 import com.hmelj.app.data.compose.Suggestion
@@ -73,14 +75,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 
-/** Eine Zeile im Kopf der Mail, mit ihrem Namen links. */
+/** Eine Zeile im Kopf der Mail, mit ihrem Namen links. Wird sie höher, bleiben Name und Knopf oben. */
 @Composable
 fun FieldRow(label: String, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}, content: @Composable (Modifier) -> Unit) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.widthIn(min = 56.dp).padding(end = 8.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            content(Modifier.weight(1f))
-            end()
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp)) {
+            Box(Modifier.widthIn(min = 56.dp).heightIn(min = 54.dp).padding(end = 8.dp), contentAlignment = Alignment.CenterStart) {
+                Text(label, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Box(Modifier.weight(1f).heightIn(min = 54.dp), contentAlignment = Alignment.CenterStart) { content(Modifier.fillMaxWidth()) }
+            Box(Modifier.heightIn(min = 54.dp), contentAlignment = Alignment.Center) { end() }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
@@ -91,6 +95,7 @@ fun FieldRow(label: String, modifier: Modifier = Modifier, end: @Composable () -
 @Composable
 fun RecipientRow(label: String, field: RecipientField, model: ComposeViewModel, focus: FocusRequester? = null, end: @Composable () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
+    val lifecycle = LocalLifecycleOwner.current
     var focused by remember { mutableStateOf(false) }
     val suggestions by produceState(emptyList<Suggestion>(), field, field.typed, focused) {
         if (!focused || field.typed.isBlank()) {
@@ -104,12 +109,14 @@ fun RecipientRow(label: String, field: RecipientField, model: ComposeViewModel, 
         FieldRow(label, end = end) { modifier ->
             FlowRow(modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 for (person in field.people) PersonChip(person, onRemove = { model.remove(field, person) }, onCorrect = { model.correct(field, person) })
+                // Erst beim Tippen braucht das Feld Platz. Sonst stünde unter den Kärtchen eine leere Zeile.
+                val room = if (focused || field.typed.isNotEmpty() || field.people.isEmpty()) 120.dp else 48.dp
                 BasicTextField(
                     field.input,
-                    Modifier.weight(1f).widthIn(min = 120.dp).heightIn(min = 48.dp).then(if (focus == null) Modifier else Modifier.focusRequester(focus))
+                    Modifier.weight(1f).widthIn(min = room).heightIn(min = 48.dp).then(if (focus == null) Modifier else Modifier.focusRequester(focus))
                         .onFocusChanged {
-                            // Wer weitergeht, hat diese Adresse fertig.
-                            if (focused && !it.isFocused) model.finish(field)
+                            // Wer weitergeht, hat diese Adresse fertig. Beim Drehen geht niemand weiter, da bleibt sie halb getippt.
+                            if (focused && !it.isFocused && lifecycle.lifecycle.currentState == Lifecycle.State.RESUMED) model.finish(field)
                             focused = it.isFocused
                         }
                         .onPreviewKeyEvent { event ->
@@ -159,7 +166,7 @@ private fun PersonChip(person: Recipient, onRemove: () -> Unit, onCorrect: () ->
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             if (wrong) Icon(painterResource(R.drawable.ic_alert), contentDescription = "Keine gültige Adresse", Modifier.size(16.dp), tint = colors.error)
-            Text(person.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = if (wrong) colors.error else colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(person.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = if (wrong) colors.error else colors.onSurface, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
         }
         HmeljMenu(
             open, { open = false },

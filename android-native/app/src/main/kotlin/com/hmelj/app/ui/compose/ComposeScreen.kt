@@ -307,6 +307,12 @@ private fun Body(model: ComposeViewModel, onEditor: (RichEditText?) -> Unit, onA
                 setLineSpacing(0f, 1.2f)
                 setTextColor(colors.onSurface.toArgb())
                 setHintTextColor(colors.onSurfaceVariant.toArgb())
+                // Ohne das nimmt Android seine eigene Akzentfarbe statt unserer.
+                highlightColor = colors.primary.copy(alpha = .3f).toArgb()
+                textCursorDrawable?.mutate()?.let { it.setTint(colors.primary.toArgb()); textCursorDrawable = it }
+                textSelectHandle?.mutate()?.let { it.setTint(colors.primary.toArgb()); setTextSelectHandle(it) }
+                textSelectHandleLeft?.mutate()?.let { it.setTint(colors.primary.toArgb()); setTextSelectHandleLeft(it) }
+                textSelectHandleRight?.mutate()?.let { it.setTint(colors.primary.toArgb()); setTextSelectHandleRight(it) }
                 hint = "Text schreiben"
                 minimumHeight = (132 * density * scale).toInt()
                 gravity = android.view.Gravity.TOP or android.view.Gravity.START

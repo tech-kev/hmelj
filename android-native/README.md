@@ -12,6 +12,7 @@ Kotlin, Jetpack Compose, Room. Löst später die WebView-App unter `Android/` ab
 | `data/net` | Verbindung zum Server. Nur Anmeldung und Abgleich benutzen sie |
 | `data/session` | Sitzung und Entscheidungen, die nur für dieses Handy gelten |
 | `data/storage` | Anhänge, Speicherbedarf, Löschen beim Abmelden |
+| `data/compose` | Schreiben: Entwürfe, Identität, Zitat, Nachfragen vor dem Senden |
 | `login` | Anmeldung mit Passwort, Code und SSO |
 | `sync` | Abgleich mit dem Server, Laden der Texte und Anhänge |
 | `push` | Benachrichtigungen und der Dienst, der die Verbindung hält, wenn die App zu ist |
@@ -27,6 +28,7 @@ Der Vertrag mit dem Server steht in `docs/` und `server/appSync.js` im Hauptordn
 | `SyncWorker` | alle 30 Minuten | gleicht alle Konten ab, lädt neue Texte, räumt auf |
 | `Outbox` | sofort nach jeder Aktion, solange der Prozess lebt | schickt den Ausgang an `POST /api/actions` |
 | `OutboxWorker` | sobald es Netz gibt, auch bei beendeter App | schickt, was noch wartet |
+| `MailSender` mit `MailWorker` | wie `Outbox` mit `OutboxWorker` | sendet, holt zurück, sichert Entwürfe |
 | `DownloadJobService` | nach Zustimmung, im WLAN | lädt alle Texte und die Anhänge der letzten 30 Tage |
 
 ## Aktionen und Ausgang
@@ -34,6 +36,20 @@ Der Vertrag mit dem Server steht in `docs/` und `server/appSync.js` im Hauptordn
 `mail` und `mail_address` enthalten nur, was der Server sagt. Was der Nutzer tut, steht als Zeile in `outbox` und wirkt über `overlay` und `overlay_place` sofort in der Anzeige. Jede Aktion hat eine eigene Kennung und wird mit ihr wiederholt, bis der Server antwortet, deshalb geschieht nichts doppelt. Der Abgleich fasst offene Aktionen nicht an. Zurückgenommen wird, was noch nie unterwegs war, durch Entfernen, sonst durch eine eigene Aktion. `OutboxTest` prüft zufällige Folgen gegen den nachgestellten Server, gründlicher mit `HMELJ_ROUNDS=300`.
 
 Lehnt der Mailserver eine Anmeldung ab, ruht nur dieses Konto (`LoginPauses`).
+
+## Schreiben und Senden
+
+Eine Mail liegt als Zeile in `draft` mit Text, Empfängern und Dateien auf dem Handy, bis der Mailserver sie angenommen hat. Der Zustand (`DraftState`) steht an der Zeile. Jeder Versuch trägt denselben `sendKey`, deshalb kommt sie auch nach verlorenen Antworten nur einmal an. `UNCLEAR` heißt: Der Mailserver hat nicht geantwortet. Dann entscheidet nur der Nutzer, ob sie noch einmal hinausgeht. Der eigene Text ist ein nativer Editor, Signatur und Zitat bleiben fertige Blöcke daneben und gehen Zeichen für Zeichen so hinaus.
+
+`RealSendingTest` lässt das Senden an jeder Stelle abbrechen und zählt, was am nachgebauten Mailserver ankam:
+
+```
+node --openssl-legacy-provider test-server/senden.mjs 4720
+HMELJ_SENDESERVER=http://127.0.0.1:4720 ./gradlew testDebugUnitTest --tests '*RealSendingTest'
+curl -s http://127.0.0.1:4720/_pruefstand/ende
+```
+
+`WritingScreenTest` bedient die Oberfläche ohne Gerät und legt Bilder unter `app/build/ansichten` ab.
 
 ## Benachrichtigungen
 

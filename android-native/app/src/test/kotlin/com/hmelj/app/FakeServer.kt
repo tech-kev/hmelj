@@ -78,6 +78,9 @@ class FakeServer : Dispatcher() {
     /** Macht jeden Text länger. */
     var padding = ""
 
+    /** Weitere Endpunkte, siehe FakeSending. */
+    var extra: (RecordedRequest) -> MockResponse? = { null }
+
     /** Was statt der Antwort Nummer n geschieht. Die Anfrage kam an, die App erfährt nur nichts davon. */
     var fault: (request: Int) -> MockResponse? = { null }
 
@@ -357,7 +360,7 @@ class FakeServer : Dispatcher() {
     override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this) {
         val path = request.url.encodedPath
         requests += path + "?" + request.url.encodedQuery.orEmpty()
-        val answer = answer(path, request)
+        val answer = extra(request) ?: answer(path, request)
         return fault(requests.size) ?: answer
     }
 
