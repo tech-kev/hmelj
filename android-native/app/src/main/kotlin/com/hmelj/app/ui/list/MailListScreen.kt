@@ -190,8 +190,8 @@ fun MailListScreen(
                     onSnoozed = onSnoozed,
                 )
             }
+            val message by app.messages.current.collectAsStateWithLifecycle()
             Column(Modifier.align(Alignment.BottomEnd), horizontalAlignment = Alignment.End) {
-                val message by app.messages.current.collectAsStateWithLifecycle()
                 if (selected == null) FloatingActionButton(
                     onClick = { notYet("Schreiben") },
                     modifier = Modifier.padding(end = 16.dp, bottom = if (message == null) 16.dp else 0.dp).size(64.dp),
@@ -202,7 +202,8 @@ fun MailListScreen(
                 ) { Icon(painterResource(R.drawable.ic_compose), contentDescription = "Schreiben", Modifier.size(27.dp)) }
                 if (!foldersOpen) MessageBar(app.messages, Modifier.fillMaxWidth())
             }
-            if (selected == null) status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier.align(Alignment.BottomCenter)) }
+            // Die Leiste mit „Rückgängig“ geht vor, sonst läge die Frage darüber.
+            if (selected == null && message == null) status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier.align(Alignment.BottomCenter)) }
             ScrimAndSheet(
                 open = foldersOpen,
                 onClose = { foldersOpen = false },
