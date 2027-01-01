@@ -17,17 +17,22 @@ fun doneText(receipts: List<Receipt>, today: LocalDate = LocalDate.now(), zone: 
     val last = receipts.last()
     // Zurückgestelltes, dessen Mail die App nicht kennt, zählt trotzdem.
     val count = receipts.sumOf { it.count.coerceAtLeast(1) }
-    val mails = if (count > 1 && receipts.size == 1 && last.conversation) "Unterhaltung mit $count Mails" else "${number(count)} Mails"
-    fun text(one: String, many: String) = if (count == 1) one else "$mails $many"
+    val conversation = count > 1 && receipts.size == 1 && last.conversation
+    /** [thread]: dasselbe über „Unterhaltung mit 9 Mails“, also in der Einzahl. */
+    fun text(one: String, many: String, thread: String = many) = when {
+        count == 1 -> one
+        conversation -> "Unterhaltung mit ${number(count)} Mails $thread"
+        else -> "${number(count)} Mails $many"
+    }
     return when (last.doing) {
         Doing.ARCHIVE -> text("Archiviert", "archiviert")
         Doing.UNARCHIVE -> text("Zurück in den Posteingang gelegt", "zurück in den Posteingang gelegt")
         Doing.DELETE -> text("In den Papierkorb gelegt", "in den Papierkorb gelegt")
         // Ohne Netz liegt es noch im Postausgang und lässt sich dort abbrechen.
-        Doing.DELETE_FOR_GOOD -> text("Wird endgültig gelöscht", "werden endgültig gelöscht")
+        Doing.DELETE_FOR_GOOD -> text("Wird endgültig gelöscht", "werden endgültig gelöscht", "wird endgültig gelöscht")
         Doing.MOVE -> text("Verschoben", "verschoben") + last.folderName?.let { " nach „$it“" }.orEmpty()
         Doing.SPAM -> text("Als Spam gemeldet", "als Spam gemeldet")
-        Doing.NOT_SPAM -> text("Kein Spam, liegt im Posteingang", "sind kein Spam und liegen im Posteingang")
+        Doing.NOT_SPAM -> text("Kein Spam, liegt im Posteingang", "sind kein Spam und liegen im Posteingang", "ist kein Spam und liegt im Posteingang")
         Doing.READ -> text("Als gelesen markiert", "als gelesen markiert")
         Doing.UNREAD -> text("Als ungelesen markiert", "als ungelesen markiert")
         Doing.STAR -> text("Markiert", "markiert")

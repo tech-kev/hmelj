@@ -177,6 +177,13 @@ class SortingTest {
         assertEquals("2 Mails archiviert", doneText(listOf(receipt(Doing.ARCHIVE, 1), receipt(Doing.ARCHIVE, 1))))
         assertEquals("Unterhaltung mit 3 Mails in den Papierkorb gelegt", doneText(listOf(receipt(Doing.DELETE, 3, true))))
         assertEquals("1.200 Mails verschoben nach „Reisen“", doneText(listOf(receipt(Doing.MOVE, 1200))))
+        // Eine Unterhaltung ist eine, auch mit vielen Mails.
+        assertEquals("Wird endgültig gelöscht", doneText(listOf(receipt(Doing.DELETE_FOR_GOOD, 1))))
+        assertEquals("9 Mails werden endgültig gelöscht", doneText(listOf(receipt(Doing.DELETE_FOR_GOOD, 9))))
+        assertEquals("Unterhaltung mit 9 Mails wird endgültig gelöscht", doneText(listOf(receipt(Doing.DELETE_FOR_GOOD, 9, true))))
+        assertEquals("Kein Spam, liegt im Posteingang", doneText(listOf(receipt(Doing.NOT_SPAM, 1))))
+        assertEquals("2 Mails sind kein Spam und liegen im Posteingang", doneText(listOf(receipt(Doing.NOT_SPAM, 2))))
+        assertEquals("Unterhaltung mit 2 Mails ist kein Spam und liegt im Posteingang", doneText(listOf(receipt(Doing.NOT_SPAM, 2, true))))
         val today = LocalDate.of(2027, 1, 6)
         fun short(text: String) = shortMoment(at(text).toInstant().toEpochMilli(), today, berlin)
         assertEquals(listOf("heute, 18:00", "Fr, 08:00", "Mi, 13.01., 08:00", "So, 05.03.2028, 08:00"), listOf("2027-01-06T18:00", "2027-01-08T08:00", "2027-01-13T08:00", "2028-03-05T08:00").map(::short))
