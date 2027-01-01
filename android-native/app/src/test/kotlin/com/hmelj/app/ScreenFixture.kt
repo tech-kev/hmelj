@@ -38,7 +38,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Die ganze App mit ihrer echten Oberfläche, gegen den nachgestellten Server. Bilder landen unter build/ansichten. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = HmeljApplication::class, qualifiers = "de-w411dp-h891dp-420dpi")
+@Config(application = HmeljApplication::class, qualifiers = "de-w411dp-h891dp-420dpi", shadows = [PlainWebSettings::class], instrumentedPackages = ["androidx.webkit"])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 abstract class ScreenFixture {
     @get:Rule

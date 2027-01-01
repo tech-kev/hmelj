@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class SearchScreenTest : ScreenFixture() {
     private var kept = ServerJson.parseToJsonElement("""[{"id":"1","name":"Offene Miete","query":"miete","accountId":null,"folder":null,"unreadOnly":false,"flaggedOnly":false,"spaeter":7}]""").jsonArray
@@ -71,6 +72,8 @@ class SearchScreenTest : ScreenFixture() {
         assertFalse(isShown("Miete Werkstatt"))
     }
 
+    // Breiter kommt Robolectric bei Dialogen mit Textfeld nicht zur Ruhe, auch mit einem nackten AlertDialog.
+    @Config(qualifiers = "de-w320dp-h891dp-420dpi")
     @Test
     fun `Eine Suche merken, umbenennen und entfernen`() {
         openSearch()

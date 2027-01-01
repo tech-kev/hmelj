@@ -26,6 +26,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 /** Auf eine Einladung antworten, das Lesen bestätigen, abbestellen: höchstens einmal und nie von selbst (A02). */
 class AnswersTest : ScreenFixture() {
@@ -152,6 +153,8 @@ class AnswersTest : ScreenFixture() {
         compose.onAllNodes(hasContentDescription("Chorprobe", substring = true)).onFirst().performClick()
     }
 
+    // Breiter kommt Robolectric bei Dialogen mit Textfeld nicht zur Ruhe, auch mit einem nackten AlertDialog.
+    @Config(qualifiers = "de-w320dp-h891dp-420dpi")
     @Test
     fun `Eine Einladung zeigt Zeit und Ort und antwortet auf Antippen`() {
         mail("""{"invitation":$invitation}""")
@@ -182,17 +185,17 @@ class AnswersTest : ScreenFixture() {
         picture("absenderwuensche")
         repeat(20) { later() }
         assertTrue("Öffnen verrät nichts", posted.isEmpty())
-        tap("Lesebestätigung senden")
+        tap("Senden")
         awaitText("Lesebestätigung gesendet")
         awaitGone("Der Absender möchte eine Lesebestätigung")
-        tap("Newsletter abbestellen")
+        tap("Abbestellen")
         awaitText("hmelj schickt eine Abmeldung an chor.example.")
         picture("abbestellen")
         assertEquals(1, posted.size)
         tapOnTop("Abbestellen")
         awaitText("Abmeldung an chor.example gesendet")
         assertEquals(listOf("receipt", "unsubscribe"), posted.map { it.first })
-        awaitGone("Newsletter abbestellen")
+        awaitGone("Newsletter")
         assertFalse(isShown("möchte eine Lesebestätigung"))
     }
 }
