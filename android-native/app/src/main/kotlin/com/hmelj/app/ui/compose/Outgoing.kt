@@ -94,8 +94,8 @@ class Outgoing(private val app: HmeljApplication) {
     /** Fertig geworden, als niemand mehr darauf wartete. Was vielleicht hinausging, meldet der Postausgang. */
     private suspend fun announceLate() {
         app.mailSender.recalls.done.collect { end ->
-            if (end.key in awaited || end.maybeSent) return@collect
             val id = end.draftId ?: return@collect
+            if (end.maybeSent || end.key in awaited || !told.add(end.key)) return@collect
             val subject = subjectOf(dao.byId(id)?.subject ?: return@collect)
             messages.say(if (end.withoutFiles) "„$subject“ ist zurück, aber ohne ihre Anhänge" else "„$subject“ ist zurück und bleibt als Entwurf", "Öffnen") { edit(id) }
         }
@@ -360,6 +360,9 @@ class Outgoing(private val app: HmeljApplication) {
     /** Welches Zurückholen gerade jemand abwartet. Alles andere meldet sich, wenn es fertig ist. */
     private val awaited = ConcurrentHashMap.newKeySet<String>()
 
+    /** Wessen Ende schon gemeldet ist. Der Wartende und [announceLate] hören es gleichzeitig, sagen soll es nur einer. */
+    private val told = ConcurrentHashMap.newKeySet<String>()
+
     /**
      * Eine geplante Mail, die woanders geschrieben wurde, aufs Handy holen. Kommt die Antwort
      * nicht, läuft es im Hintergrund weiter: Verschickt wird sie dann schon nicht mehr.
@@ -378,15 +381,18 @@ class Outgoing(private val app: HmeljApplication) {
             }
         }
         awaited += key
+        var said = false
         val end = coroutineScope {
             val back = async(start = CoroutineStart.UNDISPATCHED) { app.mailSender.recalls.done.first { it.key == key } }
             app.mailOutbox.queued()
             var result = withTimeoutOrNull(RECALL_MS) { back.await() }
+            val mine = result != null && told.add(key)
             awaited -= key
             if (result == null) {
                 // Ab hier meldet es sich selbst. Ist es gerade eben fertig geworden, kommt die Meldung noch hier an.
                 if (dao.recallFor(item.id) != null) messages.say(NOT_YET_BACK) else result = withTimeoutOrNull(RECALL_MS) { back.await() }
             }
+            said = !mine && result != null && !told.add(key)
             back.cancel()
             result
         }
@@ -398,7 +404,7 @@ class Outgoing(private val app: HmeljApplication) {
             if (plain) drafts.simplify(id)
             return@start id
         }
-        if (!end.withoutFiles) messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(id) }
+        if (!end.withoutFiles && !said) messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(id) }
         null
     }
 
