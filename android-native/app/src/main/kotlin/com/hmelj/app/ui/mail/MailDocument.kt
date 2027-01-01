@@ -9,7 +9,7 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
 /** Farben und Schrift, mit denen eine Mail gezeigt wird, als CSS-Werte. */
-data class MailStyle(val text: String, val dim: String, val link: String, val line: String)
+data class MailStyle(val text: String, val dim: String, val link: String, val line: String, val chip: String = "#EEF1F7")
 
 /**
  * Macht aus dem HTML einer Mail das Dokument für die Webansicht.
@@ -29,6 +29,7 @@ object MailDocument {
     fun build(html: String, style: MailStyle, images: ImagePermission, openQuotes: Boolean = false): String {
         val mail = Jsoup.parse(release(html, images))
         clean(mail)
+        hideBlocked(mail)
         linkBareAddresses(mail.body())
         foldQuotes(mail.body(), openQuotes)
         val styles = mail.select("style").joinToString("") { it.outerHtml() }
@@ -102,6 +103,14 @@ object MailDocument {
         }
     }
 
+    /** Ohne Adresse zeigt die Webansicht kein Zeichen für ein kaputtes Bild. Ein Alternativtext bleibt lesbar. */
+    private fun hideBlocked(mail: Document) {
+        for (image in mail.select("img[src^=$REMOTE]")) {
+            image.removeAttr("src").removeAttr("srcset")
+            if (!image.hasAttr("alt")) image.attr("alt", "")
+        }
+    }
+
     /** Eine Webadresse, die nur als Text dasteht, wird zum Link. */
     private fun linkBareAddresses(body: Element) {
         val parents = LinkedHashSet<Element>()
@@ -145,6 +154,7 @@ object MailDocument {
         if (place != null && quoted.any { it.text().isNotBlank() || it.select("img").isNotEmpty() }) {
             val label = Element("label").addClass("hmelj-quote")
             label.appendElement("input").attr("type", "checkbox").attr("id", "hmelj-quotes").also { if (open) it.attr("checked", "") }
+            label.append(QUOTE_ICON)
             label.appendElement("span").text("Zitat zeigen")
             label.appendElement("span").text("Zitat ausblenden")
             place.before(label)
@@ -158,15 +168,19 @@ object MailDocument {
             "#hmelj-mail>:first-child{margin-top:0}a{color:${style.link}}pre{white-space:pre-wrap;font-family:inherit;margin:0}pre a{overflow-wrap:anywhere}" +
             "blockquote{margin:8px 0;padding-left:12px;border-left:3px solid ${style.line}}" +
             ".hmelj-quote{display:table;margin:12px 0!important;padding:6px 16px;border-radius:12px;" +
-            "background:rgba(128,128,128,.28);color:${style.text};font:500 14px/28px system-ui,sans-serif}" +
-            ".hmelj-quote>input{position:absolute;opacity:0;width:1px;height:1px;margin:0}.hmelj-quote:focus-within{outline:2px solid ${style.link}}" +
-            ".hmelj-quote>input:not(:checked)~span+span,.hmelj-quote>input:checked+span{display:none}" +
+            "background:${style.chip};color:${style.text};font:500 14px/28px system-ui,sans-serif}" +
+            ".hmelj-quote>svg{vertical-align:middle;margin-right:8px;color:${style.dim}}.hmelj-quote>input{position:absolute;opacity:0;width:1px;height:1px;margin:0}.hmelj-quote:focus-within{outline:2px solid ${style.link}}" +
+            ".hmelj-quote>input:not(:checked)~span+span,.hmelj-quote>input:checked~svg+span{display:none}" +
             // Kennt die Webansicht :has nicht, bleiben Zitate offen.
             "body:has(#hmelj-quotes:not(:checked)) .$QUOTED{display:none!important}"
 
     // Nach den Regeln der Mail: Feste Breiten fügen sich, was trotzdem breiter ist, verkleinert die Webansicht.
     private const val FIT_CSS =
         "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}#hmelj-mail{margin:0!important;min-width:0!important}"
+
+    /** Dasselbe wie ic_quote. */
+    private const val QUOTE_ICON = "<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" " +
+        "stroke-linejoin=\"round\"><path d=\"M5 11h4v6H4v-5c0-3 1-5 4-6M15 11h4v6h-5v-5c0-3 1-5 4-6\"></path></svg>"
 
     private const val BEGINNING = 60_000
     private const val QUOTED = "hmelj-quoted"

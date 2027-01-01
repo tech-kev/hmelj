@@ -59,6 +59,11 @@ class MailActions(
     suspend fun behind(rows: Collection<Long>, threaded: Boolean, folders: Collection<Long>): List<Long> =
         if (!threaded || folders.isEmpty()) rows.toList() else rows.chunked(MANY).flatMap { ids(MailListQuery.behind(it, folders)) }.distinct()
 
+    suspend fun allIn(folders: Collection<Long>, unreadOnly: Boolean = false): List<Long> = if (folders.isEmpty()) emptyList() else ids(MailListQuery.allIn(folders, unreadOnly))
+
+    /** In welchen Ordnern die Mails für den Nutzer liegen. */
+    suspend fun foldersOf(mailIds: Collection<Long>): Set<Long> = mailIds.chunked(MANY).flatMap { part -> db.mails().visiblePlaces(part).map { it.folderId } }.toSet()
+
     private suspend fun ids(query: SqlQuery): List<Long> = db.useReaderConnection { connection ->
         connection.usePrepared(query.sql) { statement ->
             query.args.forEachIndexed { i, arg -> if (arg is Number) statement.bindLong(i + 1, arg.toLong()) else statement.bindText(i + 1, arg as String) }
@@ -219,6 +224,9 @@ class MailActions(
         failed.forEach { db.outbox().remove(it.id) }
         if (waiting.isNotEmpty()) undo(Receipt(Doing.of(ActionPayload.of(waiting.first().payload).doing) ?: Doing.MOVE, emptyList(), waiting.map { Receipt.Entry(it, db.outbox().targets(it.id)) }))
     }
+
+    /** „Verstanden“: Gescheitertes wirkt schon nicht mehr, es verschwindet nur aus dem Postausgang. */
+    suspend fun acknowledge(batch: String) = db.outbox().ofBatch(batch).filter { it.state == OutboxState.FAILED }.forEach { db.outbox().remove(it.id) }
 
     /** Im Postausgang: etwas Gescheitertes noch einmal. Für den Server ist es eine neue Aktion. */
     suspend fun again(batch: String) {

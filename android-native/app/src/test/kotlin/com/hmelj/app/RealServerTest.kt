@@ -2,6 +2,9 @@ package com.hmelj.app
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.hmelj.app.data.actions.Doing
+import com.hmelj.app.data.actions.MailActions
+import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.net.ServerClient
@@ -12,9 +15,12 @@ import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.data.storage.OfflineStatusReader
 import com.hmelj.app.login.SignIn
 import com.hmelj.app.login.SignInResult
+import com.hmelj.app.sync.AccountGate
 import com.hmelj.app.sync.ContentLoader
+import com.hmelj.app.sync.Drained
 import com.hmelj.app.sync.LoadOutcome
 import com.hmelj.app.sync.MailSync
+import com.hmelj.app.sync.OutboxSender
 import com.hmelj.app.sync.SyncOutcome
 import com.hmelj.app.ui.mail.MailDocument
 import kotlinx.coroutines.flow.first
@@ -96,6 +102,8 @@ class RealServerTest {
         assertEquals(SyncOutcome.DONE, sync.syncAccount(account.id))
         assertEquals(onServer("INBOX"), onPhone("INBOX"))
 
+        sort(client, sync, account.id)
+
         val files = FileStore(context)
         val loader = ContentLoader(db, MailRepository(db), files, { client }, { true }, { true })
         assertEquals(LoadOutcome.DONE, loader.loadAll())
@@ -107,5 +115,39 @@ class RealServerTest {
         val marked = newsletter.filter { (_, html) -> MailDocument.REMOTE in html }
         assertTrue(marked.isNotEmpty() && marked.all { (body, _) -> body.blockedRemote > 0 })
         assertTrue(files.target(mail, 0).parentFile!!.parentFile!!.listFiles()!!.isNotEmpty())
+    }
+
+    /** Jede Aktion aus dem Ausgang und wieder zurück. Danach stehen Handy und Server gleich und wie zuvor. */
+    private suspend fun sort(client: ServerClient, sync: MailSync, accountId: String) {
+        val gate = AccountGate()
+        val sender = OutboxSender(db, { client }, gate, sync::syncAccount, { sync.syncAccount(it) })
+        val actions = MailActions(db, jobOf = { sender.jobs[it] })
+        suspend fun folders() = db.folders().ofAccount(accountId)
+        suspend fun phone() = folders().filter { it.role != null }.associate { folder -> folder.path to db.mails().addressesIn(folder.id).mapNotNull { it.uid }.toSet() }
+        suspend fun server() = phone().keys.associateWith { path ->
+            val list = client.get("api/messages/${encodePath(path)}?account=$accountId&pageSize=500", JsonObject.serializer()) as ServerResult.Success
+            list.value.getValue("messages").jsonArray.map { it.jsonObject.getValue("uid").jsonPrimitive.content }.toSet()
+        }
+        suspend fun settle(hint: String) {
+            assertEquals(hint, Drained.EMPTY, sender.drain().state)
+            assertEquals(hint, SyncOutcome.DONE, sync.syncAccount(accountId))
+            assertTrue("$hint: ${db.outbox().observeOpen().first()}", db.outbox().observeOpen().first().isEmpty())
+            assertEquals(hint, server(), phone())
+        }
+        val inbox = folders().single { it.role == FolderRole.INBOX }
+        val target = folders().first { it.role == null }
+        suspend fun inInbox() = actions.allIn(listOf(inbox.id)).toSet()
+        for (doing in listOf(Doing.ARCHIVE, Doing.DELETE, Doing.SPAM, Doing.MOVE, Doing.SNOOZE, Doing.READ, Doing.STAR)) {
+            val before = inInbox()
+            val some = before.filter { id -> db.mails().byId(id)!!.let { !it.seen && !it.flagged } }.take(2)
+            assertEquals("Genug Mails für $doing", 2, some.size)
+            val receipt = actions.perform(doing, some, listOf(inbox.id), target.id, System.currentTimeMillis() + 86_400_000).receipt!!
+            settle("$doing")
+            if (!doing.onlyMarks) assertEquals("$doing", before - some.toSet(), inInbox())
+            actions.undo(receipt)
+            settle("$doing zurück")
+            assertEquals("$doing zurück", before, inInbox())
+            assertTrue("$doing zurück", some.all { id -> db.mails().byId(id)!!.let { !it.seen && !it.flagged } })
+        }
     }
 }

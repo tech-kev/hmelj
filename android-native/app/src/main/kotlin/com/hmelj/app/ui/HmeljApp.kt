@@ -6,15 +6,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.hmelj.app.HmeljApplication
+import com.hmelj.app.data.actions.outboxEntries
+import com.hmelj.app.data.db.MailListSpec
+import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.ui.list.MailListScreen
 import com.hmelj.app.ui.list.MailListViewModel
 import com.hmelj.app.ui.login.LoginScreen
@@ -24,14 +32,29 @@ import com.hmelj.app.ui.search.SearchScreen
 import com.hmelj.app.ui.search.SearchViewModel
 import com.hmelj.app.ui.settings.NotificationsScreen
 import com.hmelj.app.ui.settings.OfflineScreen
+import com.hmelj.app.ui.settings.ReadingScreen
 import com.hmelj.app.ui.settings.SettingsScreen
+import com.hmelj.app.ui.settings.SwipesScreen
+import com.hmelj.app.ui.sort.SortOverlay
+import com.hmelj.app.ui.views.OutboxScreen
+import com.hmelj.app.ui.views.SnoozedScreen
+import com.hmelj.app.ui.views.failedTitle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
 @Serializable
 object ListRoute
 
+/** [list]: die Ansicht, aus der die Mail geöffnet wurde, als JSON. Null aus Suche und Benachrichtigung. */
 @Serializable
-data class MailRoute(val mailId: Long)
+data class MailRoute(val mailId: Long, val list: String? = null, val peeking: Boolean = false)
+
+@Serializable
+object SnoozedRoute
+
+@Serializable
+object OutboxRoute
 
 /** [accountId] null: in allen Konten. */
 @Serializable
@@ -44,11 +67,35 @@ object SettingsRoute
 object NotificationsRoute
 
 @Serializable
+object SwipesRoute
+
+@Serializable
+object ReadingRoute
+
+@Serializable
 object OfflineRoute
 
 /** Neu anmelden, wenn die Sitzung abgelaufen ist. Die Mails bleiben dahinter lesbar. */
 @Serializable
 object SignInRoute
+
+/** Was endgültig gescheitert ist, sagt die Leiste genau einmal. Danach steht es im Postausgang. */
+@Composable
+private fun AnnounceFailures(app: HmeljApplication, onShow: () -> Unit) {
+    val show by rememberUpdatedState(onShow)
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            outboxEntries(app.database).map { entries -> entries.filter { it.failed } }.distinctUntilChanged().collect { failed ->
+                val known = app.prefs.announcedFailures
+                val new = failed.filter { it.batch !in known }
+                // Nur was es noch gibt, sonst wächst die Liste ewig.
+                app.prefs.announcedFailures = failed.mapTo(HashSet()) { it.batch }
+                if (new.isNotEmpty()) app.messages.say(if (new.size == 1) failedTitle(new.single()) else "${new.size} Aktionen haben nicht geklappt", "Ansehen") { show() }
+            }
+        }
+    }
+}
 
 @Composable
 fun HmeljApp(onListVisible: () -> Unit) {
@@ -61,30 +108,42 @@ fun HmeljApp(onListVisible: () -> Unit) {
         composable<ListRoute> {
             MailListScreen(
                 viewModel = viewModel(factory = MailListViewModel.Factory),
-                downloads = app.downloads,
+                app = app,
                 onSettings = { navigation.navigate(SettingsRoute) { launchSingleTop = true } },
                 onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
                 onSignIn = { navigation.navigate(SignInRoute) { launchSingleTop = true } },
-                onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } },
+                onOpenMail = { id, list -> navigation.navigate(MailRoute(id, ServerJson.encodeToString(MailListSpec.serializer(), list))) { launchSingleTop = true } },
+                onSnoozed = { navigation.navigate(SnoozedRoute) { launchSingleTop = true } },
+                onOutbox = { navigation.navigate(OutboxRoute) { launchSingleTop = true } },
                 onSearch = { navigation.navigate(SearchRoute(it)) { launchSingleTop = true } },
                 onVisible = onListVisible,
             )
         }
         composable<SearchRoute> {
             SearchScreen(
-                viewModel(factory = SearchViewModel.Factory), onBack = { navigation.popBackStack() },
+                viewModel(factory = SearchViewModel.Factory), app, onBack = { navigation.popBackStack() },
                 onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } },
             )
         }
         composable<MailRoute> { entry ->
-            MailScreen(mailId = entry.toRoute<MailRoute>().mailId, app = app, onBack = { navigation.popBackStack() })
+            val route = remember(entry) { entry.toRoute<MailRoute>() }
+            val list = remember(route) { route.list?.let { ServerJson.decodeFromString(MailListSpec.serializer(), it) } }
+            MailScreen(
+                route.mailId, list, app, onBack = { navigation.popBackStack() },
+                onNext = { next -> navigation.navigate(MailRoute(next, route.list)) { popUpTo<MailRoute> { inclusive = true } } }, peeking = route.peeking,
+            )
         }
+        composable<SnoozedRoute> { SnoozedScreen(app, onBack = { navigation.popBackStack() }, onOpenMail = { navigation.navigate(MailRoute(it, peeking = true)) { launchSingleTop = true } }) }
+        composable<OutboxRoute> { OutboxScreen(app, onBack = { navigation.popBackStack() }) }
         composable<SettingsRoute> {
             SettingsScreen(
                 app, onBack = { navigation.popBackStack() }, onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
                 onNotifications = { navigation.navigate(NotificationsRoute) { launchSingleTop = true } },
+                onSwipes = { navigation.navigate(SwipesRoute) { launchSingleTop = true } }, onReading = { navigation.navigate(ReadingRoute) { launchSingleTop = true } },
             )
         }
+        composable<SwipesRoute> { SwipesScreen(app, onBack = { navigation.popBackStack() }) }
+        composable<ReadingRoute> { ReadingScreen(app, onBack = { navigation.popBackStack() }) }
         composable<NotificationsRoute> { NotificationsScreen(app, onBack = { navigation.popBackStack() }) }
         composable<OfflineRoute> { OfflineScreen(app, onBack = { navigation.popBackStack() }) }
         composable<SignInRoute> {
@@ -92,6 +151,8 @@ fun HmeljApp(onListVisible: () -> Unit) {
             LoginScreen(viewModel(factory = LoginViewModel.Factory), onBack = { navigation.popBackStack() })
         }
     }
+    SortOverlay(app)
+    AnnounceFailures(app) { navigation.navigate(OutboxRoute) { launchSingleTop = true } }
     LaunchedEffect(request) {
         val wanted = request ?: return@LaunchedEffect
         navigation.popBackStack(ListRoute, inclusive = false)

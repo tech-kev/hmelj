@@ -2,7 +2,6 @@ package com.hmelj.app.ui.list
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -112,10 +112,10 @@ private fun AccountEntry(
         if (unread > 0) {
             Text(
                 if (unread > 99) "99+" else "$unread",
-                Modifier.align(Alignment.TopCenter).offset(x = 18.dp, y = (-3).dp)
+                Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-4).dp)
                     .background(colors.background, RoundedCornerShape(12.dp)).padding(2.dp)
                     .background(colors.onSurface, RoundedCornerShape(10.dp)).defaultMinSize(minWidth = 20.dp)
-                    .padding(horizontal = 5.dp, vertical = 2.dp).clearAndSetSemantics {},
+                    .padding(horizontal = if (unread > 99) 4.dp else 5.dp, vertical = 2.dp).clearAndSetSemantics {},
                 style = HmeljTheme.badge, color = colors.surfaceContainerLow, textAlign = TextAlign.Center,
             )
         }
@@ -125,11 +125,11 @@ private fun AccountEntry(
 @Composable
 private fun Entry(label: String, selected: Boolean, compact: Boolean, modifier: Modifier, mark: @Composable BoxScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(14.dp)
     Column(modifier.fillMaxHeight().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(
+            // Der Rahmen ist eine Fläche dahinter: Ein gezeichneter liefe über den Zähler.
             Modifier.size(60.dp, 40.dp)
-                .then(if (selected) Modifier.background(colors.primaryContainer, shape).border(2.dp, colors.primary, shape) else Modifier),
+                .then(if (selected) Modifier.background(colors.primary, RoundedCornerShape(14.dp)).padding(2.dp).background(colors.primaryContainer, RoundedCornerShape(12.dp)).wrapContentSize(unbounded = true).size(60.dp, 40.dp) else Modifier),
             contentAlignment = Alignment.Center, content = mark,
         )
         if (!compact) {

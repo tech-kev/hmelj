@@ -52,8 +52,8 @@ import com.hmelj.app.data.storage.OfflineStatus
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.NoticeBlock
-import com.hmelj.app.ui.components.PageHeader
 import com.hmelj.app.ui.components.ProgressBar
+import com.hmelj.app.ui.components.TextAction
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -69,13 +69,10 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
     val starts by app.prefs.startTimes.collectAsStateWithLifecycle()
     var choosing by rememberSaveable { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        PageHeader("Offline und Speicher", onBack)
-        val now = status ?: return@Column
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                .padding(horizontal = 20.dp).padding(bottom = 24.dp),
-        ) {
+    val now = status
+    SettingsPage(app, "Offline und Speicher", onBack) {
+        if (now == null) return@SettingsPage
+        Column(Modifier.padding(horizontal = 20.dp)) {
             Text(
                 "${number(now.stored)} von ${number(now.total)} Mails sind auf dem Handy", Modifier.padding(top = 8.dp, bottom = 16.dp),
                 style = MaterialTheme.typography.headlineSmall, color = colors.onSurface,
@@ -84,7 +81,7 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
             if (choice == DownloadChoice.FULL && now.missing > 0) {
                 NoticeBlock(
                     R.drawable.ic_alert, "Laden angehalten", "Das Handy ist fast voll. Schon Gespeichertes bleibt.", Modifier.padding(top = 16.dp), urgent = true,
-                ) { TextButton(onClick = { openStorage(context) }) { Text("Speicher ansehen", style = MaterialTheme.typography.labelLarge, color = colors.onSurface) } }
+                ) { TextAction("Speicher ansehen", { openStorage(context) }) }
             } else {
                 Text(progressLine(now, choice, speed), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
@@ -115,12 +112,12 @@ fun OfflineScreen(app: HmeljApplication, onBack: () -> Unit) {
                 Value(if (starts.size == 1) "Beim letzten Start" else "Mittel aus den letzten ${starts.size} Starts", "%.1f Sekunden".format(Locale.GERMANY, starts.average() / 1000))
             }
         }
-        val chosen = now.accounts.firstOrNull { it.account.id == choosing }?.account
-        if (chosen != null) {
-            ScopeDialog(chosen, onClose = { choosing = null }) { scope ->
-                choosing = null
-                app.scope.launch { app.setOfflineScope(chosen.id, scope) }
-            }
+    }
+    val chosen = now?.accounts.orEmpty().firstOrNull { it.account.id == choosing }?.account
+    if (chosen != null) {
+        ScopeDialog(chosen, onClose = { choosing = null }) { scope ->
+            choosing = null
+            app.scope.launch { app.setOfflineScope(chosen.id, scope) }
         }
     }
 }
@@ -245,7 +242,8 @@ fun bytes(value: Long): String {
     val (size, unit) = when {
         value >= 1_000_000_000 -> value / 1e9 to "GB"
         value >= 1_000_000 -> value / 1e6 to "MB"
-        else -> value / 1e3 to "KB"
+        value >= 1_000 -> value / 1e3 to "KB"
+        else -> return "$value B"
     }
     return (if (size >= 10) "%.0f %s" else "%.1f %s").format(Locale.GERMANY, size, unit)
 }

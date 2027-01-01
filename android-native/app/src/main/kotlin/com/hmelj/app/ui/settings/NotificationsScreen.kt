@@ -27,9 +27,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,11 +61,12 @@ import com.hmelj.app.data.session.DownloadChoice
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.ActionButton
-import com.hmelj.app.ui.components.HmeljSnackbar
 import com.hmelj.app.ui.components.NoticeBlock
-import com.hmelj.app.ui.components.PageHeader
 import com.hmelj.app.ui.list.MailDates
 import com.hmelj.app.ui.mail.NEEDS_CONNECTION
+import com.hmelj.app.ui.openServer
+import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.tabular
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -139,7 +140,6 @@ fun NotificationsScreen(app: HmeljApplication, onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
     val accounts by remember { app.database.accounts().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val folders by remember { app.database.folders().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val mutes by remember { app.database.accounts().observeDocument(MailSync.FOLDER_MUTES) }.collectAsStateWithLifecycle(null)
@@ -147,46 +147,30 @@ fun NotificationsScreen(app: HmeljApplication, onBack: () -> Unit) {
     val showContent by app.push.prefs.showContent.collectAsStateWithLifecycle()
     val last by app.push.prefs.lastShown.collectAsStateWithLifecycle()
     val state = pushState(app)
-    val say: (String) -> Unit = { text ->
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(text)
-        }
-    }
-    Box(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        Column {
-            PageHeader("Benachrichtigungen", onBack)
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(bottom = 24.dp),
-            ) {
-                StateBlock(state, last, context)
-                Heading("Konten")
-                for (account in accounts) SwitchLine(
-                    account.name, account.address, account.id !in silent, { app.push.prefs.setSilent(account.id, !it) }, leading = { AccountMark(account.name, account.color) },
-                )
-                val muted = remember(mutes, accounts, folders) { mutedFolders(mutes, accounts, folders, System.currentTimeMillis()) }
-                if (muted.isNotEmpty()) {
-                    Heading("Stumme Ordner")
-                    for (entry in muted) MutedLine(entry) {
-                        scope.launch {
-                            if (!app.sync.unmute(entry.accountId, entry.path)) say(if (app.link.offlineSince.value != null) NEEDS_CONNECTION else "Das hat der Server nicht übernommen")
-                        }
-                    }
+    val say: (String) -> Unit = { app.messages.say(it) }
+    SettingsPage(app, "Benachrichtigungen", onBack) {
+        StateBlock(state, last, context)
+        SettingsHeading("Konten")
+        for (account in accounts) SwitchLine(
+            account.name, account.address, account.id !in silent, { app.push.prefs.setSilent(account.id, !it) }, leading = { AccountMark(account.name, account.color) },
+        )
+        val muted = remember(mutes, accounts, folders) { mutedFolders(mutes, accounts, folders, System.currentTimeMillis()) }
+        if (muted.isNotEmpty()) {
+            SettingsHeading("Stumme Ordner")
+            for (entry in muted) MutedLine(entry) {
+                scope.launch {
+                    if (!app.sync.mute(entry.accountId, entry.path, null)) say(if (app.link.offlineSince.value != null) NEEDS_CONNECTION else "Das hat der Server nicht übernommen")
                 }
-                Heading("Anzeige")
-                SwitchLine("Betreff und Vorschau zeigen", if (showContent) null else "Es steht nur da, in welchem Konto eine Mail ankam", showContent, app.push.prefs::setShowContent)
-                SettingsLine(R.drawable.ic_bell, "Ton und Vibration", "In den Einstellungen von Android", onClick = { openNotificationSettings(context) })
-                SettingsLine(R.drawable.ic_external, "Ruhezeiten", "Im Browser, gelten auch am Desktop", onClick = {
-                    val server = app.sessions.session.value?.server
-                    if (server == null || app.link.offlineSince.value != null) say(NEEDS_CONNECTION) else open(context, Intent(Intent.ACTION_VIEW, Uri.parse(server)))
-                })
-                SettingsLine(R.drawable.ic_check, "Testbenachrichtigung senden", null, onClick = {
-                    if (state == PushState.OFF) say("Benachrichtigungen sind in Android ausgeschaltet")
-                    else scope.launch { say(if (app.sync.sendTest()) "Sie kommt in wenigen Sekunden" else NEEDS_CONNECTION) }
-                })
             }
         }
-        HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)))
+        SettingsHeading("Anzeige")
+        SwitchLine("Betreff und Vorschau zeigen", if (showContent) null else "Es steht nur da, in welchem Konto eine Mail ankam", showContent, app.push.prefs::setShowContent)
+        SettingsLine(R.drawable.ic_bell, "Ton und Vibration", "In den Einstellungen von Android", leaves = true, onClick = { openNotificationSettings(context) })
+        SettingsLine(R.drawable.ic_snooze, "Ruhezeiten", "Im Browser, gelten auch am Desktop", leaves = true, onClick = { openServer(context, app) })
+        SettingsLine(R.drawable.ic_send, "Testbenachrichtigung senden", null, onClick = {
+            if (state == PushState.OFF) say("Benachrichtigungen sind in Android ausgeschaltet")
+            else scope.launch { say(if (app.sync.sendTest()) "Sie kommt in wenigen Sekunden" else NEEDS_CONNECTION) }
+        })
     }
 }
 
@@ -202,17 +186,21 @@ private fun StateBlock(state: PushState, last: Long?, context: Context) {
             ActionButton("Akkusparen ausnehmen", { allowBackground(context) })
         }
         PushState.WAITING -> NoticeBlock(
-            R.drawable.ic_wifi_off, "Gerade keine Verbindung zum Server", listOfNotNull("Neue Mails kommen, sobald er wieder antwortet.", latest).joinToString(" "), modifier,
+            R.drawable.ic_wifi_off, "Gerade keine Verbindung zum Server", listOfNotNull("Neue Mails kommen, sobald er wieder antwortet.", latest).joinToString(" "), Modifier.padding(horizontal = 4.dp),
         )
-        PushState.READY -> NoticeBlock(R.drawable.ic_bell, "Neue Mails kommen sofort an", latest ?: "Bisher kam noch keine Benachrichtigung.", modifier)
+        // Alles gut braucht keine Fläche.
+        PushState.READY -> Column {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(22.dp), tint = HmeljTheme.colors.ok)
+                Column {
+                    Text("Neue Mails kommen sofort an", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text(latest ?: "Bisher kam noch keine Benachrichtigung.", style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        }
     }
 }
-
-@Composable
-private fun Heading(text: String) = Text(
-    text, Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
-    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-)
 
 @Composable
 private fun SwitchLine(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit, leading: (@Composable () -> Unit)? = null) {

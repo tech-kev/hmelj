@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.view.accessibility.AccessibilityManager
 import android.os.Build
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -46,6 +47,8 @@ import com.hmelj.app.sync.OutboxSender
 import com.hmelj.app.sync.OutboxWorker
 import com.hmelj.app.sync.SyncWorker
 import com.hmelj.app.ui.mail.RemoteImages
+import com.hmelj.app.ui.sort.Messages
+import com.hmelj.app.ui.sort.Sorter
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +85,14 @@ class HmeljApplication : Application() {
     }
     val sender by lazy { OutboxSender(database, link::client, gate, sync::syncAccount, sync::loadRemindersHeld, pauses = loginPauses) }
     val outbox by lazy { Outbox(database, sender, scope, push.awake, { sync.syncAccount(it) }) { OutboxWorker.schedule(this) } }
-    val actions by lazy { MailActions(database, jobOf = { sender.jobs[it] }) { outbox.queued() } }
+    val actions by lazy {
+        MailActions(database, jobOf = { sender.jobs[it] }) {
+            mails.hurry()
+            outbox.queued()
+        }
+    }
+    val messages by lazy { Messages(scope, getSystemService(AccessibilityManager::class.java)) }
+    val sorter by lazy { Sorter(this) }
     val offline by lazy { OfflineStatusReader(database, files) }
     val downloads by lazy { Downloads(this, prefs) }
     val live by lazy {
@@ -129,7 +139,8 @@ class HmeljApplication : Application() {
     }
 
     /** „Jetzt versuchen“, ohne eine Wartezeit abzuwarten. */
-    suspend fun retryOutbox() {
+    suspend fun retryOutbox(asked: Boolean = false) {
+        if (asked) loginPauses.clear()
         database.outbox().retryNow()
         outbox.kick()
     }

@@ -94,6 +94,9 @@ private fun style(size: Int, line: Int, weight: Int) =
 
 private fun TextStyle.own() = copy(fontFamily = InstrumentSans, letterSpacing = 0.sp)
 
+/** Gleich breite Ziffern, für Uhrzeiten und Zähler. */
+fun TextStyle.tabular() = copy(fontFeatureSettings = "tnum")
+
 private val HmeljTypography = Typography().run {
     Typography(
         // Vom Entwurf nicht benutzt, aber auch dort nie die Schrift von Android.
@@ -125,7 +128,7 @@ object HmeljTheme {
         @Composable get() = LocalHmeljColors.current
 
     /** Die Zahl im Zähler, als Einziges kleiner als 13 sp. */
-    val badge = style(12, 14, 700)
+    val badge = style(12, 14, 700).tabular()
 }
 
 @Composable

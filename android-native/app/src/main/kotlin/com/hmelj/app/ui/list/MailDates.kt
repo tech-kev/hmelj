@@ -36,10 +36,12 @@ class MailDates(private val today: LocalDate, private val zone: ZoneId) {
         return when {
             ChronoUnit.DAYS.between(day, today) in 0..1 -> TIME.format(at)
             !day.isBefore(monday) && day.isBefore(today) -> day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.GERMAN).trimEnd('.')
-            day.year == today.year -> DAY.format(day)
-            else -> DAY_YEAR.format(day)
+            else -> dated(day)
         }
     }
+
+    /** Das Jahr erst, wenn es ohne zu Verwechslungen käme. */
+    private fun dated(day: LocalDate): String = (if (day.isAfter(today.minusMonths(11)) && day.isBefore(today.plusMonths(1))) DAY else DAY_YEAR).format(day)
 
     /** Tag und Uhrzeit für die offene Mail: „Heute, 08:52“, „22.12., 08:52“. */
     fun full(millis: Long): String {
@@ -48,7 +50,7 @@ class MailDates(private val today: LocalDate, private val zone: ZoneId) {
         val day = when (val date = at.toLocalDate()) {
             today -> "Heute"
             today.minusDays(1) -> "Gestern"
-            else -> if (date.year == today.year) DAY.format(date) else DAY_YEAR.format(date)
+            else -> dated(date)
         }
         return "$day, ${TIME.format(at)}"
     }

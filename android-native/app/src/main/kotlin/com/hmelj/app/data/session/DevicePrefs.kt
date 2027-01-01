@@ -17,6 +17,12 @@ enum class DownloadChoice {
     FULL,
 }
 
+/** Was eine Wischgeste tut. */
+enum class SwipeAction { ARCHIVE, DELETE, READ, SNOOZE, NONE }
+
+/** Wohin es geht, wenn die offene Mail weggeräumt ist. */
+enum class AfterRemoval { LIST, NEXT }
+
 /** Entscheidungen, die nur für dieses Handy gelten. */
 class DevicePrefs(context: Context) {
     private val prefs = context.getSharedPreferences("geraet", Context.MODE_PRIVATE)
@@ -51,10 +57,56 @@ class DevicePrefs(context: Context) {
         searches.value = now
     }
 
-    /** Meldet sich jemand anderes an: Was hier gesucht wurde, geht ihn nichts an. */
+    private val toLeft = MutableStateFlow(swipe(TO_LEFT, SwipeAction.ARCHIVE))
+    private val toRight = MutableStateFlow(swipe(TO_RIGHT, SwipeAction.DELETE))
+
+    /** Von rechts nach links. */
+    val swipeLeft: StateFlow<SwipeAction> = toLeft
+
+    /** Von links nach rechts. */
+    val swipeRight: StateFlow<SwipeAction> = toRight
+
+    fun setSwipeLeft(value: SwipeAction) {
+        prefs.edit { putString(TO_LEFT, value.name) }
+        toLeft.value = value
+    }
+
+    fun setSwipeRight(value: SwipeAction) {
+        prefs.edit { putString(TO_RIGHT, value.name) }
+        toRight.value = value
+    }
+
+    private fun swipe(key: String, standard: SwipeAction) = prefs.getString(key, null)?.let { name -> SwipeAction.entries.firstOrNull { it.name == name } } ?: standard
+
+    private val after = MutableStateFlow(if (prefs.getString(AFTER_REMOVAL, null) == AfterRemoval.NEXT.name) AfterRemoval.NEXT else AfterRemoval.LIST)
+    val afterRemoval: StateFlow<AfterRemoval> = after
+
+    fun setAfterRemoval(value: AfterRemoval) {
+        prefs.edit { putString(AFTER_REMOVAL, value.name) }
+        after.value = value
+    }
+
+    private val targets = MutableStateFlow(prefs.getString(TARGETS, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() })
+
+    /** Ordner, in die zuletzt verschoben wurde, der neueste zuerst. */
+    val recentTargets: StateFlow<List<Long>> = targets
+
+    fun addTarget(folderId: Long) {
+        val now = (listOf(folderId) + (targets.value - folderId)).take(TARGETS_KEPT)
+        prefs.edit { putString(TARGETS, now.joinToString(",")) }
+        targets.value = now
+    }
+
+    /** Gescheiterte Aktionen, auf die schon eine Leiste hingewiesen hat. */
+    var announcedFailures: Set<String>
+        get() = prefs.getStringSet(ANNOUNCED, null).orEmpty()
+        set(value) = prefs.edit { putStringSet(ANNOUNCED, value) }
+
+    /** Meldet sich jemand anderes an: Was hier gesucht wurde und wohin Mails wanderten, geht ihn nichts an. */
     fun forgetUser() {
-        prefs.edit { remove(SEARCHES) }
+        prefs.edit { remove(SEARCHES).remove(TARGETS).remove(ANNOUNCED) }
         searches.value = emptyList()
+        targets.value = emptyList()
     }
 
     fun setDownload(value: DownloadChoice) {
@@ -74,6 +126,12 @@ class DevicePrefs(context: Context) {
         private const val TEXT_SIZE = "textgroesse"
         private const val SEARCHES = "suchen"
         private const val SEARCHES_KEPT = 8
+        private const val TO_LEFT = "nach-links"
+        private const val TO_RIGHT = "nach-rechts"
+        private const val AFTER_REMOVAL = "danach"
+        private const val TARGETS = "ziele"
+        private const val TARGETS_KEPT = 20
+        private const val ANNOUNCED = "angesagt"
         private const val DOWNLOAD = "laden"
         private const val STARTS = "starts"
         private const val STARTS_KEPT = 10

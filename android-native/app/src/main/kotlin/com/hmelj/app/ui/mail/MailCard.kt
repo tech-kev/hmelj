@@ -30,9 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,8 +53,10 @@ import com.hmelj.app.sync.LoadOutcome
 import com.hmelj.app.sync.parsePeople
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.PersonAvatar
+import com.hmelj.app.ui.components.TextAction
 import com.hmelj.app.ui.list.MailDates
 import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.tabular
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -98,7 +102,7 @@ fun FoldedMail(row: MailRow, page: MailPage, onOpen: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(senderName(row, page.people), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = weight, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (row.attachmentCount > 0) Icon(painterResource(R.drawable.ic_attachment), "Mit Anhang", Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-                Text(page.dates.time(row.date), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
+                Text(page.dates.time(row.date), style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
             }
             Text(row.preview.ifBlank { "Kein Text" }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -117,6 +121,8 @@ fun OpenMail(
     row: MailRow, page: MailPage, inConversation: Boolean, onFold: () -> Unit, onFind: () -> Unit, onBrowser: () -> Unit,
     /** Was von den Hinweisen keinen Platz mehr hat und bei einer einzelnen Mail ins Menü der Seite gehört. */
     onExtras: (List<MenuEntry>) -> Unit,
+    /** Nur diese eine Mail. */
+    onDelete: () -> Unit,
 ) {
     val app = page.app
     val colors = MaterialTheme.colorScheme
@@ -145,11 +151,14 @@ fun OpenMail(
             add(Hint(R.drawable.ic_receipt, "Der Absender möchte eine Lesebestätigung", "Senden", "Lesebestätigung senden") { page.onNotYet("Die Lesebestätigung") })
         }
     }
+    // Bei einer verdächtigen Mail lädt die App nicht zum Antworten ein.
+    val suspicious = verdict.failed || verdict.usualAddress != null
+    val blocks = if (suspicious) hints.filter { it.icon == R.drawable.ic_image } else hints.take(MOST_HINTS)
     val domain = ImagePermission.domainOf(row.fromAddress)
     // „Immer fragen“ und „Nie“ gelten auch für vertraute Absender, dort hätte der Eintrag keine Wirkung.
     val canTrust = (blocked > 0 || allImages) && domain.isNotEmpty() && page.settings?.externalImages == "trusted"
     val extras = buildList {
-        hints.drop(MOST_HINTS).forEach { add(MenuEntry(it.icon, it.menuLabel, onClick = it.onClick)) }
+        (hints - blocks.toSet()).forEach { add(MenuEntry(it.icon, it.menuLabel, onClick = it.onClick)) }
         if (canTrust) {
             add(
                 MenuEntry(R.drawable.ic_image, "Bilder von $domain immer laden") {
@@ -161,12 +170,13 @@ fun OpenMail(
     }
     SideEffect { onExtras(extras) }
 
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
         val to = remember(row.recipients, details) { known.to.ifEmpty { parsePeople(row.recipients) } }
         val shownTo = if (page.people.isMe(row.fromAddress) || !inConversation) to else to + known.cc
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Die Symbole stehen unter denen der Kopfleiste.
+        Row(Modifier.padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = if (inConversation) "Zuklappen" else "Empfänger und Prüfung") { if (inConversation) onFold() else expanded = !expanded }.padding(vertical = 4.dp),
+                Modifier.weight(1f).padding(end = 8.dp).clickable(role = Role.Button, onClickLabel = if (inConversation) "Zuklappen" else "Empfänger und Prüfung") { if (inConversation) onFold() else expanded = !expanded }.padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 PersonAvatar(row.fromName, row.fromAddress)
@@ -177,12 +187,23 @@ fun OpenMail(
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         if (verdict.genuine) Icon(painterResource(R.drawable.ic_shield), "Absender geprüft", Modifier.size(16.dp), tint = HmeljTheme.colors.ok)
-                        if (known.priority == "high") Icon(painterResource(R.drawable.ic_arrow_up), "Hohe Priorität", Modifier.size(16.dp), tint = colors.error)
+                        if (known.priority == "high") Icon(painterResource(R.drawable.ic_arrow_up), "Hohe Priorität", Modifier.size(16.dp), tint = colors.onSurface)
                         if (known.priority == "low") Icon(painterResource(R.drawable.ic_arrow_down), "Niedrige Priorität", Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                     }
-                    Text(
-                        "${Conversation.recipients(shownTo, page.people)} · ${page.dates.full(row.date)}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    )
+                    val line = MaterialTheme.typography.bodySmall.tabular()
+                    val recipients = @Composable { modifier: Modifier ->
+                        Text(Conversation.recipients(shownTo, page.people), modifier, style = line, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    // Die Zeit bleibt immer ganz. Bei großer Schrift braucht sie dafür eine eigene Zeile.
+                    if (LocalDensity.current.fontScale >= 1.3f) {
+                        recipients(Modifier)
+                        Text(page.dates.full(row.date), style = line, color = colors.onSurfaceVariant)
+                    } else {
+                        Row {
+                            recipients(Modifier.weight(1f, fill = false))
+                            Text(" · ${page.dates.full(row.date)}", style = line, color = colors.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
                 }
             }
             IconAction(
@@ -197,36 +218,40 @@ fun OpenMail(
                         listOf(
                             MenuEntry(R.drawable.ic_reply, "Antworten") { page.onNotYet("Antworten") },
                             MenuEntry(R.drawable.ic_forward, "Weiterleiten") { page.onNotYet("Weiterleiten") },
-                            MenuEntry(R.drawable.ic_trash, "Löschen") { page.onNotYet("Löschen") },
+                            MenuEntry(R.drawable.ic_trash, "Löschen") { onDelete() },
                             MenuEntry(R.drawable.ic_search, "In dieser Mail suchen", onClick = onFind),
                         ) + extras + listOf(null, browserEntry(page, onBrowser)),
                     )
                 }
             }
         }
-        if (expanded) People(row, known, to, page, checked)
-        if (verdict.failed) Warning("Der Absender ist nicht echt bestätigt. Sei vorsichtig mit Links und Anhängen.")
-        verdict.usualAddress?.let { usual ->
-            Warning("Der Name passt nicht zur Adresse. Sonst schreibt dir diese Person von $usual.", "Absender ist in Ordnung") {
-                if (page.offline) return@Warning page.say(NEEDS_CONNECTION)
-                scope.launch { if (!app.sync.trustSender(row.fromAddress)) page.say("Das hat nicht geklappt. Versuche es später noch einmal.") }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            if (expanded) People(row, known, to, page, checked)
+            if (verdict.failed) Warning("Der Absender ist nicht echt bestätigt. Sei vorsichtig mit Links und Anhängen.")
+            verdict.usualAddress?.let { usual ->
+                Warning("Der Name passt nicht zur Adresse. Sonst schreibt dir diese Person von $usual.", "Absender ist in Ordnung") {
+                    if (page.offline) return@Warning page.say(NEEDS_CONNECTION)
+                    scope.launch { if (!app.sync.trustSender(row.fromAddress)) page.say("Das hat nicht geklappt. Versuche es später noch einmal.") }
+                }
             }
         }
         attachments?.value?.ifEmpty { null }?.let { Attachments(app, it, page.say, Modifier.padding(top = 14.dp)) }
-        hints.take(MOST_HINTS).forEach { HintBlock(it) }
-        Box(Modifier.padding(top = 18.dp)) {
-            when {
-                body == null -> Unit
-                html == null -> MissingBody(page.offline, outcome)
-                (html.isBlank() || html == "<pre></pre>") && attachments?.value.isNullOrEmpty() -> Text("Diese Mail hat keinen Text.", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
-                else -> MailBody(html, images, view = page.view, inlineImage = { inlineImage(app, row.id, it) }, onLink = page.onLink)
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            blocks.forEach { HintBlock(it) }
+            Box(Modifier.padding(top = 18.dp)) {
+                when {
+                    body == null -> Unit
+                    html == null -> MissingBody(page.offline, outcome)
+                    (html.isBlank() || html == "<pre></pre>") && attachments?.value.isNullOrEmpty() -> Text("Diese Mail hat keinen Text.", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                    else -> MailBody(html, images, view = page.view, inlineImage = { inlineImage(app, row.id, it) }, onLink = page.onLink)
+                }
             }
         }
     }
 }
 
 fun browserEntry(page: MailPage, onBrowser: () -> Unit) =
-    MenuEntry(R.drawable.ic_external, "Im Browser öffnen", if (page.offline) NEEDS_CONNECTION else "Drucken, Kopfzeilen, EML", onBrowser)
+    MenuEntry(R.drawable.ic_globe, "Im Browser öffnen", if (page.offline) NEEDS_CONNECTION else "Drucken, Kopfzeilen, EML", onBrowser)
 
 /** Fehlt der Text, kommt er vor allen anderen dran, und sobald der Server wieder antwortet. Gibt zurück, woran es zuletzt lag. */
 @Composable
@@ -313,7 +338,7 @@ private fun HintBlock(hint: Hint) {
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(hint.icon), contentDescription = null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
-        Text(hint.text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
+        Text(hint.text, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium.tabular(), color = colors.onSurface)
         TextButton(onClick = hint.onClick) { Text(hint.button, style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) }
     }
 }
@@ -329,7 +354,7 @@ private fun Warning(text: String, button: String? = null, onClick: () -> Unit = 
         Icon(painterResource(R.drawable.ic_alert), contentDescription = "Warnung", Modifier.size(20.dp), tint = colors.error)
         Column {
             Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
-            if (button != null) TextButton(onClick = onClick) { Text(button, style = MaterialTheme.typography.labelLarge, color = colors.onSurface) }
+            if (button != null) TextAction(button, onClick)
         }
     }
 }
@@ -354,15 +379,15 @@ private fun MissingBody(offline: Boolean, outcome: LoadOutcome?) {
         Icon(painterResource(if (unreadable) R.drawable.ic_alert else R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(40.dp), tint = colors.onSurfaceVariant)
         Text(
             if (unreadable) "Der Server kann diese Mail gerade nicht lesen" else "Der Text ist noch nicht auf dem Handy", Modifier.padding(top = 16.dp),
-            style = MaterialTheme.typography.titleLarge, color = colors.onSurface,
+            style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center,
         )
         Text(
             when {
                 unreadable -> "Die App versucht es weiter. Vielleicht zeigt sie der Browser."
                 outcome == LoadOutcome.FULL -> "Das Handy ist fast voll. Schaffe Platz, dann lädt er von selbst."
-                else -> "Er lädt, sobald der Server wieder da ist."
+                else -> "Er lädt, sobald der Server wieder da ist. Archivieren und Verschieben geht trotzdem."
             },
-            Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant,
+            Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
         )
     }
 }

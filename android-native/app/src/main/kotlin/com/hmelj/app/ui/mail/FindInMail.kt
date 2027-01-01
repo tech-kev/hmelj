@@ -41,6 +41,7 @@ import com.hmelj.app.R
 import com.hmelj.app.data.mail.ImagePermission
 import com.hmelj.app.data.mail.MailRow
 import com.hmelj.app.ui.components.IconAction
+import com.hmelj.app.ui.theme.tabular
 
 /** Suche im Text einer Mail. Zitate sind dabei offen, sonst gäbe es Treffer, die niemand sieht. */
 @Composable
@@ -79,7 +80,7 @@ fun FindInMail(row: MailRow, page: MailPage, onClose: () -> Unit) {
             hits?.let { (active, count) ->
                 Text(
                     if (count == 0) "Kein Treffer" else "${active + 1} von $count", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.tabular(), color = colors.onSurfaceVariant,
                 )
             }
             IconAction(R.drawable.ic_chevron_up, "Voriger Treffer", { web?.findNext(false) })
@@ -88,7 +89,9 @@ fun FindInMail(row: MailRow, page: MailPage, onClose: () -> Unit) {
         HorizontalDivider(color = colors.outlineVariant)
         body?.value?.let { html ->
             MailBody(
-                html, ImagePermission.of(page.settings, row.fromAddress), Modifier.weight(1f).padding(start = 20.dp, top = 12.dp, end = 20.dp), page.view.copy(openQuotes = true),
+                html, ImagePermission.of(page.settings, row.fromAddress), Modifier.weight(1f).padding(start = 20.dp, top = 12.dp, end = 20.dp), 
+                // Die Farben der Treffer gibt die Webansicht vor, lesbar sind sie nur auf hellem Grund.
+                page.view.copy(openQuotes = true, original = true),
                 inlineImage = { inlineImage(page.app, row.id, it) }, onLink = page.onLink, onView = { web = it },
             )
         }

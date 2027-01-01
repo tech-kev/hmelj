@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -50,7 +49,9 @@ import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.storage.SafeFileName
 import com.hmelj.app.data.storage.SharedFiles
 import com.hmelj.app.sync.LoadOutcome
+import com.hmelj.app.ui.settings.bytes
 import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.tabular
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -115,15 +116,15 @@ fun Attachments(app: HmeljApplication, attachments: List<AttachmentEntity>, say:
         }
     }
 
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (file in attachments) {
-            AttachmentTile(file, progress[file.mailId to file.position], context, onOpen = { run(file, FileAction.OPEN) }, onShare = { run(file, FileAction.SHARE) }, onSave = { run(file, FileAction.SAVE) })
+            AttachmentTile(file, progress[file.mailId to file.position], onOpen = { run(file, FileAction.OPEN) }, onShare = { run(file, FileAction.SHARE) }, onSave = { run(file, FileAction.SAVE) })
         }
     }
 }
 
 @Composable
-private fun AttachmentTile(file: AttachmentEntity, progress: Float?, context: Context, onOpen: () -> Unit, onShare: () -> Unit, onSave: () -> Unit) {
+private fun AttachmentTile(file: AttachmentEntity, progress: Float?, onOpen: () -> Unit, onShare: () -> Unit, onSave: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     val stored = file.storedPath != null
@@ -138,10 +139,10 @@ private fun AttachmentTile(file: AttachmentEntity, progress: Float?, context: Co
                 ).padding(start = 8.dp, top = 6.dp, end = 14.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(38.dp, 42.dp).background(colors.errorContainer, MaterialTheme.shapes.extraSmall), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(38.dp, 42.dp).background(colors.surfaceContainerHighest, MaterialTheme.shapes.extraSmall), contentAlignment = Alignment.Center) {
                 val extension = File(name).extension.take(4).uppercase()
-                if (extension.isEmpty()) Icon(painterResource(R.drawable.ic_file), contentDescription = null, Modifier.size(20.dp), tint = colors.error)
-                else Text(extension, style = HmeljTheme.badge, color = colors.error, maxLines = 1)
+                if (extension.isEmpty()) Icon(painterResource(R.drawable.ic_file), contentDescription = null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                else Text(extension, style = HmeljTheme.badge, color = colors.onSurfaceVariant, maxLines = 1)
             }
             Column {
                 Text(name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -152,8 +153,8 @@ private fun AttachmentTile(file: AttachmentEntity, progress: Float?, context: Co
                         contentDescription = if (stored) "auf dem Handy" else "noch nicht geladen", Modifier.size(13.dp), tint = colors.onSurfaceVariant,
                     )
                     Text(
-                        (if (progress != null) "${(progress * 100).toInt()} % von " else "") + Formatter.formatShortFileSize(context, file.size),
-                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant,
+                        (if (progress != null) "${(progress * 100).toInt()} % von " else "") + bytes(file.size),
+                        style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant,
                     )
                 }
             }

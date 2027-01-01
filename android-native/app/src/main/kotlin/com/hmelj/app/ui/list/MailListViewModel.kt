@@ -12,6 +12,7 @@ import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.hmelj.app.HmeljApplication
+import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountSyncEntity
 import com.hmelj.app.data.db.FolderEntity
@@ -22,6 +23,8 @@ import com.hmelj.app.data.db.ListFolder
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.mail.MailRow
+import com.hmelj.app.data.mail.SnoozedItem
+import com.hmelj.app.data.mail.snoozedItems
 import com.hmelj.app.data.net.ServerSettings
 import java.time.LocalDate
 import java.time.ZoneId
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -71,13 +75,25 @@ data class ListState(
     val noAccounts: Boolean,
     /** Vom gezeigten Konto ist noch nicht alles da. */
     val firstLoad: Boolean,
+    /** Der Archivordner oder einer darunter. */
+    val inArchive: Boolean = false,
 ) {
+    val role: String? get() = if (account == null) allRole else folder?.role
     val inInbox: Boolean get() = if (account == null) allRole == FolderRole.INBOX else folder?.role == FolderRole.INBOX
     val filtered: Boolean get() = filters.isNotEmpty() || withSubfolders
     /** Hier zählt, an wen eine Mail ging. */
-    val showsRecipients: Boolean get() = (if (account == null) allRole else folder?.role) in setOf(FolderRole.SENT, FolderRole.DRAFTS)
+    val showsRecipients: Boolean get() = role in setOf(FolderRole.SENT, FolderRole.DRAFTS)
     val title: String get() = folder?.name ?: if (accounts.isEmpty() || account != null) "Posteingang" else if (allRole == FolderRole.SENT) "Alle gesendeten" else "Alle Eingänge"
 }
+
+/** Die Mehrfachauswahl. */
+data class Selection(
+    val rows: Set<Long>,
+    /** Mindestens eine davon ist ungelesen. */
+    val unread: Boolean,
+    /** Alle Zeilen dieser Ansicht, auch die nicht geladenen. Null, solange das noch gezählt wird. */
+    val all: List<Long>?,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailListViewModel(
@@ -96,7 +112,7 @@ class MailListViewModel(
     ) { place, names, subfolders, open -> Choice(place, names.mapTo(LinkedHashSet(), ListFilter::valueOf), subfolders, open) }
 
     /** Null, bis die Datenbank zum ersten Mal geantwortet hat. */
-    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), db.folders().observeAll(), db.accounts().observeSync(), choice, serverSettings(app), ::stateOf)
+    val state: StateFlow<ListState?> = combine(db.accounts().observeAll(), mails.folders(), db.accounts().observeSync(), choice, serverSettings(app), ::stateOf)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val status: StateFlow<SyncStatus> = syncStatus(app).stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatus())
@@ -107,6 +123,47 @@ class MailListViewModel(
                 openAccount(it)
                 app.push.accountShown(it)
             }
+        }
+    }
+
+    // Mehrfachauswahl. Die Zeilen mit dem, was über sie bekannt ist: gelesen oder nicht.
+    private val picked: MutableStateFlow<Map<Long, Boolean>?> = MutableStateFlow(saved.get<LongArray>(PICKED)?.associateWith { false })
+    private val allRows: Flow<List<Long>?> = combine(picked.map { it != null }.distinctUntilChanged(), state.filterNotNull().map { it.spec }.distinctUntilChanged(), ::Pair)
+        .transformLatest { (active, spec) ->
+            emit(null)
+            if (active) emit(app.actions.rowsOf(spec))
+        }
+
+    /** Null, wenn nichts ausgewählt ist. */
+    val selection: StateFlow<Selection?> = combine(picked, allRows) { rows, all -> rows?.let { Selection(it.keys, it.containsValue(false), all) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** „Mails auswählen“, noch ohne eine. */
+    fun startSelection() = pick(emptyMap())
+
+    /** Ist die letzte abgewählt, endet die Auswahl. */
+    fun toggleRow(row: MailRow) {
+        val rows = picked.value.orEmpty()
+        pick((if (row.id in rows) rows - row.id else rows + (row.id to row.seen)).ifEmpty { null })
+    }
+
+    fun selectAll() {
+        val all = selection.value?.all ?: return
+        val unread = (state.value?.unread ?: 0) > 0
+        pick(all.associateWith { picked.value?.get(it) ?: !unread })
+    }
+
+    fun endSelection() = pick(null)
+
+    private fun pick(rows: Map<Long, Boolean>?) {
+        picked.value = rows
+        // Mehr fasst der gesicherte Zustand nicht.
+        saved[PICKED] = rows?.keys?.takeIf { it.size <= MOST_SAVED }?.toLongArray()
+    }
+
+    init {
+        viewModelScope.launch {
+            app.sorter.handled.collect { handled -> if (picked.value?.let { rows -> handled.rows.any { it in rows } } == true) endSelection() }
         }
     }
 
@@ -135,18 +192,25 @@ class MailListViewModel(
     val returned: StateFlow<List<MailRow>> = spec.flatMapLatest(mails::returned)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Was als Nächstes zurückkommt, für den leeren Posteingang. */
+    val nextReturn: StateFlow<SnoozedItem?> = combine(snoozedItems(db), state.filterNotNull().map { it.account?.id }.distinctUntilChanged()) { items, account ->
+        items.firstOrNull { account == null || it.accountId == account }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     /** Null ist „Alle“, dann mit der Rolle der Ordner, die zusammenkommen. */
     fun openAccount(id: String?, role: String = FolderRole.INBOX) {
         saved[ACCOUNT] = id ?: ALL
         saved[FOLDER] = null
         saved[ALL_ROLE] = role
         saved[SUBFOLDERS] = false
+        endSelection()
     }
 
     fun openFolder(folder: FolderEntity) {
         saved[ACCOUNT] = folder.accountId
         saved[FOLDER] = folder.id
         saved[SUBFOLDERS] = false
+        endSelection()
     }
 
     fun toggleFilter(value: ListFilter) {
@@ -213,6 +277,7 @@ class MailListViewModel(
             unarchivedPossible = unarchivedPossible,
             noAccounts = accounts.isEmpty() && settings != null,
             firstLoad = if (accounts.isEmpty()) settings == null else if (account == null) accounts.any { it.id !in synced } else account.id !in synced,
+            inArchive = archive != null && folder != null && folder.id in MailActions.below(archive, own),
         )
     }
 
@@ -238,6 +303,8 @@ class MailListViewModel(
         private const val ALL_ROLE = "allRole"
         private const val SUBFOLDERS = "subfolders"
         private const val FILTER_OPEN = "filterOpen"
+        private const val PICKED = "picked"
+        private const val MOST_SAVED = 2_000
         private const val ALL = "*"
         private const val REFRESH_SHOWN_MS = 10_000L
 

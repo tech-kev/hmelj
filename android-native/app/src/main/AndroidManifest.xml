@@ -92,6 +92,11 @@
                 android:value="Hält eine Verbindung zum selbst betriebenen Mailserver des Nutzers, um neue Mails sofort zu melden." />
         </service>
 
+        <!-- Archivieren, Gelesen und Löschen in der Benachrichtigung. -->
+        <receiver
+            android:name=".push.NoticeReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".push.PushReceiver"
             android:exported="false">

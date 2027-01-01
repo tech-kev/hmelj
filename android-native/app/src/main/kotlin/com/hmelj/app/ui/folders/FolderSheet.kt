@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -37,13 +39,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.FolderRole
+import com.hmelj.app.data.mail.snoozedItems
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.AllAccountsMark
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.list.ListState
+import com.hmelj.app.ui.mail.HmeljMenu
+import com.hmelj.app.ui.mail.MenuEntry
+import com.hmelj.app.ui.openServer
+import com.hmelj.app.ui.settings.number
+import com.hmelj.app.ui.theme.tabular
+import kotlinx.coroutines.flow.map
 
 /** Ein Ordner mit seiner Tiefe im Baum. */
 data class FolderNode(val folder: FolderEntity, val depth: Int, val hasChildren: Boolean, val open: Boolean)
@@ -75,15 +86,28 @@ fun FolderSheet(
     /** Dieselbe Ordnerart aus allen Konten. */
     onOpenAll: (role: String) -> Unit,
     onSettings: () -> Unit,
-    onNotYet: (String) -> Unit,
+    onSnoozed: () -> Unit,
+    onOutbox: () -> Unit,
+    app: HmeljApplication,
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     var closed by rememberSaveable(state.account?.id) { mutableStateOf(emptyList<String>()) }
     var showHidden by rememberSaveable(state.account?.id) { mutableStateOf(false) }
     val hidden = state.folders.count { it.hidden }
     val nodes = remember(state.folders, closed, showHidden) {
         visibleFolders(state.folders.filter { showHidden || !it.hidden }, closed.toSet())
     }
+    var search by rememberSaveable(state.account?.id) { mutableStateOf("") }
+    val snoozed by remember { snoozedItems(app.database).map { it.size } }.collectAsStateWithLifecycle(0)
+    val waiting by remember { app.database.outbox().observeWaiting().map { it.count } }.collectAsStateWithLifecycle(0)
+    val views = listOf(
+        View(R.drawable.ic_snooze, "Zurückgestellt", snoozed, onSnoozed),
+        View(R.drawable.ic_send, "Geplant", 0) { openServer(context, app, "scheduled") },
+        View(R.drawable.ic_bell, "Nachfassen", 0) { openServer(context, app, "followup") },
+        View(R.drawable.ic_outbox, "Postausgang", waiting, onOutbox),
+    )
+    val hits = remember(search, state.folders) { if (search.isBlank()) null else findFolders(state.folders, search) }
     Column(
         Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(colors.surfaceContainerLow),
     ) {
@@ -102,19 +126,21 @@ fun FolderSheet(
             }
             IconAction(R.drawable.ic_settings, "Einstellungen", onSettings)
         }
-        LazyColumn(Modifier.weight(1f)) {
+        if (hits != null) FolderHits(hits, search, onOpenFolder, Modifier.weight(1f))
+        else LazyColumn(Modifier.weight(1f)) {
             item(key = "ansichten") {
                 Column(Modifier.padding(horizontal = 8.dp)) {
-                    for (pair in VIEWS.chunked(2)) {
+                    for (pair in views.chunked(2)) {
                         Row {
-                            for ((icon, label) in pair) {
+                            for (view in pair) {
                                 Row(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button) { onNotYet(label) }
+                                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = view.onClick)
                                         .heightIn(min = 48.dp).padding(horizontal = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(painterResource(icon), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
-                                    Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                    Icon(painterResource(view.icon), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+                                    Text(view.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                    if (view.count > 0) Text(number(view.count), style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant)
                                 }
                             }
                         }
@@ -125,13 +151,13 @@ fun FolderSheet(
             if (state.account == null && state.accounts.isNotEmpty()) {
                 item(key = "alle") {
                     Column {
-                        SheetLine("Alle Eingänge", { onOpenAll(FolderRole.INBOX) }) { SheetIcon(R.drawable.ic_all_inboxes) }
-                        SheetLine("Alle gesendeten", { onOpenAll(FolderRole.SENT) }) { SheetIcon(R.drawable.ic_send) }
+                        SheetLine("Alle Eingänge", { onOpenAll(FolderRole.INBOX) }, selected = state.allRole == FolderRole.INBOX, count = state.unreadByAccount.values.sum()) { SheetIcon(R.drawable.ic_all_inboxes) }
+                        SheetLine("Alle gesendeten", { onOpenAll(FolderRole.SENT) }, selected = state.allRole == FolderRole.SENT) { SheetIcon(R.drawable.ic_send) }
                         HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = colors.outlineVariant)
                     }
                 }
                 items(state.accounts, key = { it.id }) { account ->
-                    SheetLine(account.name, { onOpenAccount(account.id) }) { AccountMark(account.name, account.color) }
+                    SheetLine(account.name, { onOpenAccount(account.id) }, count = state.unreadByAccount[account.id] ?: 0, leads = true) { AccountMark(account.name, account.color) }
                 }
             }
             items(nodes, key = { it.folder.id }) { node ->
@@ -140,7 +166,7 @@ fun FolderSheet(
                     selected = node.folder.id == state.folder?.id,
                     onOpen = { onOpenFolder(node.folder) },
                     onToggle = { closed = if (node.open) closed + node.folder.path else closed - node.folder.path },
-                    onMore = { onNotYet("Mehr zu ${node.folder.name}") },
+                    menu = { folderMenu(app, node.folder, state.folders) },
                 )
             }
             if (hidden > 0) {
@@ -152,25 +178,28 @@ fun FolderSheet(
                 }
             }
         }
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
-                .background(colors.surfaceContainerHighest).clickable(role = Role.Button) { onNotYet("Die Ordnersuche") }.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(R.drawable.ic_search), contentDescription = null, Modifier.size(21.dp), tint = colors.onSurfaceVariant)
-            Text("Ordner finden", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
-        }
+        if (state.account != null) FolderSearchField(search, { search = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).imePadding())
     }
 }
 
+private class View(val icon: Int, val label: String, val count: Int, val onClick: () -> Unit)
+
 @Composable
-private fun SheetLine(label: String, onClick: () -> Unit, mark: @Composable () -> Unit) {
+private fun SheetLine(
+    label: String, onClick: () -> Unit, selected: Boolean = false, count: Int = 0,
+    /** Führt weiter zu den Ordnern eines Kontos. */
+    leads: Boolean = false, mark: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 20.dp),
+        Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(if (selected) Modifier.background(colors.primaryContainer) else Modifier)
+            .selectable(selected, role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { mark() }
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Bold else null, color = if (selected) colors.onPrimaryContainer else colors.onSurface)
+        if (count > 0) Text(number(count), style = MaterialTheme.typography.labelMedium.tabular(), color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
+        if (leads) Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
     }
 }
 
@@ -179,7 +208,8 @@ private fun SheetIcon(icon: Int) =
     Icon(painterResource(icon), contentDescription = null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, onMore: () -> Unit) {
+private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, menu: @Composable () -> List<MenuEntry?>) {
+    var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val ink = if (selected) colors.onPrimaryContainer else colors.onSurface
     val dim = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
@@ -215,13 +245,16 @@ private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, 
             )
             // Bei Entwürfen zählt, wie viele es sind.
             val count = if (node.folder.role == FolderRole.DRAFTS) node.folder.total else node.folder.unread
-            if (count > 0) Text("$count", style = MaterialTheme.typography.labelMedium, color = dim)
+            if (count > 0) Text(number(count), style = MaterialTheme.typography.labelMedium.tabular(), color = dim)
         }
-        IconAction(R.drawable.ic_more, "Mehr zu ${node.folder.name}", onMore, tint = dim)
+        Box {
+            IconAction(R.drawable.ic_more, "Mehr zu ${node.folder.name}", { open = true }, tint = dim)
+            if (open) HmeljMenu(true, { open = false }, menu())
+        }
     }
 }
 
-private fun iconOf(role: String?): Int = when (role) {
+fun iconOf(role: String?): Int = when (role) {
     FolderRole.INBOX -> R.drawable.ic_inbox
     FolderRole.ARCHIVE, FolderRole.ALL -> R.drawable.ic_archive
     FolderRole.DRAFTS -> R.drawable.ic_compose
@@ -230,12 +263,5 @@ private fun iconOf(role: String?): Int = when (role) {
     FolderRole.TRASH -> R.drawable.ic_trash
     else -> R.drawable.ic_folder
 }
-
-private val VIEWS: List<Pair<Int, String>> = listOf(
-    R.drawable.ic_snooze to "Zurückgestellt",
-    R.drawable.ic_send to "Geplant",
-    R.drawable.ic_bell to "Nachfassen",
-    R.drawable.ic_outbox to "Postausgang",
-)
 
 private const val MAX_INDENT = 5

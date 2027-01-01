@@ -3,6 +3,7 @@ package com.hmelj.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hmelj.app.R
+import com.hmelj.app.ui.theme.tabular
 
 /** Knopf über die volle Breite oder in einer Reihe. Gefüllt ist je Seite nur einer. */
 @Composable
@@ -60,21 +63,31 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
 /** Balken für den Fortschritt. Vorgelesen wird der Text daneben. */
 @Composable
 fun ProgressBar(fraction: Float, height: Dp, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(height).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest).clearAndSetSemantics {}) {
+    Box(modifier.fillMaxWidth().height(height).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant).clearAndSetSemantics {}) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(MaterialTheme.colorScheme.primary, CircleShape))
     }
 }
 
 /** Kopf einer Unterseite: Pfeil und Titel. */
 @Composable
-fun PageHeader(title: String, onBack: () -> Unit) {
+fun PageHeader(title: String, onBack: () -> Unit, detail: String? = null) {
     Row(
         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(horizontal = 6.dp).heightIn(min = 60.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
-        Text(title, Modifier.padding(start = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+        Column(Modifier.padding(start = 6.dp, end = 14.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            if (detail != null) Text(detail, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
+}
+
+/** Die Fläche, auf der der Inhalt einer Unterseite liegt. */
+@Composable
+fun PageSurface(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    Box(modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow), content = content)
 }
 
 /** Ein Hinweis mit Symbol, Titel, Satz und Auswegen. [urgent] für das, was ohne den Nutzer nicht weitergeht. */
@@ -82,10 +95,10 @@ fun PageHeader(title: String, onBack: () -> Unit) {
 fun NoticeBlock(icon: Int, title: String, text: String, modifier: Modifier = Modifier, urgent: Boolean = false, actions: (@Composable RowScope.() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().background(if (urgent) colors.errorContainer else colors.primaryContainer, MaterialTheme.shapes.medium).padding(16.dp),
+        modifier.fillMaxWidth().background(if (urgent) colors.errorContainer else colors.surfaceContainerLow, MaterialTheme.shapes.medium).padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(painterResource(icon), contentDescription = null, Modifier.size(22.dp), tint = if (urgent) colors.error else colors.onPrimaryContainer)
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(22.dp), tint = if (urgent) colors.error else colors.onSurfaceVariant)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
             Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)

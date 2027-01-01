@@ -1,6 +1,9 @@
 package com.hmelj.app.data.db
 
+import kotlinx.serialization.Serializable
+
 /** Ein Ordner als Teil einer Liste. */
+@Serializable
 data class ListFolder(val accountId: String, val folderId: Long)
 
 enum class ListFilter {
@@ -13,6 +16,7 @@ enum class ListFilter {
 }
 
 /** Was eine Mailliste zeigt. Mehrere Ordner ergeben „Alle Eingänge“ oder „Mit Unterordnern“. */
+@Serializable
 data class MailListSpec(
     val folders: List<ListFolder>,
     /** Alle müssen zutreffen. */
@@ -183,9 +187,11 @@ object MailListQuery {
     /**
      * Alle Mails der Unterhaltung, zu der [mailId] gehört, älteste zuerst. Aus Papierkorb,
      * Spam und Entwürfen nur, wenn die Mail selbst dort liegt.
+     *
+     * @param hideTrashed Die Mail selbst lag beim Öffnen nicht im Papierkorb: Landet sie dort, verschwindet sie aus der Unterhaltung.
      */
-    fun conversation(mailId: Long): SqlQuery = SqlQuery(
-        "SELECT * FROM (SELECT $COLUMNS, 1 FROM mail m $OVERLAY WHERE m.threadKey = (SELECT threadKey FROM mail WHERE id = $mailId) AND (m.id = $mailId OR " +
+    fun conversation(mailId: Long, hideTrashed: Boolean = false): SqlQuery = SqlQuery(
+        "SELECT * FROM (SELECT $COLUMNS, 1 FROM mail m $OVERLAY WHERE m.threadKey = (SELECT threadKey FROM mail WHERE id = $mailId) AND (m.id = $mailId${if (hideTrashed) " AND NOT ${visible("m.id", "f.role = 'trash'")}" else ""} OR " +
             "${visible("m.id", "($CONVERSATION OR f.id IN (SELECT folderId FROM mail_address WHERE mailId = $mailId))")}) " +
             "ORDER BY m.date DESC, m.id DESC LIMIT $LONGEST_CONVERSATION) ORDER BY 7, 1",
         emptyList(),
@@ -208,6 +214,16 @@ object MailListQuery {
         val shown = visible("m.id", "f.id IN (${folders.joinToString()})")
         return SqlQuery(
             "SELECT m.id FROM mail m WHERE m.threadKey IN (SELECT threadKey FROM mail WHERE id IN (${rows.joinToString()})) AND $shown ORDER BY m.date DESC, m.id DESC", emptyList(),
+        )
+    }
+
+    /** Alle Mails dieser Ordner, auch die unter „Wieder da“. Offene Aktionen zählen mit. */
+    fun allIn(folders: Collection<Long>, unreadOnly: Boolean): SqlQuery {
+        val list = folders.joinToString()
+        return SqlQuery(
+            "SELECT m.id FROM mail m $OVERLAY WHERE m.id IN (SELECT mailId FROM mail_address WHERE folderId IN ($list) UNION SELECT mailId FROM overlay_place WHERE folderId IN ($list) AND shown = 1) " +
+                "AND ${visible("m.id", "f.id IN ($list)")}${if (unreadOnly) " AND $SEEN = 0" else ""} ORDER BY m.date DESC, m.id DESC",
+            emptyList(),
         )
     }
 

@@ -28,9 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -58,38 +56,45 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
-import com.hmelj.app.data.db.FolderRole
+import com.hmelj.app.data.actions.Doing
+import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.MailPlace
 import com.hmelj.app.data.mail.Conversation
 import com.hmelj.app.data.mail.MailRow
 import com.hmelj.app.data.mail.People
 import com.hmelj.app.data.net.WirePerson
+import com.hmelj.app.data.session.AfterRemoval
 import com.hmelj.app.sync.parsePeople
-import com.hmelj.app.ui.components.HmeljSnackbar
 import com.hmelj.app.ui.components.IconAction
+import com.hmelj.app.ui.list.BarAction
 import com.hmelj.app.ui.list.MailDates
 import com.hmelj.app.ui.list.serverSettings
+import com.hmelj.app.ui.settings.ReadMark
+import com.hmelj.app.ui.sort.MessageBar
+import com.hmelj.app.ui.sort.Situation
+import com.hmelj.app.ui.sort.SortSheet
+import com.hmelj.app.ui.sort.SortView
+import com.hmelj.app.ui.sort.Wish
 import com.hmelj.app.ui.theme.HmeljTheme
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Eine Mail, oder die Unterhaltung, zu der sie gehört, wenn der Nutzer das am Server so eingestellt hat. */
 @Composable
-fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
+fun MailScreen(
+    mailId: Long,
+    /** Die Ansicht, aus der sie geöffnet wurde. Null aus Suche und Benachrichtigung. */
+    list: MailListSpec?,
+    app: HmeljApplication, onBack: () -> Unit, onNext: (Long) -> Unit,
+    /** Nur hineinsehen: Zurückgestelltes bleibt ungelesen, damit es beim Zurückkommen auffällt. */
+    peeking: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val say = remember {
-        Say { text, action, onAction ->
-            scope.launch {
-                snackbar.currentSnackbarData?.dismiss()
-                if (snackbar.showSnackbar(text, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
-            }
-        }
-    }
+    val say = remember { Say { text, action, onAction -> app.messages.say(text, action, onAction) } }
     val settings by remember { serverSettings(app) }.collectAsLoaded()
     val people by remember { knownPeople(app) }.collectAsLoaded()
     val offlineSince by app.link.offlineSince.collectAsStateWithLifecycle()
@@ -100,7 +105,28 @@ fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
 
     val known = settings
     val threaded = known?.value?.conversationView == true
-    val rows by produceState<List<MailRow>?>(null, mailId, threaded, known == null) { if (known != null) app.mails.conversation(mailId, threaded).collect { value = it } }
+    var wasTrash by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val rows by produceState<List<MailRow>?>(null, mailId, threaded, known == null) {
+        if (known == null) return@produceState
+        val trash = wasTrash ?: app.sorter.situation(listOf(mailId), SortView()).trash.also { wasTrash = it }
+        // Ist die letzte Mail gerade weggeräumt, schließt sich die Seite. Bis dahin bleibt stehen, was da war.
+        app.mails.conversation(mailId, threaded, hideTrashed = !trash).collect { if (it.isNotEmpty() || value.isNullOrEmpty()) value = it }
+    }
+    val view = remember(list, threaded) { list?.let(SortView::of) ?: SortView(threaded = threaded) }
+    val back by rememberUpdatedState(onBack)
+    val next by rememberUpdatedState(onNext)
+    val count by rememberUpdatedState(rows?.size ?: 1)
+    LaunchedEffect(mailId, list) {
+        // Vorher nachsehen: Danach steht die Mail nicht mehr in der Liste.
+        app.sorter.handled.collect { handled ->
+            if (handled.single && count > 1) return@collect
+            if (handled.rows.none { id -> id == mailId || (handled.single && rows?.singleOrNull()?.id == id) }) return@collect
+            if (handled.doing == Doing.UNREAD) return@collect back()
+            if (!handled.removes) return@collect
+            val following = if (list != null && app.prefs.afterRemoval.value == AfterRemoval.NEXT) app.mails.following(mailId, list) else null
+            if (following != null) next(following) else back()
+        }
+    }
 
     val page = MailPage(
         app, people?.value ?: People(), known?.value, remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }, BodyView(textSize, original),
@@ -121,7 +147,7 @@ fun MailScreen(mailId: Long, app: HmeljApplication, onBack: () -> Unit) {
                 TopBar(onBack) {}
                 Gone()
             }
-            else -> Mails(mailId, shown, page, snackbar, onBack, onOriginal = { original = !original }, onFind = { finding = it })
+            else -> Mails(mailId, shown, page, view, peeking, onBack, onOriginal = { original = !original }, onFind = { finding = it })
         }
     }
 }
@@ -147,7 +173,7 @@ private fun Gone() {
 }
 
 @Composable
-private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage, snackbar: SnackbarHostState, onBack: () -> Unit, onOriginal: () -> Unit, onFind: (Long) -> Unit) {
+private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage, view: SortView, peeking: Boolean, onBack: () -> Unit, onOriginal: () -> Unit, onFind: (Long) -> Unit) {
     val app = page.app
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -180,22 +206,41 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
         scope.launch { openInBrowser(context, app, app.mails.places(id).first().firstOrNull(), page) }
     }
 
+    val sorter = app.sorter
+    val place by produceState(Situation(), mailId, view) { value = sorter.situation(listOf(mailId), view) }
+    val act: (Doing) -> Unit = { sorter.perform(Wish(it, listOf(mailId), view)) }
+
+    // Öffnen markiert als gelesen, so wie es am Server eingestellt ist. Wer vorher geht, hat sie nicht gelesen.
+    val opened = rows.filter { !it.seen && isOpen(it.id) }.map { it.id }
+    val mark = ReadMark.of(page.settings?.autoMarkRead ?: "delay", page.settings?.autoMarkReadDelay ?: 2.0)
+    LaunchedEffect(opened, mark) {
+        if (opened.isEmpty() || peeking || mark == ReadMark.ByHand) return@LaunchedEffect
+        if (mark is ReadMark.After) delay((mark.seconds * 1000).toLong())
+        sorter.perform(Wish(Doing.READ, opened, view, quiet = true, exact = true))
+    }
+
     TopBar(onBack) {
         val flagged = rows.any { it.flagged }
         IconAction(
             if (flagged) R.drawable.ic_star_filled else R.drawable.ic_star, if (flagged) "Markierung entfernen" else "Markieren",
-            { page.onNotYet("Markieren") }, tint = if (flagged) HmeljTheme.colors.star else colors.onSurface,
+            {
+                if (flagged) sorter.perform(Wish(Doing.UNSTAR, rows.filter { it.flagged }.map { it.id }, view, quiet = true, exact = true))
+                else sorter.perform(Wish(Doing.STAR, listOf(mailId), view, quiet = true))
+            },
+            tint = if (flagged) HmeljTheme.colors.star else colors.onSurface,
         )
         Box {
             IconAction(R.drawable.ic_more, "Mehr", { menu = true }, iconModifier = Modifier.rotate(90f))
-            val inJunk = places?.value.orEmpty().any { it.role == FolderRole.SPAM }
             HmeljMenu(
                 menu, { menu = false },
                 listOfNotNull(
-                    MenuEntry(R.drawable.ic_move, "Verschieben") { page.onNotYet("Verschieben") },
-                    MenuEntry(R.drawable.ic_unread, "Als ungelesen markieren") { page.onNotYet("Als ungelesen markieren") },
-                    if (inJunk) MenuEntry(R.drawable.ic_inbox, "Kein Spam") { page.onNotYet("Kein Spam") }
-                    else MenuEntry(R.drawable.ic_spam, "Als Spam melden") { page.onNotYet("Als Spam melden") },
+                    MenuEntry(R.drawable.ic_move, "Verschieben") { sorter.chooseFolder(listOf(mailId), view) },
+                    MenuEntry(R.drawable.ic_unread, "Als ungelesen markieren") { sorter.perform(Wish(Doing.UNREAD, listOf(mailId), view, quiet = true)) },
+                    when {
+                        place.spam -> MenuEntry(R.drawable.ic_inbox, "Kein Spam") { act(Doing.NOT_SPAM) }
+                        place.drafts || place.sent -> null
+                        else -> MenuEntry(R.drawable.ic_spam, "Als Spam melden") { act(Doing.SPAM) }
+                    },
                     MenuEntry(R.drawable.ic_search, "In der Mail suchen") { onFind(if (isOpen(main.id)) main.id else newest.id) },
                     MenuEntry(R.drawable.ic_text_size, "Textgröße") { sizes = true },
                     MenuEntry(R.drawable.ic_sun, if (page.view.original) "Wieder abdunkeln" else "Original zeigen", onClick = onOriginal).takeIf { dark },
@@ -236,22 +281,32 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
                             if (conversation) Spacer(Modifier.padding(top = 10.dp))
                             OpenMail(
                                 row, page, inConversation = conversation, onFold = { toggle(row.id) }, onFind = { onFind(row.id) }, onBrowser = { browse(row.id) },
-                                onExtras = { if (!conversation) extras = it },
+                                onExtras = { if (!conversation) extras = it }, onDelete = { sorter.perform(Wish(Doing.DELETE, listOf(row.id), view, exact = true)) },
                             )
                         } else {
                             FoldedMail(row, page) { toggle(row.id) }
                         }
-                        if (conversation) HorizontalDivider(color = colors.outlineVariant)
+                        if (conversation && row.id != rows.last().id) HorizontalDivider(color = colors.outlineVariant)
                     }
                 }
             }
             Spacer(Modifier.padding(top = 24.dp))
         }
-        HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter))
+        MessageBar(app.messages, Modifier.align(Alignment.BottomCenter))
     }
     HorizontalDivider(color = colors.outlineVariant)
     ActionBar(
-        toAll, onReply = { page.onNotYet(if (toAll) "Allen antworten" else "Antworten") }, onOther = { replying = true }, onNotYet = page.onNotYet,
+        toAll, onReply = { page.onNotYet(if (toAll) "Allen antworten" else "Antworten") }, onOther = { replying = true },
+        listOfNotNull(
+            when {
+                place.archive -> BarAction(R.drawable.ic_inbox, "Zurück in den Posteingang") { act(Doing.UNARCHIVE) }
+                place.spam -> BarAction(R.drawable.ic_inbox, "Kein Spam") { act(Doing.NOT_SPAM) }
+                place.drafts -> null
+                else -> BarAction(R.drawable.ic_archive, "Archivieren") { act(Doing.ARCHIVE) }
+            },
+            BarAction(R.drawable.ic_snooze, "Zurückstellen") { sorter.show(SortSheet.Snooze(listOf(mailId), view)) }.takeUnless { place.drafts || place.trash || place.spam || peeking },
+            BarAction(R.drawable.ic_trash, if (place.trash) "Endgültig löschen" else "Löschen") { act(Doing.DELETE) },
+        ),
         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     )
     if (sizes) TextSizeDialog(page.view.textSize, app.prefs::setTextSize) { sizes = false }

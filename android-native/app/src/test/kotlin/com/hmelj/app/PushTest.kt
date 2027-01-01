@@ -8,6 +8,8 @@ import android.content.Intent
 import android.os.PowerManager
 import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ApplicationProvider
+import com.hmelj.app.data.actions.ActionPayload
+import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.FolderEntity
@@ -23,6 +25,7 @@ import com.hmelj.app.push.NoticeKind
 import com.hmelj.app.push.NoticeMail
 import com.hmelj.app.push.Notices
 import com.hmelj.app.push.Notifier
+import com.hmelj.app.push.press
 import com.hmelj.app.push.OpenRequest
 import com.hmelj.app.push.PushEvents
 import com.hmelj.app.push.PushPayload
@@ -345,6 +348,50 @@ class PushTest {
             OutboxEntity(operationId = "b", accountId = "K", kind = "move", payload = "{}", createdAt = 0), listOf(OutboxTargetEntity(0, ids[1], fromFolderId = inbox, toFolderId = archive)),
         )
         notifier.removeDone()
+        assertTrue(mails().isEmpty())
+    }
+
+    private fun StatusBarNotification.buttons() = notification.actions.orEmpty().map { it.title.toString() }
+
+    private suspend fun StatusBarNotification.press(label: String) {
+        val intent = shadowOf(notification.actions.single { it.title == label }.actionIntent).savedIntent
+        MailActions(db).press(db, Notifier.pressOf(intent)!!)
+        notifier.handled(tag)
+    }
+
+    private suspend fun withTargets() {
+        server.folder("Archiv", specialUse = "\\Archive")
+        server.folder("Papierkorb", specialUse = "\\Trash")
+        AccountSync(db, { client }).sync("K")
+    }
+
+    @Test
+    fun `Die Knöpfe tragen ihre Aktion ein und nehmen nur diese Benachrichtigung weg`() = runBlocking {
+        show(7)
+        assertEquals("Ohne Archiv und Papierkorb", listOf("Gelesen"), mails().single().buttons())
+        withTargets()
+        show(7)
+        show(8)
+        assertEquals(listOf("Archivieren", "Gelesen", "Löschen"), mails().first { it.tag == "t7" }.buttons())
+        mails().first { it.tag == "t7" }.press("Archivieren")
+        assertEquals(listOf("t8"), mails().map { it.tag })
+        assertEquals("1 neue Mail", summary()?.text(Notification.EXTRA_TEXT))
+        assertEquals("ARCHIVE", ActionPayload.of(db.outbox().nextReady(0)!!.payload).doing)
+        mails().single().press("Löschen")
+        assertTrue(visible().isEmpty())
+        assertEquals(setOf("Archiv", "Papierkorb"), db.folders().ofAccount("K").filter { folder -> listOf("7", "8").any { uid ->
+            folder.id in db.mails().visiblePlaces(listOf(db.mails().idAt("K", "INBOX", uid)!!)).map { it.folderId }
+        } }.map { it.path }.toSet())
+    }
+
+    @Test
+    fun `Ohne Vorschau fehlt Löschen, und eine noch unbekannte Mail lässt sich trotzdem abhaken`() = runBlocking {
+        withTargets()
+        prefs.setShowContent(false)
+        notifier.show(PushPayload.parse(mail(99)), null, false)
+        assertEquals(listOf("Archivieren", "Gelesen"), mails().single().buttons())
+        mails().single().press("Gelesen")
+        assertEquals("99", ActionPayload.of(db.outbox().nextReady(0)!!.payload).unknown!!.uid)
         assertTrue(mails().isEmpty())
     }
 

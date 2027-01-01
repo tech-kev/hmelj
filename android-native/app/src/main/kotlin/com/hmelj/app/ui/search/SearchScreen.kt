@@ -32,7 +32,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,10 +67,10 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.mail.MailRow
-import com.hmelj.app.ui.components.HmeljSnackbar
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.list.Chip
 import com.hmelj.app.ui.list.ChoiceChip
@@ -82,12 +80,13 @@ import com.hmelj.app.ui.list.RowHit
 import com.hmelj.app.ui.mail.HmeljMenu
 import com.hmelj.app.ui.mail.MenuEntry
 import com.hmelj.app.ui.settings.number
+import com.hmelj.app.ui.sort.MessageBar
+import com.hmelj.app.ui.theme.tabular
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlinx.coroutines.launch
 
 @Composable
-fun SearchScreen(viewModel: SearchViewModel, onBack: () -> Unit, onOpenMail: (Long) -> Unit) {
+fun SearchScreen(viewModel: SearchViewModel, app: HmeljApplication, onBack: () -> Unit, onOpenMail: (Long) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val text by viewModel.text.collectAsStateWithLifecycle()
     val scope by viewModel.scope.collectAsStateWithLifecycle()
@@ -95,21 +94,14 @@ fun SearchScreen(viewModel: SearchViewModel, onBack: () -> Unit, onOpenMail: (Lo
     val count by viewModel.count.collectAsStateWithLifecycle()
     val missing by viewModel.missing.collectAsStateWithLifecycle()
     val hits = viewModel.hits.collectAsLazyPagingItems()
-    val snackbar = remember { SnackbarHostState() }
-    val coroutines = rememberCoroutineScope()
-    val notYet: (String) -> Unit = { what ->
-        coroutines.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar("$what kommt in einer späteren Etappe")
-        }
-    }
+    val notYet: (String) -> Unit = { app.messages.say("$it kommt in einer späteren Etappe") }
     Column(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
         SearchField(text, scope, viewModel, onBack)
         Filters(scope, viewModel, notYet)
         Box(Modifier.weight(1f).background(colors.surfaceContainerLow, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))) {
             if (SearchViewModel.wordsOf(text).isEmpty()) Recent(recent, viewModel::type)
             else Hits(hits, count, missing, scope, viewModel, notYet, onOpen = { viewModel.remember(); onOpenMail(it) })
-            HmeljSnackbar(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).imePadding())
+            MessageBar(app.messages, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).imePadding())
         }
     }
 }
@@ -201,7 +193,7 @@ private fun Recent(recent: List<String>, onChoose: (String) -> Unit) {
                 Modifier.fillMaxWidth().clickable(role = Role.Button) { onChoose(text) }.heightIn(min = 52.dp).padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(R.drawable.ic_snooze), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+                Icon(painterResource(R.drawable.ic_search), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
                 Text(text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -229,7 +221,7 @@ private fun Hits(
                         count.hits > SearchViewModel.MOST_COUNTED -> "Über ${number(SearchViewModel.MOST_COUNTED + 1)} Treffer auf dem Handy"
                         else -> "${number(count.hits)} Treffer auf dem Handy"
                     },
-                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant,
                 )
                 if (!none) TextButton(onClick = { onNotYet("Suchen merken") }) { Text("Merken", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) }
             }

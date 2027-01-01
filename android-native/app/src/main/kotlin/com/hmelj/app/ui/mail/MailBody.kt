@@ -67,7 +67,7 @@ private fun Body(
 ) {
     val remote = (LocalContext.current.applicationContext as HmeljApplication).remoteImages
     val colors = MaterialTheme.colorScheme
-    val style = remember(colors) { MailStyle(colors.onSurface.css(), colors.onSurfaceVariant.css(), colors.primary.css(), colors.outlineVariant.css()) }
+    val style = remember(colors) { MailStyle(colors.onSurface.css(), colors.onSurfaceVariant.css(), colors.primary.css(), colors.outlineVariant.css(), colors.surfaceContainerHighest.css()) }
     val zoom = (100 * LocalDensity.current.fontScale * view.textSize / DevicePrefs.NORMAL_TEXT).toInt()
     // Alles, was mit der Länge der Mail wächst, läuft neben der Oberfläche.
     val page by produceState<Page?>(null, html, style, images, view.openQuotes) {

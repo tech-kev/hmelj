@@ -67,6 +67,7 @@ import com.hmelj.app.R
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.NoticeBlock
+import com.hmelj.app.ui.components.TextAction
 import com.hmelj.app.ui.theme.HmeljTheme
 
 /** [onBack] nur, wenn schon Mails auf dem Handy liegen und die Sitzung bloß abgelaufen ist. */
@@ -125,7 +126,7 @@ private fun ServerPage(viewModel: LoginViewModel, state: LoginState, onBack: (()
             state.unencrypted != null -> NoticeBlock(
                 R.drawable.ic_alert, "Verbindung ist nicht verschlüsselt",
                 "hmelj antwortet dort nur über http. Wer im selben Netz ist, kann dein Passwort und deine Mails mitlesen.", urgent = true,
-            ) { TextButton(onClick = viewModel::useUnencrypted) { Text("Trotzdem verbinden", style = MaterialTheme.typography.labelLarge, color = colors.onSurface) } }
+            ) { TextAction("Trotzdem verbinden", viewModel::useUnencrypted) }
             state.notFound -> ErrorText("Unter dieser Adresse antwortet kein hmelj. Prüfe die Schreibweise.")
         }
 

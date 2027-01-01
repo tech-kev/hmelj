@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.hmelj.app.R
 import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.ui.components.IconAction
+import com.hmelj.app.ui.list.BarAction
 
 /** Ein Eintrag eines Menüs. Null in einer Liste davon ist eine Linie. */
 class MenuEntry(val icon: Int, val label: String, val detail: String? = null, val onClick: () -> Unit)
@@ -62,7 +63,7 @@ fun HmeljMenu(open: Boolean, onClose: () -> Unit, entries: List<MenuEntry?>) {
             }
             DropdownMenuItem(
                 text = {
-                    Column(Modifier.padding(vertical = if (entry.detail == null) 0.dp else 6.dp)) {
+                    Column(Modifier.padding(vertical = 6.dp)) {
                         Text(entry.label, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                         if (entry.detail != null) Text(entry.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
@@ -107,7 +108,7 @@ fun TextSizeDialog(size: Int, onSize: (Int) -> Unit, onClose: () -> Unit) {
 
 /** Unten fest: antworten, archivieren, zurückstellen, löschen. Gilt für die ganze Unterhaltung. */
 @Composable
-fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, onNotYet: (String) -> Unit, modifier: Modifier = Modifier) {
+fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, actions: List<BarAction>, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(modifier.padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -128,9 +129,7 @@ fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, o
             ) { Icon(painterResource(R.drawable.ic_chevron_up), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary) }
         }
         Spacer(Modifier.width(4.dp))
-        IconAction(R.drawable.ic_archive, "Archivieren", { onNotYet("Archivieren") })
-        IconAction(R.drawable.ic_snooze, "Zurückstellen", { onNotYet("Zurückstellen") })
-        IconAction(R.drawable.ic_trash, "Löschen", { onNotYet("Löschen") })
+        for (action in actions) IconAction(action.icon, action.label, action.onClick)
     }
 }
 

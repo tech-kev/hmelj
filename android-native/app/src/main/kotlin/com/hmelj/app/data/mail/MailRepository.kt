@@ -11,6 +11,7 @@ import androidx.sqlite.SQLiteStatement
 import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.BodyCodec
 import com.hmelj.app.data.db.BodyState
+import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.ListKey
 import com.hmelj.app.data.db.MailBodyEntity
@@ -22,19 +23,38 @@ import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.db.SqlQuery
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Der einzige Weg der Oberfläche zu den Mails. Er kennt nur die Datenbank, nie das Netz. */
 class MailRepository(private val db: HmeljDatabase) {
+    private val hurried = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Der Nutzer hat gerade etwas getan: Die Listen zeigen es ohne Pause. */
+    fun hurry() {
+        hurried.tryEmit(Unit)
+    }
+
+    /** Alle Ordner der gezeigten Konten. Ihre Zahlen berücksichtigen schon, was noch im Ausgang wartet. */
+    fun folders(): Flow<List<FolderEntity>> = combine(db.folders().observeAll(), db.folders().observePending()) { folders, pending ->
+        if (pending.isEmpty()) return@combine folders
+        val changes = pending.associateBy { it.folderId }
+        folders.map { folder ->
+            val change = changes[folder.id] ?: return@map folder
+            folder.copy(unread = (folder.unread + change.unread).coerceAtLeast(0), total = (folder.total + change.total).coerceAtLeast(0))
+        }
+    }.distinctUntilChanged()
 
     fun list(spec: MailListSpec): Flow<PagingData<MailRow>> =
         if (spec.folders.isEmpty()) flowOf(PagingData.empty()) else paged(REFRESH_PAUSE_MS) { key, size, newer -> page(spec, key, size, newer) }
@@ -56,7 +76,7 @@ class MailRepository(private val db: HmeljDatabase) {
                 // mit Pausen, die erste Änderung zeigt sie sofort.
                 db.invalidationTracker.createFlow("mail", "mail_address", "overlay", "overlay_place", emitInitialState = false).conflate().collect {
                     factory.invalidate()
-                    delay(pause)
+                    withTimeoutOrNull(pause) { hurried.first() }
                 }
             }
             Pager(PAGING, pagingSourceFactory = factory).flow.collect { send(it) }
@@ -77,10 +97,16 @@ class MailRepository(private val db: HmeljDatabase) {
         return query(query) { it.toRow() }
     }
 
+    /** Die Zeile, die in dieser Ansicht unter [mailId] steht, auch wenn die Mail selbst schon weg ist. */
+    suspend fun following(mailId: Long, spec: MailListSpec): Long? {
+        val mail = db.mails().byId(mailId) ?: return null
+        return page(spec, ListKey(mail.date, mail.id), 1, newer = false).firstOrNull()?.id
+    }
+
     /** Die Mails der Unterhaltung von [mailId], älteste zuerst. Ohne [threaded] nur sie selbst. */
-    fun conversation(mailId: Long, threaded: Boolean): Flow<List<MailRow>> =
+    fun conversation(mailId: Long, threaded: Boolean, hideTrashed: Boolean = false): Flow<List<MailRow>> =
         db.invalidationTracker.createFlow("mail", "mail_address", "overlay", "overlay_place").conflate()
-            .map { query(if (threaded) MailListQuery.conversation(mailId) else MailListQuery.single(mailId)) { it.toRow() } }
+            .map { query(if (threaded) MailListQuery.conversation(mailId, hideTrashed) else MailListQuery.single(mailId)) { it.toRow() } }
             .distinctUntilChanged()
             .flowOn(Dispatchers.IO)
 

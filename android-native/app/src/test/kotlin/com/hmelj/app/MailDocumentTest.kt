@@ -39,7 +39,9 @@ class MailDocumentTest {
         assertTrue("img-src data: ${MailDocument.INLINE_BASE};" in build("x"))
         assertTrue("img-src data: https: http:;" in build("x", ImagePermission.ALL))
         val marked = "<img src=\"hmelj-remote:https://a.example/b.png?a=1&amp;b=2\"><p style=\"background:url(&quot;hmelj-remote:https://a.example/c&quot;)\">x</p>"
-        assertTrue("src=\"hmelj-remote:https://a.example/b.png" in build(marked))
+        // Kein Zeichen für ein kaputtes Bild, ein Alternativtext bleibt.
+        assertTrue("<img alt=\"\">" in build(marked))
+        assertTrue("<img alt=\"Logo\">" in build("<img alt=Logo src=\"hmelj-remote:https://a.example/b.png\">"))
         assertEquals(2, MailDocument.blocked(marked, ImagePermission.NONE))
         assertFalse(MailDocument.REMOTE in build(marked, ImagePermission.ALL))
         assertEquals(0, MailDocument.blocked(marked, ImagePermission.ALL))

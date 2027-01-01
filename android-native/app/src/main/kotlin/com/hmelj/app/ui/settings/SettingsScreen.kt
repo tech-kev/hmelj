@@ -37,29 +37,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
 import com.hmelj.app.data.db.OutboxCount
-import com.hmelj.app.ui.components.PageHeader
+import com.hmelj.app.data.session.SwipeAction
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit) {
+fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit, onSwipes: () -> Unit, onReading: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val session by app.sessions.session.collectAsStateWithLifecycle()
     val open by app.database.outbox().observeWaiting().collectAsStateWithLifecycle(OutboxCount(0, null))
     val waiting = open.count
     var asking by rememberSaveable { mutableStateOf(false) }
     var leaving by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        PageHeader("Einstellungen", onBack)
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(bottom = 16.dp),
-        ) {
-            SettingsLine(R.drawable.ic_bell, "Benachrichtigungen", pushSummary(pushState(app)), onClick = onNotifications)
-            SettingsLine(R.drawable.ic_storage, "Offline und Speicher", "Was auf dem Handy liegt", onClick = onOffline)
-            SettingsLine(
-                R.drawable.ic_logout, "Abmelden und alles vom Handy löschen", session?.let { "${it.username} bei ${it.server.substringAfter("://").trimEnd('/')}" },
-                tint = colors.error, onClick = { asking = true },
-            )
-        }
+    val left by app.prefs.swipeLeft.collectAsStateWithLifecycle()
+    val right by app.prefs.swipeRight.collectAsStateWithLifecycle()
+    SettingsPage(app, "Einstellungen", onBack) {
+        SettingsLine(R.drawable.ic_swipe, "Wischgesten", "Nach links: ${swipeName(left)}, nach rechts: ${swipeName(right)}", onClick = onSwipes)
+        SettingsLine(R.drawable.ic_mail_open, "Lesen", "Textgröße, als gelesen markieren", onClick = onReading)
+        SettingsLine(R.drawable.ic_bell, "Benachrichtigungen", pushSummary(pushState(app)), onClick = onNotifications)
+        SettingsLine(R.drawable.ic_storage, "Offline und Speicher", "Was auf dem Handy liegt", onClick = onOffline)
+        SettingsLine(
+            R.drawable.ic_logout, "Abmelden und alles vom Handy löschen", session?.let { "${it.username} bei ${it.server.substringAfter("://").trimEnd('/')}" },
+            tint = colors.error, onClick = { asking = true },
+        )
     }
     if (asking) {
         AlertDialog(
@@ -92,7 +91,11 @@ fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> U
 }
 
 @Composable
-fun SettingsLine(icon: Int, title: String, detail: String?, tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+fun SettingsLine(
+    icon: Int, title: String, detail: String?, tint: Color = MaterialTheme.colorScheme.onSurface,
+    /** Führt aus der App hinaus, in den Browser oder zu Android. */
+    leaves: Boolean = false, onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -103,5 +106,14 @@ fun SettingsLine(icon: Int, title: String, detail: String?, tint: Color = Materi
             Text(title, style = MaterialTheme.typography.bodyLarge, color = tint)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
+        if (leaves) Icon(painterResource(R.drawable.ic_external), contentDescription = "verlässt die App", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
     }
+}
+
+private fun swipeName(action: SwipeAction) = when (action) {
+    SwipeAction.ARCHIVE -> "archivieren"
+    SwipeAction.DELETE -> "löschen"
+    SwipeAction.READ -> "gelesen"
+    SwipeAction.SNOOZE -> "zurückstellen"
+    SwipeAction.NONE -> "nichts"
 }

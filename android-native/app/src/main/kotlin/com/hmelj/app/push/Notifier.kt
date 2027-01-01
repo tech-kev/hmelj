@@ -13,7 +13,9 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import com.hmelj.app.MainActivity
 import com.hmelj.app.R
+import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.AccountEntity
+import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.HmeljDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -43,7 +45,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         shown
     }
 
-    private fun build(payload: PushPayload, mail: NoticeMail?, account: AccountEntity?, channel: String, quiet: Boolean): Notification {
+    private suspend fun build(payload: PushPayload, mail: NoticeMail?, account: AccountEntity?, channel: String, quiet: Boolean): Notification {
         val hidden = !prefs.showContent.value && payload.kind != NoticeKind.TEST && payload.kind != NoticeKind.MORE
         val text = textOf(payload, mail, account?.name, hidden)
         val builder = NotificationCompat.Builder(context, channel)
@@ -82,8 +84,41 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
                 putString(KIND, payload.kind.name)
                 mail?.let { putLong(MAIL, it.id) }
             }
+            for (button in buttonsOf(payload, mail, account, hidden)) builder.addAction(0, button.label, press(payload, mail, button))
         }
         return builder.build()
+    }
+
+    /** Die Knöpfe unter einer einzelnen Mail. Was endgültig wäre oder gar nicht ginge, steht nicht da: Nachfragen kann eine Benachrichtigung nicht. */
+    private suspend fun buttonsOf(payload: PushPayload, mail: NoticeMail?, account: AccountEntity, hidden: Boolean): List<NoticeButton> {
+        if (payload.kind == NoticeKind.MORE || payload.folder == null || payload.uid == null) return emptyList()
+        val here = db.folders().ofAccount(account.id)
+        val role = here.firstOrNull { it.path == payload.folder }?.role
+        return NoticeButton.entries.filter { button ->
+            when (button) {
+                NoticeButton.ARCHIVE -> role != FolderRole.ARCHIVE && here.any { it.role == FolderRole.ARCHIVE }
+                NoticeButton.READ -> true
+                // Ohne zu wissen, um welche Mail es geht, löscht niemand.
+                NoticeButton.DELETE -> !hidden && role != FolderRole.TRASH && here.any { it.role == FolderRole.TRASH } && !MailActions(db).deletesForGood(listOfNotNull(mail?.id))
+            }
+        }
+    }
+
+    private fun press(payload: PushPayload, mail: NoticeMail?, button: NoticeButton): PendingIntent = PendingIntent.getBroadcast(
+        context, 0,
+        Intent(context, NoticeReceiver::class.java).setAction(button.name).setIdentifier(payload.tag)
+            .putExtra(TAG, payload.tag).putExtra(ACCOUNT, payload.accountId).putExtra(FOLDER, payload.folder).putExtra(UID, payload.uid)
+            .putExtra(MESSAGE_ID, payload.messageId).putExtra(SUBJECT, mail?.subject ?: payload.body.substringBefore('\n')).putExtra(KIND, payload.kind.name)
+            .apply { mail?.let { putExtra(MAIL, it.id) } },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** Der Nutzer hat an dieser Benachrichtigung einen Knopf gedrückt. */
+    suspend fun handled(tag: String) = lock.withLock {
+        val shown = manager.activeNotifications.filter { it.id == MAIL_ID && it.account != null }
+        manager.cancel(tag, MAIL_ID)
+        val done = shown.filter { it.tag == tag }
+        afterRemoving(done, shown - done.toSet(), db.accounts().all().associateBy { it.id })
     }
 
     private fun targetOf(payload: PushPayload, mail: NoticeMail?): PendingIntent {
@@ -281,12 +316,15 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         private const val REMINDERS = "erinnerungen"
         private const val OTHER = "sonstiges"
 
-        // Woran eine gezeigte Benachrichtigung und ihr Antippen die Mail erkennen. Auch die Knöpfe aus Etappe 2 brauchen genau das.
+        // Woran eine gezeigte Benachrichtigung, ihr Antippen und ihre Knöpfe die Mail erkennen.
         private const val MAIL = "com.hmelj.app.mail"
         private const val ACCOUNT = "com.hmelj.app.konto"
         private const val FOLDER = "com.hmelj.app.ordner"
         private const val UID = "com.hmelj.app.nummer"
         private const val KIND = "com.hmelj.app.art"
+        private const val TAG = "com.hmelj.app.kennung"
+        private const val MESSAGE_ID = "com.hmelj.app.merkmal"
+        private const val SUBJECT = "com.hmelj.app.betreff"
 
         /** Beim Abmelden: Auch die Namen der Kanäle verraten Konten. */
         fun forgetEverything(context: Context) {
@@ -303,6 +341,21 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         fun requestOf(intent: Intent): OpenRequest? {
             val account = intent.getStringExtra(ACCOUNT) ?: return null
             return OpenRequest(intent.getLongExtra(MAIL, -1).takeIf { it >= 0 }, account, intent.getStringExtra(FOLDER), intent.getStringExtra(UID))
+        }
+
+        /** Welchen Knopf der Nutzer gedrückt hat. */
+        fun pressOf(intent: Intent): NoticePress? {
+            return NoticePress(
+                NoticeButton.entries.firstOrNull { it.name == intent.action } ?: return null,
+                intent.getStringExtra(TAG) ?: return null,
+                intent.getLongExtra(MAIL, -1).takeIf { it >= 0 },
+                intent.getStringExtra(ACCOUNT) ?: return null,
+                intent.getStringExtra(FOLDER) ?: return null,
+                intent.getStringExtra(UID) ?: return null,
+                intent.getStringExtra(MESSAGE_ID)?.trim()?.removeSurrounding("<", ">")?.ifEmpty { null },
+                intent.getStringExtra(SUBJECT).orEmpty(),
+                returned = intent.getStringExtra(KIND) == NoticeKind.RETURNED.name,
+            )
         }
 
         class Text(val title: String, val line: String, val long: String)

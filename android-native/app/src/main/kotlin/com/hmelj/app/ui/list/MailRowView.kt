@@ -3,6 +3,7 @@ package com.hmelj.app.ui.list
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,11 +27,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -47,6 +53,7 @@ import com.hmelj.app.sync.parsePeople
 import com.hmelj.app.ui.components.PersonAvatar
 import com.hmelj.app.ui.components.readableAccountColor
 import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.tabular
 
 /** Was eine Zeile in der Suche zusätzlich zeigt. */
 class RowHit(
@@ -57,9 +64,22 @@ class RowHit(
     val folder: String?,
 )
 
+/** Was sich mit einer Zeile außer Öffnen tun lässt. */
+class RowGestures(
+    val selected: Boolean,
+    /** Gerade wird ausgewählt: Antippen wählt, statt zu öffnen. */
+    val selecting: Boolean,
+    val onSelect: () -> Unit,
+    /** Was sonst nur über Wischen geht, für TalkBack und Schalterbedienung. */
+    val others: List<Pair<String, () -> Unit>>,
+)
+
 /** Drei Zeilen je Mail: Absender, Betreff, Vorschau. [account] nur, wenn mehrere Konten gemischt sind. */
 @Composable
-fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null, showsRecipients: Boolean = false, hit: RowHit? = null) {
+fun MailRowView(
+    row: MailRow, dates: MailDates, account: AccountEntity?, onClick: () -> Unit, onTick: (() -> Unit)? = null, showsRecipients: Boolean = false, hit: RowHit? = null,
+    gestures: RowGestures? = null, ground: Color = Color.Transparent,
+) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val weight = if (row.seen) FontWeight.Normal else FontWeight.Bold
@@ -71,30 +91,61 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
     val people = remember(row.recipients, showsRecipients) { if (showsRecipients) parsePeople(row.recipients) else emptyList() }
     val title = if (showsRecipients) recipientLine(people) else row.sender
     val spoken = remember(row, dates, account, title, hit) { listOfNotNull(spokenRow(row, dates, account, title), hit?.folder?.let { "Ordner $it" }).joinToString(". ") }
-    val mark = HmeljTheme.colors.mark
+    val mark = SpanStyle(background = HmeljTheme.colors.mark, color = colors.onSurface)
     val shown: (String, Boolean) -> AnnotatedString = { text, inside -> if (hit == null) AnnotatedString(text) else marked(text, hit.marks.find(text, inside), mark) }
-    Row(Modifier.heightIn(min = 80.dp), verticalAlignment = Alignment.CenterVertically) {
+    val haptic = LocalHapticFeedback.current
+    val picked = gestures?.selected == true
+    Row(Modifier.background(if (picked) colors.primaryContainer else ground).heightIn(min = 80.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f)
-                .clickable(role = Role.Button, onClickLabel = "Mail öffnen", onClick = onClick)
-                .semantics(mergeDescendants = true) { contentDescription = spoken }
+                .then(
+                    if (gestures == null) Modifier.clickable(role = Role.Button, onClickLabel = "Mail öffnen", onClick = onClick)
+                    else Modifier.combinedClickable(
+                        role = if (gestures.selecting) Role.Checkbox else Role.Button, onClickLabel = if (gestures.selecting) "Auswahl ändern" else "Mail öffnen", onLongClickLabel = "Auswählen",
+                        onLongClick = {
+                            if (!gestures.selecting) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            gestures.onSelect()
+                        },
+                        // Das Vibrieren gehört zum Beginn der Auswahl, nicht zu jedem langen Druck.
+                        hapticFeedbackEnabled = false,
+                        onClick = if (gestures.selecting) gestures.onSelect else onClick,
+                    ),
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = spoken
+                    if (gestures == null) return@semantics
+                    if (gestures.selecting) selected = gestures.selected
+                    else customActions = gestures.others.map { (label, act) -> CustomAccessibilityAction(label) { act(); true } }
+                }
                 .drawBehind { if (!row.seen) drawCircle(dot, 4.dp.toPx(), Offset(10.dp.toPx(), 32.dp.toPx())) }
-                .padding(start = 22.dp, top = 10.dp, end = if (onTick == null) 16.dp else 8.dp, bottom = 10.dp),
+                .padding(start = 22.dp, top = 8.dp, end = if (onTick == null) 16.dp else 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (showsRecipients) PersonAvatar(people.firstOrNull()?.name.orEmpty(), people.firstOrNull()?.address.orEmpty()) else PersonAvatar(row.fromName, row.fromAddress)
-            Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+            val circle = Modifier.clearAndSetSemantics {}.padding(top = 2.dp).then(
+                if (gestures == null) Modifier else Modifier.clip(CircleShape).clickable {
+                    if (!gestures.selecting) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    gestures.onSelect()
+                },
+            )
+            when {
+                picked -> Box(circle.size(44.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(24.dp), tint = colors.onPrimary)
+                }
+                showsRecipients -> PersonAvatar(people.firstOrNull()?.name.orEmpty(), people.firstOrNull()?.address.orEmpty(), circle)
+                else -> PersonAvatar(row.fromName, row.fromAddress, circle)
+            }
+            Column(Modifier.weight(1f).clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Line {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             shown(title, true), Modifier.weight(1f, fill = false), style = type.titleMedium, fontWeight = weight, color = colors.onSurface,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        if (row.threadCount > 1) Text("${row.threadCount}", style = type.labelSmall, color = colors.onSurfaceVariant)
+                        if (row.threadCount > 1) Text("${row.threadCount}", style = type.labelSmall.tabular(), color = colors.onSurfaceVariant)
                     }
-                    if (!timeBelow) Text(time, style = type.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant, maxLines = 1)
+                    if (!timeBelow) Text(time, style = type.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant, maxLines = 1)
                 }
-                if (timeBelow) Text(time, style = type.labelSmall, fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
+                if (timeBelow) Text(time, style = type.labelSmall.tabular(), fontWeight = FontWeight.Normal, color = colors.onSurfaceVariant)
                 Line {
                     val noSubject = row.subject.isBlank()
                     Text(
@@ -107,7 +158,7 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
                 }
                 Line {
                     if (row.returnedAt != null) {
-                        Text(dates.returned(row.returnedAt), style = type.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.onTertiaryContainer)
+                        Text(dates.returned(row.returnedAt), style = type.labelSmall.tabular(), fontWeight = FontWeight.SemiBold, color = colors.onTertiaryContainer)
                     }
                     Text(shown(hit?.snippet ?: row.preview, false), Modifier.weight(1f), style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (hit?.folder != null) FolderName(hit.folder)
@@ -126,10 +177,10 @@ fun MailRowView(row: MailRow, dates: MailDates, account: AccountEntity?, onClick
     }
 }
 
-private fun marked(text: String, places: List<IntRange>, color: Color): AnnotatedString =
+private fun marked(text: String, places: List<IntRange>, style: SpanStyle): AnnotatedString =
     buildAnnotatedString {
         append(text)
-        places.forEach { addStyle(SpanStyle(background = color), it.first, it.last + 1) }
+        places.forEach { addStyle(style, it.first, it.last + 1) }
     }
 
 @Composable
