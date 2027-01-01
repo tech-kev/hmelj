@@ -9,6 +9,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.20.0 — 2027-01-01
+
 ### An app that takes back a scheduled message, or one it has just sent, no longer loses the attachments when the answer does not arrive: it asks again and gets the same message, also when Hmelj was restarted in between. The message is never sent after that. The server keeps it until the app confirms, for a week at the most
 
 ## 1.19.0 — 2027-01-01
