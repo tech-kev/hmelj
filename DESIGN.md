@@ -29,6 +29,15 @@
 | Dateityp neutral statt rot | 7.7 |
 | Bei einer Warnung nur noch der Bilder-Hinweis, der Rest im Menü | 7.7 |
 
+**Festgelegt bei der Abnahme von Etappe 2** (01.01.2027, Projektleitung und Design, nicht von Kevin):
+
+| Festlegung | Abschnitt |
+|---|---|
+| Betrifft eine Rückfrage mehr Mails als gewählte Zeilen, sagt sie „Unterhaltungen zählen mit allen ihren Mails.“ | 7.19 |
+| Auswahlleiste auch bei vier kurzen Möglichkeiten, bei großer Schrift Auswahlpunkte | 7.14 |
+| Endgültiges Löschen hat im Dialog einen gefüllten roten Knopf, der Weg in den Papierkorb nicht | 7.18 |
+| Gescheitertes steht in der Zustandszeile der Liste | 7.1 |
+
 **Abgelehnt:** Richtung B (Konten in einer Schublade, zwei Tipps bis zum anderen Konto) und Richtung C (Haken an jeder Mail). Wischen nach links für Zurückstellen war ein Vorschlag und ist ersetzt.
 
 ## 2. Farben
@@ -143,7 +152,7 @@ Raster 4 dp. Benutzt werden 4, 8, 12, 16, 20, 24, 32.
 
 **Quadrat ist ein Konto, Kreis ist eine Person.** Nie mischen.
 
-Schatten nur beim Schreiben-Knopf (3 dp), beim Menü (6 dp) und beim Lade-Angebot des ersten Starts. Alles andere trennt sich durch Farbe oder eine 1-dp-Linie in `bd`.
+Schatten nur beim Schreiben-Knopf (3 dp), beim Menü, bei der Rückgängig-Leiste (je 6 dp) und beim Lade-Angebot des ersten Starts. Alles andere trennt sich durch Farbe oder eine 1-dp-Linie in `bd`.
 
 ## 5. Symbole
 
@@ -177,7 +186,7 @@ Die Hopfendolde (aus dem App-Symbol) erscheint nur im leeren Posteingang und auf
 ### 7.1 Kopf der Mailliste
 Feststehend auf `bg`: Titel (`headlineMedium`), darunter die Zustandszeile (`bodySmall`, `dm`), rechts Trichter und drei Punkte. Darunter rollt mit: Suchfeld (52 dp hoch, `sf`, „In Privat suchen“, bei „Alle“ „In allen Konten suchen“), dann „Wieder da“, dann die Liste.
 
-Zustandszeile, genau eine davon:
+Zustandszeile, genau eine davon. Treffen mehrere zu, geht offline vor, dann Gescheitertes, dann Wartendes:
 
 | Lage | Text |
 |---|---|
@@ -185,6 +194,9 @@ Zustandszeile, genau eine davon:
 | erstes Laden | „Erste Mails kommen gerade an“ |
 | offline | Symbol `wifi-off` „Offline, Stand 08:12 · 4 im Postausgang“ (ohne Wartendes nur „Offline, Stand 08:12“) |
 | online, aber Wartendes seit über 10 s | „4 im Postausgang“ |
+| etwas ist gescheitert | Symbol `alert` (15 dp) in `dg`, Text in `dm`: „1 Aktion hat nicht geklappt“ / „2 Aktionen haben nicht geklappt“ |
+
+Offline, bei Wartendem und bei Gescheitertem öffnet Antippen den Postausgang.
 
 Der Trichter klappt eine Chipzeile auf: Ungelesen, Markiert, Mit Anhang, Nicht archiviert, Mit Unterordnern. Mehrere gleichzeitig möglich. „Mit Unterordnern“ fehlt bei „Alle“. Ist ein Filter an, bleibt der Trichter auf `as`/`ai`, auch wenn die Zeile zugeklappt ist.
 
@@ -197,6 +209,7 @@ Ziehen nach unten gleicht ab (`PullToRefreshBox`).
 - Aktiv: Fläche `as` mit 2-dp-Rand `ac`, Name `tx` in 700.
 - Zähler: ungelesene Mails im Posteingang, Grund `tx`, Schrift `sf`, 2-dp-Rand `bg`, ab 100 „99+“. „Alle“ und „Ordner“ haben keinen.
 - Passen die Einträge nicht mit je mindestens 60 dp, rollen „Alle“ und die Konten seitlich. „Ordner“ steht rechts fest. Das aktive Konto rollt ins Bild.
+- „Ordner“ ist mindestens 68 dp breit, damit der Rahmen frei steht. Alle Namen haben dieselbe Größe und werden gekürzt, nicht verkleinert.
 - Bei offenem Ordnerblatt bleibt die Leiste sichtbar und bedienbar, „Ordner“ ist aktiv und zeigt `chevron-down`.
 
 ### 7.3 Mailzeile
@@ -225,7 +238,7 @@ Ziehen nach unten gleicht ab (`PullToRefreshBox`).
 - Archivieren und Löschen: Zeile gleitet hinaus, die Lücke schließt sich in 200 ms. Gelesen/ungelesen: Zeile kommt zurück. Zurückstellen: Zeile kommt zurück und das Zeitblatt öffnet sich.
 - Die Einstellung gilt nur auf diesem Handy. „Zurückstellen“ kennt der Server als Wischaktion nicht.
 - Senkrechtes Rollen hat Vorrang. Die äußeren Randstreifen gehören der Zurück-Geste von Android, das bleibt so.
-- Sonderfälle: Im Archiv ist Archivieren aus (wie „Nichts“). Im Papierkorb heißt Löschen „Endgültig löschen“ und fragt nach. In Entwürfen ist Archivieren aus. Während der Mehrfachauswahl und in Zurückgestellt, Geplant, Nachfassen und Postausgang wird nicht gewischt.
+- Sonderfälle: Im Archiv ist Archivieren aus (wie „Nichts“). Im Papierkorb heißt Löschen „Endgültig löschen“ und fragt nach. In Entwürfen ist Archivieren aus. Zurückstellen ist in Entwürfen, Papierkorb und Spam aus. Während der Mehrfachauswahl und in Zurückgestellt, Geplant, Nachfassen und Postausgang wird nicht gewischt.
 - Eine zusammengefasste Unterhaltung wird als Ganzes bewegt.
 - Für TalkBack und Schalterbedienung beide Aktionen als `customActions` an der Zeile anbieten, dazu Zurückstellen und Markieren.
 
@@ -237,10 +250,12 @@ Rechts ein Haken im Kreis (44 dp, Rand 1,5 dp `bki`, Tippfläche 50 dp). Er **ni
 ### 7.6 Ordnerblatt
 - `ModalBottomSheet`-Aussehen, endet aber über der Kontoleiste und reicht nach oben bis 92 dp. Der Schleier liegt nur über der Liste.
 - Kopf: Kontoquadrat, Name, Adresse, rechts Einstellungen (`settings`).
-- Darunter zweispaltig die Übersichten: Zurückgestellt, Geplant, Nachfassen, Postausgang, je mit Zahl. Sie gelten für alle Konten.
+- Darunter zweispaltig die Übersichten: Zurückgestellt, Geplant, Nachfassen, Postausgang, je mit Zahl. Sie gelten für alle Konten. Die Zahl steht 8 dp hinter dem Namen. Ist das Blatt schmal oder die Schrift groß, stehen die Übersichten untereinander. Im Querformat stehen alle vier in einer Zeile und „Ordner finden“ oben neben dem Kontonamen.
 - Dann der Ordnerbaum. Zeile 48 dp, je Ebene 26 dp Einzug, ab Ebene 5 kein weiterer. Symbol je Ordnerart. Pfeil vor dem Symbol klappt auf, seine Tippfläche ist 48 dp breit und reicht über das Ordnersymbol. Der Name öffnet den Ordner. Zahl = ungelesen, bei Entwürfen alle.
 - Aktiver Ordner: `as`/`ai`, 700, Radius 14, 8 dp Rand.
 - Drei Punkte je Ordner: Als gelesen markieren, Mit Unterordnern als gelesen markieren, Benachrichtigungen aus/an, Leeren (nur Papierkorb und Spam, sonst „Alle Mails löschen“), Ordner verwalten (Browser).
+- „Benachrichtigungen aus“ öffnet ein Blatt mit Dauer (30 Minuten bis morgen früh). Ein stummer Ordner trägt `bell-off` (16 dp, `dm`) in der Zeile und zeigt im Menü „Stumm bis …“.
+- Papierkorb leeren löscht endgültig. Spam leeren legt in den Papierkorb. Beides fragt vorher.
 - Ausgeblendete Ordner: letzte Zeile „5 ausgeblendete Ordner“ zum Aufklappen.
 - Unten fest „Ordner finden“. Beim Tippen steht der Weg als Zweitzeile, Treffer sind mit `mark` hinterlegt.
 - Bei „Alle“: Alle Eingänge, Alle gesendeten, darunter die Konten als Zeilen. Antippen wechselt zu den Ordnern dieses Kontos.
@@ -250,24 +265,31 @@ Rechts ein Haken im Kreis (44 dp, Rand 1,5 dp `bki`, Tippfläche 50 dp). Er **ni
 - Kopfleiste: Zurück, Stern, drei Punkte. Dann Betreff, Absender mit Schild und Aufklapp-Pfeil (zeigt Empfänger und Prüfergebnis), Anhänge, Hinweisblöcke, Text.
 - **Aktionsleiste unten** (92 dp samt Gestenleiste): Knopf Antworten als eine Fläche, 52 dp hoch, Radius 16. Darin trennt eine feine Linie (1 × 28 dp, `onPrimary` mit 35 %) rechts den Pfeil ab, 48 dp breit. Daneben Archivieren, Zurückstellen, Löschen. Bei mehreren Beteiligten steht „Allen antworten“ auf dem Hauptteil. Der Pfeil öffnet ein Blatt mit Antworten, Allen antworten, Weiterleiten.
 - Menü: Verschieben, Als ungelesen markieren, Als Spam melden (im Spam „Kein Spam“), In der Mail suchen, Textgröße, bei dunkler Darstellung „Original zeigen“, „Bilder von example.net immer laden“ (nur wenn Bilder gesperrt sind oder gerade angezeigt wurden und der Server nur vertrauten Absendern erlaubt), Linie, Im Browser öffnen.
+- „Original zeigen“ stellt die Mail auf eine weiße Fläche mit Radius 12 und 12 dp Innenabstand. „In der Mail suchen“ zeigt sie ebenso, damit die Treffer auch im Dunkeln lesbar sind.
+- Gesperrte Bilder: An ihrer Stelle steht der Alternativtext (14 px, `dm`), nie das Zeichen für ein kaputtes Bild. Ohne Alternativtext bleibt die Stelle leer.
+- Hat ein anderes Gerät die offene Mail verschoben oder gelöscht, steht über dem Betreff ein Block in `s2`: „Inzwischen verschoben. Diese Mail liegt jetzt in „Reisen“.“ Die Mail bleibt lesbar.
 - **Unterhaltung:** neueste und alle ungelesenen Mails offen, ältere als Zeile von 68 dp. Unter dem Betreff „4 Mails mit Nora, Lasse und dir“. Ab sechs Mails sind erste und letzte zwei sichtbar, dazwischen „11 weitere Mails zeigen“. Beim Öffnen steht die neueste im Bild. Eigene Mails heißen „Du“. Jede offene Mail hat eigene drei Punkte (nur diese Mail antworten, weiterleiten, löschen, im Browser öffnen).
 - Die Aktionsleiste gilt für die ganze Unterhaltung, die Leiste sagt das: „Unterhaltung mit 4 Mails archiviert“.
 - Zitate sind eingeklappt, Chip „Zitat zeigen“.
 - Anhänge: seitlich rollende Reihe, 56 dp hoch, Typ, Name, Größe. Das Feld mit dem Typ ist immer `s2` mit Schrift `dm`, nie rot. `check` = auf dem Handy, `download` = lädt beim Antippen. Lange drücken: Öffnen, Teilen, Speichern.
 - **Hinweisblock** (`s2`, Radius 12, mindestens 48 dp, Symbol, Text, ein Knopf) für: „3 Bilder nicht geladen“ [Anzeigen], „Newsletter“ [Abbestellen], „Der Absender möchte eine Lesebestätigung“ [Senden]. Höchstens zwei gleichzeitig, der Rest im Menü. Steht ein Warnblock da, bleibt nur der Bilder-Hinweis, Abbestellen und Lesebestätigung rücken ins Menü: Die App soll bei einer verdächtigen Mail nicht zum Antworten einladen.
-- **Warnblock** (`dgs`, Schrift `tx`, Symbol `alert` in `dg`) steht vor allen anderen: „Der Absender ist nicht echt bestätigt. Sei vorsichtig mit Links und Anhängen.“ und „Der Name passt nicht zur Adresse. Sonst schreibt dir diese Person von …“ [Absender ist in Ordnung].
+- **Warnblock** (`dgs`, Schrift `tx`, Symbol `alert` in `dg`) steht vor allen anderen: „Der Absender ist nicht echt bestätigt. Sei vorsichtig mit Links und Anhängen.“ und „Der Name passt nicht zur Adresse. Sonst schreibt dir diese Person von …“ [Absender ist in Ordnung]. Der Schild für die geprüfte Adresse fehlt dann, er sähe neben der Warnung wie eine Entwarnung aus.
 - Einladung: Block in `as`, Datum in `titleLarge`, drei Knöpfe Zusagen, Vielleicht, Absagen. Nach der Antwort bleibt die gewählte Antwort gefüllt. Offline sind die Knöpfe aus, darunter „Geht nur mit Verbindung“.
 
 ### 7.8 Rückgängig-Leiste
 - 16 dp Rand, mindestens 52 dp hoch, 12 dp über der Kontoleiste oder Aktionsleiste. Der Schreiben-Knopf rückt nach oben, zwischen beiden bleiben 12 dp (`Scaffold` macht das von selbst, wenn beide Plätze benutzt werden).
 - Dauer 8 Sekunden, mit TalkBack länger (`calculateRecommendedTimeoutMillis`). Sie bleibt beim Wechsel in die Liste und beim Kontowechsel stehen.
 - Gleiche Aktion mehrmals hintereinander: Sie zählt hoch, Rückgängig nimmt alles zurück. Andere Aktion: neue Leiste.
+- Solange sie zu sehen ist, wirkt auch der Knopf. Das Lade-Angebot des ersten Starts wartet, bis sie weg ist.
 - Bei „Wird gesendet“ läuft sie so lange, wie in den Einstellungen gewählt. Rückgängig öffnet die Mail wieder zum Schreiben.
 
 | Aktion | Text |
 |---|---|
 | Archivieren | Archiviert / 2 Mails archiviert |
 | Löschen | In den Papierkorb gelegt / 2 Mails in den Papierkorb gelegt |
+| Endgültig löschen | Wird endgültig gelöscht / 2 Mails werden endgültig gelöscht (ohne Rückgängig) |
+| Unterhaltung | Unterhaltung mit 9 Mails archiviert, das Verb in der Einzahl: „… wird endgültig gelöscht“ |
+| Abhaken | Abgehakt, steht jetzt beim 17.12. / bei „Heute“ |
 | Verschieben | Verschoben nach „Reisen“ |
 | Spam | Als Spam gemeldet |
 | Zurückstellen | Zurückgestellt bis Fr, 08:00 |
@@ -280,9 +302,9 @@ Normale Zeile mit Symbol links und `external` rechts (18 dp, `dm`). Der Pfeil he
 ### 7.10 Postausgang
 Eigene Seite, Einträge in Reihenfolge der Ausführung, mindestens 68 dp, Trennlinie dazwischen.
 
-- **Gescheitertes** steht oben: `alert`, Titel „Verschieben hat nicht geklappt“, Grund in `dg`, dann was jetzt gilt („… liegt wieder im Posteingang“), dann zwei Knöpfe: Ausweg und „Verstanden“.
+- **Gescheitertes** steht oben: `alert`, Titel „Verschieben hat nicht geklappt“, Grund in `dg`, dann was jetzt gilt („… liegt wieder im Posteingang“), dann zwei Knöpfe: Ausweg und „Verstanden“. Braucht der Ausweg eine Wahl (zum Beispiel einen Ordner), geht der Eintrag erst weg, wenn sie getroffen ist.
 - **Wartet:** Symbol der Aktion, Titel, Betroffene, Kreuz zum Zurücknehmen. Eine Mail lässt sich antippen und weiter bearbeiten.
-- Unten fest „Jetzt versuchen“. Läuft gerade ein Versuch, steht dort „Wird versucht …“ und der Knopf ist aus.
+- Unten fest „Jetzt versuchen“. Läuft gerade ein Versuch, steht dort „Wird versucht …“ und der Knopf ist aus. Antwortet der Server nicht, sagt das die Leiste: „Der Server ist nicht erreichbar. Es geht von selbst weiter, sobald er antwortet.“
 - Zurücknehmen stellt den alten Zustand sofort wieder her.
 
 ### 7.11 Übersichten
@@ -304,7 +326,10 @@ Seitenkopf mit Zurück, Titel, einer Zustandszeile, darunter die Listenfläche.
 Leeres Feld: oben „Gemerkt“ (Name, Suchtext, Zahl der ungelesenen Treffer), darunter „Zuletzt gesucht“ (höchstens 8, nur auf diesem Handy). Treffer erscheinen beim Tippen ab zwei Zeichen, 150 ms verzögert. Kopf der Treffer: „38 Treffer auf dem Handy“ und „Merken“. Letzte Zeile: „Auf dem Server weitersuchen“, nur wenn noch nicht alles gespeichert ist.
 
 ### 7.14 Einstellungen
-- Bis drei Möglichkeiten: umschaltbare Leiste oder Auswahlpunkte direkt auf der Seite. Mehr: Zeile mit Wert rechts, Antippen öffnet einen Dialog mit Auswahlpunkten und „Fertig“. Ausnahme sind die Wischgesten, dort stehen alle fünf mit Vorschau.
+- Hat eine Auswahl einen eigenen Abschnittstitel, steht sie direkt auf der Seite:
+  - **Leiste** bei zwei bis vier kurzen Möglichkeiten (Farbschema, Textgröße, Senden zurücknehmen). Grund `s2`, Felder gleich breit, mindestens 48 dp hoch, gewählt `ac`/`oa`. Kein Wort wird getrennt.
+  - **Auswahlpunkte** untereinander bei längeren Namen (App-Sperre), ab fünf Möglichkeiten (Wischgesten, dort mit Vorschau) und statt jeder Leiste ab 130 % Schriftgröße.
+- Ist sie eine Zeile unter mehreren, steht der Wert rechts, ab 130 % Schriftgröße darunter. Antippen öffnet einen Dialog mit Auswahlpunkten und „Fertig“. Dort ist auch Platz für einen erklärenden Satz und die vollen Namen.
 - Änderungen wirken sofort, es gibt kein „Speichern“.
 - Was der Server für alle Geräte führt, trägt die Zweitzeile „Gilt auch am Desktop“.
 
@@ -333,23 +358,25 @@ Serveradresse, dann „Mit SSO anmelden“ (Hauptknopf), „oder“, Benutzernam
 
 ### 7.18 Knöpfe, Chips, Schalter
 - Je Seite ein gefüllter Hauptknopf (`ac`). Zweitknopf `as`/`ai`, dritter als reiner Text in `ai`. Höhe 48, über die volle Breite 52 bis 56 dp.
-- Gefahr: Text in `dg`. Ein gefüllter roter Knopf nur in Dialogen, die endgültig löschen.
+- Gefahr: Text in `dg`. Ein gefüllter roter Knopf (`dg`/`od`, 48 dp) steht nur in Dialogen, in denen etwas ausschließlich oder teilweise endgültig gelöscht wird. „Löschen“ in den Papierkorb bleibt Text.
 - Chips 40 dp hoch, Tippfläche 48. Aus `s2`/`tx`, an `ac`/`oa`.
 - Schalter 52 × 32 dp, die ganze Zeile ist antippbar.
-- **Dialoge** nur für Fragen, die nicht rückgängig zu machen sind, oder für eine Auswahl. Der Knopf nennt die Folge: „Endgültig löschen“, nicht „OK“.
+- **Dialoge** nur für Fragen, die nicht rückgängig zu machen sind, oder für eine Auswahl. Der Knopf nennt die Folge: „Endgültig löschen“, nicht „OK“. Sie sind mindestens 336 dp breit, damit beide Knöpfe nebeneinander stehen.
 
 ### 7.19 Mehrfachauswahl und Listenmenü
-- Kopf wird `as` bis unter die Statusleiste: Kreuz, „3 ausgewählt“, „Alle 9“ (alles im Ordner, auch nicht Geladenes), drei Punkte. Gewählte Zeilen auf `as`, der Personenkreis wird zum Haken auf `ac`.
-- Unten ersetzt eine Leiste mit fünf Aktionen die Kontoleiste (gleiche Höhe): Archivieren, Später, Verschieben, Gelesen (oder Ungelesen, wenn alle gelesen sind), Löschen. Unter den drei Punkten: Markieren, Als Spam melden.
+- Kopf wird `as` bis unter die Statusleiste: Kreuz, „3 ausgewählt“, „Alle 9“ (alles im Ordner, auch nicht Geladenes), drei Punkte. Gewählte Zeilen auf `as`, der Personenkreis wird zum Haken auf `ac`. Das Blau reicht hinter Suchfeld und Chips bis an die obere Kante der Liste. Der Kopf wächst mit der Schriftgröße nur bis zum 1,3-Fachen.
+- Unten ersetzt eine Leiste mit fünf Aktionen die Kontoleiste (gleiche Höhe): Archivieren, Später, Verschieben, Gelesen (oder Ungelesen, wenn alle gelesen sind), Löschen. Unter den drei Punkten: Markieren, Als Spam melden. In Archiv und Spam steht statt Archivieren „Posteingang“ bzw. „Kein Spam“. Die Knöpfe sind so breit wie ihr Text (mindestens 56 dp), der Rest verteilt sich dazwischen. Alle Beschriftungen haben dieselbe Größe, 13 bis 16 sp, je nach Platz.
 - Der Schreiben-Knopf ist währenddessen weg. Nach einer Aktion endet die Auswahl.
-- Ab 500 Mails fragt die App vorher nach („812 Mails archivieren?“). Der Server erledigt es als Aufgabe, der Fortschritt steht im Postausgang.
+- Ab 500 Mails fragt die App vorher nach („812 Mails archivieren?“). Der Server erledigt es als Aufgabe, der Fortschritt steht im Postausgang. Die Auswahl zählt Zeilen, die Rückfrage Mails. Sind es mehr Mails als Zeilen, steht dabei „Unterhaltungen zählen mit allen ihren Mails.“
 - Drei Punkte der Mailliste: Mails auswählen, Alles als gelesen, Ordner stummschalten (oder wieder melden), Jetzt abgleichen. In Papierkorb und Spam zusätzlich Leeren.
 
 ### 7.20 Zeitblatt
 Ein Blatt für Zurückstellen, Zeit ändern und Später senden: Titel, ein Satz, Zeilen mit Symbol, Name und Zeitpunkt rechts, Linie, „Datum und Uhrzeit wählen“ (Material-Auswahl für Tag, dann Uhrzeit).
 
 - Zurückstellen: Heute später (in 3 Stunden, nur bis 19 Uhr), Morgen früh 08:00, Am Wochenende (Sa 08:00), Nächste Woche (Mo 08:00).
-- Später senden: Heute später, Morgen früh 08:00, Morgen Nachmittag 13:00, Montag früh 08:00. Fällt eine Zeit mit einer anderen zusammen, entfällt die zweite. Offline geplant: Satz „Der Server übernimmt, sobald er wieder da ist. Bis dahin steht sie im Postausgang.“
+- Später senden: Heute später, Morgen früh 08:00, Morgen Nachmittag 13:00, Montag früh 08:00. Offline geplant: Satz „Der Server übernimmt, sobald er wieder da ist. Bis dahin steht sie im Postausgang.“
+- In beiden gilt: Fällt eine Zeit mit einer anderen zusammen, entfällt die zweite.
+- Zeit ändern: Der Betreff ist der Titel, darunter „Kommt bisher morgen um 08:00 Uhr zurück.“
 
 ## 8. Wortwahl
 
@@ -425,7 +452,7 @@ Mitte oben, `titleLarge` und ein Satz. Die Dolde nur im Posteingang, sonst das S
 
 - Text mindestens 4,5:1, Symbole und Rahmen mindestens 3:1, in hell und dunkel. Die Tabellenwerte in Abschnitt 2 erfüllen das. Neue Paare prüfen.
 - Farbe ist nie das einzige Zeichen: Wischen hat Symbol, Text und Seite. Ungelesen hat Punkt und fette Schrift. Konten haben Buchstaben und Namen.
-- Schriftgröße von Android bis 200 %: Zeilen wachsen in der Höhe, nichts wird abgeschnitten. Ab 130 % rutscht in der Mailzeile die Zeit unter den Absender, im Kopf einer offenen Mail unter die Empfänger, in der Kontoleiste wächst nur der Name bis 16 sp. Leisten mit drei oder mehr Möglichkeiten stapeln sich dann.
+- Schriftgröße von Android bis 200 %: Zeilen wachsen in der Höhe, nichts wird abgeschnitten. Ab 130 % rutscht in der Mailzeile die Zeit unter den Absender, im Kopf einer offenen Mail unter die Empfänger, in der Kontoleiste wächst nur der Name bis 16 sp. Aus Auswahlleisten werden dann Auswahlpunkte (7.14).
 - TalkBack liest eine Mailzeile als eins: „Ungelesen. Nora Stein. Silvester: wer bringt was mit? 4 Mails. Heute 09:38. Mit Anhang.“ Aktionen stehen im Aktionsmenü. Der Haken bei „Wieder da“ ist ein eigenes Element: „Abhaken: (Betreff)“.
 - Alle reinen Symbolknöpfe haben einen Namen, Konten „Privat, 4 ungelesen, ausgewählt“. Tagesüberschriften sind als Überschrift markiert. Die Rückgängig-Leiste wird angesagt.
 - Alles, was über lange Drücken oder Wischen geht, gibt es auch als Knopf oder Menüpunkt.
