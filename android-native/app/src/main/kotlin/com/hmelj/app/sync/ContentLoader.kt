@@ -78,6 +78,7 @@ class ContentLoader(
     private val wantsAll: () -> Boolean,
     private val freeBytes: () -> Long = files::freeBytes,
     private val now: () -> Long = System::currentTimeMillis,
+    private val pauses: LoginPauses = LoginPauses(now),
 ) {
     private class Wanted(
         val id: Long, val accountId: String, val folder: String, val uid: String, val uidv: String?, val confirmed: Boolean, val messageId: String?, val date: Long,
@@ -185,6 +186,7 @@ class ContentLoader(
             val empty = HashMap<String, Int>()
             while (true) {
                 if (freeBytes() < MIN_FREE_BYTES) return pass.note(LoadOutcome.FULL)
+                db.accounts().all().filter { pauses.of(it.id) != null }.forEach { pass.pause(it.id) }
                 val next = db.accounts().all().filter { it.id !in pass.paused }.flatMap { account -> missing(account.id, tier, since(db.offlineSince(account, now()))) }
                     .sortedByDescending { it.second }.take(CHUNK).map { it.first }
                 if (next.isEmpty()) break
@@ -248,6 +250,7 @@ class ContentLoader(
     private suspend fun ask(group: List<Wanted>, whole: Boolean): Pair<LoadOutcome, BodiesAnswer?> {
         val client = client() ?: return LoadOutcome.SIGNED_OUT to null
         val first = group.first()
+        if (pauses.of(first.accountId) != null) return LoadOutcome.OFFLINE to null
         val kind = db.accounts().byId(first.accountId)?.kind ?: return LoadOutcome.DONE to null
         val request = BodiesRequest(group.map { uidForServer(it.uid, kind) }, whole = whole, uidv = first.uidv)
         val path = "api/messages/${encodePath(first.folder)}/bodies?account=${encodePath(first.accountId)}"
@@ -256,7 +259,7 @@ class ContentLoader(
             ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT to null
             is ServerResult.Rejected if result.status == RENUMBERED -> LoadOutcome.STALE to null
             // Keine andere Ablehnung sagt etwas über eine einzelne Mail.
-            is ServerResult.Failure -> LoadOutcome.OFFLINE to null
+            is ServerResult.Failure -> LoadOutcome.OFFLINE.also { pauses.note(first.accountId, result) } to null
         }
     }
 
@@ -264,7 +267,10 @@ class ContentLoader(
         val (outcome, answer) = ask(group, whole)
         if (answer == null) {
             if (outcome == LoadOutcome.STALE) db.mails().postponeBodies(group.map { it.id }, now() + STALE_PAUSE_MS)
-            return outcome
+            // Kommt keine einzige an, sieht das aus wie ein Ausfall. Liefert das Konto sonst, liegt es an diesen Mails.
+            if (outcome != LoadOutcome.OFFLINE || pauses.of(group.first().accountId) != null || !works(group.first().accountId)) return outcome
+            db.mails().bodiesLater(group.map { it.id }, now())
+            return LoadOutcome.DONE
         }
         val places = group.withIndex().associate { (i, mail) -> mail.uid to i }
         val strange = ArrayList<Long>()
@@ -283,12 +289,15 @@ class ContentLoader(
                 else -> place < lastGood || (lastGood < 0 && works(group.first().accountId))
             }
         }
+        // Andere kamen an: Der Mailserver ist da.
+        val later = if (answer.messages.isNotEmpty() || sure.isNotEmpty()) failed - sure.toSet() else emptyList()
+        if (later.isNotEmpty()) db.mails().bodiesLater(later.map { group[it].id }, now())
         val gone = answer.gone.mapNotNull { places[it.content] }
         (sure + gone).ifEmpty { null }?.let { list -> db.mails().bodiesFailed(list.map { group[it].id }, now()) }
         if (strange.isNotEmpty()) db.mails().postponeBodies(strange, now() + STALE_PAUSE_MS)
         return when {
             strange.isNotEmpty() -> LoadOutcome.STALE
-            failed.size > sure.size && answer.messages.isEmpty() -> LoadOutcome.OFFLINE
+            failed.size > sure.size + later.size && answer.messages.isEmpty() -> LoadOutcome.OFFLINE
             else -> LoadOutcome.DONE
         }
     }
@@ -340,6 +349,7 @@ class ContentLoader(
     private suspend fun loadFiles(pass: Pass) {
         val since = now() - ATTACHMENT_AGE_MS
         for (account in db.accounts().all()) {
+            if (pauses.of(account.id) != null) pass.pause(account.id)
             while (account.id !in pass.paused) {
                 val next = wantedFiles("m.accountId = ${quoted(account.id)} AND t.retryAt <= ${now()} AND (t.inline = 1 OR m.date >= $since)", FILE_CHUNK)
                 if (next.isEmpty()) break
@@ -393,6 +403,7 @@ class ContentLoader(
 
     private suspend fun download(file: WantedFile): LoadOutcome {
         val client = client() ?: return LoadOutcome.SIGNED_OUT
+        if (pauses.of(file.accountId) != null) return LoadOutcome.OFFLINE
         val part = files.partial(file.mailId, file.position)
         val message = "api/message/${encodePath(file.folder)}/${encodePath(file.uid)}"
         val size = db.mails().attachment(file.mailId, file.position)?.size?.coerceAtLeast(1) ?: 1
@@ -421,7 +432,7 @@ class ContentLoader(
             // Ein volles Handy sieht beim Schreiben aus wie eine abgebrochene Verbindung.
             ServerResult.Offline -> if (freeBytes() < SPARE_BYTES) LoadOutcome.FULL else LoadOutcome.OFFLINE
             is ServerResult.Rejected -> when {
-                result.code == TRY_AGAIN -> LoadOutcome.OFFLINE
+                pauses.note(file.accountId, result) || result.code == TRY_AGAIN -> LoadOutcome.OFFLINE
                 result.status == RENUMBERED -> LoadOutcome.STALE
                 else -> LoadOutcome.FAILED
             }

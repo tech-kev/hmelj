@@ -274,6 +274,27 @@ class OutboxTest {
     }
 
     @Test
+    fun `Lehnt der Mailserver die Anmeldung ab, bleibt alles im Ausgang und niemand fragt vor der Zeit`() = runBlocking {
+        start()
+        actions.perform(Doing.ARCHIVE, listOf(mail("m1")))
+        actions.perform(Doing.STAR, listOf(mail("m2")))
+        val expected = shown()
+        server.loginRejected["K"] = 900
+        assertEquals(Drained.LATER, sender.drain().state)
+        val asked = server.requests.size
+        clock += 800_000
+        assertEquals(Drained.LATER, sender.drain().state)
+        assertEquals(asked, server.requests.size)
+        assertEquals(expected, shown())
+        server.loginRejected.clear()
+        clock += 200_000
+        assertEquals(Drained.EMPTY, sender.drain().state)
+        sync.syncAccount("K")
+        assertEquals(expected, shown())
+        assertSame()
+    }
+
+    @Test
     fun `Am Desktop verschoben oder gelöscht, während die Aktion wartet`() = runBlocking {
         start()
         actions.perform(Doing.ARCHIVE, listOf(mail("m1"), mail("m2"), mail("m3")))

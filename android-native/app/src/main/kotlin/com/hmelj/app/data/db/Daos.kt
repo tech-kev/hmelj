@@ -261,6 +261,16 @@ interface MailDao {
     )
     suspend fun bodiesFailed(ids: List<Long>, now: Long)
 
+    /**
+     * Gerade nicht zu bekommen, obwohl der Mailserver da ist. Dreimal nach einer Minute, dreimal nach zehn, dann
+     * täglich: Eine Mail, die nie ankommt, hält so die übrigen nicht auf.
+     */
+    @Query(
+        "UPDATE mail SET bodyState = 2, bodyAttempts = bodyAttempts + 1, " +
+            "bodyRetryAt = :now + CASE WHEN bodyAttempts < 3 THEN 60000 WHEN bodyAttempts < 6 THEN 600000 ELSE 86400000 END WHERE id IN (:ids) AND bodyState != 1",
+    )
+    suspend fun bodiesLater(ids: List<Long>, now: Long)
+
     /** Erst nach dem nächsten Abgleich wieder, ohne es als Versuch zu zählen. */
     @Query("UPDATE mail SET bodyState = 2, bodyRetryAt = :until WHERE id IN (:ids) AND bodyState != 1")
     suspend fun postponeBodies(ids: List<Long>, until: Long)

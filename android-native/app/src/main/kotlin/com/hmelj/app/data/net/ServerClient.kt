@@ -35,11 +35,15 @@ sealed interface ServerResult<out T> {
 
     /** Der Server hat abgelehnt. Nur auf [code] („resync“, „account-gone“) darf etwas folgen,
      *  das Daten verändert: Eine 404 ohne ihn kann auch von einem Proxy kommen. */
-    data class Rejected(val status: Int, val code: String?, val reason: String?) : Failure
+    data class Rejected(
+        val status: Int, val code: String?, val reason: String?,
+        /** Sekunden, nach denen ein neuer Versuch erlaubt ist. */
+        val retryAfter: Long? = null,
+    ) : Failure
 }
 
 @Serializable
-private data class ErrorBody(val code: String? = null, val reason: String? = null)
+private data class ErrorBody(val code: String? = null, val reason: String? = null, val retryAfter: Long? = null)
 
 val ServerJson = Json {
     ignoreUnknownKeys = true
@@ -119,7 +123,7 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
                     else -> {
                         val error = decode(response, ErrorBody.serializer())
                         if (response.code >= 500 && error.code == null) ServerResult.Offline
-                        else ServerResult.Rejected(response.code, error.code, error.reason)
+                        else ServerResult.Rejected(response.code, error.code, error.reason, error.retryAfter)
                     }
                 }
             }

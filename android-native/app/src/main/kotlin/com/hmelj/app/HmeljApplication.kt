@@ -39,6 +39,7 @@ import com.hmelj.app.sync.ContentLoader
 import com.hmelj.app.sync.Downloads
 import com.hmelj.app.sync.LiveConnection
 import com.hmelj.app.sync.LiveReason
+import com.hmelj.app.sync.LoginPauses
 import com.hmelj.app.sync.MailSync
 import com.hmelj.app.sync.Outbox
 import com.hmelj.app.sync.OutboxSender
@@ -74,11 +75,12 @@ class HmeljApplication : Application() {
     val remoteImages by lazy { RemoteImages(cacheDir) }
     val link by lazy { ServerLink(sessions) }
     private val gate = AccountGate()
+    val loginPauses = LoginPauses()
     val sync by lazy { MailSync(database, link::client, gate, onSynced = { if (sessions.session.value != null) push.notifier.removeDone() }) }
     val content by lazy {
-        ContentLoader(database, mails, files, link::client, unmetered = ::isUnmetered, wantsAll = { prefs.download.value == DownloadChoice.ON })
+        ContentLoader(database, mails, files, link::client, unmetered = ::isUnmetered, wantsAll = { prefs.download.value == DownloadChoice.ON }, pauses = loginPauses)
     }
-    val sender by lazy { OutboxSender(database, link::client, gate, sync::syncAccount, sync::loadRemindersHeld) }
+    val sender by lazy { OutboxSender(database, link::client, gate, sync::syncAccount, sync::loadRemindersHeld, pauses = loginPauses) }
     val outbox by lazy { Outbox(database, sender, scope, push.awake, { sync.syncAccount(it) }) { OutboxWorker.schedule(this) } }
     val actions by lazy { MailActions(database, jobOf = { sender.jobs[it] }) { outbox.queued() } }
     val offline by lazy { OfflineStatusReader(database, files) }

@@ -57,6 +57,14 @@ class FakeServer : Dispatcher() {
     /** Konten, deren Anbieter gerade nichts hergibt, etwa nach geändertem Passwort. */
     val accountsDown = HashSet<String>()
 
+    /** Konten, deren Mailserver die Anmeldung ablehnt, und nach wie vielen Sekunden wieder gefragt werden darf. */
+    val loginRejected = HashMap<String, Int>()
+
+    /** Mails, die der Mailserver nie rechtzeitig liefert. Ist es die einzige gefragte, antwortet hmelj mit 503. */
+    val slow = HashSet<Pair<String, Int>>()
+
+    private fun refusedLogin(account: String?) = loginRejected[account]?.let { json(ServerJson.parseToJsonElement("""{"error":"x","code":"login-rejected","retryAfter":$it}"""), 503) }
+
     /** Ab 1.19: nennt zu jeder nicht gelesenen Mail den Grund und prüft `uidv` auch bei Anhängen. */
     var modern = false
 
@@ -181,13 +189,14 @@ class FakeServer : Dispatcher() {
         return mails.values.filter { it.messageId == messageId && it.folder != "Trash" }.singleOrNull()?.let { Spot(it.folder, it.uid) }
     }
 
-    private fun actions(body: JsonObject): MockResponse {
+    private fun actions(body: JsonObject, account: String?): MockResponse {
         val id = body["id"]!!.jsonPrimitive.content
         val kind = body["kind"]!!.jsonPrimitive.content
         val list = body["mails"]?.jsonArray?.map { it.jsonObject }.orEmpty()
         val print = (body - "mails" - "at").toString() + list.map { it["messageId"] ?: it["snoozeId"] ?: it["returnedId"] }
         val known = ledger[id]
         if (known != null) return if (known.print != print) json(ServerJson.parseToJsonElement("""{"error":"x","code":"action-conflict"}"""), 409) else answerOf(id, kind, known.entries, false)
+        refusedLogin(account)?.let { return it }
         refuse?.let { (status, code) -> return json(buildJsonObject { put("error", "x"); put("code", code) }, status) }
         if (kind == "undo") {
             val of = body["of"]!!.jsonPrimitive.content
@@ -362,7 +371,7 @@ class FakeServer : Dispatcher() {
         return when (path) {
             "/api/changes" -> changes(request.url.queryParameter("since"), limit)
             "/api/changes/rows" -> rows(ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject)
-            "/api/actions" -> actions(ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject)
+            "/api/actions" -> actions(ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject, request.url.queryParameter("account"))
             else -> if (request.method == "GET" && request.url.pathSegments.size == 3 && request.url.pathSegments[1] == "messages") returnedOf(request.url.pathSegments[2]) else content(request)
         }
     }
@@ -374,6 +383,7 @@ class FakeServer : Dispatcher() {
             val wantedUidv = request.url.queryParameter("uidv")
             if (modern && wantedUidv != null && wantedUidv != "${folders[parts[2]]?.uidv}") return json(ServerJson.parseToJsonElement("""{"error":"x","code":"renumbered"}"""), 409)
             if (request.url.queryParameter("account") in accountsDown) return json(ServerJson.parseToJsonElement("""{"error":"x"}"""), 500)
+            refusedLogin(request.url.queryParameter("account"))?.let { return it }
             files += parts.drop(2)
             return MockResponse.Builder().body("Inhalt von ${parts.last()}").build()
         }
@@ -385,8 +395,10 @@ class FakeServer : Dispatcher() {
         if (uidv != null && uidv != "${folders[parts[2]]?.uidv}") return json(ServerJson.parseToJsonElement("""{"error":"renumbered"}"""), 409)
         val down = mailServerDown || request.url.queryParameter("account") in accountsDown
         bodies += wanted.map { parts[2] to it }
+        refusedLogin(request.url.queryParameter("account"))?.let { return it }
+        if (wanted.all { (parts[2] to it) in slow }) return json(ServerJson.parseToJsonElement("""{"error":"x","code":"try-again"}"""), 503)
         val (known, gone) = wanted.partition { (parts[2] to it) in mails }
-        val (failed, here) = known.partition { down || (parts[2] to it) in unreadable }
+        val (failed, here) = known.partition { down || (parts[2] to it) in unreadable || (parts[2] to it) in slow }
         return json(buildJsonObject {
             put("messages", JsonArray(here.map { uid ->
                 buildJsonObject {
@@ -399,7 +411,7 @@ class FakeServer : Dispatcher() {
             }))
             put("gone", JsonArray(gone.map(::JsonPrimitive)))
             put("failed", JsonArray(failed.map(::JsonPrimitive)))
-            if (modern) put("reasons", JsonObject(failed.associate { "$it" to JsonPrimitive(if (down) "later" else "unreadable") }))
+            if (modern) put("reasons", JsonObject(failed.associate { "$it" to JsonPrimitive(if (down || (parts[2] to it) in slow) "later" else "unreadable") }))
         })
     }
 

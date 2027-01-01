@@ -52,6 +52,7 @@ class OutboxSender(
     private val sync: suspend (accountId: String) -> SyncOutcome,
     private val loadReminders: suspend (accountId: String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
+    private val pauses: LoginPauses = LoginPauses(now),
 ) {
     private enum class Step { DONE, LATER, OFFLINE, SIGNED_OUT }
 
@@ -73,7 +74,7 @@ class OutboxSender(
 
     private suspend fun drain(accountId: String): Pair<Drained, Boolean> {
         var touched = false
-        while (true) {
+        while (pauses.of(accountId) == null) {
             val action = db.outbox().nextReady(now(), accountId) ?: break
             when (if (action.kind == ActionKind.JOB || action.kind == ActionKind.JOB_UNDO) job(action) else gate.hold(accountId) { send(action) }) {
                 Step.DONE -> touched = true
@@ -164,6 +165,7 @@ class OutboxSender(
             ServerResult.Offline -> Step.OFFLINE.also { outbox.postpone(action.id, null, 0) }
             ServerResult.SignedOut -> Step.SIGNED_OUT.also { outbox.postpone(action.id, null, 0) }
             is ServerResult.Rejected -> when {
+                pauses.note(action.accountId, result) -> Step.LATER.also { outbox.postpone(action.id, result.code, pauses.of(action.accountId) ?: 0) }
                 // Der Mailserver ist gerade nicht da, oder hmelj ist dafür zu alt. Beides geht vorbei.
                 result.status >= 500 || result.status == 429 || (result.status == 404 && result.code == null) ->
                     Step.LATER.also { outbox.postpone(action.id, result.code, now() + pause(action.attempts)) }

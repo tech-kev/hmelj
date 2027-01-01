@@ -191,6 +191,49 @@ class ContentLoaderTest {
     }
 
     @Test
+    fun `Eine Mail, die immer später kommen soll, hält das Konto nicht auf`() = runBlocking {
+        server.modern = true
+        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":12}]""")
+        server.slow += "INBOX" to 2
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(6, status().stored)
+        assertNotNull("Auch die Anhänge laden", db.mails().attachment(idOf("a1"), 0)!!.storedPath)
+        // Ab jetzt ist sie die einzige gefragte, und der Server antwortet mit 503.
+        val asked = ArrayList<Int>()
+        repeat(9) {
+            clock += 2.minutes.inWholeMilliseconds
+            server.bodies.clear()
+            assertEquals(LoadOutcome.DONE, loader().loadAll())
+            asked += server.requests.takeLast(3).count { "INBOX/bodies" in it }.coerceAtMost(1)
+        }
+        assertTrue("Die Pausen werden lang: $asked", asked.take(2).all { it == 1 } && db.mails().byId(idOf("in2"))!!.let { it.bodyAttempts in 3..6 && it.bodyRetryAt > clock })
+        server.slow.clear()
+        clock += 1.days.inWholeMilliseconds
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(7, status().stored)
+    }
+
+    @Test
+    fun `Lehnt der Mailserver die Anmeldung ab, ruht nur dieses Konto bis zur genannten Zeit`() = runBlocking {
+        db.accounts().upsert(listOf(AccountEntity("L", "L", "l@post.example", 0, 1, AccountKind.IMAP)))
+        server.accounts = listOf("K", "L")
+        assertEquals(SyncOutcome.DONE, AccountSync(db, { client }, now = { NOW }).sync("L"))
+        suspend fun stored(account: String) = db.useWriterConnection { it.usePrepared("SELECT COUNT(*) FROM mail WHERE bodyState = 1 AND accountId = '$account'") { row -> row.step(); row.getLong(0) } }
+        server.loginRejected["L"] = 900
+        val loader = loader()
+        assertEquals(LoadOutcome.OFFLINE, loader.loadAll())
+        assertEquals(7L to 0L, stored("K") to stored("L"))
+        val before = server.requests.size
+        clock += 14.minutes.inWholeMilliseconds
+        assertEquals(LoadOutcome.OFFLINE, loader.loadAll())
+        assertEquals("Vorher wird nicht gefragt", before, server.requests.size)
+        server.loginRejected.clear()
+        clock += 2.minutes.inWholeMilliseconds
+        assertEquals(LoadOutcome.DONE, loader.loadAll())
+        assertEquals(7L, stored("L"))
+    }
+
+    @Test
     fun `Passt die Nummerierung eines Anhangs nicht mehr, kommt erst der Abgleich`() = runBlocking {
         server.modern = true
         attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":12}]""")
