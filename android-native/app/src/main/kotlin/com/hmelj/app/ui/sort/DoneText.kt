@@ -23,7 +23,8 @@ fun doneText(receipts: List<Receipt>, today: LocalDate = LocalDate.now(), zone: 
         Doing.ARCHIVE -> text("Archiviert", "archiviert")
         Doing.UNARCHIVE -> text("Zurück in den Posteingang gelegt", "zurück in den Posteingang gelegt")
         Doing.DELETE -> text("In den Papierkorb gelegt", "in den Papierkorb gelegt")
-        Doing.DELETE_FOR_GOOD -> text("Endgültig gelöscht", "endgültig gelöscht")
+        // Ohne Netz liegt es noch im Postausgang und lässt sich dort abbrechen.
+        Doing.DELETE_FOR_GOOD -> text("Wird endgültig gelöscht", "werden endgültig gelöscht")
         Doing.MOVE -> text("Verschoben", "verschoben") + last.folderName?.let { " nach „$it“" }.orEmpty()
         Doing.SPAM -> text("Als Spam gemeldet", "als Spam gemeldet")
         Doing.NOT_SPAM -> text("Kein Spam, liegt im Posteingang", "sind kein Spam und liegen im Posteingang")

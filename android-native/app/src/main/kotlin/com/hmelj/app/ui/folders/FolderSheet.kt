@@ -179,6 +179,7 @@ fun FolderSheet(
                     selected = node.folder.id == state.folder?.id,
                     onOpen = { onOpenFolder(node.folder) },
                     onToggle = { closed = if (node.open) closed + node.folder.path else closed - node.folder.path },
+                    muted = mutedUntil(app, node.folder) != null,
                     menu = { folderMenu(app, node.folder, state.folders) },
                 )
             }
@@ -221,7 +222,7 @@ private fun SheetIcon(icon: Int) =
     Icon(painterResource(icon), contentDescription = null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, menu: @Composable () -> List<MenuEntry?>) {
+private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, muted: Boolean, menu: @Composable () -> List<MenuEntry?>) {
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val ink = if (selected) colors.onPrimaryContainer else colors.onSurface
@@ -260,6 +261,7 @@ private fun FolderLine(node: FolderNode, selected: Boolean, onOpen: () -> Unit, 
                 node.folder.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Bold else null,
                 color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+            if (muted) Icon(painterResource(R.drawable.ic_bell_off), "Stumm", Modifier.size(16.dp), tint = dim)
             // Bei Entwürfen zählt, wie viele es sind.
             val count = if (node.folder.role == FolderRole.DRAFTS) node.folder.total else node.folder.unread
             if (count > 0) Text(number(count), style = MaterialTheme.typography.labelMedium.tabular(), color = dim)

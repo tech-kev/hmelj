@@ -4,6 +4,8 @@ import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Der Zugang des Abgleichs zum Server der geltenden Sitzung, und was er zuletzt über ihn weiß. */
@@ -37,6 +39,9 @@ class ServerLink(private val sessions: SessionStore) {
         offline.value = null
     }
 
+    /** Fragt jetzt nach, ob der Server antwortet. */
+    suspend fun ask(): Boolean = withTimeoutOrNull(ASK_MS) { client()?.get("api/accounts", JsonElement.serializer()) != ServerResult.Offline } ?: false
+
     fun setReachable(reachable: Boolean) {
         if (reachable) offline.value = null else offline.compareAndSet(null, System.currentTimeMillis())
     }
@@ -49,5 +54,10 @@ class ServerLink(private val sessions: SessionStore) {
             sessions.update { it.copy(expired = true) }
             reset()
         }
+    }
+
+    private companion object {
+        /** Länger wartet niemand auf die Antwort zu einem Knopf. */
+        const val ASK_MS = 8_000L
     }
 }

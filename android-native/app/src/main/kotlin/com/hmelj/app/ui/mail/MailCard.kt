@@ -186,7 +186,8 @@ fun OpenMail(
                             senderName(row, page.people), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        if (verdict.genuine) Icon(painterResource(R.drawable.ic_shield), "Absender geprüft", Modifier.size(16.dp), tint = HmeljTheme.colors.ok)
+                        // Der Schild sagt nur, dass die Adresse stimmt. Neben der Warnung sähe es aus wie eine Entwarnung.
+                        if (verdict.genuine && !suspicious) Icon(painterResource(R.drawable.ic_shield), "Absender geprüft", Modifier.size(16.dp), tint = HmeljTheme.colors.ok)
                         if (known.priority == "high") Icon(painterResource(R.drawable.ic_arrow_up), "Hohe Priorität", Modifier.size(16.dp), tint = colors.onSurface)
                         if (known.priority == "low") Icon(painterResource(R.drawable.ic_arrow_down), "Niedrige Priorität", Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                     }

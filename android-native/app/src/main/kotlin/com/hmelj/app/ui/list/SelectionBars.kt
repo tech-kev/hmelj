@@ -48,6 +48,7 @@ import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.mail.HmeljMenu
 import com.hmelj.app.ui.mail.MenuEntry
 import com.hmelj.app.ui.settings.number
+import com.hmelj.app.ui.theme.limited
 import com.hmelj.app.ui.theme.tabular
 
 /** Ein Knopf der Leiste unten: Symbol, Beschriftung, was er tut. */
@@ -66,11 +67,12 @@ fun SelectionHeader(selection: Selection, menu: List<MenuEntry>, onAll: () -> Un
         IconAction(R.drawable.ic_close, "Auswahl beenden", onEnd, tint = colors.onPrimaryContainer)
         Text(
             if (selection.rows.isEmpty()) "Mails auswählen" else "${number(selection.rows.size)} ausgewählt", Modifier.weight(1f).padding(start = 6.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.titleLarge.tabular(), color = colors.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            // Größer passte „ausgewählt“ neben den Knöpfen nicht mehr in eine Zeile.
+            style = MaterialTheme.typography.titleLarge.limited(HEADER_MOST).tabular(), color = colors.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         val all = selection.all
         if (all != null && all.size > selection.rows.size) {
-            TextButton(onClick = onAll) { Text("Alle ${number(all.size)}", style = MaterialTheme.typography.labelLarge.tabular(), color = colors.onPrimaryContainer) }
+            TextButton(onClick = onAll) { Text("Alle ${number(all.size)}", style = MaterialTheme.typography.labelLarge.limited(HEADER_MOST).tabular(), color = colors.onPrimaryContainer) }
         }
         Box {
             IconAction(R.drawable.ic_more, "Mehr", { open = true }, iconModifier = Modifier.rotate(90f), tint = colors.onPrimaryContainer)
@@ -125,5 +127,7 @@ private fun BarButton(action: BarAction, enabled: Boolean, size: TextUnit, modif
 /** Sichtbare Größe der Beschriftungen, mindestens und höchstens. */
 private const val LABEL = 13f
 private const val LABEL_MOST = 16f
+/** So weit wächst der Kopf mit der Schriftgröße mit. */
+private const val HEADER_MOST = 1.3f
 private val BUTTON_MIN = 56.dp
 private val BUTTON_PADDING = 4.dp

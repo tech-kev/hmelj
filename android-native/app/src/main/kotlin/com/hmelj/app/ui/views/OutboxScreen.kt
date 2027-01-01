@@ -24,8 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -98,9 +100,17 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
             MessageBar(app.messages, Modifier.align(Alignment.BottomCenter))
         }
         if (waiting.isNotEmpty()) {
-            val running = waiting.any { it.running }
+            var trying by remember { mutableStateOf(false) }
+            val running = trying || waiting.any { it.running }
             Box(Modifier.background(colors.surfaceContainerLow).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                ActionButton(if (running) "Wird versucht …" else "Jetzt versuchen", { scope.launch { app.retryOutbox(asked = true) } }, Modifier.fillMaxWidth(), enabled = !running)
+                ActionButton(if (running) "Wird versucht …" else "Jetzt versuchen", {
+                    trying = true
+                    scope.launch {
+                        app.retryOutbox(asked = true)
+                        if (!app.link.ask()) app.messages.say("Der Server ist nicht erreichbar. Es geht von selbst weiter, sobald er antwortet.")
+                        trying = false
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !running)
             }
         } else {
             Box(Modifier.fillMaxWidth().background(colors.surfaceContainerLow).navigationBarsPadding())
