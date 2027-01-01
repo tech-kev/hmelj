@@ -239,10 +239,14 @@ try {
   }
   const notifies = (s) => s.events.filter((e) => e.event === 'notify');
 
-  const da = push.addAppDevice(A, { installId: 'phone-a', name: 'Pixel A' });
+  // hmd_<id>_<secret>, and the secret may contain a _ itself. One that begins with it is
+  // what this device gets, so that every run has the awkward case (one in 64).
+  const secretOf = (token) => /^hmd_[0-9a-f]{24}_(.{43})$/.exec(token)[1];
+  let da;
+  do da = push.addAppDevice(A, { installId: 'phone-a', name: 'Pixel A' }); while (!secretOf(da.token).startsWith('_'));
   const db = push.addAppDevice(B, { installId: 'phone-b', name: 'Pixel B' });
   const raw = fs.readFileSync(path.join(dataDir, 'users', A, 'push-subscriptions.json'), 'utf8');
-  ok(!raw.includes(da.token) && !raw.includes(da.token.split('_')[2]), 'the token itself is not stored');
+  ok(!raw.includes(da.token) && !raw.includes(secretOf(da.token)), 'the token itself is not stored');
   ok(!JSON.stringify(push.listSubscriptions(A)).includes('tokenHash'), 'nor its hash shown');
   ok((await call('hmd_' + '0'.repeat(24) + '_' + 'x'.repeat(43), '/api/device/pull')).status === 401, 'an unknown token gets 401');
   ok((await call(da.token.slice(0, -2) + 'zz', '/api/device/pull')).status === 401, 'so does a known device with a wrong secret');
