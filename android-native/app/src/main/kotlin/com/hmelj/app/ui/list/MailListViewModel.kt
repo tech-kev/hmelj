@@ -123,15 +123,6 @@ class MailListViewModel(
 
     val status: StateFlow<SyncStatus> = syncStatus(app).stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatus())
 
-    init {
-        viewModelScope.launch {
-            app.push.requestedAccount.filterNotNull().collect {
-                openAccount(it)
-                app.push.accountShown(it)
-            }
-        }
-    }
-
     // Mehrfachauswahl. Die Zeilen mit dem, was über sie bekannt ist: gelesen oder nicht.
     private val picked: MutableStateFlow<Map<Long, Boolean>?> = MutableStateFlow(saved.get<LongArray>(PICKED)?.associateWith { false })
     private val allRows: Flow<List<Long>?> = combine(picked.map { it != null }.distinctUntilChanged(), state.filterNotNull().map { it.spec }.distinctUntilChanged(), ::Pair)
@@ -167,7 +158,14 @@ class MailListViewModel(
         saved[PICKED] = rows?.keys?.takeIf { it.size <= MOST_SAVED }?.toLongArray()
     }
 
+    // Beides beginnt sofort zu sammeln, auch beim Start aus einer Benachrichtigung. Was es braucht, muss deshalb darüber stehen.
     init {
+        viewModelScope.launch {
+            app.push.requestedAccount.filterNotNull().collect {
+                openAccount(it)
+                app.push.accountShown(it)
+            }
+        }
         viewModelScope.launch {
             app.sorter.handled.collect { handled -> if (picked.value?.let { rows -> handled.rows.any { it in rows } } == true) endSelection() }
         }
