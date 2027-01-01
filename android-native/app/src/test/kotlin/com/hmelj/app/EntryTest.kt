@@ -25,6 +25,7 @@ import com.hmelj.app.push.PushPayload
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ChangeBatch
 import com.hmelj.app.sync.RemoteMail
+import com.hmelj.app.ui.BrowserPage
 import java.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -131,7 +132,7 @@ class EntryTest {
             starts("Test", tapped(payload(NoticeKind.TEST, null, null), null)) { all -> all.any { "Betreff K2" in it } }
             // Termine gibt es vorerst nur im Browser.
             val calendar = tapped(payload(NoticeKind.CALENDAR, "K", null), null)
-            assertEquals(Intent.ACTION_VIEW to "view=calendar", calendar.action to calendar.data?.query)
+            assertEquals(Intent.ACTION_VIEW to BrowserPage.CALENDAR.address(app.sessions.session.value!!.server), calendar.action to calendar.dataString)
         }
     }
 
