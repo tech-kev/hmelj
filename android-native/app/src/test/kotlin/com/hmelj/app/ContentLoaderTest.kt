@@ -153,6 +153,57 @@ class ContentLoaderTest {
     }
 
     @Test
+    fun `Ein gestörtes Konto hält die übrigen nicht auf`() = runBlocking {
+        db.accounts().upsert(listOf(AccountEntity("L", "L", "l@post.example", 0, 1, AccountKind.IMAP)))
+        server.accounts = listOf("K", "L")
+        // Genug neuere Mails im gestörten Konto, um jede Auswahl der neuesten allein zu füllen.
+        server.folder("Viel")
+        for (i in 1..250) server.put(Row("Viel", i, "v$i", "Viel $i", date = NOW - 10.days.inWholeMilliseconds + i))
+        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":12}]""")
+        for (account in listOf("K", "L")) assertEquals(SyncOutcome.DONE, AccountSync(db, { client }, now = { NOW }).sync(account))
+        db.useWriterConnection { it.usePrepared("UPDATE mail SET date = date + 1000000 WHERE accountId = 'L'") { row -> row.step() } }
+        suspend fun stored(account: String) = db.useWriterConnection { it.usePrepared("SELECT COUNT(*) FROM mail WHERE bodyState = 1 AND accountId = '$account'") { row -> row.step(); row.getLong(0) } }
+        server.accountsDown += "L"
+        assertEquals(LoadOutcome.OFFLINE, loader().loadAll())
+        assertEquals(257L, stored("K"))
+        assertEquals(0L, stored("L"))
+        assertNotNull(db.mails().attachment(idOf("a1"), 0)!!.storedPath)
+        server.accountsDown.clear()
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(257L, stored("L"))
+    }
+
+    @Test
+    fun `Nennt der Server den Grund, zählt nur eine wirklich unlesbare Mail als Versuch`() = runBlocking {
+        server.modern = true
+        // Nach einer, die ankam, sähe es ohne Grund nach einer unlesbaren aus.
+        loader().loadNow(idOf("in1"))
+        server.accountsDown += "K"
+        assertEquals(LoadOutcome.OFFLINE, loader().loadAll())
+        assertEquals(6, status().missing)
+        // Der Server musste nicht noch einmal gefragt werden, ob er überhaupt geht.
+        assertEquals(1, server.bodies.count { it == "INBOX" to 1 })
+        server.accountsDown.clear()
+        server.unreadable += "INBOX" to 2
+        assertEquals(LoadOutcome.DONE, loader().loadAll())
+        assertEquals(6, status().stored)
+        assertEquals(1, db.mails().byId(idOf("in2"))!!.bodyAttempts)
+    }
+
+    @Test
+    fun `Passt die Nummerierung eines Anhangs nicht mehr, kommt erst der Abgleich`() = runBlocking {
+        server.modern = true
+        attach("Archiv", 1, """[{"index":0,"filename":"a.pdf","contentType":"application/pdf","size":12}]""")
+        val id = idOf("a1")
+        loader().loadNow(id)
+        server.renumber("Archiv") { it + 10 }
+        assertEquals(LoadOutcome.STALE, loader().loadAttachment(id, 0))
+        assertTrue(server.files.isEmpty())
+        assertEquals(SyncOutcome.DONE, AccountSync(db, { client }, now = { clock }).sync("K"))
+        assertEquals(LoadOutcome.DONE, loader().loadAttachment(id, 0))
+    }
+
+    @Test
     fun `Eine unlesbare Mail hält nichts auf und kommt später wieder dran`() = runBlocking {
         server.unreadable += "INBOX" to 1
         server.unreadable += "Trash" to 1

@@ -54,6 +54,12 @@ class FakeServer : Dispatcher() {
     /** hmelj ist da, aber sein Mailserver nicht: Jede gefragte Mail steht unter `failed`, wie beim echten Server. */
     var mailServerDown = false
 
+    /** Konten, deren Anbieter gerade nichts hergibt, etwa nach geändertem Passwort. */
+    val accountsDown = HashSet<String>()
+
+    /** Ab 1.19: nennt zu jeder nicht gelesenen Mail den Grund und prüft `uidv` auch bei Anhängen. */
+    var modern = false
+
     /** Mails, an denen der Server scheitert. */
     val unreadable = HashSet<Pair<String, Int>>()
     var subjectRules = "[]"
@@ -149,6 +155,9 @@ class FakeServer : Dispatcher() {
     private fun content(request: RecordedRequest): MockResponse {
         val parts = request.url.pathSegments
         if (parts.last() != "bodies") {
+            val wantedUidv = request.url.queryParameter("uidv")
+            if (modern && wantedUidv != null && wantedUidv != "${folders[parts[2]]?.uidv}") return json(ServerJson.parseToJsonElement("""{"error":"x","code":"renumbered"}"""), 409)
+            if (request.url.queryParameter("account") in accountsDown) return json(ServerJson.parseToJsonElement("""{"error":"x"}"""), 500)
             files += parts.drop(2)
             return MockResponse.Builder().body("Inhalt von ${parts.last()}").build()
         }
@@ -158,9 +167,10 @@ class FakeServer : Dispatcher() {
         val wanted = body.getValue("uids").jsonArray.map { it.jsonPrimitive.int }
         val uidv = body["uidv"]?.jsonPrimitive?.contentOrNull
         if (uidv != null && uidv != "${folders[parts[2]]?.uidv}") return json(ServerJson.parseToJsonElement("""{"error":"renumbered"}"""), 409)
+        val down = mailServerDown || request.url.queryParameter("account") in accountsDown
         bodies += wanted.map { parts[2] to it }
         val (known, gone) = wanted.partition { (parts[2] to it) in mails }
-        val (failed, here) = known.partition { mailServerDown || (parts[2] to it) in unreadable }
+        val (failed, here) = known.partition { down || (parts[2] to it) in unreadable }
         return json(buildJsonObject {
             put("messages", JsonArray(here.map { uid ->
                 buildJsonObject {
@@ -173,6 +183,7 @@ class FakeServer : Dispatcher() {
             }))
             put("gone", JsonArray(gone.map(::JsonPrimitive)))
             put("failed", JsonArray(failed.map(::JsonPrimitive)))
+            if (modern) put("reasons", JsonObject(failed.associate { "$it" to JsonPrimitive(if (down) "later" else "unreadable") }))
         })
     }
 

@@ -83,7 +83,28 @@ class ContentLoader(
         val id: Long, val accountId: String, val folder: String, val uid: String, val uidv: String?, val confirmed: Boolean, val messageId: String?, val date: Long,
         val fromAddress: String,
     )
-    private class WantedFile(val mailId: Long, val position: Int, val contentId: String?, val accountId: String, val folder: String, val uid: String)
+    private class WantedFile(val mailId: Long, val position: Int, val contentId: String?, val accountId: String, val folder: String, val uid: String, val uidv: String?)
+
+    /**
+     * Ein Durchgang. Antwortet ein Konto nicht, etwa nach geändertem Passwort, lässt er es für
+     * diesmal aus. Die übrigen laden weiter, und am Ende steht der schlechteste Ausgang.
+     */
+    private class Pass {
+        val paused = HashSet<String>()
+        var worst = LoadOutcome.DONE
+
+        fun note(outcome: LoadOutcome) {
+            worst = maxOf(worst, outcome)
+        }
+
+        fun pause(accountId: String) {
+            paused += accountId
+            note(LoadOutcome.OFFLINE)
+        }
+
+        /** Keine Anmeldung, kein Platz: Das gilt für alle Konten. */
+        val over get() = worst > LoadOutcome.OFFLINE
+    }
 
     private val recent = Mutex()
     private val all = Mutex()
@@ -105,8 +126,10 @@ class ContentLoader(
         try {
             db.mails().retryFailedBodies(now())
             val since = now() - RECENT_DAYS.days.inWholeMilliseconds
-            val outcome = loadBodies { maxOf(since, it) }
-            if (outcome <= LoadOutcome.STALE && unmetered() && wantsAll()) maxOf(outcome, loadFiles()) else outcome
+            val pass = Pass()
+            loadBodies(pass) { maxOf(since, it) }
+            if (!pass.over && unmetered() && wantsAll()) loadFiles(pass)
+            pass.worst
         } finally {
             recent.unlock()
         }
@@ -117,8 +140,10 @@ class ContentLoader(
         all.withLock {
             try {
                 db.mails().retryFailedBodies(now())
-                val outcome = loadBodies(measure = true) { it }
-                if (outcome <= LoadOutcome.STALE) maxOf(outcome, loadFiles()) else outcome
+                val pass = Pass()
+                loadBodies(pass, measure = true) { it }
+                if (!pass.over) loadFiles(pass)
+                pass.worst
             } finally {
                 speed.value = null
             }
@@ -152,15 +177,15 @@ class ContentLoader(
 
     // Texte
 
-    private suspend fun loadBodies(measure: Boolean = false, since: (Long) -> Long): LoadOutcome {
+    private suspend fun loadBodies(pass: Pass, measure: Boolean = false, since: (Long) -> Long) {
         val started = System.nanoTime()
         var loaded = 0
-        var worst = LoadOutcome.DONE
         for (tier in TIERS) {
-            var empty = 0
+            // Wie oft ein Konto nacheinander nichts gebracht hat.
+            val empty = HashMap<String, Int>()
             while (true) {
-                if (freeBytes() < MIN_FREE_BYTES) return LoadOutcome.FULL
-                val next = db.accounts().all().flatMap { account -> missing(account.id, tier, since(db.offlineSince(account, now()))) }
+                if (freeBytes() < MIN_FREE_BYTES) return pass.note(LoadOutcome.FULL)
+                val next = db.accounts().all().filter { it.id !in pass.paused }.flatMap { account -> missing(account.id, tier, since(db.offlineSince(account, now()))) }
                     .sortedByDescending { it.second }.take(CHUNK).map { it.first }
                 if (next.isEmpty()) break
                 val wanted = query(next)
@@ -170,17 +195,22 @@ class ContentLoader(
                 val outcomes = coroutineScope {
                     val parallel = Semaphore(PARALLEL)
                     wanted.groupBy { it.accountId to it.folder }.values.flatMap { it.chunked(PER_REQUEST) }
-                        .map { group -> async { parallel.withPermit { request(group, whole = true) } } }.awaitAll()
+                        .map { group -> async { parallel.withPermit { group.first().accountId to request(group, whole = true) } } }.awaitAll()
                 }
-                outcomes.maxOrNull()?.let { if (it > LoadOutcome.STALE) return it else worst = maxOf(worst, it) }
-                val stored = next.size - db.mails().stillMissing(next)
-                loaded += stored
+                for ((account, outcome) in outcomes) if (outcome == LoadOutcome.OFFLINE) pass.pause(account) else pass.note(outcome)
+                if (pass.over) return
+                for ((account, asked) in wanted.groupBy({ it.accountId }, { it.id })) {
+                    val stored = asked.size - db.mails().stillMissing(asked)
+                    loaded += stored
+                    if (stored > 0) empty -= account
+                    else if (empty.merge(account, 1, Int::plus)!! >= MAX_EMPTY) pass.pause(account)
+                }
                 if (measure && loaded > 0) speed.value = loaded * 1e9 / (System.nanoTime() - started)
                 // Der Server antwortet nach 15 Sekunden mit dem, was er bis dahin hat. Das kann auch nichts sein.
-                if (stored > 0) empty = 0 else if (++empty >= MAX_EMPTY) return LoadOutcome.OFFLINE else delay(EMPTY_PAUSE_MS * empty)
+                val waiting = wanted.mapTo(HashSet()) { it.accountId } - pass.paused
+                if (waiting.isNotEmpty() && waiting.all { it in empty }) delay(EMPTY_PAUSE_MS * waiting.maxOf { empty.getValue(it) })
             }
         }
-        return worst
     }
 
     private suspend fun missing(accountId: String, tier: String, since: Long): List<Pair<Long, Long>> = db.useReaderConnection { connection ->
@@ -245,8 +275,14 @@ class ContentLoader(
             if (isTheSame(group[place], message)) store(group[place], message) else strange += group[place].id
         }
         val failed = answer.failed.mapNotNull { places[(it as? JsonPrimitive)?.content] }
-        // Der Server fragt der Reihe nach. Kam danach noch eine an, lag es an der Mail selbst.
-        val sure = failed.filter { it < lastGood || (lastGood < 0 && works(group.first().accountId)) }
+        // Ältere Server nennen keinen Grund. Sie fragen der Reihe nach: Kam danach noch eine an, lag es an der Mail selbst.
+        val sure = failed.filter { place ->
+            when (answer.reasons[group[place].uid]) {
+                "later" -> false
+                "unreadable" -> true
+                else -> place < lastGood || (lastGood < 0 && works(group.first().accountId))
+            }
+        }
         val gone = answer.gone.mapNotNull { places[it.content] }
         (sure + gone).ifEmpty { null }?.let { list -> db.mails().bodiesFailed(list.map { group[it].id }, now()) }
         if (strange.isNotEmpty()) db.mails().postponeBodies(strange, now() + STALE_PAUSE_MS)
@@ -301,25 +337,39 @@ class ContentLoader(
 
     // Dateien
 
-    private suspend fun loadFiles(): LoadOutcome {
+    private suspend fun loadFiles(pass: Pass) {
         val since = now() - ATTACHMENT_AGE_MS
-        while (true) {
-            val next = wantedFiles("t.retryAt <= ${now()} AND (t.inline = 1 OR m.date >= $since)", FILE_CHUNK)
-            if (next.isEmpty()) return LoadOutcome.DONE
-            for (file in next) {
-                if (freeBytes() < MIN_FREE_BYTES) return LoadOutcome.FULL
-                val outcome = load(file)
-                if (outcome == LoadOutcome.DONE) continue
-                // Auch eine einzelne kaputte Datei sieht aus wie ein Ausfall. Sie darf die übrigen nicht aufhalten.
-                if (outcome == LoadOutcome.SIGNED_OUT || !works(file.accountId)) return outcome
-                db.mails().attachmentFailed(file.mailId, file.position, now())
+        for (account in db.accounts().all()) {
+            while (account.id !in pass.paused) {
+                val next = wantedFiles("m.accountId = ${quoted(account.id)} AND t.retryAt <= ${now()} AND (t.inline = 1 OR m.date >= $since)", FILE_CHUNK)
+                if (next.isEmpty()) break
+                for (file in next) {
+                    if (freeBytes() < MIN_FREE_BYTES) return pass.note(LoadOutcome.FULL)
+                    val outcome = load(file)
+                    if (outcome == LoadOutcome.DONE) continue
+                    if (outcome == LoadOutcome.SIGNED_OUT || outcome == LoadOutcome.FULL) return pass.note(outcome)
+                    // Erst abgleichen, mit den alten Nummern geht hier nichts mehr.
+                    if (outcome == LoadOutcome.STALE) {
+                        pass.paused += account.id
+                        pass.note(outcome)
+                        break
+                    }
+                    // Auch eine einzelne kaputte Datei sieht aus wie ein Ausfall. Sie darf die übrigen nicht aufhalten.
+                    if (!works(file.accountId)) {
+                        pass.pause(account.id)
+                        break
+                    }
+                    db.mails().attachmentFailed(file.mailId, file.position, now())
+                }
             }
         }
     }
 
+    private fun quoted(text: String) = "'${text.replace("'", "''")}'"
+
     private suspend fun wantedFiles(where: String, limit: Int): List<WantedFile> = db.useReaderConnection { connection ->
         connection.usePrepared(
-            "SELECT t.mailId, t.position, CASE WHEN t.inline THEN t.contentId END, m.accountId, f.path, a.uid, MIN(a.folderId) FROM attachment t " +
+            "SELECT t.mailId, t.position, CASE WHEN t.inline THEN t.contentId END, m.accountId, f.path, a.uid, f.uidValidity, MIN(a.folderId) FROM attachment t " +
                 "JOIN mail m ON m.id = t.mailId JOIN mail_address a ON a.mailId = m.id AND a.uid IS NOT NULL JOIN folder f ON f.id = a.folderId " +
                 "WHERE t.storedPath IS NULL AND $where GROUP BY t.mailId, t.position ORDER BY m.date DESC LIMIT $limit",
         ) { statement ->
@@ -328,7 +378,7 @@ class ContentLoader(
                     add(
                         WantedFile(
                             statement.getLong(0), statement.getInt(1), if (statement.isNull(2)) null else statement.getText(2),
-                            statement.getText(3), statement.getText(4), statement.getText(5),
+                            statement.getText(3), statement.getText(4), statement.getText(5), if (statement.isNull(6)) null else statement.getText(6),
                         ),
                     )
                 }
@@ -350,7 +400,7 @@ class ContentLoader(
         val which = if (file.contentId != null) "cid/${encodePath(file.contentId)}?" else "attachment/${file.position}?download=1&"
         val result = try {
             active.update { it + (key to 0f) }
-            client.download("$message/${which}account=${encodePath(file.accountId)}", part) { bytes ->
+            client.download("$message/${which}account=${encodePath(file.accountId)}${file.uidv?.let { "&uidv=${encodePath(it)}" }.orEmpty()}", part) { bytes ->
                 val now = (bytes.toFloat() / size).coerceAtMost(1f)
                 // Nicht jedes Stück einer großen Datei ist eine neue Zeichnung wert.
                 active.update { if (now - (it[key] ?: 0f) >= .02f) it + (key to now) else it }
@@ -370,11 +420,15 @@ class ContentLoader(
             ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT
             // Ein volles Handy sieht beim Schreiben aus wie eine abgebrochene Verbindung.
             ServerResult.Offline -> if (freeBytes() < SPARE_BYTES) LoadOutcome.FULL else LoadOutcome.OFFLINE
-            is ServerResult.Rejected -> if (result.code == TRY_AGAIN) LoadOutcome.OFFLINE else LoadOutcome.FAILED
+            is ServerResult.Rejected -> when {
+                result.code == TRY_AGAIN -> LoadOutcome.OFFLINE
+                result.status == RENUMBERED -> LoadOutcome.STALE
+                else -> LoadOutcome.FAILED
+            }
         }
     }
 
-    /** Diese Route kennt keine Nummerierung. Passt die Größe nicht, wird deshalb erst die Mail selbst geprüft. */
+    /** Ältere Server prüfen hier die Nummerierung nicht. Passt die Größe nicht, wird deshalb erst die Mail selbst geprüft. */
     private suspend fun isTheFile(file: WantedFile, part: File): Boolean {
         val known = db.mails().attachment(file.mailId, file.position) ?: return false
         if (known.size <= 0 || known.size == part.length()) return true
