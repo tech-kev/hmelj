@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         val started = Process.getStartElapsedRealtime()
         measuring = savedInstanceState == null && app.sessions.session.value != null && SystemClock.elapsedRealtime() - started < COLD_START_MS
         holdSplash()
+        fadeSplash()
         setContent {
             HmeljTheme {
                 HmeljApp(
@@ -62,6 +63,17 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /**
+     * Android selbst blendet das Startbild aus, sobald die Seite gezeichnet sein soll. Braucht
+     * das erste Bild länger, läge dazwischen eine schwarze Fläche. Deshalb geht es hier erst,
+     * wenn darunter wirklich ein fertiges Bild steht.
+     */
+    private fun fadeSplash() = splashScreen.setOnExitAnimationListener { splash ->
+        val decor = window.decorView
+        decor.viewTreeObserver.registerFrameCommitCallback { decor.post { splash.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction(splash::remove).start() } }
+        decor.invalidate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -78,5 +90,6 @@ class MainActivity : ComponentActivity() {
 
         /** Länger als jeder gewöhnliche Start. Hängt etwas, soll die App trotzdem zu sehen sein. */
         const val SPLASH_MS = 5_000L
+        const val SPLASH_FADE_MS = 150L
     }
 }
