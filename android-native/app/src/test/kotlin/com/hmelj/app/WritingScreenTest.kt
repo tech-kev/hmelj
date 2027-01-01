@@ -291,10 +291,32 @@ class WritingScreenTest {
         compose.onNodeWithContentDescription("Betreff").performTextInput("Platz")
         awaitDraft { it.subject == "Platz" }
         limit("(SELECT 1)")
-        editor { it.text.append("x".repeat(400_000)) }
+        editor { it.text.append("Zeile\n".repeat(8_000)) }
+        awaitText("Das Handy ist voll")
+        for (leave in listOf({ compose.onNodeWithContentDescription("Schließen, der Entwurf bleibt").performClick() }, { scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() } })) {
+            leave()
+            awaitText("Schaffe erst Platz auf dem Handy")
+            assertEquals("Der Editor bleibt offen", 48_000, editor { it.text.length })
+        }
+        limit("1000000")
+        awaitDraft { it.bodyHtml.length >= 48_000 }
+        compose.waitUntil(WAIT) { later(); compose.onAllNodes(hasText("Das Handy ist voll", substring = true)).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("Schließen, der Entwurf bleibt").performClick()
+        awaitText("Reise nach Trient")
+    }
+
+    @Test
+    fun `Schließt jemand im selben Moment, in dem das Handy voll wird, kommt der Text später doch an`() {
+        launch()
+        writeNew()
+        compose.onNodeWithContentDescription("Betreff").performTextInput("Platz")
+        awaitDraft { it.subject == "Platz" }
+        limit("(SELECT 1)")
+        editor { it.text.append("Zeile\n".repeat(8_000)) }
+        scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         awaitText("Das Handy ist voll")
         limit("1000000")
-        awaitDraft { it.bodyHtml.length >= 400_000 }
+        awaitDraft { it.bodyHtml.length >= 48_000 }
     }
 
     /** SQLite meldet dann dasselbe wie bei vollem Speicher. */

@@ -432,7 +432,11 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
         if (over) return
         app.scope.launch(Dispatchers.Main.immediate, CoroutineStart.UNDISPATCHED) {
             for (field in listOf(to, cc, bcc)) field.finish()
-            save()
+            // Ohne Platz lebt der Text nur noch hier, also weiter versuchen, bis es klappt.
+            while (!save() && !discard) {
+                app.messages.say(Outgoing.FULL)
+                delay(RETRY_MS)
+            }
             if (over) return@launch
             over = true
             app.prefs.openDraft = null

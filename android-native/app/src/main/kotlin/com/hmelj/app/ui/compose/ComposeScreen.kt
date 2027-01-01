@@ -2,6 +2,7 @@ package com.hmelj.app.ui.compose
 
 import android.content.ActivityNotFoundException
 import android.util.TypedValue
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -113,10 +114,15 @@ fun ComposeScreen(draftId: Long, model: ComposeViewModel, app: HmeljApplication,
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
     val close = {
-        model.close()
-        done()
+        if (model.notSaved) {
+            app.messages.say("Schaffe erst Platz auf dem Handy, sonst fehlen die letzten Änderungen")
+        } else {
+            model.close()
+            done()
+        }
     }
-    // „Zurück“ braucht hier nichts Eigenes: Verschwindet die Seite, schließt das Modell den Entwurf.
+    // Sonst braucht „Zurück“ nichts Eigenes: Verschwindet die Seite, schließt das Modell den Entwurf.
+    BackHandler(enabled = model.notSaved, onBack = close)
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
         model.loaded?.let { Editor(it, model, app, onClose = close, onDone = { done() }) }
