@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.hmelj.app.data.actions.ActionPayload
 import com.hmelj.app.data.actions.MailBefore
 import kotlinx.coroutines.flow.Flow
 
@@ -149,6 +150,9 @@ interface MailDao {
 
     @Query("UPDATE mail SET orphanedAt = :at WHERE id = :id")
     suspend fun setOrphaned(id: Long, at: Long?)
+
+    @Query("UPDATE mail SET preview = :preview WHERE id = :id")
+    suspend fun setPreview(id: Long, preview: String)
 
     @Query("UPDATE mail SET bodyState = :state WHERE id = :id")
     suspend fun setBodyState(id: Long, state: Int)
@@ -436,12 +440,27 @@ abstract class OutboxDao {
     @Transaction
     open suspend fun setState(id: Long, state: String, attempts: Int = 0, error: String? = null, notBefore: Long = 0) {
         writeState(id, state, attempts, error, notBefore)
+        if (state == OutboxState.FAILED) removeAsides(id)
         if (state == OutboxState.FAILED || state == OutboxState.WAITING) refreshOverlays(targets(id).map { it.mailId })
     }
 
-    /** Sie geht jetzt raus. Ab hier kann der Server sie kennen. */
-    @Query("UPDATE outbox SET state = 'running', attempts = attempts + 1, payload = :payload WHERE id = :id AND state = 'waiting'")
-    abstract suspend fun begin(id: Long, payload: String): Int
+    /** Was nur mit dieser Aktion Sinn hatte, geht mit ihr. */
+    private suspend fun removeAsides(id: Long) {
+        val failed = byId(id)?.takeIf { it.batch.isNotEmpty() } ?: return
+        val mails = targets(id).mapTo(HashSet()) { it.mailId }
+        for (action in ofBatch(failed.batch)) {
+            if (action.id == id || action.state != OutboxState.WAITING || action.attempts > 0 || !ActionPayload.of(action.payload).aside) continue
+            if (targets(action.id).all { it.mailId in mails }) remove(action.id)
+        }
+    }
+
+    /** Sie geht jetzt raus. Ab hier kann der Server sie kennen. [old]: Nur, wenn sich an ihr seitdem nichts geändert hat. */
+    @Query("UPDATE outbox SET state = 'running', attempts = attempts + 1, payload = :payload WHERE id = :id AND state = 'waiting' AND (:old IS NULL OR payload = :old)")
+    abstract suspend fun begin(id: Long, payload: String, old: String? = null): Int
+
+    /** Noch nicht, ohne dass es als Versuch zählt. */
+    @Query("UPDATE outbox SET notBefore = :notBefore WHERE id = :id AND state = 'waiting'")
+    abstract suspend fun hold(id: Long, notBefore: Long)
 
     /** Keine Antwort, oder „später noch einmal“. */
     @Query("UPDATE outbox SET state = 'waiting', error = :error, notBefore = :notBefore WHERE id = :id AND state = 'running'")
@@ -472,6 +491,19 @@ abstract class OutboxDao {
     @Query("DELETE FROM outbox_target WHERE outboxId = :outboxId AND mailId IN (:mailIds)")
     protected abstract suspend fun deleteTargets(outboxId: Long, mailIds: List<Long>)
 
+    @Query("UPDATE outbox_target SET position = :position WHERE outboxId = :outboxId AND mailId = :mailId")
+    protected abstract suspend fun setPosition(outboxId: Long, mailId: Long, position: Int)
+
+    /** Nimmt Mails aus einer Aktion, die noch nie unterwegs war. Ohne Mails ist sie hinfällig. */
+    @Transaction
+    open suspend fun takeOut(id: Long, mailIds: List<Long>) {
+        for (part in mailIds.chunked(MANY)) deleteTargets(id, part)
+        val left = targets(id)
+        left.forEachIndexed { i, target -> if (target.position != i) setPosition(id, target.mailId, i) }
+        if (left.isEmpty()) deleteRow(id)
+        refreshOverlays(mailIds)
+    }
+
     /** Diese Mails sind erledigt. Was danach noch an der Aktion hängt, ist gescheitert. */
     @Transaction
     open suspend fun fail(id: Long, done: List<Long>, error: String) {
@@ -486,6 +518,10 @@ abstract class OutboxDao {
             "AND outboxId IN (SELECT id FROM outbox WHERE state = 'waiting')",
     )
     abstract suspend fun updateAddress(mailId: Long, except: Long, path: String, uid: String, uidValidity: String?)
+
+    /** Wo genau diese Aktion die Mail nennt. */
+    @Query("UPDATE outbox_target SET path = :path, uid = :uid, uidValidity = :uidValidity WHERE outboxId = :outboxId AND mailId = :mailId")
+    abstract suspend fun setAddress(outboxId: Long, mailId: Long, path: String, uid: String?, uidValidity: String?)
 
     @Query("SELECT COUNT(DISTINCT CASE WHEN batch = '' THEN operationId ELSE batch END) AS count, MIN(createdAt) AS oldest FROM outbox WHERE state != 'accepted'")
     abstract fun observeWaiting(): Flow<OutboxCount>

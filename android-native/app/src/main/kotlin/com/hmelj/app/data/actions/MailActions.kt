@@ -18,7 +18,6 @@ import com.hmelj.app.data.db.OutboxTargetEntity
 import com.hmelj.app.data.db.OverlayEntity
 import com.hmelj.app.data.db.SnoozedEntity
 import com.hmelj.app.data.db.SqlQuery
-import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.net.ServerSettings
 import java.util.UUID
 
@@ -49,6 +48,8 @@ class MailActions(
     private val now: () -> Long = System::currentTimeMillis,
     /** Kennung der Serveraufgabe zu einer erledigten Aktion. */
     private val jobOf: (operationId: String) -> String? = { null },
+    /** Ab so vielen Mails arbeitet der Server allein weiter. */
+    private val jobFrom: Int = JOB_FROM,
     private val onQueued: () -> Unit = {},
 ) {
 
@@ -71,46 +72,68 @@ class MailActions(
         }
     }
 
-    /** Ob diese Mails danach endgültig weg wären. Dann wird vorher gefragt. */
-    suspend fun deletesForGood(mailIds: Collection<Long>): Boolean {
-        if (settings().deleteBehavior != TRASH_BEHAVIOR) return true
-        val trash = db.accounts().everyone().flatMap { db.folders().ofAccount(it.id) }.filter { it.role == FolderRole.TRASH }.mapTo(HashSet()) { it.id }
-        return mailIds.chunked(MANY).any { part -> db.mails().visiblePlaces(part).any { it.folderId in trash } }
+    /**
+     * Welche dieser Mails beim Löschen endgültig weg wären, und in welchen Ordnern der Nutzer sie gerade sieht.
+     * Danach wird gefragt, und nur genau das darf [Doing.DELETE_FOR_GOOD] danach löschen.
+     */
+    suspend fun permanent(mailIds: Collection<Long>): Map<Long, Set<Long>> {
+        val always = settings().deleteBehavior != TRASH_BEHAVIOR
+        val folders = db.accounts().everyone().flatMap { db.folders().ofAccount(it.id) }
+        val trash = folders.filter { it.role == FolderRole.TRASH }.mapTo(HashSet()) { it.id }
+        // Ohne Papierkorb gibt es nur endgültig.
+        val without = folders.groupBy { it.accountId }.values.filter { all -> all.none { it.id in trash } }.flatten().mapTo(HashSet()) { it.id }
+        return mailIds.chunked(MANY).flatMap { db.mails().visiblePlaces(it) }.groupBy({ it.mailId }, { it.folderId })
+            .filterValues { places -> always || places.any { it in trash || it in without } }.mapValues { it.value.toSet() }
     }
 
     /**
      * @param view Die Ordner, in denen der Nutzer die Mails gerade sieht. Bei Gmail verlässt eine Mail nur dieses Label.
      * @param target Zielordner bei [Doing.MOVE].
+     * @param confirmed Was der Nutzer bei [Doing.DELETE_FOR_GOOD] bestätigt hat, aus [permanent]. Liegt eine Mail inzwischen woanders, bleibt sie.
      */
-    suspend fun perform(doing: Doing, mailIds: Collection<Long>, view: Collection<Long> = emptyList(), target: Long? = null, wakeAt: Long? = null, conversation: Boolean = false): Performed {
+    suspend fun perform(
+        doing: Doing, mailIds: Collection<Long>, view: Collection<Long> = emptyList(), target: Long? = null, wakeAt: Long? = null, conversation: Boolean = false,
+        confirmed: Map<Long, Set<Long>> = emptyMap(),
+    ): Performed {
+        lateinit var result: Performed
+        write { result = enter(Order(doing, view.toSet(), target, wakeAt, confirmed), mailIds.distinct(), UUID.randomUUID().toString()) }
+        if (result.receipt == null) return result
+        onQueued()
+        return result.copy(receipt = result.receipt?.copy(conversation = conversation))
+    }
+
+    private class Order(val doing: Doing, val view: Set<Long>, val target: Long?, val wakeAt: Long?, val confirmed: Map<Long, Set<Long>>)
+
+    private suspend fun enter(order: Order, wanted: List<Long>, batch: String): Performed {
         val entries = ArrayList<Receipt.Entry>()
         var withoutFolder = false
         var folderName: String? = null
-        write {
-            val wanted = mailIds.distinct()
-            val context = Loaded(
-                wanted.chunked(MANY).flatMap { db.mails().byIds(it) }.associateBy { it.id },
-                wanted.chunked(MANY).flatMap { db.mails().addressesOfAll(it) }.groupBy { it.mailId },
-                wanted.chunked(MANY).flatMap { db.mails().visiblePlaces(it) }.groupBy({ it.mailId }, { it.folderId }),
-                wanted.chunked(MANY).flatMap { db.mails().overlays(it) }.associateBy { it.mailId },
-                view.toSet(), settings(),
-            )
-            val batch = UUID.randomUUID().toString()
-            for ((accountId, mails) in wanted.mapNotNull { context.mails[it] }.groupBy { it.accountId }) {
-                val account = db.accounts().byId(accountId) ?: continue
-                val plan = plan(account, db.folders().ofAccount(accountId), doing, target, wakeAt)
-                if (plan == null) {
-                    withoutFolder = true
-                    continue
-                }
-                folderName = plan.payload.targetName ?: folderName
-                val targets = mails.mapNotNull { target(context, plan, it) }
-                entries += queue(account.id, batch, plan, targets)
+        val context = Loaded(
+            wanted.chunked(MANY).flatMap { db.mails().byIds(it) }.associateBy { it.id },
+            wanted.chunked(MANY).flatMap { db.mails().addressesOfAll(it) }.groupBy { it.mailId },
+            wanted.chunked(MANY).flatMap { db.mails().visiblePlaces(it) }.groupBy({ it.mailId }, { it.folderId }),
+            wanted.chunked(MANY).flatMap { db.mails().overlays(it) }.associateBy { it.mailId },
+            order.view, settings(), order.confirmed,
+        )
+        for ((accountId, mails) in wanted.mapNotNull { context.mails[it] }.groupBy { it.accountId }) {
+            val account = db.accounts().byId(accountId) ?: continue
+            val folders = db.folders().ofAccount(accountId)
+            val plan = plan(account, folders, order.doing, order.target, order.wakeAt)
+            if (plan == null) {
+                withoutFolder = true
+                continue
+            }
+            folderName = plan.payload.targetName ?: folderName
+            val targets = mails.mapNotNull { mail -> target(context, plan, mail)?.let { mail to it } }
+            entries += queue(account.id, batch, plan, context, targets.map { it.second })
+            if (order.doing == Doing.DELETE && context.settings.markReadOnDelete) {
+                // Das Löschen selbst ist ein Verschieben, und das lässt sie ungelesen.
+                val read = requireNotNull(plan(account, folders, Doing.READ, null, null)).let { it.copy(payload = it.payload.copy(doing = Doing.DELETE.name, aside = true)) }
+                entries += queue(account.id, batch, read, context, targets.mapNotNull { target(context, read, it.first) })
             }
         }
         if (entries.isEmpty()) return Performed(null, withoutFolder)
-        onQueued()
-        return Performed(Receipt(doing, entries.flatMap { entry -> entry.targets.map { it.mailId } }, entries, folderName, wakeAt, conversation), withoutFolder)
+        return Performed(Receipt(order.doing, entries.flatMap { entry -> entry.targets.map { it.mailId } }.distinct(), entries, folderName, order.wakeAt), withoutFolder)
     }
 
     /** Eine Mail, von der die App nur aus einer Benachrichtigung weiß. */
@@ -149,19 +172,25 @@ class MailActions(
         return Receipt(doing, listOfNotNull(target?.mailId), listOf(entry), wakeAt = payload.wakeAt)
     }
 
-    /** Eine andere Zeit für etwas, das der Server noch nicht als zurückgestellt führt. */
-    suspend fun changeWaitingSnooze(outboxId: Long, wakeAt: Long) {
-        val action = db.outbox().byId(outboxId) ?: return
-        val targets = db.outbox().targets(outboxId)
-        var again = false
+    /** Eine andere Zeit für eine Mail, die der Server noch nicht als zurückgestellt führt. Was im selben Zug zurückgestellt wurde, behält seine. */
+    suspend fun changeWaitingSnooze(outboxId: Long, mailId: Long, wakeAt: Long) = changeWaiting(outboxId, mailId) { action, target, sent ->
+        if (sent) enqueue(action.accountId, UUID.randomUUID().toString(), ActionKind.RESNOOZE, ActionPayload(Doing.RESNOOZE.name, wakeAt = wakeAt), listOf(target.copy(vanishes = false, fromFolderId = null)))
+        else enqueue(action.accountId, UUID.randomUUID().toString(), ActionKind.SNOOZE, ActionPayload.of(action.payload).copy(wakeAt = wakeAt), listOf(target))
+    }
+
+    /** „Jetzt zurückholen“ für eine Mail, die der Server noch nicht als zurückgestellt führt. */
+    suspend fun wakeWaiting(outboxId: Long, mailId: Long) = changeWaiting(outboxId, mailId) { action, target, sent ->
+        if (sent) enqueue(action.accountId, UUID.randomUUID().toString(), ActionKind.WAKE, ActionPayload(Doing.WAKE.name), listOf(restoring(target).copy(returned = null)))
+    }
+
+    /** War das Zurückstellen nie unterwegs, kommt die Mail einfach heraus. Sonst folgt etwas Eigenes, und der Eintrag des Servers klärt sich erst beim Senden. */
+    private suspend fun changeWaiting(outboxId: Long, mailId: Long, then: suspend (OutboxEntity, OutboxTargetEntity, sent: Boolean) -> Unit) {
         write {
-            val current = db.outbox().byId(outboxId) ?: return@write
-            if (current.state == OutboxState.WAITING && current.attempts == 0) db.outbox().setPayload(outboxId, ActionPayload.of(current.payload).copy(wakeAt = wakeAt).encode())
-            else again = true
-        }
-        if (again) {
-            undo(Receipt(Doing.SNOOZE, targets.map { it.mailId }, listOf(Receipt.Entry(action, targets))))
-            perform(Doing.SNOOZE, targets.map { it.mailId }, MailBefore.of(targets.first().before).folders, wakeAt = wakeAt)
+            val action = db.outbox().byId(outboxId) ?: return@write
+            val target = db.outbox().targets(outboxId).firstOrNull { it.mailId == mailId } ?: return@write
+            val sent = action.state != OutboxState.WAITING || action.attempts > 0
+            if (!sent) db.outbox().takeOut(outboxId, listOf(mailId))
+            then(action, target, sent)
         }
         onQueued()
     }
@@ -175,7 +204,8 @@ class MailActions(
     suspend fun undo(receipt: Receipt) {
         write {
             val batch = UUID.randomUUID().toString()
-            for ((action, targets) in receipt.entries) {
+            // Das Letzte zuerst.
+            for ((action, targets) in receipt.entries.asReversed()) {
                 val current = db.outbox().byId(action.id)
                 if (current != null && current.state == OutboxState.WAITING && current.attempts == 0) {
                     db.outbox().remove(current.id)
@@ -195,6 +225,7 @@ class MailActions(
                     ActionPayload(
                         doing = payload.doing, of = action.operationId, ofKind = action.kind, subject = payload.subject, records = payload.records, wakeBefore = payload.wakeBefore,
                         jobId = (payload.jobId ?: jobOf(action.operationId)).takeIf { payload.op != "flags" }, op = payload.op, add = payload.remove, remove = payload.add, total = payload.total,
+                        aside = payload.aside,
                     ),
                     targets.filter { it.mailId in here }.map(::restoring),
                 )
@@ -228,21 +259,22 @@ class MailActions(
     /** „Verstanden“: Gescheitertes wirkt schon nicht mehr, es verschwindet nur aus dem Postausgang. */
     suspend fun acknowledge(batch: String) = db.outbox().ofBatch(batch).filter { it.state == OutboxState.FAILED }.forEach { db.outbox().remove(it.id) }
 
-    /** Im Postausgang: etwas Gescheitertes noch einmal. Für den Server ist es eine neue Aktion. */
+    /** Im Postausgang: etwas Gescheitertes noch einmal, aber nur, was noch nicht erledigt ist. Für den Server ist es eine neue Aktion. */
     suspend fun again(batch: String) {
         write {
             for (action in db.outbox().ofBatch(batch).filter { it.state == OutboxState.FAILED }) {
                 val targets = db.outbox().targets(action.id)
                 val payload = ActionPayload.of(action.payload)
+                val doing = Doing.of(payload.doing)
                 db.outbox().remove(action.id)
-                val folders = db.folders().ofAccount(action.accountId).associateBy { it.id }
-                val addresses = db.mails().addressesOfAll(targets.map { it.mailId }.take(MANY)).filter { it.uid != null }.groupBy { it.mailId }
-                val fresh = targets.map { target ->
-                    val places = addresses[target.mailId].orEmpty()
-                    val place = places.firstOrNull { folders[it.folderId]?.path == target.path } ?: places.firstOrNull() ?: return@map target
-                    target.copy(path = folders.getValue(place.folderId).path, uid = place.uid, uidValidity = folders.getValue(place.folderId).uidValidity)
+                if (doing == null || targets.isEmpty() || payload.of != null || action.kind == ActionKind.RESNOOZE || action.kind == ActionKind.WAKE) {
+                    enqueue(action.accountId, batch, action.kind, payload.copy(jobId = null, jobsBefore = null, done = 0, failed = 0), targets)
+                    continue
                 }
-                enqueue(action.accountId, batch, action.kind, payload.copy(jobId = null, jobsBefore = null, done = 0, failed = 0), fresh)
+                // Neu geplant nach dem, wie die Mails jetzt daliegen.
+                val before = targets.associate { it.mailId to MailBefore.of(it.before).folders.toSet() }
+                val view = targets.mapNotNullTo(HashSet()) { it.fromFolderId }.ifEmpty { before.values.flatten().toSet() }
+                enter(Order(doing, view, targets.firstNotNullOfOrNull { it.toFolderId }, payload.wakeAt, before), targets.map { it.mailId }, batch)
             }
         }
         onQueued()
@@ -252,10 +284,10 @@ class MailActions(
 
     private class Loaded(
         val mails: Map<Long, MailEntity>, val addresses: Map<Long, List<MailAddressEntity>>, val visible: Map<Long, List<Long>>, val overlays: Map<Long, OverlayEntity>,
-        val view: Set<Long>, val settings: ServerSettings,
+        val view: Set<Long>, val settings: ServerSettings, val confirmed: Map<Long, Set<Long>>,
     )
 
-    private class Plan(val doing: Doing, val kind: String, val payload: ActionPayload, val gmail: Boolean, val folders: Map<Long, FolderEntity>, val destination: FolderEntity?, val archive: Set<Long>, val trash: Long?)
+    private data class Plan(val doing: Doing, val kind: String, val payload: ActionPayload, val gmail: Boolean, val folders: Map<Long, FolderEntity>, val destination: FolderEntity?, val archive: Set<Long>, val trash: Long?)
 
     /** Null, wenn dem Konto der nötige Ordner fehlt. */
     private fun plan(account: AccountEntity, folders: List<FolderEntity>, wanted: Doing, target: Long?, wakeAt: Long?): Plan? {
@@ -269,15 +301,15 @@ class MailActions(
             Doing.SPAM -> role(FolderRole.SPAM) ?: return null
             Doing.UNARCHIVE, Doing.NOT_SPAM -> role(FolderRole.INBOX) ?: return null
             Doing.MOVE -> folders.firstOrNull { it.id == target } ?: return null
-            Doing.DELETE -> trash
+            Doing.DELETE -> trash ?: return null
             else -> null
         }
         val payload = ActionPayload(doing = doing.name, targetName = destination?.name)
         val (kind, details) = when (doing) {
             Doing.ARCHIVE, Doing.UNARCHIVE -> ActionKind.REFILE to payload.copy(box = "archive", revert = doing == Doing.UNARCHIVE)
             Doing.SPAM, Doing.NOT_SPAM -> ActionKind.REFILE to payload.copy(box = "junk", revert = doing == Doing.NOT_SPAM)
-            Doing.MOVE -> ActionKind.MOVE to payload.copy(target = destination?.path)
-            Doing.DELETE, Doing.DELETE_FOR_GOOD -> ActionKind.DELETE to payload
+            Doing.MOVE, Doing.DELETE -> ActionKind.MOVE to payload.copy(target = destination?.path)
+            Doing.DELETE_FOR_GOOD -> ActionKind.DELETE to payload
             Doing.READ -> ActionKind.FLAGS to payload.copy(add = listOf(SEEN))
             Doing.UNREAD -> ActionKind.FLAGS to payload.copy(remove = listOf(SEEN))
             Doing.STAR -> ActionKind.FLAGS to payload.copy(add = listOf(FLAGGED))
@@ -322,10 +354,8 @@ class MailActions(
                 from != null -> base.copy(fromFolderId = from)
                 else -> base
             }
-            Doing.DELETE, Doing.DELETE_FOR_GOOD -> {
-                val read = base.copy(seen = if (loaded.settings.markReadOnDelete && !seen) true else null)
-                if (destination == null || destination.id in visible || loaded.settings.deleteBehavior != TRASH_BEHAVIOR) read.copy(vanishes = true) else read.copy(toFolderId = destination.id)
-            }
+            Doing.DELETE -> if (requireNotNull(destination).id in visible) return null else base.copy(toFolderId = destination.id)
+            Doing.DELETE_FOR_GOOD -> if (visible.isEmpty() || loaded.confirmed[mail.id] != visible.toSet()) return null else base.copy(vanishes = true)
             else -> {
                 requireNotNull(destination)
                 if (visible.any { if (doing == Doing.ARCHIVE) it in plan.archive && !(plan.gmail && it in views) else it == destination.id } && !plan.gmail) return null
@@ -342,7 +372,9 @@ class MailActions(
 
     /** Unter welcher Adresse die Aktion die Mail nennt. Null, wenn es keine gibt: Dann weiß auch der Server nichts von ihr. */
     private suspend fun address(loaded: Loaded, plan: Plan, target: OutboxTargetEntity): OutboxTargetEntity? {
-        val places = loaded.addresses[target.mailId].orEmpty()
+        // Endgültig nur dort, wo der Nutzer sie gesehen hat.
+        val confirmed = loaded.confirmed[target.mailId].takeIf { plan.doing == Doing.DELETE_FOR_GOOD }
+        val places = loaded.addresses[target.mailId].orEmpty().let { all -> if (confirmed == null) all else all.filter { it.folderId in confirmed }.ifEmpty { all } }
         val marked = target.flagged != null || target.fromFolderId == null
         val leaving = places.firstOrNull { !marked && it.folderId == target.fromFolderId }
         val place = leaving
@@ -354,13 +386,16 @@ class MailActions(
             val last = db.outbox().lastTarget(target.mailId)?.takeIf { it.path.isNotEmpty() } ?: return null
             return target.copy(path = last.path, uid = last.uid, uidValidity = last.uidValidity)
         }
+        // Der Ordner wird gerade neu nummeriert: Die alte Nummer gehört vielleicht schon einer anderen Mail. Die neue kommt vor dem Senden.
+        if (!place.confirmed) return target.copy(path = folder.path)
         return target.copy(path = folder.path, uid = place.uid, uidValidity = folder.uidValidity)
     }
 
-    private suspend fun queue(accountId: String, batch: String, plan: Plan, targets: List<OutboxTargetEntity>): List<Receipt.Entry> {
+    private suspend fun queue(accountId: String, batch: String, plan: Plan, loaded: Loaded, targets: List<OutboxTargetEntity>): List<Receipt.Entry> {
         if (targets.isEmpty()) return emptyList()
         // Ein Label ohne Nummern kann eine Serveraufgabe nicht nennen.
-        if (targets.size >= JOB_FROM && plan.kind in JOB_KINDS && targets.all { it.uid != null }) {
+        fun hasNumber(target: OutboxTargetEntity) = target.uid != null || loaded.addresses[target.mailId].orEmpty().any { it.uid != null && plan.folders[it.folderId]?.path == target.path }
+        if (targets.size >= jobFrom && plan.kind in JOB_KINDS && targets.all(::hasNumber)) {
             val op = when (plan.kind) {
                 ActionKind.DELETE -> "delete"
                 ActionKind.FLAGS -> "flags"

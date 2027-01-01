@@ -6,8 +6,8 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.view.accessibility.AccessibilityManager
 import android.os.Build
+import android.view.accessibility.AccessibilityManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -20,6 +20,7 @@ import com.hmelj.app.data.db.OfflineScope
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.data.session.DownloadChoice
+import com.hmelj.app.data.session.Goodbye
 import com.hmelj.app.data.session.ServerLink
 import com.hmelj.app.data.session.Session
 import com.hmelj.app.data.session.SessionStore
@@ -89,6 +90,8 @@ class HmeljApplication : Application() {
         MailActions(database, jobOf = { sender.jobs[it] }) {
             mails.hurry()
             outbox.queued()
+            // Was der Nutzer gerade weggeräumt hat, steht auch in der Benachrichtigung nicht mehr zur Wahl, selbst ohne Netz.
+            scope.launch { push.notifier.removeDone() }
         }
     }
     val messages by lazy { Messages(scope, getSystemService(AccessibilityManager::class.java)) }
@@ -118,6 +121,7 @@ class HmeljApplication : Application() {
         super.onCreate()
         // Ein Abmelden, das nicht fertig wurde, geht jeder anderen Arbeit vor.
         LocalData.finishDeletion(this)
+        Goodbye.resume(this)
         scope.launch { live.run() }
         scope.launch { outbox.run() }
         // Der Server ist wieder da: Was wartet, geht gleich hinaus.
@@ -219,10 +223,11 @@ class HmeljApplication : Application() {
         push.stop()
         getSystemService(JobScheduler::class.java).cancelAll()
         WorkManager.getInstance(this@HmeljApplication).cancelAllWork()
-        // Der Server soll die Sitzung und das Gerät vergessen. Antwortet er nicht, laufen beide von selbst ab.
+        // Der Server soll die Sitzung und das Gerät vergessen. Antwortet er nicht, holt der nächste Start das Gerät nach. Die Sitzung läuft von selbst ab.
+        sessions.session.value?.let { Goodbye.prepare(this@HmeljApplication, it) }
         withTimeoutOrNull(GOODBYE_MS) {
             link.client()?.let { client ->
-                sessions.session.value?.deviceToken?.let { client.forgetDevice(it) }
+                sessions.session.value?.deviceToken?.let { if (Goodbye.isOver(client.forgetDevice(it))) Goodbye.done(this@HmeljApplication) }
                 client.post("api/logout", JsonObject(emptyMap()), JsonObject.serializer(), JsonObject.serializer())
             }
         }

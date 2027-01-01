@@ -129,6 +129,9 @@ class ChangeApplier(private val db: HmeljDatabase) {
             val fetch = old?.fetchRows == true || (unseen && batch.cursor != null && folder.rows == FolderRows.COMPLETE)
             // Was bisher über Labels hier lag, müssen die eigenen Zeilen erst bestätigen.
             if (old?.rows == FolderRows.NONE && folder.rows != FolderRows.NONE) db.mails().unconfirm(old.id)
+            // Ordner zeigt der Server immer mit ihrem heutigen Stand. Die Meldung über die neue Nummerierung kann deshalb
+            // erst auf einer späteren Seite stehen. Alte Nummern unter der neuen Zählung hießen: eine andere Mail.
+            if (old?.uidValidity != null && folder.uidValidity != null && folder.uidValidity != old.uidValidity) db.mails().unconfirm(old.id)
             folders[folder.path] = put(account, folder.copy(role = old?.role ?: folder.role, fetchRows = fetch), old)
         }
         if (batch.folders.isNotEmpty()) updateRoles(account, folders)
@@ -309,8 +312,11 @@ class ChangeApplier(private val db: HmeljDatabase) {
     /** Bezeichnet dieselbe Nummer noch dieselbe Mail? Im Zweifel nein: Lieber einen Text noch einmal laden als einen falschen zeigen. */
     private fun stillTheSame(account: AccountEntity, place: MailAddressEntity, old: MailEntity, remote: RemoteMail): Boolean {
         if (old.messageId != null && remote.messageId != null) return old.messageId == remote.messageId
-        // Ohne Neunummerierung bleibt eine Nummer bei ihrer Mail, und Exchange, Microsoft und JMAP nummerieren gar nicht.
-        if (place.confirmed || (account.kind != AccountKind.IMAP && account.kind != AccountKind.GMAIL)) return true
+        // Exchange, Microsoft und JMAP nummerieren nicht neu.
+        if (account.kind != AccountKind.IMAP && account.kind != AccountKind.GMAIL) return true
+        // Der Server zeigt immer den heutigen Stand. Nummeriert er zwischen zwei Seiten neu, kommt die Zeile vor der
+        // Meldung darüber. Die Größe einer Mail ändert sich nie.
+        if (place.confirmed) return old.size == 0L || remote.size == 0L || old.size == remote.size
         return remote.size > 0 && remote.size == old.size && remote.date == old.date && remote.fromAddress == old.fromAddress
     }
 
@@ -429,7 +435,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
         }
         if (targets.isEmpty() || action.kind in ActionKind.ON_RECORDS) settleRecords(payload, action.kind, results)
         for ((folder, change) in counts) if (change[0] != 0 || change[1] != 0) db.folders().adjustCounts(folder, change[0], change[1])
-        if (error == null) outbox.remove(action.id) else outbox.fail(action.id, done, error)
+        if (error == null || payload.aside) outbox.remove(action.id) else outbox.fail(action.id, done, error)
     }
 
     /** Zurückgestelltes: die Liste sofort nachziehen, der Abgleich bestätigt sie gleich. */
@@ -512,13 +518,16 @@ class ChangeApplier(private val db: HmeljDatabase) {
     ) {
         val mails = db.mails()
         val folder = folders[at.folder] ?: unknownFolder(account, at.folder, fetch = true).also { folders[it.path] = it }
-        val uid = at.uid?.takeIf { folder.rows != FolderRows.NONE }
+        val old = places.firstOrNull { it.folderId == folder.id }
+        // Eine Nummer aus einer anderen Nummerierung ist nichts wert, bis der Abgleich sie bestätigt. Eine bekannte ersetzt sie nie.
+        val foreign = at.uidv != null && folder.uidValidity != null && at.uidv != folder.uidValidity
+        val uid = at.uid?.takeIf { folder.rows != FolderRows.NONE && !(foreign && old?.uid != null) }
         // Der Abgleich war schneller und führt sie dort als eigene Mail. [release] legt beide zusammen.
         val taken = uid != null && mails.addressByUid(folder.id, uid).let { it != null && it.mailId != mail.id }
         if (!taken) {
-            val old = places.firstOrNull { it.folderId == folder.id }
             // Ohne neue Nummer gilt die bekannte weiter.
-            val address = labelAt(folder.id, mail).copy(uid = uid ?: old?.uid)
+            val sure = if (uid == null) old?.confirmed != false else !foreign
+            val address = labelAt(folder.id, mail).copy(uid = uid ?: old?.uid, confirmed = sure)
             if (address != old) mails.upsertAddress(address)
             if (mail.orphanedAt != null) mails.setOrphaned(mail.id, null)
         }

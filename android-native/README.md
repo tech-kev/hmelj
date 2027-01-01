@@ -33,7 +33,11 @@ Der Vertrag mit dem Server steht in `docs/` und `server/appSync.js` im Hauptordn
 
 `mail` und `mail_address` enthalten nur, was der Server sagt. Was der Nutzer tut, steht als Zeile in `outbox` und wirkt über `overlay` und `overlay_place` sofort in der Anzeige. Jede Aktion hat eine eigene Kennung und wird mit ihr wiederholt, bis der Server antwortet, deshalb geschieht nichts doppelt. Der Abgleich fasst offene Aktionen nicht an. Zurückgenommen wird, was noch nie unterwegs war, durch Entfernen, sonst durch eine eigene Aktion. `OutboxTest` prüft zufällige Folgen gegen den nachgestellten Server, gründlicher mit `HMELJ_ROUNDS=300`.
 
-Lehnt der Mailserver eine Anmeldung ab, ruht nur dieses Konto (`LoginPauses`).
+„Löschen“ geht immer als Verschieben in den Papierkorb hinaus, nie als `delete`. Gehört dazu „als gelesen markieren“, folgt eine eigene Aktion mit `aside`, deren Scheitern niemanden stört. Endgültig löscht nur `DELETE_FOR_GOOD`, und nur Mails, die der Nutzer in der Rückfrage gesehen hat und die noch genau dort liegen. Solange ein Ordner neu nummeriert wird, geht für ihn nichts hinaus.
+
+Jedes Konto hat seine eigene Schlange. Lehnt der Mailserver eine Anmeldung ab, ruht nur dieses Konto (`LoginPauses`).
+
+Wer sich ohne Netz abmeldet, verliert auf dem Handy trotzdem alles. Nur der Gerätezugang bleibt, bis `Goodbye` das Gerät am Server abgemeldet hat.
 
 ## Benachrichtigungen
 

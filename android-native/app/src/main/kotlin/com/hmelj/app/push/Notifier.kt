@@ -99,7 +99,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
                 NoticeButton.ARCHIVE -> role != FolderRole.ARCHIVE && here.any { it.role == FolderRole.ARCHIVE }
                 NoticeButton.READ -> true
                 // Ohne zu wissen, um welche Mail es geht, löscht niemand.
-                NoticeButton.DELETE -> !hidden && role != FolderRole.TRASH && here.any { it.role == FolderRole.TRASH } && !MailActions(db).deletesForGood(listOfNotNull(mail?.id))
+                NoticeButton.DELETE -> !hidden && role != FolderRole.TRASH && here.any { it.role == FolderRole.TRASH } && MailActions(db).permanent(listOfNotNull(mail?.id)).isEmpty()
             }
         }
     }

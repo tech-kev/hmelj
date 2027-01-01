@@ -8,6 +8,8 @@ object ActionKind {
     const val FLAGS = "flags"
     const val MOVE = "move"
     const val REFILE = "refile"
+
+    /** Endgültig, siehe [Doing.DELETE_FOR_GOOD]. In den Papierkorb geht es mit [MOVE]: Das löscht auch dann nichts, wenn sich inzwischen etwas geändert hat. */
     const val DELETE = "delete"
     const val SNOOZE = "snooze"
     const val RESNOOZE = "resnooze"
@@ -45,6 +47,8 @@ data class ActionPayload(
     val wakeBefore: Long? = null,
     /** Eine Mail, die noch nicht auf dem Handy ist, zum Beispiel aus einer Benachrichtigung. */
     val unknown: MailAddress? = null,
+    /** Nur Beiwerk einer anderen Aktion aus demselben Zug: Misslingt es, erfährt der Nutzer davon nichts. */
+    val aside: Boolean = false,
     val subject: String = "",
     /** Serveraufgabe: was sie tut, ihre Kennung, sobald es sie gibt, und wie weit sie ist. */
     val op: String? = null,

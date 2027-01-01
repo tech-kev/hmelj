@@ -23,8 +23,8 @@ import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.db.SqlQuery
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -141,6 +141,8 @@ class MailRepository(private val db: HmeljDatabase) {
                 mails.upsertBody(MailBodyEntity(mailId, packed, details, blockedRemote, now))
                 mails.upsertAttachments(attachments)
                 mails.setBodyState(mailId, BodyState.STORED)
+                // Spam schickt der Server ohne Vorschau.
+                if (mail.preview.isBlank()) mails.setPreview(mailId, plainText.take(PREVIEW_FROM).replace(SPACES, " ").trim().take(PREVIEW))
                 // Die Zeile weiß nur, ob es Anhänge gibt.
                 if (attachments.any { !it.inline }) mails.setAttachmentCount(mailId, attachments.count { !it.inline })
                 SearchIndex.removeText(this, mailId)
@@ -206,6 +208,9 @@ class MailRepository(private val db: HmeljDatabase) {
 
     private companion object {
         const val REFRESH_PAUSE_MS = 500L
+        const val PREVIEW = 200
+        const val PREVIEW_FROM = 2_000
+        val SPACES = Regex("\\s+")
         const val SEARCH_PAUSE_MS = 2_000L
 
         // Ohne Platzhalter: Die Gesamtzahl zu zählen, hieße bei jeder Änderung den ganzen Ordner lesen.

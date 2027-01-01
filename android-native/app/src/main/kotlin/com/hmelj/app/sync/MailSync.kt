@@ -5,8 +5,8 @@ import androidx.room.useWriterConnection
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.ServerDocumentEntity
 import com.hmelj.app.data.db.withDatabaseErrors
-import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ChangesPage
+import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.net.ServerResult
 import com.hmelj.app.data.net.ServerSettings
@@ -33,9 +33,10 @@ class MailSync(
     private val gate: AccountGate = AccountGate(),
     /** Nach jedem Abgleich eines Kontos, und wenn eins weg ist. */
     private val onSynced: suspend () -> Unit = {},
+    pageSize: Int = 500,
 ) {
     private val applier = ChangeApplier(db)
-    private val engine = AccountSync(db, client, applier, gate)
+    private val engine = AccountSync(db, client, applier, gate, pageSize)
     private val reminders = Reminders(db, client, gate)
 
     /** Holt Konten und Einstellungen und danach die Änderungen aller Konten. Das Ergebnis ist das schlechteste davon. */

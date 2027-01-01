@@ -4,9 +4,11 @@ package com.hmelj.app.data.actions
 enum class Doing {
     ARCHIVE,
     UNARCHIVE,
+
+    /** In den Papierkorb, nie weiter. Was dort schon liegt, bleibt unberührt. */
     DELETE,
 
-    /** Ohne Papierkorb, oder schon darin. */
+    /** Nur, was der Nutzer genau so bestätigt hat, siehe [MailActions.permanent]. */
     DELETE_FOR_GOOD,
     MOVE,
     SPAM,
