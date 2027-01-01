@@ -18,6 +18,17 @@
 | Start immer im ersten Konto | nicht im zuletzt benutzten |
 | Seltene Verwaltung im Browser | Zeilen mit Pfeil-Symbol, siehe Abschnitt 7.9 |
 
+**Festgelegt bei der Abnahme von Etappe 1** (01.01.2027, Projektleitung und Design, nicht von Kevin):
+
+| Festlegung | Abschnitt |
+|---|---|
+| Mailtext in der Systemschrift, wie die Vorgabe `system-ui` von `messageFont` im Web. Die Schutzregel der Mailansicht bleibt dafür unberührt | 3 |
+| Zähler am App-Symbol ab Werk an, mit niedrigster Priorität, abschaltbar | 7.14, 7.16 |
+| Mailzeile bleibt 80 dp hoch, mit mehr Luft zwischen den Textzeilen | 7.3 |
+| Datum erst ab elf Monaten mit Jahr | 7.3 |
+| Dateityp neutral statt rot | 7.7 |
+| Bei einer Warnung nur noch der Bilder-Hinweis, der Rest im Menü | 7.7 |
+
 **Abgelehnt:** Richtung B (Konten in einer Schublade, zwei Tipps bis zum anderen Konto) und Richtung C (Haken an jeder Mail). Wischen nach links für Zurückstellen war ein Vorschlag und ist ersetzt.
 
 ## 2. Farben
@@ -26,7 +37,7 @@ Drei Regeln:
 
 1. **Blau** heißt antippbar, ausgewählt oder ungelesen. Sonst nirgends.
 2. **Gold** gehört nur zu Zurückgestelltem und zum Stern.
-3. **Rot** heißt Löschen, Fehler oder angefangener Entwurf. **Grün** heißt Archivieren oder „hat geklappt“.
+3. **Rot** heißt Löschen, Fehler, Warnung oder angefangener Entwurf. Sonst nirgends, auch nicht für hohe Priorität oder Dateitypen. **Grün** heißt Archivieren oder „hat geklappt“.
 
 ### 2.1 Werte und Material-Rollen
 
@@ -34,7 +45,7 @@ Drei Regeln:
 |---|---|---|---|---|
 | `bg` | `#F4F6FA` | `#0F1217` | `background`, `surface` | Seitengrund, Kopf, Kontoleiste |
 | `sf` | `#FFFFFF` | `#171B22` | `surfaceContainerLowest`, `surfaceContainerLow`, `surfaceContainer`, `surfaceContainerHigh`, `surfaceBright` | Listenfläche, Blätter, Dialoge, Suchfeld, Mail |
-| `s2` | `#EEF1F7` | `#212732` | `surfaceContainerHighest`, `surfaceVariant`, `surfaceDim` | Chips, Hinweisblock, Browser-Block, Menü im Dunkeln |
+| `s2` | `#EEF1F7` | `#212732` | `surfaceContainerHighest`, `surfaceVariant`, `surfaceDim` | Chips, Hinweisblock, Browser-Block, Dateityp, Menü im Dunkeln |
 | `tx` | `#171B26` | `#E7EAF0` | `onBackground`, `onSurface` | Text |
 | `dm` | `#586074` | `#9EA7B8` | `onSurfaceVariant`, `outline` | Zweitzeile, Uhrzeit, Symbole in Zeilen, Feldrahmen |
 | `bd` | `#E0E5EE` | `#2A313D` | `outlineVariant` | Trennlinien |
@@ -44,7 +55,7 @@ Drei Regeln:
 | `ai` | `#21409F` | `#C9D6FF` | `onPrimaryContainer`, `onSecondaryContainer`, `secondary` | Schrift auf `as`, Textknöpfe |
 | `dg` | `#B42318` | `#FF9A90` | `error`, `onErrorContainer` | Fehler, Löschen, „Entwurf“ |
 | `od` | `#FFFFFF` | `#3B0905` | `onError` | Schrift auf `dg` |
-| `dgs` | `#FDE8E5` | `#43201E` | `errorContainer` | Wischfläche Löschen, Dateityp |
+| `dgs` | `#FDE8E5` | `#43201E` | `errorContainer` | Wischfläche Löschen, Warnblock |
 | `bki` | `#6D4A05` | `#F0CD7C` | `tertiary`, `onTertiaryContainer` | Schrift auf Gold |
 | `bk` | `#FDF4DF` | `#2C2617` | `tertiaryContainer` | Fläche „Wieder da“ |
 | `scr` | `#0F1423`, 45 % | `#000000`, 62 % | `scrim` | hinter Blättern und Dialogen |
@@ -86,6 +97,8 @@ Feste acht Farben, weiße Buchstaben, in hell und dunkel gleich: `#3B6BB0 #84630
 
 **Instrument Sans**, Schnitte 400, 500, 600, 700, in der App mitgeliefert (`res/font`). Die Dateien in `public/fonts` sind `woff2` und auf Android nicht nutzbar: die variable TTF aus dem Google-Fonts-Repository nehmen, Lizenztext aus `public/fonts/OFL-Instrument-Sans.txt` beilegen. Kein Nachladen aus dem Netz.
 
+**Ausnahme Mailtext:** Alles, was die Webansicht zeichnet, steht in der Systemschrift (`system-ui`), auch der Chip „Zitat zeigen“. Grundgröße und Zeile wie `bodyLarge`. Gibt die Mail eine eigene Schrift vor, gilt diese. Betreff, Absender, Hinweise und Anhänge bleiben in Instrument Sans.
+
 Größen in `sp`, Laufweite überall 0.
 
 | Material-Stil | Größe/Zeile | Schnitt | Wofür |
@@ -94,7 +107,7 @@ Größen in `sp`, Laufweite überall 0.
 | `headlineSmall` | 23/28 | 700 | Betreff in der Mail, große Aussage |
 | `titleLarge` | 20/26 | 700 | Titel von Unterseiten, Blättern, Dialogen |
 | `titleMedium` | 16/20 | 700 | Absender ungelesen, Zwischentitel im Postausgang |
-| `bodyLarge` | 16/24 | 400 | Mailtext, Zeilen in Ordnern und Einstellungen |
+| `bodyLarge` | 16/24 | 400 | Mailtext (nur Größe, Schrift siehe oben), Zeilen in Ordnern und Einstellungen |
 | `bodyMedium` | 15/20 | 400 | Betreff in der Mailzeile (ungelesen 700), Hinweise |
 | `bodySmall` | 14/19 | 400 | Vorschau, Zweitzeile, Untertitel |
 | `labelLarge` | 16/20 | 600 | Knöpfe |
@@ -187,14 +200,14 @@ Ziehen nach unten gleicht ab (`PullToRefreshBox`).
 - Bei offenem Ordnerblatt bleibt die Leiste sichtbar und bedienbar, „Ordner“ ist aktiv und zeigt `chevron-down`.
 
 ### 7.3 Mailzeile
-- Mindestens 80 dp hoch, Rand links 22, rechts 16, oben und unten 10 dp. Personenkreis 44 dp, 12 dp Abstand. Keine Trennlinie zwischen Mails.
+- Mindestens 80 dp hoch, Rand links 22, rechts 16, oben und unten 8 dp. Zwischen den drei Textzeilen je 2 dp. Personenkreis 44 dp, 12 dp Abstand zum Text, seine Oberkante 10 dp unter dem Zeilenrand. Keine Trennlinie zwischen Mails.
 - Zeile 1: Absender (`titleMedium`, gelesen 400), bei Unterhaltungen dahinter die Zahl in `dm`, rechts die Zeit (`labelSmall`, `dm`).
 - Zeile 2: Betreff (`bodyMedium`), rechts der Reihe nach „Entwurf“ (rot, angefangene Antwort), Stern, Büroklammer.
 - Zeile 3: Vorschau (`bodySmall`, `dm`). Bei „Alle“, Suche und Übersichten rechts Punkt und Kontoname, in Suchtreffern der Ordner.
-- Ungelesen: blauer Punkt 8 dp links vom Kreis, Absender und Betreff in 700.
+- Ungelesen: blauer Punkt, 8 dp groß, links vom Kreis auf Höhe seiner Mitte, Absender und Betreff in 700.
 - In „Gesendet“ zeigt die Zeile die Empfänger mit „an“.
 - Leerer Betreff: „Kein Betreff“ in `dm`.
-- Zeiten: heute und gestern `09:38`, diese Woche `Di`, dieses Jahr `22.12.`, älter `04.03.2021`. Tagesüberschriften: Heute, Gestern, Diese Woche, Letzte Woche, danach Monat („November“, „März 2021“).
+- Zeiten: heute und gestern `09:38`, diese Woche `Di`, davor bis elf Monate zurück `22.12.`, auch über den Jahreswechsel, älter `04.03.2021`. In der offenen Mail gilt dieselbe Grenze für das Jahr. Tagesüberschriften: Heute, Gestern, Diese Woche, Letzte Woche, danach Monat („November“, „März 2021“).
 - **Antippen** öffnet, **lange drücken** beginnt die Mehrfachauswahl (kurzes Vibrieren), **Personenkreis antippen** ebenso.
 
 ### 7.4 Wischen
@@ -235,13 +248,13 @@ Rechts ein Haken im Kreis (44 dp, Rand 1,5 dp `bki`, Tippfläche 50 dp). Er **ni
 
 ### 7.7 Mail und Unterhaltung
 - Kopfleiste: Zurück, Stern, drei Punkte. Dann Betreff, Absender mit Schild und Aufklapp-Pfeil (zeigt Empfänger und Prüfergebnis), Anhänge, Hinweisblöcke, Text.
-- **Aktionsleiste unten** (92 dp samt Gestenleiste): geteilter Knopf Antworten, dann Archivieren, Zurückstellen, Löschen. Bei mehreren Beteiligten steht „Allen antworten“ auf dem Hauptteil. Der Pfeil daneben öffnet ein Blatt mit Antworten, Allen antworten, Weiterleiten.
-- Menü: Verschieben, Als ungelesen markieren, Als Spam melden (im Spam „Kein Spam“), In der Mail suchen, Textgröße, bei dunkler Darstellung „Original zeigen“, Linie, Im Browser öffnen.
+- **Aktionsleiste unten** (92 dp samt Gestenleiste): Knopf Antworten als eine Fläche, 52 dp hoch, Radius 16. Darin trennt eine feine Linie (1 × 28 dp, `onPrimary` mit 35 %) rechts den Pfeil ab, 48 dp breit. Daneben Archivieren, Zurückstellen, Löschen. Bei mehreren Beteiligten steht „Allen antworten“ auf dem Hauptteil. Der Pfeil öffnet ein Blatt mit Antworten, Allen antworten, Weiterleiten.
+- Menü: Verschieben, Als ungelesen markieren, Als Spam melden (im Spam „Kein Spam“), In der Mail suchen, Textgröße, bei dunkler Darstellung „Original zeigen“, „Bilder von example.net immer laden“ (nur wenn Bilder gesperrt sind oder gerade angezeigt wurden und der Server nur vertrauten Absendern erlaubt), Linie, Im Browser öffnen.
 - **Unterhaltung:** neueste und alle ungelesenen Mails offen, ältere als Zeile von 68 dp. Unter dem Betreff „4 Mails mit Nora, Lasse und dir“. Ab sechs Mails sind erste und letzte zwei sichtbar, dazwischen „11 weitere Mails zeigen“. Beim Öffnen steht die neueste im Bild. Eigene Mails heißen „Du“. Jede offene Mail hat eigene drei Punkte (nur diese Mail antworten, weiterleiten, löschen, im Browser öffnen).
 - Die Aktionsleiste gilt für die ganze Unterhaltung, die Leiste sagt das: „Unterhaltung mit 4 Mails archiviert“.
 - Zitate sind eingeklappt, Chip „Zitat zeigen“.
-- Anhänge: seitlich rollende Reihe, 56 dp hoch, Typ, Name, Größe. `check` = auf dem Handy, `download` = lädt beim Antippen. Lange drücken: Öffnen, Teilen, Speichern.
-- **Hinweisblock** (`s2`, Radius 12, mindestens 48 dp, Symbol, Text, ein Knopf) für: „3 Bilder nicht geladen“ [Anzeigen], „Newsletter“ [Abbestellen], „Der Absender möchte eine Lesebestätigung“ [Senden]. Höchstens zwei gleichzeitig, der Rest im Menü.
+- Anhänge: seitlich rollende Reihe, 56 dp hoch, Typ, Name, Größe. Das Feld mit dem Typ ist immer `s2` mit Schrift `dm`, nie rot. `check` = auf dem Handy, `download` = lädt beim Antippen. Lange drücken: Öffnen, Teilen, Speichern.
+- **Hinweisblock** (`s2`, Radius 12, mindestens 48 dp, Symbol, Text, ein Knopf) für: „3 Bilder nicht geladen“ [Anzeigen], „Newsletter“ [Abbestellen], „Der Absender möchte eine Lesebestätigung“ [Senden]. Höchstens zwei gleichzeitig, der Rest im Menü. Steht ein Warnblock da, bleibt nur der Bilder-Hinweis, Abbestellen und Lesebestätigung rücken ins Menü: Die App soll bei einer verdächtigen Mail nicht zum Antworten einladen.
 - **Warnblock** (`dgs`, Schrift `tx`, Symbol `alert` in `dg`) steht vor allen anderen: „Der Absender ist nicht echt bestätigt. Sei vorsichtig mit Links und Anhängen.“ und „Der Name passt nicht zur Adresse. Sonst schreibt dir diese Person von …“ [Absender ist in Ordnung].
 - Einladung: Block in `as`, Datum in `titleLarge`, drei Knöpfe Zusagen, Vielleicht, Absagen. Nach der Antwort bleibt die gewählte Antwort gefüllt. Offline sind die Knöpfe aus, darunter „Geht nur mit Verbindung“.
 
@@ -312,6 +325,8 @@ Das Entsperren zeichnet Android (`BiometricPrompt` mit Geräte-PIN). Dahinter st
 
 ### 7.16 Benachrichtigungen
 Je Mail eine, gruppiert nach Konto. Titel: Absender. Text: Betreff, ausgeklappt mit Vorschau. Kontoname als Unterzeile. Knöpfe: Archivieren, Gelesen, Löschen. Mit App-Sperre oder abgeschalteter Vorschau: „Neue Mail in Privat“ ohne weiteren Inhalt. Die Knöpfe bleiben, nur „Löschen“ fehlt dann.
+
+Der Zähler am App-Symbol braucht eine eigene stille Benachrichtigung („51 ungelesene Mails“). Sie hat die niedrigste Priorität und ist ab Werk an. Der Schalter dafür steht unter Darstellung (7.14). Ist er aus, verschwindet auch sie.
 
 ### 7.17 Anmeldung
 Serveradresse, dann „Mit SSO anmelden“ (Hauptknopf), „oder“, Benutzername und Passwort mit „Mit Passwort anmelden“ (Zweitknopf). Die Knöpfe sind erst aktiv, wenn „hmelj gefunden“ dasteht. Der zweite Faktor ist eine eigene Seite mit einem Feld, Zifferntastatur und automatischem Absenden nach sechs Ziffern. Danach fragt der erste Start „Alle Mails aufs Handy laden?“.
@@ -410,7 +425,7 @@ Mitte oben, `titleLarge` und ein Satz. Die Dolde nur im Posteingang, sonst das S
 
 - Text mindestens 4,5:1, Symbole und Rahmen mindestens 3:1, in hell und dunkel. Die Tabellenwerte in Abschnitt 2 erfüllen das. Neue Paare prüfen.
 - Farbe ist nie das einzige Zeichen: Wischen hat Symbol, Text und Seite. Ungelesen hat Punkt und fette Schrift. Konten haben Buchstaben und Namen.
-- Schriftgröße von Android bis 200 %: Zeilen wachsen in der Höhe, nichts wird abgeschnitten. Ab 130 % rutscht in der Mailzeile die Zeit unter den Absender, in der Kontoleiste wächst nur der Name bis 16 sp. Leisten mit drei oder mehr Möglichkeiten stapeln sich dann.
+- Schriftgröße von Android bis 200 %: Zeilen wachsen in der Höhe, nichts wird abgeschnitten. Ab 130 % rutscht in der Mailzeile die Zeit unter den Absender, im Kopf einer offenen Mail unter die Empfänger, in der Kontoleiste wächst nur der Name bis 16 sp. Leisten mit drei oder mehr Möglichkeiten stapeln sich dann.
 - TalkBack liest eine Mailzeile als eins: „Ungelesen. Nora Stein. Silvester: wer bringt was mit? 4 Mails. Heute 09:38. Mit Anhang.“ Aktionen stehen im Aktionsmenü. Der Haken bei „Wieder da“ ist ein eigenes Element: „Abhaken: (Betreff)“.
 - Alle reinen Symbolknöpfe haben einen Namen, Konten „Privat, 4 ungelesen, ausgewählt“. Tagesüberschriften sind als Überschrift markiert. Die Rückgängig-Leiste wird angesagt.
 - Alles, was über lange Drücken oder Wischen geht, gibt es auch als Knopf oder Menüpunkt.
