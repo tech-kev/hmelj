@@ -47,6 +47,13 @@ jobs:
       - name: Release-Build ohne Signatur
         run: ./gradlew assembleRelease
 
+      # Aus dieser Datei leitet Room Migrationen ab. Fehlt darin eine Änderung, geht ein späteres Update
+      # von einem Stand aus, den kein Handy hat. Der Bau davor hat sie neu erzeugt.
+      - name: Datenbankschema ist eingecheckt
+        run: |
+          git add --intent-to-add app/schemas
+          git diff --exit-code -- app/schemas || { echo "::error::Das Schema hat sich geändert. Bauen und android-native/app/schemas mit einchecken."; exit 1; }
+
       # Dieselben Secrets wie in release-android.yml. Nur mit immer gleichem Schlüssel lässt
       # sich eine neue Test-APK über die alte installieren. Ohne Secrets (Forks, fremde PRs)
       # gilt der Debug-Schlüssel des Runners. Der Schlüssel gilt nur in diesem Schritt, und ohne

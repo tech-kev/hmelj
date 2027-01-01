@@ -7,7 +7,7 @@ name: Release Android APK
 # WebView shell under Android/ that it replaces, so it installs over it as an update.
 #
 # The app is a client of its own, so many releases do not change it. An APK is built when
-# something under android-native/ changed since the previous version tag; otherwise the
+# something under android-native/ changed since the last release that has one; otherwise the
 # release is published without one, and updaters such as Obtainium keep offering the last
 # release that has one. Deliberately not a path filter on the trigger: that looks at the
 # commits of the push, and a tag usually points at one pushed to main earlier.
@@ -24,6 +24,7 @@ jobs:
       contents: write
     outputs:
       app: ${{ steps.app.outputs.changed }}
+      previous: ${{ steps.app.outputs.previous }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,11 +41,18 @@ jobs:
             exit 1
           fi
 
-      - name: Has the app changed since the previous version?
+      # Compared with the last release that has an APK, not with the last tag: if the build of a
+      # tag failed, its changes to the app are still waiting for an APK.
+      - name: Has the app changed since the last released APK?
         id: app
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          if [ -n "$previous" ] && git diff --quiet "$previous" "$GITHUB_REF_NAME" -- android-native; then
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.draft | not) | select(.tag_name != \"$GITHUB_REF_NAME\") | select(any(.assets[]; .name | endswith(\".apk\"))) | .tag_name")
+          previous=${previous%%$'\n'*}
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          if [ -n "$previous" ] && git diff --quiet "refs/tags/$previous" "refs/tags/$GITHUB_REF_NAME" -- android-native; then
             echo "android-native/ is unchanged since $previous"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -116,14 +124,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APK: ${{ steps.apk.outputs.file }}
+          tag: ${{ needs.changed.outputs.previous }}
         run: |
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           id()   { "$tools/aapt2" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
           code() { "$tools/aapt2" dump badging "$1" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p"; }
           cert() { "$tools/apksigner" verify --print-certs "$1" | sed -n 's/.*certificate SHA-256 digest: //p' | sort -u; }
 
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq "[.[] | select(.draft | not) | select(.tag_name != \"$GITHUB_REF_NAME\") | select(any(.assets[]; .name | endswith(\".apk\")))][0].tag_name // \"\"")
           if [ -z "$tag" ]; then
             echo "::warning::No earlier release with an APK to compare with"
             exit 0
