@@ -9,6 +9,10 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+### An app that loads messages is told whether one could not be read because of the mail server or because of the message, and a file of a message is refused instead of that of another one when the mail server has renumbered the folder
+
+### Fixed: when a mail server refused the password of an IMAP account for a while, what an app had asked for in the meantime counted as failed instead of being tried again
+
 ## 1.18.0 — 2027-01-01
 
 ### What an app asks for without a connection happens exactly once, however often it has to ask: marking, moving, archiving, spam, deleting, snoozing and everything around it, each with its undo. The server remembers what became of every message and where it lies now, also when it was stopped in the middle, and finishes what was left open. For IMAP, Exchange, Microsoft and JMAP. The web app works as before

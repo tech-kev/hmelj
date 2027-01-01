@@ -26,7 +26,12 @@ import { readAuthResults } from './authResults.js';
  * authentication verdict to trust; without it the topmost one is used, which is
  * right whenever Hmelj reads a mailbox on the server that did the checking.
  */
-export async function parseMessage(source, flags, { authservId = '' } = {}) {
+/** An error from in here is the message's own fault: `unreadable`, trying again is no use. */
+export async function parseMessage(...args) {
+  try { return await parse(...args); } catch (e) { throw Object.assign(e, { unreadable: true }); }
+}
+
+async function parse(source, flags, { authservId = '' } = {}) {
   const parsed = await simpleParser(source);
   // Content-Disposition:inline + a Content-ID header is the usual signal
   // for "this is an embedded image, not a real attachment," but some

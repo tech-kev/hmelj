@@ -400,7 +400,7 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
       });
     } catch { /* no session context (an unauthenticated route) — nothing to attribute it to */ }
   }
-  res.status(failStatus(e)).json({ error: e.message, ...e.answer });
+  res.status(failStatus(e)).json({ error: e.message, ...(e.renumbered ? { code: 'renumbered' } : {}), ...e.answer });
 });
 
 /** The status a failed request answers with. Never 401: to the browser that means
@@ -835,6 +835,21 @@ app.use('/api/messages/:folder', (req, res, next) => {
   try { folder = decodeURIComponent(req.params.folder); } catch { return next(); }
   uidValidity.holdTo(accountId, folder, req.body.uidv, next);
 });
+/* The same for reading one message and its files, with `?uidv=`. Here the answer may
+ * come from a cache, where the mail layer has no say: so what is known to have been
+ * renumbered is refused at once. */
+app.use('/api/message/:folder/:uid', (req, res, next) => {
+  const { accountId } = currentUser();
+  if (!accountId || typeof req.query.uidv !== 'string') return next();
+  let folder;
+  try { folder = decodeURIComponent(req.params.folder); } catch { return next(); }
+  if (renumberedSince(folder, req.query.uidv)) return wrap(async () => { throw uidValidity.renumberedError(); })(req, res);
+  uidValidity.holdTo(accountId, folder, req.query.uidv, next);
+});
+function renumberedSince(folder, uidv) {
+  const now = uidValidity.current(currentUser().userKey, currentUserAccountId(), folder);
+  return !!now && now !== uidv;
+}
 
 // ---------- admin (Hmelj login-account management; distinct from mail accounts) ----------
 function requireAdmin(req, res, next) {
@@ -5105,7 +5120,7 @@ async function readMessage(folder, uid, { allowImages = false, keep = true, neut
     // can act on. Without this the reader got the protocol's own words:
     // "Exchange GetItem failed: ErrorItemNotFound — The specified object was
     // not found in the store."
-    if (!e?.notFound) throw e;
+    if (!e?.notFound) throw Object.assign(e, { later: !e.unreadable && !appActions.refused(e) });
     if (config.cacheEnabled) {
       const uKey = currentUser().userKey, acctId = currentUserAccountId();
       cache.removeMessageContent(uKey, acctId, folder, uid);
@@ -5244,12 +5259,14 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
   const whole = req.body?.whole === true;
   // Without the reader's image settings, see REMOTE_MARK.
   const neutral = req.body?.neutral === true;
+  if (neutral && typeof req.body.uidv === 'string' && renumberedSince(folder, req.body.uidv)) throw uidValidity.renumberedError();
   const read = (uid) => (whole
     ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false, neutral }), { purpose: 'sync' })
     : readMessage(folder, uid, { neutral }));
   const messages = [];
-  // Tried and not readable, unlike a uid the deadline cut off.
-  const failed = [];
+  // Tried and not readable, unlike a uid the deadline cut off. `reasons` says for each of
+  // them whether it was the message ('unreadable') or the mail server ('later').
+  const failed = [], reasons = {};
   // Uids this server is SURE are gone, told apart from the ones it simply did
   // not get to (the deadline below, or a transient read error). The client
   // drops those from its own message list rather than asking for them again on
@@ -5271,12 +5288,18 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
       reqLog.debug(`bodies ${folder}/${uid}: skipped — ${e?.message || e}`);
       if (e?.renumbered) throw e;
       failed.push(uid);
+      reasons[uid] = e?.later ? 'later' : 'unreadable';
     }
     // Checked after the first one, never before: a request that answers with
     // nothing at all teaches the client nothing and it would simply ask again.
     if (Date.now() > deadline) break;
   }
-  await sendJson(req, res, { messages, gone, failed });
+  // Nothing at all, and only because of the mail server. Only for the app, which asks for
+  // the neutral form: the web page tells this from `failed` (public/js/offlineAll.js).
+  if (neutral && failed.length && !messages.length && !gone.length && failed.every((uid) => reasons[uid] === 'later')) {
+    return res.status(503).json({ error: 'The mail server cannot be reached at the moment', code: 'try-again' });
+  }
+  await sendJson(req, res, { messages, gone, failed, reasons });
 }));
 
 /**

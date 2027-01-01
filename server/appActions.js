@@ -265,7 +265,7 @@ const BUSY = /\b(UNAVAILABLE|INUSE|LIMIT|SERVERBUG|THROTTLED|CONTACTADMIN)\b/i;
 const EWS_BUSY = /Busy|Timeout|Transient|Unavailable|Concurrency|Exceeded/;
 /** Der Mailserver hat klar Nein gesagt. Alles andere kann beim nächsten Mal gehen. */
 export function refused(e) {
-  if (!e || e.renumbered || e.later || e.authFailed || e.needsReauth) return false;
+  if (!e || e.renumbered || e.later || e.authFailed || e.authenticationFailed || e.needsReauth) return false;
   const imapNo = e.responseStatus ? e : e.cause?.responseStatus ? e.cause : null;
   if (imapNo) return !BUSY.test(`${imapNo.serverResponseCode || ''} ${imapNo.responseText || ''}`) && !/try again|too many|temporar/i.test(imapNo.responseText || '');
   if (e.graphStatus) return e.graphStatus >= 400 && e.graphStatus < 500 && ![401, 408, 423, 429].includes(e.graphStatus);

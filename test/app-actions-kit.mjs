@@ -28,6 +28,7 @@ function tap(t, server, isChange) {
   server.on('request', async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks), text = body.toString();
+    if (t.offline === 401) { res.statusCode = 401; return res.end('{}'); }
     if (t.offline) return req.socket?.destroy();
     const change = isChange(req, text), f = change ? t.take() : null;
     if (change) t.changes++;
@@ -75,7 +76,11 @@ const BACKENDS = {
     }
     for (const command of ['LOGIN', 'AUTHENTICATE PLAIN', 'SELECT', 'EXAMINE', 'LIST', 'NOOP', 'UID FETCH', 'UID SEARCH']) {
       const real = server.getCommandHandler(command);
-      if (real) server.setCommandHandler(command, (conn, ...rest) => { if (!t.offline) return real(conn, ...rest); conn.socket?.destroy(); });
+      if (real) server.setCommandHandler(command, (conn, parsed, data, cb) => {
+        if (!t.offline) return real(conn, parsed, data, cb);
+        if (t.offline !== 401 || !/LOGIN|PLAIN/.test(command)) return conn.socket?.destroy();
+        conn.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'SECTION', section: [{ type: 'ATOM', value: 'AUTHENTICATIONFAILED' }] }, { type: 'TEXT', value: 'Invalid credentials' }] }, 'LOGIN FAIL', parsed, data); return cb();
+      });
     }
     return {
       input: {
@@ -162,7 +167,8 @@ async function setUp(name) {
    *   dead: nicht ausgeführt, Verbindung weg       drop: ausgeführt, Verbindung weg
    *   kill-before, kill-after: Hmelj stirbt vor bzw. nach der Ausführung
    *   no: abgelehnt      slow: erst nach einer halben Sekunde
-   * changes: wie viele ändernde Befehle er bekam. offline: er nimmt gar nichts mehr an. */
+   * changes: wie viele ändernde Befehle er bekam. offline: er nimmt gar nichts mehr an, bei 401
+   * lehnt er die Anmeldung ab. */
   const t = { dir, smtp, graph, servers, fault: null, changes: 0, offline: false };
   t.take = () => { const f = t.fault; t.fault = null; return f; };
   t.boot = async (more = {}) => { t.app = await startHmelj({ dataDir: dir, port, ...more, extraEnv: { HMELJ_GRAPH_BASE: graph.base, ...more.extraEnv } }); };
