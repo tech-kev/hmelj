@@ -117,7 +117,8 @@ fun FolderSheet(
     )
     // Im Querformat ist für die Ordner nur Platz, wenn alles andere in zwei Zeilen passt.
     val low = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val large = LocalDensity.current.fontScale >= 1.3f
+    // „Zurückgestellt“ samt Zahl muss in eine halbe Zeile passen, auch bei 360 dp.
+    val large = LocalDensity.current.fontScale.let { it >= 1.3f || LocalConfiguration.current.screenWidthDp / it < 340 }
     val hits = remember(search, state.folders) { if (search.isBlank()) null else findFolders(state.folders, search) }
     Column(
         Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(colors.surfaceContainerLow),
@@ -147,8 +148,8 @@ fun FolderSheet(
                             for (view in pair) {
                                 Row(
                                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = view.onClick)
-                                        .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                                        .heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(painterResource(view.icon), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
                                     Text(view.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)

@@ -142,7 +142,7 @@ fun MailListScreen(
 
     // Die Mails können vor der Seite da sein. Ohne sie bliebe der Bildschirm noch leer.
     val full = state != null && items.itemCount > 0
-    val answered = full || (state != null && items.loadState.refresh is LoadState.NotLoading)
+    val answered = full || (state != null && (state.firstLoad || items.loadState.refresh is LoadState.NotLoading))
     LaunchedEffect(full, answered) { if (answered) onVisible(full) }
 
     // Solange die Datenbank noch nicht geantwortet hat, bleibt der leere Hintergrund stehen.
@@ -339,7 +339,8 @@ private fun MailList(
                         )
                     }
                 }
-                if (loaded && items.itemCount == 0 && state.firstLoad && !state.filtered) {
+                // Beim ersten Bezug ohne auf die Datenbank zu warten: Dass sie noch nichts hat, meldet Paging nicht immer.
+                if (items.itemCount == 0 && state.firstLoad && !state.filtered) {
                     items(PLACEHOLDERS, key = { "platz$it" }, contentType = { "platz" }) { PlaceholderRow(it) }
                 } else if (loaded && items.itemCount == 0 && (returned.isEmpty() || state.filtered)) {
                     item(key = "leer") { EmptyList(state, onClearFilters, nextReturn, onSnoozed, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer) }
