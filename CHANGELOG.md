@@ -9,6 +9,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.19.0 — 2027-01-01
+
 ### An app that loads messages is told whether one could not be read because of the mail server or because of the message, and a file of a message is refused instead of that of another one when the mail server has renumbered the folder. When only the mail server is out of reach, a file is answered with "try again" instead of a plain failure
 
 ### When the mail server rejects the login of an account, an app no longer has it try the old password again for every message it asks for, which can get the account locked at the provider. It is told so and when to ask again, after one minute at first and ten at the most. What the server has stored is still delivered, actions stay open, and everything goes on at once when the account is saved or signed in again or a login succeeds. The web app keeps asking whenever somebody opens something
