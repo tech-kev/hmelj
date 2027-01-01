@@ -25,7 +25,7 @@ object ActionKind {
     val ON_RECORDS = setOf(RESNOOZE, WAKE, RETURNED_DONE)
 }
 
-/** Was eine Aktion außer ihren Mails braucht. Ab dem ersten Versuch ändert sich davon nichts mehr. */
+/** Was eine Aktion außer ihren Mails braucht. Was davon zum Server geht, ändert sich ab dem ersten Versuch nicht mehr. */
 @Serializable
 data class ActionPayload(
     /** Was der Nutzer getan hat, für den Postausgang: der Name aus [Doing]. */
@@ -60,6 +60,8 @@ data class ActionPayload(
     val done: Int = 0,
     val failed: Int = 0,
     val total: Int = 0,
+    /** So oft hintereinander kam auf sie keine brauchbare Antwort, obwohl der Server sonst antwortet. */
+    val stumbles: Int = 0,
 ) {
     fun encode(): String = ServerJson.encodeToString(serializer(), this)
 

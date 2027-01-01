@@ -213,6 +213,11 @@ class MailActions(
                 }
                 if (current?.state == OutboxState.FAILED) db.outbox().remove(current.id)
                 val payload = ActionPayload.of(current?.payload ?: action.payload)
+                if (current?.state == OutboxState.WAITING && payload.stumbles > 0) {
+                    // Auf ihre Antwort zu warten, kann dauern. Der Server hebt sie an ihrer Kennung auf, ob er sie kennt oder nicht.
+                    // Nur eine Serveraufgabe ohne Kennung muss selbst noch nachsehen, ob es sie gibt.
+                    if (action.kind == ActionKind.JOB && payload.jobId == null) db.outbox().hold(current.id, 0) else db.outbox().remove(current.id)
+                }
                 val here = targets.map { it.mailId }.chunked(MANY).flatMap { db.mails().byIds(it) }.mapTo(HashSet()) { it.id }
                 enqueue(
                     action.accountId, batch,

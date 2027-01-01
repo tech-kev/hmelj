@@ -18,6 +18,8 @@ data class OutboxEntry(
     val failed: Boolean,
     /** Siehe OutboxError, nur bei [failed]. */
     val error: String?,
+    /** Sie wartet, weil der Server gerade an ihr mehrmals gescheitert ist. */
+    val stuck: Boolean,
     val running: Boolean,
     val count: Int,
     val subject: String,
@@ -43,6 +45,9 @@ fun outboxEntries(db: HmeljDatabase): Flow<List<OutboxEntry>> = combine(db.outbo
         .map { (key, group) -> entry(db, key.first, key.second, group, known) }.sortedByDescending { it.failed }
 }.distinctUntilChanged()
 
+/** Ein, zwei Aussetzer kommen vor, etwa während der Server neu startet. */
+private const val STUCK_AFTER = 3
+
 private suspend fun entry(db: HmeljDatabase, batch: String, failed: Boolean, whole: List<OutboxEntity>, known: Map<Long, OutboxSummary>): OutboxEntry {
     // Beiwerk nennt dieselben Mails noch einmal.
     val group = whole.filterNot { ActionPayload.of(it.payload).aside }.ifEmpty { whole }
@@ -58,6 +63,7 @@ private suspend fun entry(db: HmeljDatabase, batch: String, failed: Boolean, who
         undo = first.of != null,
         failed = failed,
         error = group.firstNotNullOfOrNull { it.error }.takeIf { failed },
+        stuck = !failed && payloads.any { it.stumbles >= STUCK_AFTER },
         running = whole.any { it.state == OutboxState.RUNNING },
         count = group.sumOf { known[it.id]?.count ?: 0 }.coerceAtLeast(1),
         subject = summary?.subject ?: first.subject,

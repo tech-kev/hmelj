@@ -271,4 +271,20 @@ class DeletingTest : OutboxFixture() {
         assertEquals(before, onServer())
         assertFalse(db.outbox().observeOpen().first().any { ActionPayload.of(it.payload).aside })
     }
+
+    @Test
+    fun `Was beim Löschen liegen bleibt, bleibt auch ungelesen`() = runBlocking {
+        many()
+        start()
+        val before = onServer().filter { it.startsWith("INBOX v20") }.toSet()
+        actions.perform(Doing.DELETE, inbox())
+        server.jobFails = { it.uid in 200..209 && it.folder == "INBOX" }
+        settle()
+        sync.syncAccount("K")
+        assertEquals(before, onServer().filter { it.startsWith("INBOX") }.toSet())
+        assertEquals(before, shown().filter { it.startsWith("INBOX") }.toSet())
+        // Was im Papierkorb ankam, ist gelesen.
+        assertTrue(server.mails.values.filter { it.folder == "Trash" }.let { all -> all.size == 599 && all.all { it.seen } })
+        assertFalse(db.outbox().observeOpen().first().any { ActionPayload.of(it.payload).aside })
+    }
 }

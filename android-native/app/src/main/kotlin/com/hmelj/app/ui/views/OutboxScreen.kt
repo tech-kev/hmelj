@@ -122,7 +122,12 @@ private fun WaitingLine(entry: OutboxEntry, paused: Boolean, onCancel: () -> Uni
                     ProgressBar(done.toFloat() / total, 6.dp, Modifier.padding(top = 4.dp))
                 }
             }
-            if (paused) Text("Der Mailserver lehnt die Anmeldung ab. Es geht weiter, sobald sie wieder gelingt.", style = MaterialTheme.typography.bodySmall, color = colors.error)
+            val reason = when {
+                paused -> "Der Mailserver lehnt die Anmeldung ab. Es geht weiter, sobald sie wieder gelingt."
+                entry.stuck -> "Der Server kommt damit nicht zurecht. Die App versucht es weiter."
+                else -> null
+            }
+            if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall, color = colors.error)
         }
         // Eine Rücknahme, die schon unterwegs ist, lässt sich nicht zurücknehmen.
         if (!entry.undo) IconAction(R.drawable.ic_close, "${titleOf(entry)} zurücknehmen", onCancel, tint = colors.onSurfaceVariant)

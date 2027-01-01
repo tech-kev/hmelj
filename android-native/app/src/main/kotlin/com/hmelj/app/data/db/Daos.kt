@@ -387,7 +387,7 @@ abstract class OutboxDao {
      * Die nächste Aktion, die laufen darf: fällig, und keine frühere betrifft eine ihrer
      * Mails. So bleibt die Reihenfolge je Mail erhalten, ohne dass eine hängende Aktion
      * alle anderen aufhält. Erledigte und gescheiterte halten nichts auf. Aktionen an
-     * Zurückgestelltem nennen keine Mails, sie warten deshalb aufeinander.
+     * Zurückgestelltem und ihre Rücknahmen nennen nicht immer Mails, sie warten deshalb aufeinander.
      */
     @Query(
         """
@@ -399,9 +399,9 @@ abstract class OutboxDao {
             JOIN outbox e ON e.id = earlier.outboxId AND e.state IN ('waiting', 'running')
             WHERE t.outboxId = o.id
           )
-          AND (o.kind NOT IN ('resnooze', 'wake', 'returned-done', 'undo') OR NOT EXISTS (
+          AND (COALESCE(json_extract(o.payload, '$.ofKind'), o.kind) NOT IN ('snooze', 'resnooze', 'wake', 'returned-done') OR o.kind = 'snooze' OR NOT EXISTS (
             SELECT 1 FROM outbox e WHERE e.accountId = o.accountId AND e.id < o.id AND e.state IN ('waiting', 'running')
-              AND e.kind IN ('snooze', 'resnooze', 'wake', 'returned-done', 'undo')
+              AND COALESCE(json_extract(e.payload, '$.ofKind'), e.kind) IN ('snooze', 'resnooze', 'wake', 'returned-done')
           ))
         ORDER BY o.id LIMIT 1
         """,
@@ -431,6 +431,10 @@ abstract class OutboxDao {
     @Query("SELECT * FROM outbox WHERE accountId = :accountId AND kind = 'job-undo'")
     abstract suspend fun undoOf(accountId: String): List<OutboxEntity>
 
+    /** Ob die Rücknahme von [operationId] schon wartet. */
+    @Query("SELECT EXISTS (SELECT 1 FROM outbox WHERE state = 'waiting' AND json_extract(payload, '$.of') = :operationId)")
+    abstract suspend fun takenBack(operationId: String): Boolean
+
     @Query("SELECT * FROM outbox WHERE batch = :batch ORDER BY id")
     abstract suspend fun ofBatch(batch: String): List<OutboxEntity>
 
@@ -444,13 +448,14 @@ abstract class OutboxDao {
         if (state == OutboxState.FAILED || state == OutboxState.WAITING) refreshOverlays(targets(id).map { it.mailId })
     }
 
-    /** Was nur mit dieser Aktion Sinn hatte, geht mit ihr. */
+    /** Was nur mit dieser Aktion Sinn hatte, entfällt für ihre Mails. */
     private suspend fun removeAsides(id: Long) {
         val failed = byId(id)?.takeIf { it.batch.isNotEmpty() } ?: return
         val mails = targets(id).mapTo(HashSet()) { it.mailId }
         for (action in ofBatch(failed.batch)) {
             if (action.id == id || action.state != OutboxState.WAITING || action.attempts > 0 || !ActionPayload.of(action.payload).aside) continue
-            if (targets(action.id).all { it.mailId in mails }) remove(action.id)
+            val affected = targets(action.id).map { it.mailId }.filter { it in mails }
+            if (affected.isNotEmpty()) takeOut(action.id, affected)
         }
     }
 
@@ -465,6 +470,10 @@ abstract class OutboxDao {
     /** Keine Antwort, oder „später noch einmal“. */
     @Query("UPDATE outbox SET state = 'waiting', error = :error, notBefore = :notBefore WHERE id = :id AND state = 'running'")
     abstract suspend fun postpone(id: Long, error: String?, notBefore: Long)
+
+    /** Nur auf sie kam nichts Brauchbares. [payload] zählt mit. */
+    @Query("UPDATE outbox SET payload = :payload, notBefore = :notBefore WHERE id = :id AND state = 'waiting'")
+    abstract suspend fun setAside(id: Long, payload: String, notBefore: Long)
 
     @Query("UPDATE outbox SET payload = :payload WHERE id = :id")
     abstract suspend fun setPayload(id: Long, payload: String)

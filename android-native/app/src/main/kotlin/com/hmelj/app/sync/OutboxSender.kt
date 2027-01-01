@@ -30,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -99,18 +100,32 @@ class OutboxSender(
             when (if (action.kind == ActionKind.JOB || action.kind == ActionKind.JOB_UNDO) job(action) else gate.hold(accountId) { send(action) }) {
                 Step.DONE -> touched = true
                 Step.LATER -> Unit
-                Step.OFFLINE -> return@withLock result(Drained.OFFLINE)
+                // Liegt es nur an dieser Aktion, hält sie die anderen nicht auf.
+                Step.OFFLINE -> silence()?.let { return@withLock result(it) } ?: setAside(action.id)
                 Step.SIGNED_OUT -> return@withLock result(Drained.SIGNED_OUT)
                 // Hilft der Abgleich nicht, liest der Server den Ordner selbst noch ein.
                 Step.NUMBERS_MISSING -> when (if (synced.add(action.id)) sync(accountId) else SyncOutcome.NOT_READY) {
                     SyncOutcome.DONE -> Unit
-                    SyncOutcome.OFFLINE -> return@withLock result(Drained.OFFLINE)
+                    SyncOutcome.OFFLINE -> silence()?.let { return@withLock result(it) } ?: db.outbox().hold(action.id, now() + NUMBERS_PAUSE_MS)
                     SyncOutcome.SIGNED_OUT -> return@withLock result(Drained.SIGNED_OUT)
                     else -> db.outbox().hold(action.id, now() + NUMBERS_PAUSE_MS)
                 }
             }
         }
         result(if (accountId in db.outbox().accountsWaiting()) Drained.LATER else Drained.EMPTY)
+    }
+
+    /** Fragt nach einer ausgebliebenen Antwort, ob der Server überhaupt da ist. Null: Er antwortet, es lag an der einen Anfrage. */
+    private suspend fun silence(): Drained? = when (client()?.get("api/accounts", JsonElement.serializer())) {
+        null, ServerResult.SignedOut -> Drained.SIGNED_OUT
+        ServerResult.Offline -> Drained.OFFLINE
+        else -> null
+    }
+
+    /** Diese Aktion später, mit wachsender Pause. Andere an denselben Mails warten mit ihr. */
+    private suspend fun setAside(id: Long) {
+        val payload = ActionPayload.of(db.outbox().byId(id)?.payload ?: return)
+        db.outbox().setAside(id, payload.copy(stumbles = payload.stumbles + 1).encode(), now() + pause(payload.stumbles))
     }
 
     private suspend fun send(action: OutboxEntity): Step {
@@ -141,7 +156,7 @@ class OutboxSender(
         val sent = action.copy(payload = payload.encode())
         val gmail = db.accounts().byId(action.accountId)?.kind ?: return Step.LATER
         val path = "api/actions?account=${encodePath(action.accountId)}"
-        return when (val result = client.post(path, request(action, payload, targets, gmail), ActionRequest.serializer(), ActionAnswer.serializer())) {
+        return when (val result = client.post(path, request(action, payload, targets, gmail), ActionRequest.serializer(), ActionAnswer.serializer(), telling = false)) {
             is ServerResult.Success -> {
                 applier.settle(sent, results(payload, action.kind, targets, result.value), now())
                 Step.DONE
@@ -278,7 +293,7 @@ class OutboxSender(
 
     private suspend fun start(client: ServerClient, action: OutboxEntity, first: ActionPayload): Step {
         // Eine Aufgabe hat keine eigene Kennung. Ob die Antwort nur verloren ging, zeigt die Liste.
-        val listed = when (val result = client.get("api/jobs", Jobs.serializer())) {
+        val listed = when (val result = client.get("api/jobs", Jobs.serializer(), telling = false)) {
             is ServerResult.Success -> result.value.jobs
             is ServerResult.Failure -> return if (db.outbox().begin(action.id, action.payload) > 0) failed(action, result) else Step.LATER
         }
@@ -286,6 +301,8 @@ class OutboxSender(
         if (db.outbox().begin(action.id, payload.encode()) == 0) return Step.LATER
         listed.firstOrNull { it.id !in payload.jobsBefore.orEmpty() && it.accountId == action.accountId && it.type == "mail" && it.total == payload.total }
             ?.let { return started(action, payload, it) }
+        // Der Nutzer wartet nicht länger auf sie, und angelegt ist sie nicht.
+        if (first.stumbles > 0 && db.outbox().takenBack(action.operationId)) return Step.DONE.also { db.outbox().remove(action.id) }
 
         val groups = gate.hold(action.accountId) { groups(action, payload) }
         if (groups == null) {
@@ -298,7 +315,7 @@ class OutboxSender(
         val request = JobRequest(
             requireNotNull(payload.op), groups, payload.target, payload.add.ifEmpty { null }, payload.remove.ifEmpty { null }, payload.box.takeIf { it == "archive" && !payload.revert },
         )
-        return when (val result = client.post("api/jobs?account=${encodePath(action.accountId)}", request, JobRequest.serializer(), WireJob.serializer())) {
+        return when (val result = client.post("api/jobs?account=${encodePath(action.accountId)}", request, JobRequest.serializer(), WireJob.serializer(), telling = false)) {
             is ServerResult.Success -> started(action, payload.copy(total = total), result.value)
             is ServerResult.Rejected if result.status == 409 -> {
                 // Neu nummeriert. Nach dem Abgleich stimmen die Nummern wieder.
@@ -342,7 +359,7 @@ class OutboxSender(
         if (db.outbox().begin(action.id, action.payload) == 0) return Step.LATER
         // Sie wurde nie angelegt.
         if (original == null) return finished(action, payload, null)
-        return when (val result = client.post("api/jobs/${encodePath(original)}/undo", JsonObject(emptyMap()), JsonObject.serializer(), WireJob.serializer())) {
+        return when (val result = client.post("api/jobs/${encodePath(original)}/undo", JsonObject(emptyMap()), JsonObject.serializer(), WireJob.serializer(), telling = false)) {
             is ServerResult.Success -> started(action, payload.copy(undoing = true), result.value)
             is ServerResult.Rejected if result.status == 409 -> Step.LATER.also { db.outbox().postpone(action.id, null, now() + JOB_PAUSE_MS) }
             // Schon zurückgenommen, oder es gibt nichts zurückzunehmen.
@@ -353,7 +370,7 @@ class OutboxSender(
 
     private suspend fun started(action: OutboxEntity, payload: ActionPayload, job: WireJob): Step {
         write {
-            db.outbox().setPayload(action.id, payload.copy(jobId = job.id, total = job.total).encode())
+            db.outbox().setPayload(action.id, payload.copy(jobId = job.id, total = job.total, stumbles = 0).encode())
             // Wartet schon eine Rücknahme, braucht sie die Kennung auch in einem neuen Prozess.
             if (action.kind == ActionKind.JOB) for (undo in db.outbox().undoOf(action.accountId)) {
                 val waiting = ActionPayload.of(undo.payload)
@@ -368,7 +385,7 @@ class OutboxSender(
     private suspend fun watch(client: ServerClient, action: OutboxEntity, payload: ActionPayload, id: String): Step {
         if (action.kind == ActionKind.JOB) jobs[action.operationId] = id
         if (db.outbox().begin(action.id, action.payload) == 0) return Step.LATER
-        val job = when (val result = client.get("api/jobs/${encodePath(id)}", WireJob.serializer())) {
+        val job = when (val result = client.get("api/jobs/${encodePath(id)}", WireJob.serializer(), telling = false)) {
             is ServerResult.Success -> result.value
             // Im Web aus der Liste genommen, also vorbei.
             is ServerResult.Rejected if result.status == 404 && result.code == null -> null
@@ -379,7 +396,7 @@ class OutboxSender(
         if (action.kind == ActionKind.JOB && db.outbox().undoOf(action.accountId).any { ActionPayload.of(it.payload).of == action.operationId }) {
             client.post("api/jobs/${encodePath(id)}/cancel", JsonObject(emptyMap()), JsonObject.serializer(), JsonObject.serializer())
         }
-        val progress = payload.copy(done = job.done, failed = job.failed, total = job.total)
+        val progress = payload.copy(done = job.done, failed = job.failed, total = job.total, stumbles = 0)
         if (progress != payload) db.outbox().setPayload(action.id, progress.encode())
         db.outbox().postpone(action.id, null, now() + JOB_PAUSE_MS)
         return Step.LATER

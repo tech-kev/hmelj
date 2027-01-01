@@ -9,6 +9,7 @@ import com.hmelj.app.data.actions.Receipt
 import com.hmelj.app.data.db.OutboxError
 import com.hmelj.app.data.db.OutboxState
 import com.hmelj.app.data.mail.snoozedItems
+import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.push.Awake
 import com.hmelj.app.push.NoticeButton
 import com.hmelj.app.push.NoticePress
@@ -344,6 +345,29 @@ class OutboxTest : OutboxFixture() {
             settle()
             sync.syncAccount("K")
         }
+    }
+
+    @Test
+    fun `Eine Rücknahme wartet nur auf ein Zurückstellen, wenn sie selbst Zurückgestelltem gilt`() = runBlocking {
+        start()
+        actions.perform(Doing.SNOOZE, listOf(mail("m2")), wakeAt = clock + 90_000_000)
+        settle()
+        val resnoozed = actions.resnooze(db.snoozed().ofAccount("K").single(), clock + 95_000_000)
+        settle()
+        val starred = requireNotNull(actions.perform(Doing.STAR, listOf(mail("r1"))).receipt)
+        sender.drain()
+        // Das Zurückstellen kommt nicht durch.
+        server.stumbles = { if (it.url.encodedPath == "/api/actions" && "\"kind\":\"snooze\"" in it.body!!.utf8()) FakeServer.json(ServerJson.parseToJsonElement("""{"error":"x","code":"try-again"}"""), 503) else null }
+        actions.perform(Doing.SNOOZE, listOf(mail("m1")), wakeAt = clock + 90_000_000)
+        actions.undo(starred)
+        actions.undo(resnoozed)
+        assertEquals(Drained.LATER, sender.drain().state)
+        assertTrue(server.mails.values.none { it.flagged })
+        assertEquals(listOf("snooze", "undo"), db.outbox().observeOpen().first().map { it.kind })
+        server.stumbles = { null }
+        settle()
+        sync.syncAccount("K")
+        assertSame()
     }
 
     @Test

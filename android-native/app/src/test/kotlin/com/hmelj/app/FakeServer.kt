@@ -81,6 +81,9 @@ class FakeServer : Dispatcher() {
     /** Was statt der Antwort Nummer n geschieht. Die Anfrage kam an, die App erfährt nur nichts davon. */
     var fault: (request: Int) -> MockResponse? = { null }
 
+    /** Was statt jeder Ausführung als Antwort kommt, etwa von einem Filter davor. */
+    var stumbles: (RecordedRequest) -> MockResponse? = { null }
+
     /** Anfragen an diese Adressen kommen gar nicht erst an. */
     var unreachable: (path: String) -> Boolean = { false }
 
@@ -407,6 +410,7 @@ class FakeServer : Dispatcher() {
         val path = request.url.encodedPath
         requests += path + "?" + request.url.encodedQuery.orEmpty()
         if (unreachable(path)) return HANG_UP
+        stumbles(request)?.let { return it }
         val answer = answer(path, request)
         return fault(requests.size) ?: answer
     }
