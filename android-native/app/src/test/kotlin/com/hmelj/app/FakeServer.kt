@@ -81,6 +81,9 @@ class FakeServer : Dispatcher() {
     /** Was statt der Antwort Nummer n geschieht. Die Anfrage kam an, die App erfährt nur nichts davon. */
     var fault: (request: Int) -> MockResponse? = { null }
 
+    /** Anfragen an diese Adressen kommen gar nicht erst an. */
+    var unreachable: (path: String) -> Boolean = { false }
+
     fun folder(path: String, rows: String = "complete", specialUse: String? = null) {
         folders[path] = Folder(rows, specialUse, folders.size)
         log += Entry.Changed(path)
@@ -403,6 +406,7 @@ class FakeServer : Dispatcher() {
     private fun inTurn(request: RecordedRequest): MockResponse = synchronized(this) {
         val path = request.url.encodedPath
         requests += path + "?" + request.url.encodedQuery.orEmpty()
+        if (unreachable(path)) return HANG_UP
         val answer = answer(path, request)
         return fault(requests.size) ?: answer
     }

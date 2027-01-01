@@ -358,13 +358,13 @@ class OutboxTest : OutboxFixture() {
         server.fault = { null }
         actions.undo(receipt)
         // Jetzt findet es die Aufgabe wieder, und danach endet der Prozess, bevor die Rücknahme ankommt.
+        server.unreachable = { it.endsWith("/undo") }
         while (db.outbox().observeOpen().first().size > 1) {
             clock += 1_000_000
-            server.fault = { if (server.requests[it - 1].contains("/undo")) FakeServer.HANG_UP else null }
             sender.drain()
         }
         restart()
-        server.fault = { null }
+        server.unreachable = { false }
         settle()
         assertEquals(first, shown())
         assertEquals(first, onServer())

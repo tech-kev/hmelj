@@ -46,6 +46,7 @@ class DeletingTest : OutboxFixture() {
         assertEquals(9, inFolder("INBOX").size)
         server.jobFails = { false }
         actions.again(failed.batch)
+        assertEquals(9 to 0, outboxEntries(db).first().single().let { it.count to it.succeeded })
         settle()
         sync.syncAccount("K")
         assertEquals(emptyList<String>(), purged())
