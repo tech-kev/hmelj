@@ -81,8 +81,9 @@ function httpCall(creds, agent, method, headers, body) {
 }
 
 /** One POST, authenticated with NTLM. Resolves with the answer to the second,
- *  authenticated request whatever its status is. */
-async function ntlmPost(creds, headers, text, agent) {
+ *  authenticated request whatever its status is. `beforeBody` is awaited between
+ *  the two: the server has answered, and `text` has not left yet. */
+async function ntlmPost(creds, headers, text, agent, beforeBody) {
   const options = { username: creds.user, password: creds.pass, domain: creds.domain || '', workstation: '' };
   const challenge = await httpCall(creds, agent, 'GET', { Connection: 'keep-alive', Authorization: ntlm.createType1Message(options) });
   const offered = String(challenge.headers['www-authenticate'] || '');
@@ -95,6 +96,7 @@ async function ntlmPost(creds, headers, text, agent) {
   }
   const type2 = ntlm.parseType2Message(`NTLM ${token}`, (e) => { throw e; });
   const body = Buffer.from(text, 'utf8');
+  await beforeBody?.();
   return httpCall(creds, agent, 'POST', {
     ...headers, 'Content-Length': body.length, Connection: 'Close', Authorization: ntlm.createType3Message(type2, options),
   }, body);
@@ -129,22 +131,27 @@ const REQUEST_TIMEOUT_MS = 30000;
 // calls throughout this file (pass acc.ews) AND accounts.js's wizard "test
 // connection" probe, which runs before any account row (or ALS accountId)
 // exists at all.
-async function soapRequest(creds, soapAction, soapBody) {
+async function soapRequest(creds, soapAction, soapBody, { beforeBody } = {}) {
   const options = { keepAlive: true, maxSockets: 1 };
   const agent = /^https:/i.test(creds.url) ? new https.Agent(options) : new http.Agent(options);
-  let timer;
+  let timer, late;
+  const restart = () => { clearTimeout(timer); timer = setTimeout(late, REQUEST_TIMEOUT_MS); };
+  // Not on the clock: given up on in here, the message would go out after its sender
+  // had been told that it did not.
+  const ready = beforeBody && (async () => { clearTimeout(timer); await beforeBody(); restart(); });
   try {
     const res = await Promise.race([
       ntlmPost(creds, {
         'Content-Type': 'text/xml; charset=utf-8',
         'SOAPAction': `http://schemas.microsoft.com/exchange/services/2006/messages/${soapAction}`,
-      }, soapEnvelope(soapBody), agent),
+      }, soapEnvelope(soapBody), agent, ready),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Exchange request timed out after ${REQUEST_TIMEOUT_MS / 1000}s (${soapAction})`)), REQUEST_TIMEOUT_MS);
+        late = () => reject(new Error(`Exchange request timed out after ${REQUEST_TIMEOUT_MS / 1000}s (${soapAction})`));
+        restart();
       }),
     ]);
-    if (res.statusCode === 401) throw new Error('The mail server rejected these credentials (Exchange HTTP 401).');
-    if (res.statusCode !== 200) throw new Error(`Exchange HTTP ${res.statusCode}: ${(res.body || '').slice(0, 500)}`);
+    if (res.statusCode === 401) throw Object.assign(new Error('The mail server rejected these credentials (Exchange HTTP 401).'), { httpStatus: 401 });
+    if (res.statusCode !== 200) throw Object.assign(new Error(`Exchange HTTP ${res.statusCode}: ${(res.body || '').slice(0, 500)}`), { httpStatus: res.statusCode });
     return res.body;
   } finally {
     clearTimeout(timer);
@@ -1751,6 +1758,27 @@ export async function getEnvelopes(path, uids) {
   return answers.flatMap((m) => itemsOf(m.Items)).map((it) => toEwsEnvelope(it, acc, path));
 }
 
+/** imapClient.js#uidsWithMessageId's contract. */
+export async function uidsWithMessageId(path, messageId) {
+  const acc = currentAccount();
+  const { id } = await resolveFolderId(path);
+  // Contains rather than IsEqualTo: only that one can be told to ignore case, and
+  // the ids Hmelj compares by are in lower case.
+  const xml = await soapRequest(acc.ews, 'FindItem', `<m:FindItem Traversal="Shallow">
+    <m:ItemShape>
+      <t:BaseShape>IdOnly</t:BaseShape>
+      <t:AdditionalProperties><t:FieldURI FieldURI="message:InternetMessageId"/></t:AdditionalProperties>
+    </m:ItemShape>
+    <m:IndexedPageItemView MaxEntriesReturned="25" Offset="0" BasePoint="Beginning"/>
+    <m:Restriction><t:Contains ContainmentMode="FullString" ContainmentComparison="IgnoreCase"><t:FieldURI FieldURI="message:InternetMessageId"/><t:Constant Value="${escXml(`<${messageId}>`)}"/></t:Contains></m:Restriction>
+    <m:ParentFolderIds><t:FolderId Id="${escXml(id)}"/></m:ParentFolderIds>
+  </m:FindItem>`);
+  const msg = asArray(xmlParser.parse(xml)?.Envelope?.Body?.FindItemResponse?.ResponseMessages?.FindItemResponseMessage)[0];
+  checkResponseCode(msg, 'FindItem');
+  return itemsOf(msg?.RootFolder?.Items).filter((it) => normalizeId(it.InternetMessageId) === messageId)
+    .map((it) => it.ItemId?.['@_Id']).filter(Boolean);
+}
+
 /** Neither Move nor Copy nor Delete need a ChangeKey — that's only for
  * UpdateItem's "which version am I editing" optimistic-concurrency check;
  * relocating or removing an object has no equivalent ambiguity. */
@@ -1856,7 +1884,7 @@ function recipientsXml(tag, list) {
   return list && list.length ? `<t:${tag}>${list.map(mailboxXml).join('')}</t:${tag}>` : '';
 }
 
-async function createItem(raw, { disposition, savedFolderId, extraXml = '' }) {
+async function createItem(raw, { disposition, savedFolderId, extraXml = '', beforeBody }) {
   const acc = currentAccount();
   const body = `<m:CreateItem MessageDisposition="${disposition}">
     ${savedFolderId ? `<m:SavedItemFolderId><t:FolderId Id="${escXml(savedFolderId)}"/></m:SavedItemFolderId>` : ''}
@@ -1867,7 +1895,7 @@ async function createItem(raw, { disposition, savedFolderId, extraXml = '' }) {
       </t:Message>
     </m:Items>
   </m:CreateItem>`;
-  const xml = await soapRequest(acc.ews, 'CreateItem', body);
+  const xml = await soapRequest(acc.ews, 'CreateItem', body, { beforeBody });
   const parsed = xmlParser.parse(xml);
   const msg = asArray(parsed?.Envelope?.Body?.CreateItemResponse?.ResponseMessages?.CreateItemResponseMessage)[0];
   checkResponseCode(msg, 'CreateItem');
@@ -1891,11 +1919,11 @@ async function createItem(raw, { disposition, savedFolderId, extraXml = '' }) {
  * would need a <t:DistinguishedFolderId> element, not the real-FolderId
  * <t:FolderId> createItem() builds here.
  */
-export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}) {
+export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { onHandOver } = {}) {
   const acc = currentAccount();
   const { id: folderId } = await resolveFolderId(acc.sentFolder);
   const recipientsBlock = recipientsXml('ToRecipients', to) + recipientsXml('CcRecipients', cc) + recipientsXml('BccRecipients', bcc);
-  return createItem(raw, { disposition: 'SendAndSaveCopy', savedFolderId: folderId, extraXml: recipientsBlock });
+  return createItem(raw, { disposition: 'SendAndSaveCopy', savedFolderId: folderId, extraXml: recipientsBlock, beforeBody: onHandOver });
 }
 
 /**

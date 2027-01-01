@@ -135,7 +135,7 @@ function describeNetworkError(e, u) {
   else if (code === 'ECONNREFUSED') msg = `${host} refused the connection — check the address and port.`;
   else if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) msg = `${host} presented a certificate that is not trusted (${code}). If this is your own server with a self-signed certificate, turn on "Allow self-signed certificate".`;
   else msg = `Cannot reach ${host}: ${e.message}`;
-  return Object.assign(new Error(msg), { status: 502, code });
+  return Object.assign(new Error(msg), { status: 502, code, syscall: e.syscall });
 }
 
 function jsonOf(r) {
@@ -149,7 +149,7 @@ function httpError(r, what) {
     return Object.assign(new Error(`The mail server rejected these credentials (${detail}). Check the username and password — an app password works too.`), { status: 400, authFailed: true });
   }
   if (r.status === 404) return Object.assign(new Error(`Not found on the mail server: ${what} (${detail})`), { status: 404, notFound: true });
-  return Object.assign(new Error(`JMAP ${what} failed: HTTP ${r.status} — ${detail}`), { status: r.status >= 400 && r.status < 500 ? 400 : 502 });
+  return Object.assign(new Error(`JMAP ${what} failed: HTTP ${r.status} — ${detail}`), { status: r.status >= 400 && r.status < 500 ? 400 : 502, httpStatus: r.status });
 }
 
 // ---------- session ----------
@@ -731,6 +731,17 @@ export async function getEnvelopes(path, uids, { idsOnly = false } = {}) {
     .map((m) => ({ ...(idsOnly ? { uid: m.id } : toJmapEnvelope(m)), ...(draft ? { draft } : {}), mid: m.id }));
 }
 
+/** imapClient.js#uidsWithMessageId's contract. */
+export async function uidsWithMessageId(path, messageId) {
+  const inMailbox = await resolveFolderId(path);
+  const [, g] = await jcall([
+    ['Email/query', { filter: { operator: 'AND', conditions: [{ inMailbox }, { header: ['Message-ID', messageId] }] }, limit: 25 }, 'q'],
+    ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['id', 'messageId'] }, 'g'],
+  ]);
+  // The filter matches a part of the header; the message has to be that one.
+  return (g.args.list || []).filter((m) => normalizeId((m.messageId || [])[0]) === messageId).map((m) => m.id);
+}
+
 // How many of the newest messages listNewMessages re-reads — the same window,
 // and the same reasoning, as graphClient.js and ewsClient.js.
 const RECENT_WINDOW_SIZE = 50;
@@ -1066,7 +1077,7 @@ function messageIdOf(raw) {
  * `saveCopy: false` (read receipts — see smtpClient.js#sendRawMessage) destroys
  * the staged copy once it has gone out instead of filing it in Sent.
  */
-export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { saveCopy = true } = {}) {
+export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { saveCopy = true, onHandOver } = {}) {
   const acc = currentAccount();
   const mime = Buffer.from(raw);
   const fromAddr = addressIn(headerValue(mime, 'from')) || acc.email;
@@ -1084,6 +1095,7 @@ export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { saveCo
   const onSuccess = { 'keywords/$draft': null };
   if (sentId && sentId !== draftsId) { onSuccess[`mailboxIds/${draftsId}`] = null; onSuccess[`mailboxIds/${sentId}`] = true; }
 
+  await onHandOver?.();
   const [imp, sub] = await jcall([
     ['Email/import', { emails: { m: { blobId, mailboxIds: { [draftsId]: true }, keywords: { $draft: true, $seen: true } } } }, 'i'],
     ['EmailSubmission/set', {

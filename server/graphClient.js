@@ -82,6 +82,10 @@ const eid = (id) => encodeURIComponent(String(id));
 function graphError(status, json, text, url) {
   const detail = json?.error?.message || text?.slice(0, 300) || `HTTP ${status}`;
   const code = json?.error?.code || '';
+  return Object.assign(graphFailure(status, detail, code), { graphStatus: status });
+}
+
+function graphFailure(status, detail, code) {
   if (status === 403) {
     const e = new Error(
       `Microsoft refused this request (${detail}). That is almost always a missing permission rather than a bad sign-in: in Azure → your app registration → API permissions, add the Microsoft Graph DELEGATED permissions Mail.ReadWrite, Mail.Send and Contacts.Read, then sign in again from Settings → Accounts so the new permissions are consented to. Live contact sync additionally needs Contacts.ReadWrite, which is requested only for accounts where you turn it on.`
@@ -123,7 +127,7 @@ function retryAfterMs(res, attempt) {
  *                 (consent revoked, password changed, token revoked). Drop it,
  *                 force one refresh, retry once. A second 401 is real.
  */
-async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, contentType = 'application/json' } = {}) {
+async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, contentType = 'application/json', once = false } = {}) {
   const acc = currentAccount();
   const uKey = currentUser().userKey;
   const url = /^https?:/i.test(path) ? path : BASE() + path;
@@ -150,7 +154,8 @@ async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, c
       throw e;
     }
 
-    if ((res.status === 429 || res.status === 503 || res.status === 504) && attempt < MAX_RETRIES) {
+    // `once`: a 504 leaves open whether it was done, so the caller has to decide.
+    if ((res.status === 429 || res.status === 503 || (res.status === 504 && !once)) && attempt < MAX_RETRIES) {
       const wait = retryAfterMs(res, attempt);
       glog.debug(`${res.status} on ${method} ${path} — retrying in ${wait}ms`);
       await sleep(wait);
@@ -757,6 +762,14 @@ export async function getEnvelopes(path, uids) {
   return rows.filter(Boolean).map((m) => ({ ...toGraphEnvelope(m), ...(draft ? { draft } : {}) }));
 }
 
+/** imapClient.js#uidsWithMessageId's contract. */
+export async function uidsWithMessageId(path, messageId) {
+  const id = await resolveFolderId(path);
+  const filter = encodeURIComponent(`internetMessageId eq '<${messageId.replace(/'/g, "''")}>'`);
+  const res = await gfetch(`/me/mailFolders/${eid(id)}/messages?$filter=${filter}&$select=id,internetMessageId&$top=25`);
+  return (res?.value || []).filter((m) => normalizeId(m.internetMessageId) === messageId).map((m) => m.id);
+}
+
 // ---------- single message ----------
 
 // Same short-TTL cache imapClient.js keeps, and for the same reason: opening a
@@ -988,12 +1001,19 @@ function messageIdOf(raw) {
  * itself — so, exactly like EWS's SendAndSaveCopy, there is no separate append
  * step and no Gmail-style duplicate-copy special case (see smtpClient.js).
  */
-export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}) {
+export async function sendRaw(raw, { to = [], cc = [], bcc = [] } = {}, { onHandOver } = {}) {
   const mime = ensureBccHeader(raw, bcc);
+  if (onHandOver) {
+    // Everything that can fail without the message being out first: the sign-in, and
+    // whether Microsoft can be reached at all. fetch() gives no moment in between.
+    await gfetch('/me/mailFolders/sentitems?$select=id');
+    await onHandOver();
+  }
   await gfetch('/me/sendMail', {
     method: 'POST',
     contentType: 'text/plain',
     body: mime.toString('base64'),
+    once: !!onHandOver,
   });
   const recipients = [...to, ...cc, ...bcc].map((a) => a.address).filter(Boolean);
   glog.debug(`sendMail: ${recipients.length} recipient(s)`);

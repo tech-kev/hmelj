@@ -37,7 +37,7 @@ function mimeFor(m) {
     `To: ${m.toRecipients.map((t) => `${t.emailAddress.name} <${t.emailAddress.address}>`).join(', ')}`,
     `Subject: ${m.subject}`,
     `Date: ${new Date(m.receivedDateTime).toUTCString()}`,
-    `Message-ID: <${m.id}@mock.invalid>`,
+    `Message-ID: ${m.internetMessageId}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=utf-8',
     '',
@@ -78,6 +78,7 @@ export function startMockGraph(port = 3077) {
     const m = {
       id,
       folderId,
+      internetMessageId: over.internetMessageId ?? `<${crypto.randomBytes(8).toString('hex')}@mock.invalid>`, // survives a move, the id does not
       subject: over.subject ?? 'Mock message',
       from: over.from ?? { emailAddress: { name: 'Ana Novak', address: 'ana@example.com' } },
       toRecipients: over.toRecipients ?? [{ emailAddress: { name: 'You', address: 'you@example.com' } }],
@@ -144,6 +145,8 @@ export function startMockGraph(port = 3077) {
     let list = [...messages.values()].filter((m) => m.folderId === folderId);
     const filter = q.get('$filter');
     if (filter === 'isRead eq false') list = list.filter((m) => !m.isRead);
+    const byId = /^internetMessageId eq '(.*)'$/.exec(filter || '');
+    if (byId) list = list.filter((m) => m.internetMessageId.toLowerCase() === byId[1].replace(/''/g, "'").toLowerCase());
     const search = q.get('$search');
     if (search) {
       // Enough KQL to be honest about the shape: `field:"value"` terms joined
@@ -312,7 +315,7 @@ export function startMockGraph(port = 3077) {
       state.sent.push(mime);
       // Graph saves the Sent Items copy itself — that is why smtpClient.js's
       // Graph path does no separate append.
-      addMessage(sentId, { subject: /^subject:\s*(.*)$/im.exec(mime)?.[1]?.trim() || '', isRead: true, bodyText: mime });
+      addMessage(sentId, { subject: /^subject:\s*(.*)$/im.exec(mime)?.[1]?.trim() || '', isRead: true, bodyText: mime, internetMessageId: /^message-id:\s*(.*)$/im.exec(mime)?.[1]?.trim() });
       return { status: 202, body: null };
     }
 

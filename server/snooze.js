@@ -168,11 +168,13 @@ function summarize(rec) {
  */
 export function remember(uKey, {
   accountId, ownerUsername, fromFolder, snoozeFolder, uid, uidv, messageId,
-  subject, fromAddr, fromName, wakeAt, calendarId, calendarUid, returnedSince = null,
+  subject, fromAddr, fromName, wakeAt, calendarId, calendarUid, returnedSince = null, id = null,
 }) {
   const when = validTime(wakeAt);
   const rec = {
-    id: crypto.randomUUID(),
+    // Given by appActions.js, so that a snooze finished after a crash is not
+    // remembered twice.
+    id: id ? assertId(id) : crypto.randomUUID(),
     createdAt: Date.now(),
     // A time already past means "bring it back on the next tick" rather than an
     // error, exactly as the send queue treats a send time that has just passed.
@@ -217,11 +219,20 @@ export function list(uKey) {
   return allRecords(uKey).map(summarize);
 }
 
+/** The record, or null when there is none (any more). */
+export const find = (uKey, id) => readRecord(uKey, id);
+
 export function get(uKey, id) {
   assertId(id);
   const rec = readRecord(uKey, id);
   if (!rec) throw Object.assign(new Error('That snoozed message is no longer there'), { status: 404 });
   return rec;
+}
+
+/** The reminder in the calendar is made after the record it belongs to. */
+export function noteCalendar(uKey, id, { calendarId, calendarUid }) {
+  const rec = readRecord(uKey, id);
+  if (rec) writeRecord(uKey, { ...rec, calendarId: calendarId || null, calendarUid: calendarUid || null });
 }
 
 /** Forgets a snooze without moving anything — for the caller that has just

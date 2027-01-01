@@ -54,7 +54,7 @@ const mine = (row) => `user_key=${row}.user_key AND account_id=${row}.account_id
 const active = (row, folder) => `EXISTS (SELECT 1 FROM change_state WHERE ${mine(row)}${folder ? ` AND quiet IS NOT ${row}.${folder}` : ''})`;
 const write = (row, kind, folder, uid = 'NULL') => `
   UPDATE change_state SET seq=seq+1, held=held+1 WHERE ${mine(row)};
-  INSERT INTO change_log (log, seq, kind, folder, uid) SELECT id, seq, '${kind}', ${row}.${folder}, ${uid} FROM change_state WHERE ${mine(row)};`;
+  INSERT INTO change_log (log, seq, kind, folder, uid, at) SELECT id, seq, '${kind}', ${row}.${folder}, ${uid}, unixepoch() FROM change_state WHERE ${mine(row)};`;
 
 const mail = (row) => write(row, 'm', 'folder', `${row}.uid`);
 const folder = (row, col = 'folder') => write(row, 'f', col);
@@ -93,8 +93,11 @@ export function changeLog(db, { max = MAX_ENTRIES } = {}) {
   CREATE TABLE IF NOT EXISTS change_log (
     log INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, folder TEXT NOT NULL, uid TEXT,
     PRIMARY KEY (log, seq)
-  ) WITHOUT ROWID;
-  ${Object.entries(TRIGGERS).map(([name, body]) => `DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} AFTER ${body};`).join('\n')}
+  ) WITHOUT ROWID;`);
+  // Nachträglich dazugekommen: wann, in Sekunden. Danach fragt nur appActions.js, um einen Umzug von einer Kopie zu
+  // unterscheiden. Ältere Einträge haben keine Zeit.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('change_log') WHERE name='at'").get()) db.exec('ALTER TABLE change_log ADD COLUMN at INTEGER');
+  db.exec(`${Object.entries(TRIGGERS).map(([name, body]) => `DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} AFTER ${body};`).join('\n')}
   `);
   db.prepare('UPDATE change_state SET seq=seq+?').run(crypto.randomInt(1e6, 1e9));
 
@@ -113,8 +116,8 @@ export function changeLog(db, { max = MAX_ENTRIES } = {}) {
 
   const add = db.transaction((userKey, accountId, kind, path, uid = null) => {
     if (!db.prepare('UPDATE change_state SET seq=seq+1, held=held+1 WHERE user_key=? AND account_id=?').run(userKey, accountId).changes) return;
-    db.prepare(`INSERT INTO change_log (log, seq, kind, folder, uid)
-      SELECT id, seq, ?, ?, ? FROM change_state WHERE user_key=? AND account_id=?`).run(kind, path, uid, userKey, accountId);
+    db.prepare(`INSERT INTO change_log (log, seq, kind, folder, uid, at)
+      SELECT id, seq, ?, ?, ?, unixepoch() FROM change_state WHERE user_key=? AND account_id=?`).run(kind, path, uid, userKey, accountId);
   });
 
   /** `fn` löscht alle Zeilen eines Ordners: ein Eintrag statt einem je Mail. */

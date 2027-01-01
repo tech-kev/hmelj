@@ -14,6 +14,7 @@ const cache = await import('../server/cache.js');
 const { changeLog } = await import('../server/changeLog.js');
 const appSync = await import('../server/appSync.js');
 const accounts = await import('../server/accounts.js');
+const { sendJson } = await import('../server/gzip.js');
 const { createUser, requireAuth, createSession, userKey } = await import('../server/session.js');
 
 let pass = 0, fail = 0;
@@ -79,6 +80,16 @@ try {
   ok(phone.mails.size === MAILS, `alle ${phone.mails.size} Zeilen in ${took.length} Seiten, zusammen ${(m.took / 1000).toFixed(1)} s und ${Math.round(bytes / 1e6)} MB`);
   ok(took.at(-1) < 2000 && m.stall < 500, `je Seite im Mittel ${ms(took[took.length >> 1])}, längste ${ms(took.at(-1))}, Hauptprozess höchstens ${ms(m.stall)} beschäftigt (samt nachgebautem Handy)`);
 
+  console.log('\nkomprimiert');
+  const page = await ask.rows({ folders: ['INBOX', 'Archiv'], limit: 1000 });
+  const deliver = (header) => new Promise((resolve) => {
+    const res = { headers: {}, vary() {}, type() {}, set(k, v) { this.headers[k] = v; }, send(b) { resolve({ b, encoding: this.headers['Content-Encoding'] }); } };
+    sendJson({ headers: { 'accept-encoding': header } }, res, page);
+  });
+  const open = await measure(() => deliver('')), packed = await measure(() => deliver('gzip'));
+  ok(packed.value.encoding === 'gzip' && packed.value.b.length * 4 < open.value.b.length && packed.stall < 300,
+    `${page.rows.length} Zeilen: ${Math.round(open.value.b.length / 1024)} KB werden ${Math.round(packed.value.b.length / 1024)} KB in ${ms(packed.took)}, Hauptprozess höchstens ${ms(packed.stall)} beschäftigt (ohne: ${ms(open.stall)})`);
+
   console.log('\nÄnderungen');
   m = await measure(() => phone.pull());
   ok(m.took < 300, `nichts Neues: ${ms(m.took)}`);
@@ -103,7 +114,7 @@ try {
   ok(phone.pending.length === 1, `abholen: ${ms(m.took)}`);
 
   console.log('\nObergrenze');
-  db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100000) INSERT INTO change_log SELECT s.id, s.seq + i, 'm', 'INBOX', '2' FROM n, change_state s`).run();
+  db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100000) INSERT INTO change_log (log, seq, kind, folder, uid) SELECT s.id, s.seq + i, 'm', 'INBOX', '2' FROM n, change_state s`).run();
   db.prepare('UPDATE change_state SET seq=seq+100000, held=held+100000').run();
   let worst = 0, slices = 0;
   for (let more = true; more; slices++) { const t = performance.now(); more = cache.changes.tidy(); worst = Math.max(worst, performance.now() - t); }

@@ -319,7 +319,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
  * expressed as "add a nullable column" should delete the file and start over
  * rather than grow into a migration framework.
  */
-function addColumn(table, column, decl) {
+export function addColumn(table, column, decl) {
   const has = db.prepare(`SELECT 1 FROM pragma_table_info(?) WHERE name=?`).get(table, column);
   if (has) return;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
@@ -1228,6 +1228,13 @@ export function claimFilterSend(userKey, accountId, messageKey, filterId) {
     db.prepare('DELETE FROM filter_sends WHERE sent_at < ?').run(now - FILTER_SEND_TTL_MS);
   }
   return claimSendStmt.run(userKey, accountId || '', String(messageKey), String(filterId), now).changes > 0;
+}
+
+/** Whether it was claimed. For the sends of an outbox that an older Hmelj noted
+ *  here; since then they are kept in DATA_DIR (scheduledSend.js#statusOf). */
+export function wasFilterSendClaimed(userKey, accountId, messageKey, filterId) {
+  return !!db.prepare('SELECT 1 FROM filter_sends WHERE user_key=? AND account_id=? AND message_key=? AND filter_id=?')
+    .get(userKey, accountId || '', String(messageKey), String(filterId));
 }
 
 /** Undoes a claim whose send then failed, so a later run can retry it. Without
@@ -2424,12 +2431,14 @@ export function removeFolder(userKey, accountId, path) {
  * messages are read again under the new one; the folder itself is there at once, in one
  * step with the entry that says so. An app that asks in between must find the new folder
  * among those still to be read, or it takes the messages it has moved there for gone.
+ * So anything kept from an earlier folder of that name goes first.
  */
 export const renameFolders = db.transaction((userKey, accountId, moves) => {
   for (const { from, to } of moves) {
     changes.renamed(userKey, accountId, from, to);
     const row = db.prepare('SELECT * FROM folders WHERE user_key=? AND account_id=? AND path=?').get(userKey, accountId, from);
     removeFolder(userKey, accountId, from);
+    forgetFolderRows(userKey, accountId, to);
     if (!row) continue;
     const at = row.delimiter ? to.lastIndexOf(row.delimiter) : -1;
     upsertFolderStmt.run({

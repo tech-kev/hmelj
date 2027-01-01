@@ -1,6 +1,7 @@
 // Ein IMAP-Server, der sich bei Labels wie Gmail verhält: „Alle Nachrichten“ enthält
 // jede Mail genau einmal, jeder andere Ordner ist ein Label davon. Eine Mail aus „Alle
 // Nachrichten“ zu verschieben setzt nur ein Label. Heraus nehmen sie Papierkorb und Spam.
+import crypto from 'node:crypto';
 import { freePort, startImap } from './filter-e2e-harness.mjs';
 
 export const ALL = '[Gmail]/Alle Nachrichten';
@@ -35,6 +36,8 @@ export async function startGmail({ user, pass, labels = true }) {
 
   if (labels) {
     server.registerCapability('X-GM-EXT-1'); // das Plugin selbst meldet sie nicht an
+    // Dieselbe Mail hat unter jedem Label dieselbe Kennung.
+    server.fetchHandlers['X-GM-MSGID'] = (connection, message) => ({ type: 'ATOM', value: BigInt(`0x${crypto.createHash('sha1').update(String(message.raw)).digest('hex').slice(0, 15)}`).toString() });
     server.fetchHandlers['X-GM-LABELS'] = (connection, message) => {
       labelFetches++;
       const here = connection.selectedMailbox?.path;
@@ -46,16 +49,23 @@ export async function startGmail({ user, pass, labels = true }) {
   server.setCommandHandler('UID MOVE', (connection, parsed, data, callback) => {
     const from = connection.selectedMailbox?.path, to = parsed.attributes?.[1]?.value;
     const target = box(to);
-    if (!target || (from !== ALL && to !== ALL)) {
-      const raws = LEAVES.includes(to) ? server.getMessageRange(connection.selectedMailbox, parsed.attributes[0].value, true).map((x) => x[1].raw) : [];
+    const picked = () => server.getMessageRange(connection.selectedMailbox, parsed.attributes[0].value, true).map((x) => x[1]);
+    // Trägt sie das Label schon, kommt dort keine zweite an.
+    if (!target || (from !== ALL && to !== ALL && !(labels && picked().some((m) => same(to, m.raw))))) {
+      const raws = LEAVES.includes(to) ? picked().map((m) => m.raw) : [];
       command(connection, parsed, data, callback);
       for (const raw of raws) drop(ALL, raw, connection);
       return;
     }
-    const list = server.getMessageRange(connection.selectedMailbox, parsed.attributes[0].value, true).map((x) => x[1]);
+    const list = picked();
     if (from === ALL && LEAVES.includes(to) === false) moves++;
     const landed = list.map((m) => (same(to, m.raw) || server.appendMessage(target, [...m.flags || []], m.internaldate, m.raw, connection).message).uid);
-    if (silent) return; // verschoben, aber die Antwort kommt nie an
+    if (silent === 'cut') { // ganz verschoben, dann reißt die Verbindung vor der Antwort
+      silent = false;
+      if (from !== ALL) for (const m of list) drop(from, m.raw);
+      return connection.socket?.destroy();
+    }
+    if (silent) return; // am Ziel, aber die Antwort kommt nie an
     connection.send({ tag: '*', command: 'OK', attributes: [], skipResponse: true }, 'UID MOVE COPYUID', parsed, data,
       { mailbox: target, sourceUids: list.map((m) => m.uid), targetUids: landed });
     if (from !== ALL || LEAVES.includes(to)) connection.expungeSpecificMessages(connection.selectedMailbox, list, false, true);
@@ -68,7 +78,7 @@ export async function startGmail({ user, pass, labels = true }) {
     ...imap,
     box,
     labelFetches: () => labelFetches,
-    /** Ab jetzt wird verschoben, ohne zu antworten. */
+    /** Ab jetzt wird verschoben, ohne zu antworten. 'cut': einmal, und die Verbindung reißt. */
     goSilent(on) { silent = on; },
     moves: () => moves,
     forget: (path) => paths.delete(path),

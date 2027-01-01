@@ -118,6 +118,7 @@ export function startMockJmap({ user = 'me@example.com', pass = 'secret', sessio
     if (f.from && !e.from.some((a) => has(`${a.name} ${a.email}`, f.from))) return false;
     if (f.to && !e.to.some((a) => has(`${a.name} ${a.email}`, f.to))) return false;
     if (f.text && !has(`${e.subject} ${blobs.get(e.blobId)}`, f.text)) return false;
+    if (f.header && !has(headerOf(blobs.get(e.blobId), f.header[0]), f.header[1] ?? '')) return false;
     if (f.body && !has(blobs.get(e.blobId), f.body)) return false;
     return true;
   }
@@ -295,6 +296,7 @@ export function startMockJmap({ user = 'me@example.com', pass = 'secret', sessio
       base = `http://127.0.0.1:${server.address().port}`;
       return base;
     },
+    server,
     close() { for (const s of state.streams) s.destroy(); server.closeAllConnections?.(); server.close(); },
   };
 }

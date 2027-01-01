@@ -76,6 +76,7 @@ import * as jmapClient from './jmapClient.js';
 // IMAP-specific plumbing, not one of the protocol-agnostic mail operations.
 import * as imapClient from './imapClient.js';
 import * as scheduledSend from './scheduledSend.js';
+import * as attachmentRefs from './attachmentRefs.js';
 import * as snooze from './snooze.js';
 import * as returned from './returned.js';
 import { normalizeId, threadKeyFrom } from './threading.js';
@@ -100,6 +101,9 @@ import * as schedule from './schedule.js';
 import * as analytics from './analytics.js';
 import * as mailIndex from './mailIndex.js';
 import * as appSync from './appSync.js';
+import * as appActions from './appActions.js';
+import { sendJson } from './gzip.js';
+import { sweepLoop } from './ledger.js';
 import * as archiveSuggestions from './archiveSuggestions.js';
 import * as proofread from './proofread.js';
 import * as userLog from './userLog.js';
@@ -5272,7 +5276,7 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
     // nothing at all teaches the client nothing and it would simply ask again.
     if (Date.now() > deadline) break;
   }
-  res.json({ messages, gone, failed });
+  await sendJson(req, res, { messages, gone, failed });
 }));
 
 /**
@@ -5303,11 +5307,35 @@ app.post('/api/messages/:folder/rows', wrap(async (req, res) => {
 /** What an app that keeps every message of an account on the device asks for: the
  *  folders, all rows once, and from then on only what has changed. See server/appSync.js. */
 app.get('/api/changes', wrap(async (req, res) => {
-  res.json(await appSync.changes({ since: req.query.since, limit: req.query.limit }, { folderView, shortenSubjects }));
+  await sendJson(req, res, await appSync.changes({ since: req.query.since, limit: req.query.limit }, { folderView, shortenSubjects }));
 }));
 app.post('/api/changes/rows', wrap(async (req, res) => {
-  res.json(await appSync.rows(req.body || {}, { shortenSubjects }));
+  await sendJson(req, res, await appSync.rows(req.body || {}, { shortenSubjects }));
 }));
+
+/** What the app did while it was offline, each thing exactly once (server/appActions.js).
+ *  "Later" is not an error of this server: no entry in anybody's log. */
+app.post('/api/actions', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await appActions.perform(req.body)); }
+  catch (e) {
+    if (!e.later) throw e;
+    log.info(`Action ${String(req.body?.id).slice(0, 8)} has to be tried again: ${e.message}`);
+    res.status(503).json({ error: e.message, code: 'try-again' });
+  }
+}));
+appActions.setHooks({
+  flags: flagsAndMirror, mirrorFlags, move: moveAndMirror, mirrorMove, remove: deleteAndMirror, mirrorDelete,
+  boxFolder: refileFolderFor, snoozeFolder: ensureSnoozeFolder,
+  addReminder: addSnoozeReminderEvent, dropReminder: dropSnoozeCalendarEvent,
+  wakeMove: (rec) => {
+    const owner = listUsers().find((u) => u.username === rec.ownerUsername);
+    if (!owner) throw Object.assign(new Error('The owner of that mailbox no longer exists'), { status: 410 });
+    const { viewerKey } = currentUser();
+    return runAsAccount({ id: owner.id, username: owner.username }, rec.accountId,
+      () => snoozeWakeMove(viewerKey, rec, { markUnread: false }), { purpose: 'snooze' });
+  },
+});
 
 /** The address that identifies "this newsletter" — see store.getUnsubscribes. */
 function senderKeyOf(msg) {
@@ -5842,16 +5870,13 @@ async function whereIsNow(folder, uid, messageId) {
 // making writes look reverted/ignored in the UI even though they landed on
 // the server. The poller remains authoritative for drift from OTHER clients
 // (Roundcube, phone apps, etc.) — this is only for writes made through here.
-app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
-  let folder = decodeURIComponent(req.params.folder);
-  const { add = [], remove = [] } = req.body;
-  let { uids } = req.body;
-  if (req.body.messageId) {
-    const at = await whereIsNow(folder, uids?.[0], req.body.messageId);
-    if (!at) return res.json({ ok: true, gone: true });
-    folder = at.folder; uids = [at.uid];
-  }
+async function flagsAndMirror(folder, uids, { add = [], remove = [] }) {
   const result = await imap.setFlags(folder, uids, { add, remove });
+  mirrorFlags(folder, uids, { add, remove });
+  return result;
+}
+/** What setFlags has done, in the cache. */
+function mirrorFlags(folder, uids, { add = [], remove = [] }) {
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     // Before anything else: this folder now has a change of OURS in it, which
@@ -5870,6 +5895,18 @@ app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
     const fixed = cache.reconcileFolderCounts(uKey, acctId, folder);
     if (fixed) log.debug(`Unread counter for ${folder} disagreed with the cached rows (${fixed.from} → ${fixed.to}) — corrected`);
   }
+}
+
+app.post('/api/messages/:folder/flags', wrap(async (req, res) => {
+  let folder = decodeURIComponent(req.params.folder);
+  const { add = [], remove = [] } = req.body;
+  let { uids } = req.body;
+  if (req.body.messageId) {
+    const at = await whereIsNow(folder, uids?.[0], req.body.messageId);
+    if (!at) return res.json({ ok: true, gone: true });
+    folder = at.folder; uids = [at.uid];
+  }
+  const result = await flagsAndMirror(folder, uids, { add, remove });
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId()); // tells this user's (and every shared-account grantee's) other open tabs/devices to reconcile now, instead of waiting on their own next poll
   res.json(result);
 }));
@@ -5912,6 +5949,11 @@ function noteDraftsDiscarded(folder, uids) {
 
 async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
   const result = await imap.moveMessages(folder, uids, target);
+  await mirrorMove(folder, uids, target, result, { filed });
+  return result;
+}
+/** What a move has done, in everything Hmelj keeps about the two folders. */
+async function mirrorMove(folder, uids, target, result, { filed = false } = {}) {
   if (filed) noteFiled(target, result?.uidMap);
   if (target === accounts.getAccount(currentUserAccountId())?.trashFolder) noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
@@ -5932,7 +5974,6 @@ async function moveAndMirror(folder, uids, target, { filed = false } = {}) {
       await sync.syncFolderNow(uKey, accounts.currentAccount(), target);
     } catch (e) { log.warn(`Could not sync destination folder "${target}" after move:`, e.message); }
   }
-  return result;
 }
 
 app.post('/api/messages/:folder/move', wrap(async (req, res) => {
@@ -6422,26 +6463,37 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
   }
   // Which of them were unread, for the undo: deleting may mark them read.
   const unread = config.cacheEnabled ? cache.unseenAmong(currentUser().userKey, currentUserAccountId(), folder, req.body.uids || []) : [];
-  const result = { ...await imap.deleteMessages(folder, req.body.uids), ...(config.cacheEnabled ? { unread } : {}) };
+  const result = { ...await deleteAndMirror(folder, req.body.uids), ...(config.cacheEnabled ? { unread } : {}) };
+  events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
+  res.json(result);
+}));
+
+async function deleteAndMirror(folder, uids) {
+  const result = await imap.deleteMessages(folder, uids);
+  await mirrorDelete(folder, uids, result);
+  return result;
+}
+/** What a delete has done (`action`, see deleteMessages), in everything Hmelj keeps. */
+async function mirrorDelete(folder, uids, result) {
   // Discarding a draft — the composer's own "delete this draft" goes through
   // here — must also retire its "unfinished answer to X" marker, or the message
   // list keeps offering to open something that is gone. Cheap and unconditional
   // rather than guarded on the folder being Drafts: unlinkDraft only matches a
   // uid the table actually holds.
   forgetDraftLink((table) => {
-    for (const uid of req.body.uids || []) draftLinks.unlinkDraft(table, currentUserAccountId(), uid);
+    for (const uid of uids || []) draftLinks.unlinkDraft(table, currentUserAccountId(), uid);
   });
-  noteDraftsDiscarded(folder, req.body.uids);
+  noteDraftsDiscarded(folder, uids);
   if (config.cacheEnabled) {
     const uKey = currentUser().userKey, acctId = currentUser().accountId;
     sync.noteLocalWrite(uKey, acctId, folder);
     // A \Deleted-flagged message is still IN the folder (and still unread if
     // it was) — only the "gone from this folder" branch shifts the counts.
-    if (result.action === 'flagged') cache.applyFlags(uKey, acctId, folder, req.body.uids, { add: ['\\Deleted'] });
+    if (result.action === 'flagged') cache.applyFlags(uKey, acctId, folder, uids, { add: ['\\Deleted'] });
     else {
       // moved to trash or expunged — either way, gone from this folder
       mailIndex.soon(acctId, result.destination || accounts.getAccount(acctId)?.trashFolder);
-      const removed = cache.removeMessages(uKey, acctId, folder, req.body.uids);
+      const removed = cache.removeMessages(uKey, acctId, folder, uids);
       // removeMessages measures the delta from the rows it actually holds, and
       // for the Drafts folder it holds none: that folder is never synced
       // (scope.js#EXCLUDED_SPECIAL_USE), so its cached total is maintained by
@@ -6449,13 +6501,11 @@ app.post('/api/messages/:folder/delete', wrap(async (req, res) => {
       // draft left the count where it was — "Open drafts (1)" pointing at an
       // empty folder.
       const acc = accounts.getAccount(acctId);
-      if (!removed.totalDelta && folder === acc?.draftsFolder) removed.totalDelta = -(req.body.uids?.length || 0);
-      await settleSourceCounts(uKey, acctId, folder, req.body.uids, removed);
+      if (!removed.totalDelta && folder === acc?.draftsFolder) removed.totalDelta = -(uids?.length || 0);
+      await settleSourceCounts(uKey, acctId, folder, uids, removed);
     }
   }
-  events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
-  res.json(result);
-}));
+}
 
 // ---------- send & drafts ----------
 
@@ -6611,7 +6661,7 @@ app.patch('/api/scheduled/:id', wrap(async (req, res) => {
 }));
 
 app.delete('/api/scheduled/:id', wrap(async (req, res) => {
-  const payload = scheduledSend.cancel(currentUser().viewerKey, req.params.id);
+  const payload = await scheduledSend.recall(currentUser().viewerKey, req.params.id);
   // Taken back: whoever has the draft open somewhere may send it again.
   releaseDraft(payload.draftClaim);
   delete payload.draftClaim;
@@ -6624,7 +6674,8 @@ app.delete('/api/scheduled/:id', wrap(async (req, res) => {
 scheduledSend.setHooks({
   saveFailedDraft: async (payload) => {
     const { acc, ownerUser } = resolveIdentityAndAccount(payload, { anyIdentity: true });
-    return runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
+    const uid = await runAsAccount(ownerUser, acc.id, () => saveDraft(payload, acc, null));
+    return { account: acc.id, folder: acc.draftsFolder, uid };
   },
   releaseDraft,
   markOriginal: async (original) => {
@@ -6743,6 +6794,8 @@ app.post('/api/drafts', wrap(async (req, res) => {
   // whenever a composer closes), so an unresolvable group must never be a
   // reason to lose what somebody wrote. See contactGroups.js#expandPayloadGroups.
   expandPayloadGroups(req.body, store.getContactGroups(), { strict: false });
+  // Before anything is stored or replaced: a file may be in the very draft this one replaces.
+  await attachmentRefs.embed(req.body);
   const uid = await saveDraft(req.body, acc, req.body.previousUid);
   const uidv = uidValidity.current(currentUser().userKey, acc.id, acc.draftsFolder);
   // What this draft is an answer to, if anything. `original` rides in on the
@@ -6809,6 +6862,36 @@ async function markOriginal(target) {
 }
 
 app.post('/api/send', wrap(async (req, res) => {
+  // From the outbox of a device that was offline: it sends again whatever it got
+  // no answer for, including a message that did arrive. Once is enough. A message
+  // refused in handleSend has not used its key up.
+  const sendKey = req.body.sendKey ? String(req.body.sendKey).slice(0, 100) : '';
+  delete req.body.sendKey;
+  if (!sendKey) return handleSend(req, res, '');
+  const { viewerKey } = currentUser();
+  return scheduledSend.oneAtATime(viewerKey, sendKey, async () => {
+    const send = await scheduledSend.statusOf(viewerKey, sendKey);
+    if (send || cache.wasFilterSendClaimed(viewerKey, '', sendKey, 'outbox')) return res.json({ queued: true, already: true, ...(send && { send }) });
+    return handleSend(req, res, sendKey);
+  });
+}));
+
+// What became of messages sent with a sendKey: for an app whose connection was
+// gone when it happened. Only ever the caller's own (server/scheduledSend.js).
+app.get('/api/sends', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const keys = [...new Set(String(req.query.keys || '').split(',').filter(Boolean))];
+  if (!keys.length || keys.length > 50 || keys.some((k) => k.length > 100)) {
+    return res.status(400).json({ error: 'keys needs between 1 and 50 keys' });
+  }
+  const sends = [];
+  for (const key of keys) sends.push(await scheduledSend.askedFor(currentUser().viewerKey, key));
+  res.json({ sends });
+}));
+
+/** With a `sendKey` the answer is given only once the message is on disk, and
+ *  sending it is the queue's business from then on, undo time or not. */
+async function handleSend(req, res, sendKey) {
   const payload = req.body;
   // Groups first, before anything else looks at the recipients. From here down
   // — the "add a recipient" check, the undo/scheduled queue, sendMail, the EWS
@@ -6825,6 +6908,7 @@ app.post('/api/send', wrap(async (req, res) => {
     return res.status(400).json({ error: e.message });
   }
   if (!allRecipients(payload)) return res.status(400).json({ error: 'Add at least one recipient' });
+  await attachmentRefs.embed(payload);
   // Refused NOW rather than when a queued send runs — see smtpClient.js#lockDown
   // for what a non-string body could make nodemailer do.
   try {
@@ -6844,37 +6928,29 @@ app.post('/api/send', wrap(async (req, res) => {
   } catch (e) {
     return res.status(400).json({ error: e.message });
   }
-  // From the outbox of a device that was offline: it sends again whatever it got
-  // no answer for, including a message that did arrive. Once is enough. Here and
-  // not further up: a request refused above has sent nothing.
-  const sendKey = payload.sendKey ? String(payload.sendKey).slice(0, 100) : '';
-  delete payload.sendKey;
-  if (sendKey && !cache.claimFilterSend(currentUser().viewerKey, '', sendKey, 'outbox')) return res.json({ queued: true, already: true });
   // Resolved with the caller's own access, like originalTarget below.
   const previous = previousDraft(payload, acc);
   // Held back for a moment ("undo send"), see below.
   const undoSeconds = payload.sendAt ? 0 : Math.max(0, Math.min(120, Number(store.getSettings().undoSendSeconds) || 0));
   // The same draft may be open in a second window or on another device, and may
-  // have been sent there (server/draftFates.js). After the key above, so that the
-  // repetition of a send that did arrive is recognised as that; the key is given
-  // back when nothing is sent. Nothing between here and the three exits below
-  // may wait, or two windows could both get through.
+  // have been sent there (server/draftFates.js). The claim is made in one go, so
+  // of two windows only one gets through.
   const { resend } = payload;
   delete payload.resend;
   delete payload.draftClaim; // ours to say, never the browser's
   payload.draftId = draftFates.cleanId(payload.draftId) || undefined;
+  const sendId = sendKey ? scheduledSend.idFor(sendKey) : crypto.randomUUID(); // in the queue, if it goes there
   if (payload.draftId) {
     const home = previous || { acc, ownerUser };
+    const state = payload.sendAt ? 'scheduled' : undoSeconds || sendKey ? 'queued' : 'sending';
     const got = draftFates.claim(userKey(home.ownerUser.username), payload.draftId, {
-      state: payload.sendAt ? 'scheduled' : undoSeconds ? 'queued' : 'sending',
+      state,
+      sendId: state === 'sending' ? null : sendId,
       at: payload.sendAt ? Number(payload.sendAt) || Date.now() : Date.now(),
       to: allRecipients(payload),
       resend,
     });
-    if (got.fate) {
-      if (sendKey) cache.releaseFilterSend(currentUser().viewerKey, '', sendKey, 'outbox');
-      return res.status(409).json({ error: draftFates.reason(got.fate), draftFate: got.fate });
-    }
+    if (got.fate) return res.status(409).json({ error: draftFates.reason(got.fate), draftFate: got.fate });
     payload.draftClaim = { ...got.claim, accountId: home.acc.id };
     const fate = { draftId: payload.draftId, state: payload.sendAt ? 'scheduled' : 'sent', at: payload.sendAt ? Number(payload.sendAt) : Date.now() };
     events.draftFate(payload.draftClaim.ownerKey, home.acc.id, fate);
@@ -6915,26 +6991,38 @@ app.post('/api/send', wrap(async (req, res) => {
   // the browser so the window is honoured even when the tab is closed a second
   // after Send: the message is already on the server's queue, and closing the
   // tab simply means nobody takes the offer.
-  if (undoSeconds > 0) {
-    const rec = scheduledSend.schedule(currentUser().viewerKey, { ...payload, undo: true }, Date.now() + undoSeconds * 1000);
-    await dropPreviousDraft(previous);
-    // `undo` rather than `scheduled` so the composer knows to show a countdown
-    // toast instead of the "queued for later" one — same record either way.
-    return res.json({ undo: rec, undoSeconds });
-  }
-
-  if (payload.sendAt) {
-    let rec;
-    try { rec = scheduledSend.schedule(currentUser().viewerKey, payload, payload.sendAt); }
-    catch (e) { // not a date, too far ahead: nothing is on its way
-      if (sendKey) cache.releaseFilterSend(currentUser().viewerKey, '', sendKey, 'outbox');
+  const queue = async (what, at) => {
+    const { viewerKey } = currentUser();
+    try {
+      const rec = sendKey ? await scheduledSend.accept(viewerKey, what, at, sendKey) : scheduledSend.schedule(viewerKey, what, at, sendId);
+      return { rec, send: sendKey ? await scheduledSend.statusOf(viewerKey, sendKey) : undefined };
+    } catch (e) { // not a date, too far ahead, disk full: nothing is on its way
       releaseDraft(payload.draftClaim);
       throw e;
     }
+  };
+  if (undoSeconds > 0) {
+    const { rec, send } = await queue({ ...payload, undo: true }, Date.now() + undoSeconds * 1000);
+    await dropPreviousDraft(previous);
+    // `undo` rather than `scheduled` so the composer knows to show a countdown
+    // toast instead of the "queued for later" one — same record either way.
+    return res.json({ undo: rec, undoSeconds, send });
+  }
+
+  if (payload.sendAt) {
+    const { rec, send } = await queue(payload, payload.sendAt);
     // The draft this was composed from is finished with, exactly as it would be
     // after an immediate send.
     await dropPreviousDraft(previous);
-    return res.json({ scheduled: rec });
+    return res.json({ scheduled: rec, send });
+  }
+
+  // Due at once. Like an undo-send in everything else: it was never "scheduled"
+  // to the person who sent it, and goes back to Drafts if it cannot go out.
+  if (sendKey) {
+    const { send } = await queue({ ...payload, undo: true }, Date.now());
+    await dropPreviousDraft(previous);
+    return res.json({ queued: true, send });
   }
 
   res.json({ queued: true });
@@ -7010,7 +7098,7 @@ app.post('/api/send', wrap(async (req, res) => {
       data: draftUid ? { accountId: acc.id, folder: acc.draftsFolder, uid: draftUid } : {},
     }).catch(() => {});
   }
-}));
+}
 
 // Before anything can be delivered: make sure no device is registered for push
 // under two different logins (see push.js#reconcileSubscriptionOwners). Such a
@@ -7040,6 +7128,10 @@ scheduledSend.start();
 snooze.setHooks({ wakeMove: snoozeWakeMove });
 returned.setHooks({ isStillThere: returnedIsStillThere });
 snooze.start();
+// What the app had asked for when the server stopped is finished without it
+// having to ask again (server/appActions.js).
+appActions.start().catch((e) => log.warn('Resuming actions of the app failed:', e.message));
+sweepLoop([appActions.results, scheduledSend.results]);
 // Same reasoning again: contact sync writes to DATA_DIR, not to the message
 // cache, so it has nothing to do with whether the cache is on.
 contactSyncRunner.start();

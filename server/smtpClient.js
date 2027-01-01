@@ -1,10 +1,11 @@
 import { createHash } from 'crypto';
+import { Readable } from 'stream';
 import nodemailer from 'nodemailer';
 import addressparser from 'nodemailer/lib/addressparser';
 import { config } from './config.js';
 import { smtpConnection } from './smtpConnection.js';
 import { store } from './store.js';
-import { appendMessage } from './mailClient.js';
+import { appendMessage, uidsWithMessageId } from './mailClient.js';
 import { sendRaw as ewsSendRaw } from './ewsClient.js';
 import { sendRaw as graphSendRaw } from './graphClient.js';
 import { sendRaw as jmapSendRaw } from './jmapClient.js';
@@ -15,6 +16,7 @@ import * as cache from './cache.js';
 import * as events from './events.js';
 import { effectiveFrom, effectiveName } from './catchAll.js';
 import * as redirectLoop from './redirectLoop.js';
+import { normalizeId } from './threading.js';
 // Only for an account that signs in instead of storing a password (Gmail).
 import * as oauth from './oauth.js';
 
@@ -172,8 +174,14 @@ export function resolveIdentityAndAccount(payload, { anyIdentity = false } = {})
 /**
  * payload: { identityId, to, cc, bcc, subject, html, text, priority, readReceipt,
  *            inReplyTo, references, attachments: [{filename, contentBase64, contentType}] }
+ *
+ * For a caller that has to know, after a crash, how far this got (scheduledSend.js):
+ * `onHandOver` is awaited right before the message itself leaves — connection and
+ * sign-in have worked, and nothing goes out if it throws. `onAccepted` is awaited
+ * with the result as soon as the mail server has said yes, before the Sent copy
+ * and everything else that takes time.
  */
-export async function sendMail(payload) {
+export async function sendMail(payload, { onHandOver, onAccepted } = {}) {
   const { identity, acc, ownerUser } = resolveIdentityAndAccount(payload);
   const base = identity || { name: '', email: acc.email, replyTo: '', organization: '' };
   // A catch-all identity may send as another address at its own domain
@@ -254,12 +262,16 @@ export async function sendMail(payload) {
   // that is the owner's, not the sender's, and a follow-up reminder has to look
   // for the reply there (server/followUps.js).
   const tag = (r) => ({ ...r, ownerKey: userKey(ownerUser.username) });
-  if (acc.type === 'ews') return tag(await sendMailEws(acc, mail, payload, ownerUser));
-  if (acc.type === 'graph') return tag(await sendMailGraph(acc, mail, payload, ownerUser));
-  if (acc.type === 'jmap') return tag(await sendMailJmap(acc, mail, payload, ownerUser));
+  const on = { onHandOver, onAccepted: async (r) => onAccepted?.(tag(r)) };
+  if (acc.type === 'ews') return tag(await sendMailEws(acc, mail, payload, ownerUser, on));
+  if (acc.type === 'graph') return tag(await sendMailGraph(acc, mail, payload, ownerUser, on));
+  if (acc.type === 'jmap') return tag(await sendMailJmap(acc, mail, payload, ownerUser, on));
 
   const t = await transporter(acc, ownerUser, from.email);
+  if (onHandOver) t.use('stream', (compiled, next) => { holdBack(compiled.message, onHandOver); next(); });
   const info = await t.sendMail(lockDown(mail));
+  const result = tag({ messageId: info.messageId, accepted: info.accepted, rejected: info.rejected, accountId: acc.id });
+  await onAccepted?.(result);
 
   // Save a copy to the sending account's Sent folder via IMAP APPEND — but
   // NOT for Gmail's own SMTP relay. Gmail auto-saves (and labels \Sent) a
@@ -287,7 +299,28 @@ export async function sendMail(payload) {
   // calls, which is exactly the case refreshSentFolder's retries exist for.
   await refreshSentFolder(ownerUser, acc);
 
-  return tag({ messageId: info.messageId, accepted: info.accepted, rejected: info.rejected, accountId: acc.id });
+  return result;
+}
+
+/**
+ * Nothing of the message leaves before `ready()` is done. nodemailer starts
+ * reading only once the server has answered DATA with "go ahead", so sender,
+ * recipients and sign-in have all been accepted by then. If it throws, the
+ * connection is closed in the middle of the message, which no server delivers.
+ */
+function holdBack(message, ready) {
+  const create = message.createReadStream.bind(message);
+  message.createReadStream = (options) => Readable.from((async function* () {
+    await ready();
+    yield* create(options);
+  })(), { objectMode: false });
+}
+
+/** Whether the message lies in the sender's Sent folder: then it did go out. */
+export async function isInSent(payload) {
+  const { acc, ownerUser } = resolveIdentityAndAccount(payload);
+  if (!payload.messageId || !acc.sentFolder) return false;
+  return (await runAsAccount(ownerUser, acc.id, () => uidsWithMessageId(acc.sentFolder, normalizeId(payload.messageId)))).length > 0;
 }
 
 /**
@@ -300,19 +333,20 @@ export async function sendMail(payload) {
  * parser here instead of writing a second one keeps quoted names/multiple
  * addresses/etc. behaving identically between both send paths.
  */
-async function sendMailEws(acc, mail, payload, ownerUser) {
+async function sendMailEws(acc, mail, payload, ownerUser, { onHandOver, onAccepted }) {
   const raw = await buildRaw(mail);
   const parseAddrs = (str) => (str ? addressparser(str, { flatten: true }).filter((a) => a.address) : []);
   const recipients = { to: parseAddrs(payload.to), cc: parseAddrs(payload.cc), bcc: parseAddrs(payload.bcc) };
-  const result = await runAsAccount(ownerUser, acc.id, () => ewsSendRaw(raw, recipients));
+  const result = await runAsAccount(ownerUser, acc.id, () => ewsSendRaw(raw, recipients, { onHandOver }));
+  const accepted = [...recipients.to, ...recipients.cc, ...recipients.bcc].map((a) => a.address);
+  const sent = { messageId: result.uid, accepted, rejected: [], accountId: acc.id };
+  await onAccepted(sent);
 
   // The Sent-folder copy is saved by SendAndSaveCopy above, but on Exchange's
   // own schedule — so this needs the same refresh-with-retries as the other
   // provider-saves-it-itself paths (see refreshSentFolder).
   await refreshSentFolder(ownerUser, acc);
-
-  const accepted = [...recipients.to, ...recipients.cc, ...recipients.bcc].map((a) => a.address);
-  return { messageId: result.uid, accepted, rejected: [], accountId: acc.id };
+  return sent;
 }
 
 /**
@@ -324,17 +358,18 @@ async function sendMailEws(acc, mail, payload, ownerUser) {
  * is not in the compiled MIME, and graphClient.js#sendRaw has to put it back
  * as a header or Bcc recipients silently never receive anything.
  */
-async function sendMailGraph(acc, mail, payload, ownerUser) {
+async function sendMailGraph(acc, mail, payload, ownerUser, { onHandOver, onAccepted }) {
   const raw = await buildRaw(mail);
   const parseAddrs = (str) => (str ? addressparser(str, { flatten: true }).filter((a) => a.address) : []);
   const recipients = { to: parseAddrs(payload.to), cc: parseAddrs(payload.cc), bcc: parseAddrs(payload.bcc) };
-  const result = await runAsAccount(ownerUser, acc.id, () => graphSendRaw(raw, recipients));
+  const result = await runAsAccount(ownerUser, acc.id, () => graphSendRaw(raw, recipients, { onHandOver }));
+  const sent = { messageId: result.uid, accepted: result.accepted, rejected: [], accountId: acc.id };
+  await onAccepted(sent);
 
   // Same as the EWS path: Graph saves the Sent copy itself, whenever it gets
   // to it — see refreshSentFolder for why one immediate sync isn't enough.
   await refreshSentFolder(ownerUser, acc);
-
-  return { messageId: result.uid, accepted: result.accepted, rejected: [], accountId: acc.id };
+  return sent;
 }
 
 /**
@@ -344,13 +379,15 @@ async function sendMailGraph(acc, mail, payload, ownerUser) {
  * header. The Sent copy is filed by the server in that same request, so the
  * refresh below normally finds it on its first try.
  */
-async function sendMailJmap(acc, mail, payload, ownerUser) {
+async function sendMailJmap(acc, mail, payload, ownerUser, { onHandOver, onAccepted }) {
   const raw = await buildRaw(mail);
   const parseAddrs = (str) => (str ? addressparser(str, { flatten: true }).filter((a) => a.address) : []);
   const recipients = { to: parseAddrs(payload.to), cc: parseAddrs(payload.cc), bcc: parseAddrs(payload.bcc) };
-  const result = await runAsAccount(ownerUser, acc.id, () => jmapSendRaw(raw, recipients));
+  const result = await runAsAccount(ownerUser, acc.id, () => jmapSendRaw(raw, recipients, { onHandOver }));
+  const sent = { messageId: result.uid, accepted: result.accepted, rejected: [], accountId: acc.id };
+  await onAccepted(sent);
   await refreshSentFolder(ownerUser, acc);
-  return { messageId: result.uid, accepted: result.accepted, rejected: [], accountId: acc.id };
+  return sent;
 }
 
 /**

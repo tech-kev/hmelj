@@ -368,7 +368,8 @@ one interface in `mailClient.js`), `smtpClient.js`, `cache.js` (SQLite), `sync.j
 poller), `idle.js` (live watchers), `filters.js`, `push.js`, `oauth.js`, `calendar*.js` and
 `dav/` (calendars, contacts, and Hmelj's own CalDAV/CardDAV server), `changeLog.js` and
 `appSync.js` (what changed in an account since a given state, for an app that keeps the whole
-mailbox on the device), `snooze.js`,
+mailbox on the device), `appActions.js` (what such an app did while it was offline, carried out
+exactly once), `ledger.js` (what became of it, on disk), `attachmentRefs.js`, `snooze.js`,
 `scheduledSend.js`, `export.js`, and a handful of pure modules with their own tests —
 `searchQuery.js`, `authResults.js`, `subjectRules.js`, `icalendar.js`, `vcard.js`.
 `public/` is the vanilla-JS front end. `Android/` is the WebView shell.

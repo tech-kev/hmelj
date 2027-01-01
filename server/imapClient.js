@@ -1194,6 +1194,11 @@ export async function refreshFlags(path, uids) {
   }, true, GIVEN);
 }
 
+/** Whether the folders here are Gmail's labels: one message can be in several of them. */
+export async function hasLabels() {
+  return (await getClient()).capabilities.has('X-GM-EXT-1');
+}
+
 /** Gmail's labels of these messages, [{ uid, labels: [path…] }], or null where the server
  *  has none. As folder paths, but the special ones by Gmail's own names ("\\Inbox"). */
 export async function fetchLabels(path, uids) {
@@ -1520,13 +1525,30 @@ export async function arrivedSince(path, from) {
   }, true);
 }
 
+/** After a move was cut off: these messages have reached the destination and are
+ *  still in the folder. Without MOVE that is a copy whose second step is
+ *  missing, so it is taken now (moveOn). True if they are gone afterwards. */
+export async function finishMove(path, uids) {
+  return withMailbox(path, async (c) => {
+    if (c.capabilities.has('MOVE')) return false;
+    await purge(c, uids);
+    return true;
+  }, false, GIVEN);
+}
+
 /** The uid of the message with this (normalised) Message-ID, or null. */
 export async function uidOfMessageId(path, messageId) {
+  const exact = await uidsWithMessageId(path, messageId);
+  return exact.length ? Math.max(...exact) : null;
+}
+
+/** All uids in this folder with this (normalised) Message-ID. Every backend has
+ *  one, for appActions.js. */
+export async function uidsWithMessageId(path, messageId) {
   return withMailbox(path, async (c) => {
     const found = await changing(c, () => c.search({ header: { 'message-id': messageId } }, { uid: true }));
     // SEARCH matches a part of the header; the message has to be that one.
-    const exact = [...await describe(c, found || [])].filter(([, m]) => m.messageId === messageId).map(([uid]) => uid);
-    return exact.length ? Math.max(...exact) : null;
+    return [...await describe(c, found || [])].filter(([, m]) => m.messageId === messageId).map(([uid]) => uid);
   }, true);
 }
 

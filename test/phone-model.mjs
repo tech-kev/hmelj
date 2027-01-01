@@ -17,7 +17,7 @@ export class Phone {
     for (const m of this.mails.values()) m.sure = false;
     this.folders = new Map(start.folders.map((f) => [f.path, f]));
     this.fetch.clear();
-    await this.load(order(start.folders.map((f) => f.path)), { limit, lose });
+    await this.load(order(start.folders.filter((f) => f.rows !== 'none').map((f) => f.path)), { limit, lose });
     this.cursor = start.cursor;
     await this.pull({ limit, lose });
   }
@@ -66,9 +66,9 @@ export class Phone {
     for (const { folder, uid } of page.removed) this.mails.delete(`${folder}\0${uid}`);
     for (const r of page.rows) this.put(r);
     for (const f of page.folders) {
-      // Ein Ordner, den es hier noch nicht gab, und schon vollständig: Er stand beim Server
-      // eine Weile nicht in der Liste, seine Zeilen kommen nicht noch einmal von selbst.
-      if (!this.folders.has(f.path) && f.rows === 'complete') this.fetch.add(f.path);
+      // Ein Ordner, den es hier noch nicht gab oder der nur eine Ansicht war, und schon
+      // vollständig: Seine Zeilen kommen nicht noch einmal von selbst.
+      if ((this.folders.get(f.path)?.rows ?? 'none') === 'none' && f.rows === 'complete') this.fetch.add(f.path);
       this.folders.set(f.path, f);
     }
     if (page.ready !== false) for (const p of page.foldersGone) { this.folders.delete(p); this.drop(p); this.fetch.delete(p); }

@@ -9,6 +9,20 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+## 1.18.0 — 2027-01-01
+
+### What an app asks for without a connection happens exactly once, however often it has to ask: marking, moving, archiving, spam, deleting, snoozing and everything around it, each with its undo. The server remembers what became of every message and where it lies now, also when it was stopped in the middle, and finishes what was left open. For IMAP, Exchange, Microsoft and JMAP. The web app works as before
+
+### A message sent with a key of its own, as the app and the browser's outbox do, is written to disk before the server says yes, and how it ended can be asked for later. If the server stops or the line breaks at the very moment the mail server has the message but has not confirmed it, Hmelj does not send it a second time but says that it does not know, and looks for the copy in Sent where the mail server files that itself. New in the web app: a message from its outbox that cannot be sent for the moment is tried again by the server, as undo-send already did, instead of going back to Drafts at once
+
+### A forwarded attachment no longer has to be on the device: an app can name the message and the file, and the server attaches it, in sent and scheduled messages and in drafts
+
+### The large answers an app reads the mailbox from are compressed when it asks for that, beside the server's main work
+
+### Fixed: a mail server that does not answer no longer holds up the scheduled and undoable messages of everybody else
+
+### Fixed: when Hmelj was stopped in the very moment it put a message with undo or a later time on disk, the draft counted as already sent although nothing had gone out
+
 ## 1.17.1 — 2026-12-31
 
 ### Fixed: four more kinds of oversized mail could each stop Hmelj for everybody, for ten seconds and far longer, one of them as soon as it arrived: a very long word in the headers about the sender check, very many `<` in the unsubscribe header, very many unfinished images, and a lot of text inside hundreds of nested boxes
