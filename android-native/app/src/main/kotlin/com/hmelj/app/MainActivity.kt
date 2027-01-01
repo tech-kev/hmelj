@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import com.hmelj.app.login.SsoRedirectActivity
 import com.hmelj.app.push.Notifier
 import com.hmelj.app.ui.HmeljApp
+import com.hmelj.app.ui.compose.Incoming
 import com.hmelj.app.ui.theme.HmeljTheme
 
 class MainActivity : ComponentActivity() {
@@ -41,9 +42,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         if (intent.action == SsoRedirectActivity.ACTION) intent.data?.let(app::finishSso)
-        // Aus der App-Übersicht kommt dieselbe Absicht noch einmal, ohne dass jemand etwas angetippt hat.
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) Notifier.requestOf(intent)?.let(app.push::open)
+        if (fresh(intent)) Incoming.open(app, intent)
+        if (fresh(intent)) Notifier.requestOf(intent)?.let(app.push::open)
     }
+
+    /** Aus der App-Übersicht kommt dieselbe Absicht noch einmal, ohne dass jemand etwas angetippt hat. */
+    private fun fresh(intent: Intent) = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 
     private companion object {
         const val COLD_START_MS = 5_000L

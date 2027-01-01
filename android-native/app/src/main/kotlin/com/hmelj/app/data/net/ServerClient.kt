@@ -17,6 +17,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.coroutines.executeAsync
@@ -39,7 +40,11 @@ sealed interface ServerResult<out T> {
         val status: Int, val code: String?, val reason: String?,
         /** Sekunden, nach denen ein neuer Versuch erlaubt ist. */
         val retryAfter: Long? = null,
-    ) : Failure
+    ) : Failure {
+        /** Die ganze Antwort, zum Beispiel mit `draftFate` oder `attachment`. Zählt beim Vergleichen nicht mit. */
+        var details: JsonObject = JsonObject(emptyMap())
+            internal set
+    }
 }
 
 @Serializable
@@ -79,6 +84,25 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
     suspend fun <T, B> put(path: String, body: B, bodyType: KSerializer<B>, type: KSerializer<T>): ServerResult<T> =
         call(request(path).put(ServerJson.encodeToString(bodyType, body).toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
 
+    suspend fun <T> patch(path: String, body: JsonObject, type: KSerializer<T>): ServerResult<T> =
+        call(request(path).patch(body.toString().toRequestBody(JSON_TYPE)).build()) { decode(it, type) }
+
+    suspend fun <T> delete(path: String, type: KSerializer<T>): ServerResult<T> = call(request(path).delete().build()) { decode(it, type) }
+
+    /** Wie [delete], die Antwort geht ungelesen nach [target]: Darin können große Dateien stecken. */
+    suspend fun deleteTo(path: String, target: File): ServerResult<Unit> = call(request(path).delete().build()) { response ->
+        target.outputStream().use { response.body.byteStream().copyTo(it) }
+    }
+
+    /**
+     * Schickt eine geschriebene Mail oder einen Entwurf. Der Server holt Anhänge, auf die nur
+     * verwiesen wird, erst vom Mailserver, bevor er antwortet. Das dauert manchmal Minuten.
+     */
+    suspend fun <T> postMail(path: String, body: RequestBody, type: KSerializer<T>): ServerResult<T> =
+        call(request(path).post(body).build(), patient) { decode(it, type) }
+
+    private val patient by lazy { http.newBuilder().readTimeout(5, TimeUnit.MINUTES).writeTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(false).build() }
+
     /** Lädt eine Datei nach [target]. Bricht es ab, bleibt höchstens ein Rest, der überschrieben wird. */
     suspend fun download(path: String, target: File, onBytes: (Long) -> Unit = {}): ServerResult<Unit> = call(request(path).build()) { response ->
         target.outputStream().use { out ->
@@ -110,20 +134,26 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
 
     private fun <T> decode(response: Response, type: KSerializer<T>): T = ServerJson.decodeFromString(type, response.body.string())
 
-    private suspend fun <T> call(request: Request, read: (Response) -> T): ServerResult<T> = exchange(request, read).also(onResult)
+    private suspend fun <T> call(request: Request, over: OkHttpClient = http, read: (Response) -> T): ServerResult<T> = exchange(request, over, read).also(onResult)
 
-    private suspend fun <T> exchange(request: Request, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
+    private suspend fun <T> exchange(request: Request, over: OkHttpClient = http, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
         try {
-            http.newCall(request).executeAsync().use { response ->
+            over.newCall(request).executeAsync().use { response ->
                 when {
                     response.code == 401 -> ServerResult.SignedOut
                     // Die Anmeldeseite eines fremden WLANs oder eines Proxys. Über die Sitzung sagt sie nichts.
                     response.isRedirect -> ServerResult.Offline
                     response.isSuccessful -> ServerResult.Success(read(response))
                     else -> {
-                        val error = decode(response, ErrorBody.serializer())
+                        val details = try {
+                            decode(response, JsonObject.serializer())
+                        } catch (e: SerializationException) {
+                            // Zu groß ist zu groß, auch wenn es ein Proxy davor sagt. Warten hilft da nicht.
+                            if (response.code == 413) JsonObject(emptyMap()) else throw e
+                        }
+                        val error = ServerJson.decodeFromJsonElement(ErrorBody.serializer(), details)
                         if (response.code >= 500 && error.code == null) ServerResult.Offline
-                        else ServerResult.Rejected(response.code, error.code, error.reason, error.retryAfter)
+                        else ServerResult.Rejected(response.code, error.code, error.reason, error.retryAfter).also { it.details = details }
                     }
                 }
             }

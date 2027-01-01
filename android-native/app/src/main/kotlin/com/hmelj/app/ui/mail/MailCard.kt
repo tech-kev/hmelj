@@ -216,8 +216,9 @@ fun OpenMail(
                     HmeljMenu(
                         menu, { menu = false },
                         listOf(
-                            MenuEntry(R.drawable.ic_reply, "Antworten") { page.onNotYet("Antworten") },
-                            MenuEntry(R.drawable.ic_forward, "Weiterleiten") { page.onNotYet("Weiterleiten") },
+                            MenuEntry(R.drawable.ic_reply, "Antworten") { page.app.outgoing.reply(row.id, all = false) },
+                            MenuEntry(R.drawable.ic_reply_all, "Allen antworten") { page.app.outgoing.reply(row.id, all = true) },
+                            MenuEntry(R.drawable.ic_forward, "Weiterleiten") { page.app.outgoing.forward(row.id) },
                             MenuEntry(R.drawable.ic_trash, "Löschen") { onDelete() },
                             MenuEntry(R.drawable.ic_search, "In dieser Mail suchen", onClick = onFind),
                         ) + extras + listOf(null, browserEntry(page, onBrowser)),

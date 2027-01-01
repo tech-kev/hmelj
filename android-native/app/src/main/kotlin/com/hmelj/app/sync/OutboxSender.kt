@@ -40,6 +40,14 @@ enum class Drained {
 /** [touched]: Konten, an denen sich am Server etwas geändert hat. Ein Abgleich holt den Rest. */
 data class DrainResult(val state: Drained, val touched: Set<String>)
 
+/** Etwas, das [Outbox] zum Server bringt. */
+interface Drain {
+    /** In wie vielen Millisekunden wieder etwas an der Reihe ist. Null, wenn keine Wartezeit läuft. */
+    suspend fun nextIn(): Long?
+
+    suspend fun drain(): DrainResult
+}
+
 /**
  * Bringt den Ausgang zum Server, je Konto eine Aktion nach der anderen. Jede trägt bei jedem
  * Versuch dieselbe Kennung und denselben Inhalt: Kam nur die Antwort nicht an, tut der Server
@@ -53,7 +61,7 @@ class OutboxSender(
     private val loadReminders: suspend (accountId: String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val pauses: LoginPauses = LoginPauses(now),
-) {
+) : Drain {
     private enum class Step { DONE, LATER, OFFLINE, SIGNED_OUT }
 
     @Serializable
@@ -65,10 +73,9 @@ class OutboxSender(
     /** Kennung der Serveraufgabe zu einer Aktion, auch nachdem sie erledigt ist: Zum Zurücknehmen wird sie gebraucht. */
     val jobs = ConcurrentHashMap<String, String>()
 
-    /** In wie vielen Millisekunden wieder etwas an der Reihe ist. Null, wenn keine Wartezeit läuft. */
-    suspend fun nextIn(): Long? = db.outbox().accountsWaiting().mapNotNull { pauses.of(it) ?: db.outbox().nextDue(now(), it) }.minOrNull()?.let { it - now() }
+    override suspend fun nextIn(): Long? = db.outbox().accountsWaiting().mapNotNull { pauses.of(it) ?: db.outbox().nextDue(now(), it) }.minOrNull()?.let { it - now() }
 
-    suspend fun drain(): DrainResult = running.withLock {
+    override suspend fun drain(): DrainResult = running.withLock {
         // Beim letzten Mal mittendrin beendet. Der Server erkennt die Kennung wieder.
         db.outbox().requeueInterrupted()
         val results = coroutineScope { db.outbox().accountsWaiting().map { id -> async { id to drain(id) } }.awaitAll() }

@@ -22,12 +22,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val app = applicationContext as HmeljApplication
         if (app.sessions.session.value?.expired != false) return Result.success()
         withDatabaseErrors({ }) { app.sender.drain() }
+        withDatabaseErrors({ }) { app.mailSender.drain() }
         val outcome = app.sync.syncAll()
         if (outcome != SyncOutcome.OFFLINE && outcome != SyncOutcome.SIGNED_OUT) app.content.loadRecent()
         withDatabaseErrors({ }) {
             ChangeApplier(app.database).deleteOrphans(System.currentTimeMillis() - KEPT_DAYS.days.inWholeMilliseconds)
             app.removeBeyondScope()
             app.files.deleteUnused(app.database)
+            app.draftFiles.deleteUnused(app.database)
+            app.documents.refresh()
         }
         // Hat Android den Auftrag für den ganzen Bestand verworfen, geht es hier ein Stück weiter.
         if (outcome == SyncOutcome.DONE && app.prefs.download.value == DownloadChoice.ON && !app.downloads.scheduled && app.isUnmetered()) {

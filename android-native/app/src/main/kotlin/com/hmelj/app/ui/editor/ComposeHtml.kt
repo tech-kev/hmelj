@@ -10,6 +10,8 @@ data class ComposeParts(
     val signature: String? = null,
     val quote: String? = null,
     val quoteAbove: Boolean = false,
+    /** Die Schrift, die am Desktop für den eigenen Text eingestellt ist, als CSS. */
+    val bodyStyle: String? = null,
 )
 
 /** Setzt sie zusammen und trennt sie wieder, mit denselben Kästen wie das Web (public/js/compose.js). */
@@ -18,8 +20,10 @@ object ComposeHtml {
     private const val SIGNATURE_CLASS = "signature-wrap"
     private const val QUOTE_CLASS = "quoted-block"
 
+    /** Die Signatur gehört in den Kasten des eigenen Textes. Nur dort findet sie der Desktop wieder, sonst setzt er eine zweite dazu. */
     fun join(parts: ComposeParts): String {
-        val own = "<div class=\"$BODY_CLASS\">${parts.body}</div>" + parts.signature.orEmpty()
+        val style = parts.bodyStyle?.takeIf { it.isNotBlank() }?.let { " style=\"${it.replace("&", "&amp;").replace("\"", "&quot;")}\"" }.orEmpty()
+        val own = "<div class=\"$BODY_CLASS\"$style>${parts.body}${parts.signature.orEmpty()}</div>"
         return if (parts.quoteAbove) parts.quote.orEmpty() + own else own + parts.quote.orEmpty()
     }
 
@@ -29,14 +33,17 @@ object ComposeHtml {
         val rest = if (quote == null) html else html.removeRange(quote)
         val signature = findBox(rest, SIGNATURE_CLASS)
         val body = (if (signature == null) rest else rest.removeRange(signature)).trim()
-        val inner = findBox(body, BODY_CLASS)?.takeIf { it.first == 0 && it.last == body.lastIndex }?.let {
-            body.substring(body.indexOf('>') + 1, body.lastIndexOf("</"))
-        }
+        val above = quote != null && html.substring(0, quote.first).isBlank() && html.substring(quote.last + 1).isNotBlank()
+        // Zwischen einem Zitat oben und dem Text setzt der Desktop eine leere Zeile.
+        val own = if (above) body.removePrefix("<br>").trim() else body
+        val box = findBox(own, BODY_CLASS)?.takeIf { it.first == 0 && it.last == own.lastIndex }
         return ComposeParts(
-            body = inner ?: body,
+            body = if (box == null) own else own.substring(own.indexOf('>') + 1, own.lastIndexOf("</").coerceAtLeast(own.indexOf('>') + 1)),
             signature = signature?.let(rest::substring),
             quote = quote?.let(html::substring),
-            quoteAbove = quote != null && html.substring(0, quote.first).isBlank() && html.substring(quote.last + 1).isNotBlank(),
+            quoteAbove = above,
+            bodyStyle = if (box == null) null else STYLE.find(own.substring(0, own.indexOf('>')))?.let { it.groupValues[1] + it.groupValues[2] }
+                ?.replace("&quot;", "\"")?.replace("&#39;", "'")?.replace("&amp;", "&")?.ifBlank { null },
         )
     }
 
@@ -62,4 +69,5 @@ object ComposeHtml {
     // Kommentare überspringen, darin stehen bei Outlook halbe Tags. Attribute dürfen ein > in Anführungszeichen haben.
     private val TAG = Regex("<!--[\\s\\S]*?-->|<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:\"[^\"]*\"|'[^']*'|[^'\">])*)>")
     private val CLASS = Regex("\\bclass\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
+    private val STYLE = Regex("\\bstyle\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
 }

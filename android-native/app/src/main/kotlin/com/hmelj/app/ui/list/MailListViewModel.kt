@@ -9,12 +9,16 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.filter
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountSyncEntity
+import com.hmelj.app.data.compose.StartedReply
+import com.hmelj.app.data.compose.startedReplies
+import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.HmeljDatabase
@@ -37,7 +41,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -185,8 +191,23 @@ class MailListViewModel(
 
     private val spec = state.filterNotNull().map { it.spec }.distinctUntilChanged()
 
-    val items: Flow<PagingData<ListItem>> = state.filterNotNull().map { it.spec to it.groupByDay }.distinctUntilChanged().flatMapLatest { (spec, byDay) ->
-        mails.list(spec).map { page -> if (byDay) withHeadings(page) else page.map<MailRow, ListItem> { ListItem.Mail(it) } }
+    /** Entwürfe auf dem Handy, in der Entwurfsansicht über den Mails. */
+    val localDrafts: StateFlow<List<DraftEntity>> = state.filterNotNull().map { it.account?.id to (it.role == FolderRole.DRAFTS) }.distinctUntilChanged()
+        .flatMapLatest { (account, drafts) -> if (drafts) db.drafts().observeWritten().map { all -> all.filter { account == null || it.accountId == account } } else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Mails mit einer angefangenen Antwort. */
+    val started: StateFlow<Map<Long, StartedReply>> = startedReplies(db).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Ihre Fassungen vom Server. Sie stünden sonst doppelt da, oder noch da, wenn sie gerade verschickt werden. */
+    private val replaced = state.filterNotNull().map { it.role == FolderRole.DRAFTS }.distinctUntilChanged().flatMapLatest { drafts ->
+        if (!drafts) flowOf(emptySet()) else db.drafts().observePlaces().mapLatest { places ->
+            places.mapNotNullTo(HashSet<Long>()) { at -> at.serverUid?.let { db.mails().idAt(at.serverAccountId.orEmpty(), at.serverFolder.orEmpty(), it) } }
+        }
+    }.distinctUntilChanged()
+
+    val items: Flow<PagingData<ListItem>> = combine(state.filterNotNull().map { it.spec to it.groupByDay }.distinctUntilChanged(), replaced) { (spec, byDay), hidden -> Triple(spec, byDay, hidden) }.flatMapLatest { (spec, byDay, hidden) ->
+        mails.list(spec).map { page -> if (hidden.isEmpty()) page else page.filter { it.id !in hidden } }.map { page -> if (byDay) withHeadings(page) else page.map<MailRow, ListItem> { ListItem.Mail(it) } }
     }.cachedIn(viewModelScope)
 
     val returned: StateFlow<List<MailRow>> = spec.flatMapLatest(mails::returned)

@@ -80,6 +80,7 @@ import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
 import com.hmelj.app.data.actions.Doing
 import com.hmelj.app.data.db.AccountEntity
+import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.ListFilter
 import com.hmelj.app.data.db.MailListSpec
@@ -114,7 +115,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun MailListScreen(
     viewModel: MailListViewModel, app: HmeljApplication, onOpenMail: (Long, MailListSpec) -> Unit, onSettings: () -> Unit, onOffline: () -> Unit, onSignIn: () -> Unit,
-    onSnoozed: () -> Unit, onOutbox: () -> Unit,
+    onSnoozed: () -> Unit, onOutbox: () -> Unit, onScheduled: () -> Unit, onFollowUps: () -> Unit,
     /** Mit dem gezeigten Konto, null bei „Alle“. */
     onSearch: (String?) -> Unit, onVisible: () -> Unit,
 ) {
@@ -129,7 +130,8 @@ fun MailListScreen(
     val downloads = app.downloads
     val sorter = app.sorter
     var toTop by remember { mutableIntStateOf(0) }
-    val notYet: (String) -> Unit = { app.messages.say("$it kommt in einer späteren Etappe") }
+    val localDrafts by viewModel.localDrafts.collectAsStateWithLifecycle()
+    val started by viewModel.started.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
 
@@ -171,7 +173,7 @@ fun MailListScreen(
                     onSearch = { onSearch(state.account?.id) },
                     onFilter = viewModel::toggleFilter,
                     onSubfolders = viewModel::toggleSubfolders,
-                    onOpenMail = { onOpenMail(it, state.spec) },
+                    onOpenMail = { if (state.role == FolderRole.DRAFTS) app.outgoing.openDraft(it) else onOpenMail(it, state.spec) },
                     onClearFilters = viewModel::clearFilters,
                     toTop = toTop,
                     app = app,
@@ -179,12 +181,14 @@ fun MailListScreen(
                     onSelect = viewModel::toggleRow,
                     nextReturn = nextReturn,
                     onSnoozed = onSnoozed,
+                    localDrafts = localDrafts,
+                    started = started.keys,
                 )
             }
             Column(Modifier.align(Alignment.BottomEnd), horizontalAlignment = Alignment.End) {
                 val message by app.messages.current.collectAsStateWithLifecycle()
                 if (selected == null) FloatingActionButton(
-                    onClick = { notYet("Schreiben") },
+                    onClick = { app.outgoing.write(state.account?.id) },
                     modifier = Modifier.padding(end = 16.dp, bottom = if (message == null) 16.dp else 0.dp).size(64.dp),
                     shape = RoundedCornerShape(20.dp),
                     containerColor = colors.primary,
@@ -212,6 +216,8 @@ fun MailListScreen(
                     onSettings = onSettings,
                     onSnoozed = onSnoozed,
                     onOutbox = onOutbox,
+                    onScheduled = onScheduled,
+                    onFollowUps = onFollowUps,
                     app = app,
                 )
             }
@@ -285,6 +291,10 @@ private fun MailList(
     onSelect: (MailRow) -> Unit,
     nextReturn: SnoozedItem?,
     onSnoozed: () -> Unit,
+    /** Entwürfe, die der Server noch nicht oder nur in einer älteren Fassung hat. */
+    localDrafts: List<DraftEntity>,
+    /** Mails mit einer angefangenen Antwort. */
+    started: Set<Long>,
 ) {
     val colors = MaterialTheme.colorScheme
     val dates = remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }
@@ -293,7 +303,7 @@ private fun MailList(
     val swipeRight by app.prefs.swipeRight.collectAsStateWithLifecycle()
     val row: @Composable (MailRow, Color, (() -> Unit)?, Modifier) -> Unit = { row, ground, onTick, modifier ->
         SortableRow(
-            row, dates, accounts[row.accountId].takeIf { state.account == null }, state, app, if (selection == null) swipeLeft else SwipeAction.NONE, if (selection == null) swipeRight else SwipeAction.NONE,
+            if (row.id in started) row.copy(draft = true) else row, dates, accounts[row.accountId].takeIf { state.account == null }, state, app, if (selection == null) swipeLeft else SwipeAction.NONE, if (selection == null) swipeRight else SwipeAction.NONE,
             selection, onSelect, { onOpenMail(row.id) }, onTick, ground, modifier,
         )
     }
@@ -328,9 +338,12 @@ private fun MailList(
                         )
                     }
                 }
+                items(localDrafts, key = { "e${it.id}" }, contentType = { "entwurf" }) { draft ->
+                    LocalDraftRow(draft, dates, first = draft == localDrafts.first()) { app.outgoing.edit(draft.id) }
+                }
                 if (loaded && items.itemCount == 0 && state.firstLoad && !state.filtered) {
                     items(PLACEHOLDERS, key = { "platz$it" }, contentType = { "platz" }) { PlaceholderRow(it) }
-                } else if (loaded && items.itemCount == 0 && (returned.isEmpty() || state.filtered)) {
+                } else if (loaded && items.itemCount == 0 && localDrafts.isEmpty() && (returned.isEmpty() || state.filtered)) {
                     item(key = "leer") { EmptyList(state, onClearFilters, nextReturn, onSnoozed, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer) }
                 }
                 items(

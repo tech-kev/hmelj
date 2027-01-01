@@ -429,39 +429,132 @@ data class SnoozedEntity(
     val error: String? = null,
 )
 
-/** Eine Mail, die gerade geschrieben wird oder auf das Senden wartet. */
-@Entity(
-    tableName = "draft",
-    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
-    indices = [Index("accountId"), Index("serverDraftId"), Index("sourceMailId")],
-)
+/**
+ * Eine Mail, die geschrieben wird, gesendet werden soll oder gescheitert ist. Sie bleibt mit
+ * ihrem ganzen Inhalt hier, bis der Mailserver sie angenommen hat oder der Entwurf samt Text
+ * vom Server zurück ist.
+ *
+ * Zum Konto gibt es mit Absicht keinen Fremdschlüssel: Verschwindet es am Server, darf
+ * geschriebener Text nicht mit verschwinden.
+ */
+@Entity(tableName = "draft", indices = [Index("serverDraftId"), Index("sourceMailId"), Index("state")])
 data class DraftEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val accountId: String,
-    /** Bleibt am Server gleich, während die Nummer bei jedem Speichern wechselt. */
-    val serverDraftId: String?,
-    val identityId: String?,
-    /** new, reply, replyAll oder forward, dazu die Mail, um die es geht. */
-    val mode: String,
-    val sourceMailId: Long?,
-    val recipientsTo: String,
-    val recipientsCc: String,
-    val recipientsBcc: String,
-    val subject: String,
+    /** Bleibt über alle Fassungen und Geräte gleich. Daran erkennt der Server, dass derselbe Entwurf schon verschickt wurde. */
+    val serverDraftId: String,
+    val identityId: String? = null,
+    /** Nur wenn die Identität jede Adresse einer Domain benutzen darf. */
+    val fromAddress: String? = null,
+    val fromName: String? = null,
+    /** Siehe [DraftMode]. */
+    val mode: String = DraftMode.NEW,
+    /** Die Mail, um die es geht. Ihre Adresse steht zusätzlich in [original], falls sie vom Handy verschwindet. */
+    val sourceMailId: Long? = null,
+    val original: String? = null,
+    val inReplyTo: String? = null,
+    val referenceIds: String? = null,
+    val recipientsTo: String = "",
+    val recipientsCc: String = "",
+    val recipientsBcc: String = "",
+    /** Was die App selbst als Empfänger eingetragen hat, als JSON-Liste. Der Server lernt daraus keine Kontakte. */
+    val prefilled: String? = null,
+    val subject: String = "",
     /** Der eigene Text. Signatur und Zitat bleiben unverändert und stehen deshalb getrennt. */
-    val bodyHtml: String,
-    val signatureHtml: String?,
-    val quoteHtml: String?,
-    /** Schutz gegen doppeltes Senden, siehe `sendKey` in /api/send. */
-    val sendKey: String,
-    val sendAt: Long?,
-    val followUpAt: Long?,
-    val highPriority: Boolean = false,
+    val bodyHtml: String = "",
+    /** Die Schrift am Kasten um den eigenen Text, als CSS. */
+    val bodyStyle: String? = null,
+    val signatureHtml: String? = null,
+    val signatureId: String? = null,
+    val quoteHtml: String? = null,
+    val quoteAbove: Boolean = false,
+    /** low, normal oder high. */
+    val priority: String = "normal",
     val requestReceipt: Boolean = false,
+    val followUpDays: Int? = null,
     val updatedAt: Long,
-    /** Letzter am Server gesicherter Stand, null wenn noch keiner. */
-    val savedAt: Long?,
+    /** Bis zu welchem [updatedAt] der Stand am Server liegt. Ist er gleich und es gibt keine [serverUid], ist noch nichts geschrieben. */
+    val savedAt: Long? = null,
+
+    // Die Fassung am Server. Ihre Nummer wechselt bei jedem Speichern.
+    val serverAccountId: String? = null,
+    val serverFolder: String? = null,
+    val serverUid: String? = null,
+    val serverUidv: String? = null,
+    /** Woran eine hochgeladene Fassung zu erkennen ist, deren Antwort noch aussteht. */
+    val uploadMark: String? = null,
+
+    // Senden
+    /** Siehe [DraftState]. */
+    val state: String = DraftState.EDITING,
+    /** Schutz gegen doppeltes Senden, bei jedem Versuch derselbe. */
+    val sendKey: String,
+    /** Gewünschte Zeit bei „Später senden“. */
+    val sendAt: Long? = null,
+    val queuedAt: Long? = null,
+    val attempts: Int = 0,
+    /** Davor gibt es nichts zu tun. */
+    val notBefore: Long = 0,
+    /** Ein Versuch kann beim Server angekommen sein, auch wenn keine Antwort kam. */
+    val handed: Boolean = false,
+    /** Siehe [DraftError], und was dazu genauer zu sagen ist. */
+    val error: String? = null,
+    val errorText: String? = null,
+    /** Unter dieser Kennung liegt sie in der Warteschlange des Servers. */
+    val sendId: String? = null,
+    /** Erlaubnis, trotz `draftFate` zu senden. */
+    val resend: String? = null,
+    /** Nach dem Zurückholen wegwerfen statt weiterschreiben. */
+    val discard: Boolean = false,
 )
+
+object DraftMode {
+    const val NEW = "new"
+    const val REPLY = "reply"
+    const val REPLY_ALL = "replyAll"
+    const val FORWARD = "forward"
+}
+
+object DraftState {
+    const val EDITING = "editing"
+
+    /** Soll gesendet werden, der Server hat sie noch nicht angenommen. */
+    const val WAITING = "waiting"
+    const val RUNNING = "running"
+
+    /** Der Server hat sie angenommen und verschickt sie, sofort oder zur gewünschten Zeit. */
+    const val ACCEPTED = "accepted"
+
+    /** Der Nutzer hat sie zurückgenommen, der Server weiß es noch nicht. */
+    const val RECALLING = "recalling"
+
+    /** Der Nutzer will sie nach [FAILED] oder [UNCLEAR] noch einmal senden, der Server weiß es noch nicht. */
+    const val REPEATING = "repeating"
+    const val FAILED = "failed"
+
+    /** Vielleicht verschickt. Nur der Nutzer entscheidet, was geschieht. */
+    const val UNCLEAR = "unclear"
+
+    /** Verschickt, aber einzelne Empfänger hat der Mailserver abgelehnt. */
+    const val PARTLY = "partly"
+
+    /** Verworfen, die Fassung am Server ist noch zu löschen. */
+    const val DISCARDED = "discarded"
+}
+
+object DraftError {
+    /** Derselbe Entwurf wurde anderswo verschickt oder verworfen. */
+    const val FATE = "fate"
+    const val ATTACHMENT_GONE = "attachment-gone"
+    const val FILE_MISSING = "file-missing"
+    const val TOO_BIG = "too-big"
+    const val ACCOUNT_GONE = "account-gone"
+    const val EXPIRED = "expired"
+    const val REFUSED = "refused"
+
+    /** Der Mailserver hat sie abgelehnt. Beim Server gespeichert oder in der Warteschlange geblieben. */
+    const val MAIL_SERVER = "mail-server"
+}
 
 @Entity(
     tableName = "draft_attachment",
@@ -475,19 +568,16 @@ data class DraftAttachmentEntity(
     val mimeType: String,
     val size: Long,
     /** Eigene Kopie der Datei, oder … */
-    val storedPath: String?,
+    val storedPath: String? = null,
     /** … Verweis auf den Anhang einer vorhandenen Mail (Weiterleiten). */
-    val sourceMailId: Long?,
-    val sourcePosition: Int?,
-)
-
-/** Adressvorschläge beim Schreiben. */
-@Entity(tableName = "contact", indices = [Index("name")])
-data class ContactEntity(
-    @PrimaryKey val address: String,
-    val name: String,
-    val uses: Int,
-    val lastUsedAt: Long?,
+    val sourceMailId: Long? = null,
+    val sourcePosition: Int? = null,
+    /** Adresse dieser Mail am Server als JSON, falls sie vom Handy verschwindet. */
+    val sourceRef: String? = null,
+    /** Bei Bildern im Text, passend zu `cid:`. Sie stehen nicht in der Reihe der Anhänge. */
+    val contentId: String? = null,
+    /** Der Verweis zeigt auf den Entwurf selbst und gilt nur für dessen heutige Fassung: vor dem Speichern laden. */
+    val fromDraft: Boolean = false,
 )
 
 /** Was der Server als Ganzes liefert und die App nur liest: Einstellungen, Identitäten,

@@ -130,7 +130,7 @@ class Push(private val app: HmeljApplication) {
     val requestedAccount: StateFlow<String?> = account
 
     fun open(request: OpenRequest) {
-        account.value = request.accountId
+        if (request.accountId != null) account.value = request.accountId
         opening.value = request
     }
 
@@ -146,7 +146,7 @@ class Push(private val app: HmeljApplication) {
     /** Die Mail zu [request]. War sie beim Melden noch nicht auf dem Handy, wartet das einen Abgleich lang. */
     suspend fun resolve(request: OpenRequest): Long? {
         request.mailId?.let { id -> if (app.database.mails().byId(id) != null) return id }
-        if (request.uid == null) return null
+        if (request.uid == null || request.accountId == null) return null
         return find(request.accountId, request.folder, request.uid, null) ?: run {
             withTimeoutOrNull(FETCH_MS) { app.scope.launch { app.sync.syncAccount(request.accountId) }.join() }
             find(request.accountId, request.folder, request.uid, null)

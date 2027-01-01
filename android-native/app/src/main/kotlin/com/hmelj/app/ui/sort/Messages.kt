@@ -15,6 +15,8 @@ class Message(
     val button: String? = null,
     /** Was „Rückgängig“ zurücknimmt, das Älteste zuerst. */
     val receipts: List<Receipt> = emptyList(),
+    /** Genau so lange, wenn das Angebot danach nicht mehr gilt. */
+    val millis: Int? = null,
     val onButton: () -> Unit = {},
 )
 
@@ -34,7 +36,7 @@ class Messages(private val scope: CoroutineScope, private val accessibility: Acc
         shown.value = message
         val (wanted, flags) = if (message.button == null) SHORT_MS to AccessibilityManager.FLAG_CONTENT_TEXT
         else LONG_MS to (AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)
-        val time = accessibility?.getRecommendedTimeoutMillis(wanted, flags) ?: wanted
+        val time = message.millis ?: accessibility?.getRecommendedTimeoutMillis(wanted, flags) ?: wanted
         timer = scope.launch {
             delay(time.toLong())
             shown.compareAndSet(message, null)

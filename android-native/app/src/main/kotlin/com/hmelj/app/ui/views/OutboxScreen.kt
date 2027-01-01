@@ -38,6 +38,7 @@ import com.hmelj.app.R
 import com.hmelj.app.data.actions.Doing
 import com.hmelj.app.data.actions.OutboxEntry
 import com.hmelj.app.data.actions.outboxEntries
+import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.OutboxError
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.IconAction
@@ -45,6 +46,7 @@ import com.hmelj.app.ui.components.PageHeader
 import com.hmelj.app.ui.components.PageSurface
 import com.hmelj.app.ui.components.ProgressBar
 import com.hmelj.app.ui.components.TextAction
+import com.hmelj.app.ui.compose.hasFailed
 import com.hmelj.app.ui.openServer
 import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.sort.MessageBar
@@ -62,22 +64,29 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
     val loaded by remember { outboxEntries(app.database) }.collectAsStateWithLifecycle(null)
     val offline by app.link.offlineSince.collectAsStateWithLifecycle()
     val rejected by remember { app.loginPauses.observe() }.collectAsStateWithLifecycle(emptySet())
+    val mails by remember { app.database.drafts().observeSending() }.collectAsStateWithLifecycle(null)
     val scope = rememberCoroutineScope()
     val entries = loaded
     val waiting = entries.orEmpty().filter { !it.failed }
     val failed = entries.orEmpty().filter { it.failed }
+    val failedMails = mails.orEmpty().filter { it.hasFailed }
+    // Was der Server schon für später hat, steht unter „Geplant“.
+    val waitingMails = mails.orEmpty().filter { !it.hasFailed && !(it.state == DraftState.ACCEPTED && it.sendAt != null) }
+    val open = waiting.size + waitingMails.size
+    val troubled = failed.size + failedMails.size
     Column(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         PageHeader(
             "Postausgang", onBack,
             when {
-                waiting.isNotEmpty() -> (if (waiting.size == 1) "1 Aktion wartet" else "${waiting.size} Aktionen warten") + if (offline != null) " auf den Server" else ""
-                failed.isNotEmpty() -> if (failed.size == 1) "1 Aktion hat nicht geklappt" else "${failed.size} Aktionen haben nicht geklappt"
+                open > 0 -> countOf(waiting.size, waitingMails.size) + (if (open == 1) " wartet" else " warten") + if (offline != null) " auf den Server" else ""
+                troubled > 0 -> countOf(failed.size, failedMails.size) + if (troubled == 1) " hat nicht geklappt" else " haben nicht geklappt"
                 else -> null
             },
         )
         PageSurface(Modifier.weight(1f)) {
-            if (entries != null && entries.isEmpty()) EmptyView(R.drawable.ic_check, "Alles erledigt", "Hier steht, was noch auf den Server wartet.")
+            if (entries != null && mails != null && open + troubled == 0) EmptyView(R.drawable.ic_check, "Alles erledigt", "Hier steht, was noch auf den Server wartet.")
             else LazyColumn(Modifier.fillMaxSize()) {
+                items(failedMails, key = { "m${it.id}" }) { FailedMail(app, it) }
                 items(failed, key = { it.key }) { entry ->
                     FailedLine(
                         entry, onUnderstood = { app.scope.launch { app.actions.acknowledge(entry.batch) } },
@@ -96,11 +105,12 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
                 items(waiting, key = { it.key }) { entry ->
                     WaitingLine(entry, paused = entry.accountIds.any { it in rejected }) { app.scope.launch { app.actions.cancel(entry.batch) } }
                 }
+                items(waitingMails, key = { "m${it.id}" }) { WaitingMail(app, it) }
             }
             MessageBar(app.messages, Modifier.align(Alignment.BottomCenter))
         }
-        if (waiting.isNotEmpty()) {
-            val running = waiting.any { it.running }
+        if (open > 0) {
+            val running = waiting.any { it.running } || waitingMails.any { it.state == DraftState.RUNNING }
             Box(Modifier.background(colors.surfaceContainerLow).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 ActionButton(if (running) "Wird versucht …" else "Jetzt versuchen", { scope.launch { app.retryOutbox(asked = true) } }, Modifier.fillMaxWidth(), enabled = !running)
             }
@@ -109,6 +119,11 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
         }
     }
 }
+
+/** „1 Mail“, „2 Aktionen“, „1 Mail und 2 Aktionen“. */
+private fun countOf(actions: Int, mails: Int) = listOfNotNull(
+    if (mails == 0) null else if (mails == 1) "1 Mail" else "$mails Mails", if (actions == 0) null else if (actions == 1) "1 Aktion" else "$actions Aktionen",
+).joinToString(" und ")
 
 @Composable
 private fun WaitingLine(entry: OutboxEntry, paused: Boolean, onCancel: () -> Unit) {

@@ -108,7 +108,7 @@ private fun AskFirst(question: Question, onYes: () -> Unit, onNo: () -> Unit) {
 /** Ein Blatt von unten, in den Farben der App. [content] bekommt den Weg, es mit Bewegung zu schließen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onClose: () -> Unit, content: @Composable (leave: (then: () -> Unit) -> Unit) -> Unit) {
+internal fun Sheet(onClose: () -> Unit, content: @Composable (leave: (then: () -> Unit) -> Unit) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val state: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -122,7 +122,7 @@ private fun Sheet(onClose: () -> Unit, content: @Composable (leave: (then: () ->
 }
 
 @Composable
-private fun SheetTitle(title: String, text: String?) {
+internal fun SheetTitle(title: String, text: String?) {
     Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -130,7 +130,7 @@ private fun SheetTitle(title: String, text: String?) {
 }
 
 @Composable
-private fun TimeLine(icon: Int, label: String, moment: String?, onClick: () -> Unit) {
+internal fun TimeLine(icon: Int, label: String, moment: String?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 6.dp),
@@ -164,7 +164,7 @@ private fun TimeSheet(title: String, text: String, onClose: () -> Unit, current:
 /** Erst der Tag, dann die Uhrzeit. Was schon vorbei ist, lässt sich nicht wählen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickMoment(current: Long?, onClose: () -> Unit, onPicked: (Long) -> Unit) {
+internal fun PickMoment(current: Long?, onClose: () -> Unit, onPicked: (Long) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val zone = ZoneId.systemDefault()
     val start = remember { current?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() } ?: LocalDate.now().plusDays(1).atTime(8, 0) }
@@ -201,7 +201,7 @@ private fun PickMoment(current: Long?, onClose: () -> Unit, onPicked: (Long) -> 
 }
 
 @Composable
-private fun DialogButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun DialogButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     TextButton(onClick, enabled = enabled) { Text(label, style = MaterialTheme.typography.labelLarge, color = if (enabled) colors.onPrimaryContainer else colors.onSurfaceVariant) }
 }

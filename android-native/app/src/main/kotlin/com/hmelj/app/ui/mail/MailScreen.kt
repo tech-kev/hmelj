@@ -57,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
 import com.hmelj.app.data.actions.Doing
+import com.hmelj.app.data.compose.Mailto
+import com.hmelj.app.data.compose.startedReplies
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.MailPlace
 import com.hmelj.app.data.mail.Conversation
@@ -131,7 +133,9 @@ fun MailScreen(
     val page = MailPage(
         app, people?.value ?: People(), known?.value, remember(LocalDate.now()) { MailDates(LocalDate.now(), ZoneId.systemDefault()) }, BodyView(textSize, original),
         offline = offlineSince != null, say = say, onNotYet = { say("$it kommt in einer späteren Etappe") },
-        onLink = { uri -> if (uri.scheme == "mailto") say("Schreiben kommt in einer späteren Etappe") else openLink(context, uri, say) },
+        onLink = { uri -> 
+            if (uri.scheme.equals("mailto", ignoreCase = true)) Mailto.parse(uri.toString())?.let { app.outgoing.write(it, rows?.firstOrNull()?.accountId) } else openLink(context, uri, say)
+        },
     )
     val shown = rows?.takeIf { people != null }
     LaunchedEffect(mailId) { app.push.notifier.remove(mailId) }
@@ -294,9 +298,15 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
         }
         MessageBar(app.messages, Modifier.align(Alignment.BottomCenter))
     }
+    val started by remember { startedReplies(app.database) }.collectAsStateWithLifecycle(emptyMap())
+    rows.firstNotNullOfOrNull { started[it.id] }?.let { reply ->
+        HorizontalDivider(color = colors.outlineVariant)
+        StartedReplyLine { if (reply.draftId != null) app.outgoing.edit(reply.draftId) else reply.mailId?.let { app.outgoing.openDraft(it) } }
+    }
     HorizontalDivider(color = colors.outlineVariant)
     ActionBar(
-        toAll, onReply = { page.onNotYet(if (toAll) "Allen antworten" else "Antworten") }, onOther = { replying = true },
+        toAll, onReply = { if (place.drafts) app.outgoing.openDraft(newest.id) else app.outgoing.reply(newest.id, toAll) }, onOther = { replying = true }, draft = place.drafts,
+        actions =
         listOfNotNull(
             when {
                 place.archive -> BarAction(R.drawable.ic_inbox, "Zurück in den Posteingang") { act(Doing.UNARCHIVE) }
@@ -307,16 +317,16 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
             BarAction(R.drawable.ic_snooze, "Zurückstellen") { sorter.show(SortSheet.Snooze(listOf(mailId), view)) }.takeUnless { place.drafts || place.trash || place.spam || peeking },
             BarAction(R.drawable.ic_trash, if (place.trash) "Endgültig löschen" else "Löschen") { act(Doing.DELETE) },
         ),
-        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     )
     if (sizes) TextSizeDialog(page.view.textSize, app.prefs::setTextSize) { sizes = false }
     if (replying) {
         ReplySheet(
             { replying = false },
             listOfNotNull(
-                MenuEntry(R.drawable.ic_reply, "Antworten") { page.onNotYet("Antworten") },
-                MenuEntry(R.drawable.ic_reply_all, "Allen antworten") { page.onNotYet("Allen antworten") }.takeIf { toAll },
-                MenuEntry(R.drawable.ic_forward, "Weiterleiten") { page.onNotYet("Weiterleiten") },
+                MenuEntry(R.drawable.ic_reply, "Antworten") { app.outgoing.reply(newest.id, all = false, sure = toAll) },
+                MenuEntry(R.drawable.ic_reply_all, "Allen antworten") { app.outgoing.reply(newest.id, all = true) }.takeIf { toAll },
+                MenuEntry(R.drawable.ic_forward, "Weiterleiten") { app.outgoing.forward(newest.id) },
             ),
         )
     }

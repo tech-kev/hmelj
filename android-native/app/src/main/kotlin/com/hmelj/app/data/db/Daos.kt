@@ -140,6 +140,9 @@ interface MailDao {
     @Query("SELECT id, bodyState, orphanedAt, size FROM mail WHERE accountId = :accountId AND messageId = :messageId ORDER BY id")
     suspend fun byMessageId(accountId: String, messageId: String): List<KnownMail>
 
+    @Query("SELECT id FROM mail WHERE accountId = :accountId AND messageId = :messageId AND orphanedAt IS NULL ORDER BY id LIMIT 1")
+    suspend fun idByMessageId(accountId: String, messageId: String): Long?
+
     @Query("DELETE FROM mail WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -178,8 +181,15 @@ interface MailDao {
     )
     suspend fun folderNameOf(mailId: Long): String?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM mail_address a JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND f.role = 'drafts')")
+    suspend fun isDraft(mailId: Long): Boolean
+
     @Query("SELECT a.mailId FROM mail_address a JOIN folder f ON f.id = a.folderId WHERE f.accountId = :accountId AND f.path = :path AND a.uid = :uid")
     suspend fun idAt(accountId: String, path: String, uid: String): Long?
+
+    /** Zu jeder dieser Mails alle aus derselben Unterhaltung, sie selbst eingeschlossen. */
+    @Query("SELECT DISTINCT a.mailId AS source, b.mailId AS mailId FROM mail_address a JOIN mail_address b ON b.threadKey = a.threadKey WHERE a.mailId IN (:mailIds)")
+    suspend fun conversationsOf(mailIds: List<Long>): List<ConversationMate>
 
     /** Eigene Aktionen, die der Server noch nicht kennt, zählen mit. */
     @Query(
@@ -329,6 +339,9 @@ interface MailDao {
     )
     suspend fun attachmentFailed(mailId: Long, position: Int, now: Long)
 
+    @Query("SELECT * FROM attachment WHERE mailId = :mailId ORDER BY position")
+    suspend fun allAttachments(mailId: Long): List<AttachmentEntity>
+
     @Query("SELECT name FROM attachment WHERE mailId = :mailId AND inline = 0 ORDER BY position")
     suspend fun fileNames(mailId: Long): List<String>
 
@@ -356,6 +369,8 @@ interface SnoozedDao {
     @Query("DELETE FROM snoozed WHERE id IN (:ids)")
     suspend fun delete(ids: List<String>)
 }
+
+data class ConversationMate(val source: Long, val mailId: Long)
 
 /** Was im Ausgang liegt, auf einen Blick. */
 data class OutboxCount(val count: Int, val oldest: Long?)

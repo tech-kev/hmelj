@@ -1,0 +1,45 @@
+package com.hmelj.app.ui.compose
+
+import com.hmelj.app.data.db.DraftEntity
+import com.hmelj.app.data.db.DraftError
+import com.hmelj.app.data.db.DraftState
+import com.hmelj.app.data.compose.Recipients
+import com.hmelj.app.ui.sort.shortMoment
+
+/** „Betreff“ für Sätze und Zeilen, nie leer. */
+fun subjectOf(subject: String) = subject.ifBlank { "Kein Betreff" }
+
+/** „an Nora Stein, Jonas Falk“. */
+fun toLine(line: String): String = Recipients.parse(line).let { all -> if (all.isEmpty()) "Noch kein Empfänger" else "an " + all.joinToString { it.label } }
+
+/** Warum eine Mail nicht hinausging, als Satz. */
+fun reasonOf(draft: DraftEntity): String = when (draft.state) {
+    DraftState.PARTLY -> "Abgelehnt für ${draft.errorText.orEmpty()}. Alle anderen haben sie bekommen."
+    DraftState.UNCLEAR -> "Die Verbindung zum Mailserver riss beim Senden ab. Vielleicht kam sie trotzdem an. Sieh unter „Gesendet“ nach oder frag nach, bevor du sie noch einmal sendest."
+    else -> when (draft.error) {
+        DraftError.FATE -> if (draft.errorText == "sent") "Dieser Entwurf wurde schon von einem anderen Gerät aus verschickt." else "Dieser Entwurf wurde auf einem anderen Gerät verworfen."
+        DraftError.ATTACHMENT_GONE -> "Der Anhang „${draft.errorText.orEmpty()}“ liegt nicht mehr am Server."
+        DraftError.FILE_MISSING -> "Der Anhang „${draft.errorText.orEmpty()}“ fehlt auf dem Handy."
+        DraftError.TOO_BIG -> "Die Anhänge sind zusammen zu groß."
+        DraftError.ACCOUNT_GONE -> "Das Konto gibt es nicht mehr."
+        DraftError.EXPIRED -> "Sie wartet seit über 80 Tagen. Ob sie doch verschickt wurde, lässt sich nicht mehr feststellen."
+        DraftError.MAIL_SERVER -> "Der Mailserver hat sie abgelehnt" + draft.errorText?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
+        else -> "Der Server hat sie abgelehnt" + draft.errorText?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
+    }
+}
+
+fun failedTitle(draft: DraftEntity): String = when (draft.state) {
+    DraftState.UNCLEAR -> "Vielleicht nicht gesendet"
+    DraftState.PARTLY -> "Nicht bei allen angekommen"
+    else -> "Nicht gesendet"
+}
+
+/** Was mit einer wartenden Mail gerade ist. */
+fun waitingTitle(draft: DraftEntity): String = when (draft.state) {
+    DraftState.RECALLING -> if (draft.discard) "Wird verworfen" else "Wird zurückgeholt"
+    DraftState.WAITING -> draft.sendAt?.let { "Senden am ${shortMoment(it)}" } ?: "Senden"
+    DraftState.ACCEPTED -> draft.sendAt?.let { "Geplant für ${shortMoment(it)}" } ?: "Wird gesendet"
+    else -> "Wird gesendet"
+}
+
+val DraftEntity.hasFailed: Boolean get() = state == DraftState.FAILED || state == DraftState.UNCLEAR || state == DraftState.PARTLY

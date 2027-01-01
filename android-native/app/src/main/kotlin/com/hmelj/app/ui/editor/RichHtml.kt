@@ -8,7 +8,7 @@ import org.jsoup.nodes.TextNode
 /** Übersetzt zwischen dem Text im Editor und dem HTML der Mail. */
 object RichHtml {
     /** Wie im Web (public/js/compose.js, QUOTE_STYLE): Beim Empfänger gibt es unser CSS nicht. */
-    private const val QUOTE_STYLE = "margin:0 0 0 8px;padding-left:10px;border-left:2px solid #8ab4f8;color:inherit"
+    const val QUOTE_STYLE = "margin:0 0 0 8px;padding-left:10px;border-left:2px solid #8ab4f8;color:inherit"
 
     fun write(text: RichText): String = buildString {
         var open = Block.TEXT

@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,7 +42,7 @@ import com.hmelj.app.data.session.SwipeAction
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit, onSwipes: () -> Unit, onReading: () -> Unit) {
+fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit, onSwipes: () -> Unit, onReading: () -> Unit, onWriting: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val session by app.sessions.session.collectAsStateWithLifecycle()
     val open by app.database.outbox().observeWaiting().collectAsStateWithLifecycle(OutboxCount(0, null))
@@ -53,6 +54,7 @@ fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> U
     SettingsPage(app, "Einstellungen", onBack) {
         SettingsLine(R.drawable.ic_swipe, "Wischgesten", "Nach links: ${swipeName(left)}, nach rechts: ${swipeName(right)}", onClick = onSwipes)
         SettingsLine(R.drawable.ic_mail_open, "Lesen", "Textgröße, als gelesen markieren", onClick = onReading)
+        SettingsLine(R.drawable.ic_compose, "Schreiben", "Senden zurücknehmen, Nachfragen, Zitat", onClick = onWriting)
         SettingsLine(R.drawable.ic_bell, "Benachrichtigungen", pushSummary(pushState(app)), onClick = onNotifications)
         SettingsLine(R.drawable.ic_storage, "Offline und Speicher", "Was auf dem Handy liegt", onClick = onOffline)
         SettingsLine(
@@ -61,6 +63,7 @@ fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> U
         )
     }
     if (asking) {
+        val unsent by produceState(0) { value = app.database.drafts().onlyHere() }
         AlertDialog(
             onDismissRequest = { if (!leaving) asking = false },
             title = { Text("Abmelden?", style = MaterialTheme.typography.titleLarge) },
@@ -70,6 +73,10 @@ fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> U
                         0 -> ""
                         1 -> "1 Aktion im Postausgang ist noch nicht am Server und geht verloren. "
                         else -> "$waiting Aktionen im Postausgang sind noch nicht am Server und gehen verloren. "
+                    } + when (unsent) {
+                        0 -> ""
+                        1 -> "1 geschriebene Mail liegt nur auf dem Handy und geht verloren. "
+                        else -> "$unsent geschriebene Mails liegen nur auf dem Handy und gehen verloren. "
                     } + "Alle Mails und Anhänge verschwinden vom Handy. Am Server bleibt alles, wie es ist.",
                     style = MaterialTheme.typography.bodyLarge,
                 )

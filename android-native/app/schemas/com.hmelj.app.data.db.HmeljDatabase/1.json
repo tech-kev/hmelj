@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "6cf6bc291c6de34daf224ac33f0ec517",
+    "identityHash": "542a758bd269434d48216c8b6b76f4ce",
     "entities": [
       {
         "tableName": "account",
@@ -1302,7 +1302,7 @@
       },
       {
         "tableName": "draft",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `serverDraftId` TEXT, `identityId` TEXT, `mode` TEXT NOT NULL, `sourceMailId` INTEGER, `recipientsTo` TEXT NOT NULL, `recipientsCc` TEXT NOT NULL, `recipientsBcc` TEXT NOT NULL, `subject` TEXT NOT NULL, `bodyHtml` TEXT NOT NULL, `signatureHtml` TEXT, `quoteHtml` TEXT, `sendKey` TEXT NOT NULL, `sendAt` INTEGER, `followUpAt` INTEGER, `highPriority` INTEGER NOT NULL, `requestReceipt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER, FOREIGN KEY(`accountId`) REFERENCES `account`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `serverDraftId` TEXT NOT NULL, `identityId` TEXT, `fromAddress` TEXT, `fromName` TEXT, `mode` TEXT NOT NULL, `sourceMailId` INTEGER, `original` TEXT, `inReplyTo` TEXT, `referenceIds` TEXT, `recipientsTo` TEXT NOT NULL, `recipientsCc` TEXT NOT NULL, `recipientsBcc` TEXT NOT NULL, `prefilled` TEXT, `subject` TEXT NOT NULL, `bodyHtml` TEXT NOT NULL, `bodyStyle` TEXT, `signatureHtml` TEXT, `signatureId` TEXT, `quoteHtml` TEXT, `quoteAbove` INTEGER NOT NULL, `priority` TEXT NOT NULL, `requestReceipt` INTEGER NOT NULL, `followUpDays` INTEGER, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER, `serverAccountId` TEXT, `serverFolder` TEXT, `serverUid` TEXT, `serverUidv` TEXT, `uploadMark` TEXT, `state` TEXT NOT NULL, `sendKey` TEXT NOT NULL, `sendAt` INTEGER, `queuedAt` INTEGER, `attempts` INTEGER NOT NULL, `notBefore` INTEGER NOT NULL, `handed` INTEGER NOT NULL, `error` TEXT, `errorText` TEXT, `sendId` TEXT, `resend` TEXT, `discard` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1319,11 +1319,22 @@
           {
             "fieldPath": "serverDraftId",
             "columnName": "serverDraftId",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": true
           },
           {
             "fieldPath": "identityId",
             "columnName": "identityId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "fromAddress",
+            "columnName": "fromAddress",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "fromName",
+            "columnName": "fromName",
             "affinity": "TEXT"
           },
           {
@@ -1336,6 +1347,21 @@
             "fieldPath": "sourceMailId",
             "columnName": "sourceMailId",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "original",
+            "columnName": "original",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "inReplyTo",
+            "columnName": "inReplyTo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "referenceIds",
+            "columnName": "referenceIds",
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "recipientsTo",
@@ -1356,6 +1382,11 @@
             "notNull": true
           },
           {
+            "fieldPath": "prefilled",
+            "columnName": "prefilled",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "subject",
             "columnName": "subject",
             "affinity": "TEXT",
@@ -1368,14 +1399,89 @@
             "notNull": true
           },
           {
+            "fieldPath": "bodyStyle",
+            "columnName": "bodyStyle",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "signatureHtml",
             "columnName": "signatureHtml",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "signatureId",
+            "columnName": "signatureId",
             "affinity": "TEXT"
           },
           {
             "fieldPath": "quoteHtml",
             "columnName": "quoteHtml",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "quoteAbove",
+            "columnName": "quoteAbove",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "priority",
+            "columnName": "priority",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requestReceipt",
+            "columnName": "requestReceipt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "followUpDays",
+            "columnName": "followUpDays",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "savedAt",
+            "columnName": "savedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "serverAccountId",
+            "columnName": "serverAccountId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serverFolder",
+            "columnName": "serverFolder",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serverUid",
+            "columnName": "serverUid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serverUidv",
+            "columnName": "serverUidv",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadMark",
+            "columnName": "uploadMark",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
           },
           {
             "fieldPath": "sendKey",
@@ -1389,32 +1495,53 @@
             "affinity": "INTEGER"
           },
           {
-            "fieldPath": "followUpAt",
-            "columnName": "followUpAt",
+            "fieldPath": "queuedAt",
+            "columnName": "queuedAt",
             "affinity": "INTEGER"
           },
           {
-            "fieldPath": "highPriority",
-            "columnName": "highPriority",
+            "fieldPath": "attempts",
+            "columnName": "attempts",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "requestReceipt",
-            "columnName": "requestReceipt",
+            "fieldPath": "notBefore",
+            "columnName": "notBefore",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "updatedAt",
-            "columnName": "updatedAt",
+            "fieldPath": "handed",
+            "columnName": "handed",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "savedAt",
-            "columnName": "savedAt",
-            "affinity": "INTEGER"
+            "fieldPath": "error",
+            "columnName": "error",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "errorText",
+            "columnName": "errorText",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sendId",
+            "columnName": "sendId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "resend",
+            "columnName": "resend",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "discard",
+            "columnName": "discard",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -1424,15 +1551,6 @@
           ]
         },
         "indices": [
-          {
-            "name": "index_draft_accountId",
-            "unique": false,
-            "columnNames": [
-              "accountId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_draft_accountId` ON `${TABLE_NAME}` (`accountId`)"
-          },
           {
             "name": "index_draft_serverDraftId",
             "unique": false,
@@ -1450,25 +1568,21 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_draft_sourceMailId` ON `${TABLE_NAME}` (`sourceMailId`)"
-          }
-        ],
-        "foreignKeys": [
+          },
           {
-            "table": "account",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "accountId"
+            "name": "index_draft_state",
+            "unique": false,
+            "columnNames": [
+              "state"
             ],
-            "referencedColumns": [
-              "id"
-            ]
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_draft_state` ON `${TABLE_NAME}` (`state`)"
           }
         ]
       },
       {
         "tableName": "draft_attachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`draftId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `size` INTEGER NOT NULL, `storedPath` TEXT, `sourceMailId` INTEGER, `sourcePosition` INTEGER, PRIMARY KEY(`draftId`, `position`), FOREIGN KEY(`draftId`) REFERENCES `draft`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`draftId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `size` INTEGER NOT NULL, `storedPath` TEXT, `sourceMailId` INTEGER, `sourcePosition` INTEGER, `sourceRef` TEXT, `contentId` TEXT, `fromDraft` INTEGER NOT NULL, PRIMARY KEY(`draftId`, `position`), FOREIGN KEY(`draftId`) REFERENCES `draft`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "draftId",
@@ -1514,6 +1628,22 @@
             "fieldPath": "sourcePosition",
             "columnName": "sourcePosition",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sourceRef",
+            "columnName": "sourceRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "contentId",
+            "columnName": "contentId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "fromDraft",
+            "columnName": "fromDraft",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -1534,52 +1664,6 @@
             "referencedColumns": [
               "id"
             ]
-          }
-        ]
-      },
-      {
-        "tableName": "contact",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`address` TEXT NOT NULL, `name` TEXT NOT NULL, `uses` INTEGER NOT NULL, `lastUsedAt` INTEGER, PRIMARY KEY(`address`))",
-        "fields": [
-          {
-            "fieldPath": "address",
-            "columnName": "address",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "name",
-            "columnName": "name",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "uses",
-            "columnName": "uses",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastUsedAt",
-            "columnName": "lastUsedAt",
-            "affinity": "INTEGER"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "address"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_contact_name",
-            "unique": false,
-            "columnNames": [
-              "name"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_contact_name` ON `${TABLE_NAME}` (`name`)"
           }
         ]
       },
@@ -1616,7 +1700,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6cf6bc291c6de34daf224ac33f0ec517')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '542a758bd269434d48216c8b6b76f4ce')"
     ]
   }
 }

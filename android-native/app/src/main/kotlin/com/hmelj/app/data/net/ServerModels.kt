@@ -262,6 +262,15 @@ data class ServerSettings(
     val autoMarkRead: String = "delay",
     /** Sekunden, bei `delay`. */
     val autoMarkReadDelay: Double = 2.0,
+    /** So lange hält der Server eine Mail zurück, damit sie sich zurücknehmen lässt. */
+    val undoSendSeconds: Int = 10,
+    /** below, above oder none. */
+    val replyQuotePosition: String = "below",
+    val attachmentReminder: Boolean = true,
+    val subjectReminder: Boolean = true,
+    val replyAllNudge: Boolean = true,
+    val requestReadReceipt: Boolean = false,
+    val composeFont: String = "system-ui",
 ) {
     companion object {
         /** Unter diesem Schlüssel liegen sie bei den Dokumenten des Servers. */

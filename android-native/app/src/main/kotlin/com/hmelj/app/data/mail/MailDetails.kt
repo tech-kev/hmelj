@@ -20,6 +20,13 @@ data class MailDetails(
     val headers: Headers = Headers(),
     /** Von diesem Newsletter ist der Nutzer schon abgemeldet. */
     val unsubscribed: JsonElement? = null,
+    val from: List<WirePerson> = emptyList(),
+    val messageId: String? = null,
+    val inReplyTo: String? = null,
+    /** Ein Text mit Leerzeichen dazwischen, bei manchen Mailservern eine Liste. */
+    val references: JsonElement? = null,
+    /** Nur bei Entwürfen: bleibt über alle Fassungen gleich. */
+    val draftId: String? = null,
 ) {
     @Serializable
     data class Headers(val auth: SenderAuth? = null, val listUnsubscribe: JsonElement? = null, val dispositionNotificationTo: JsonElement? = null)

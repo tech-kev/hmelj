@@ -15,14 +15,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.sqlite.SQLiteException
 import androidx.work.WorkManager
 import com.hmelj.app.data.actions.MailActions
+import com.hmelj.app.data.compose.Drafts
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.OfflineScope
+import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.data.session.DownloadChoice
 import com.hmelj.app.data.session.ServerLink
 import com.hmelj.app.data.session.Session
 import com.hmelj.app.data.session.SessionStore
+import com.hmelj.app.data.storage.DraftFiles
 import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.data.storage.LocalData
 import com.hmelj.app.data.storage.OfflineStatusReader
@@ -36,16 +39,20 @@ import com.hmelj.app.push.Notifier
 import com.hmelj.app.push.Push
 import com.hmelj.app.sync.AccountGate
 import com.hmelj.app.sync.ChangeApplier
+import com.hmelj.app.sync.ComposeDocuments
 import com.hmelj.app.sync.ContentLoader
 import com.hmelj.app.sync.Downloads
 import com.hmelj.app.sync.LiveConnection
 import com.hmelj.app.sync.LiveReason
 import com.hmelj.app.sync.LoginPauses
+import com.hmelj.app.sync.MailSender
 import com.hmelj.app.sync.MailSync
+import com.hmelj.app.sync.MailWorker
 import com.hmelj.app.sync.Outbox
 import com.hmelj.app.sync.OutboxSender
 import com.hmelj.app.sync.OutboxWorker
 import com.hmelj.app.sync.SyncWorker
+import com.hmelj.app.ui.compose.Outgoing
 import com.hmelj.app.ui.mail.RemoteImages
 import com.hmelj.app.ui.sort.Messages
 import com.hmelj.app.ui.sort.Sorter
@@ -91,6 +98,14 @@ class HmeljApplication : Application() {
             outbox.queued()
         }
     }
+    val draftFiles by lazy { DraftFiles(this) }
+    val drafts by lazy { Drafts(database, draftFiles) { prefs.openDraft } }
+    val mailSender by lazy { MailSender(database, drafts, draftFiles, link::client, content::loadNow, content::loadAttachment, pauses = loginPauses) }
+
+    /** Eigener Ausgang für Geschriebenes: Ein großer Anhang soll kein Archivieren aufhalten. */
+    val mailOutbox by lazy { Outbox(database, mailSender, scope, push.awake, ::afterMail) { MailWorker.schedule(this) } }
+    val documents by lazy { ComposeDocuments(database, link::client) }
+    val outgoing by lazy { Outgoing(this) }
     val messages by lazy { Messages(scope, getSystemService(AccessibilityManager::class.java)) }
     val sorter by lazy { Sorter(this) }
     val offline by lazy { OfflineStatusReader(database, files) }
@@ -120,8 +135,15 @@ class HmeljApplication : Application() {
         LocalData.finishDeletion(this)
         scope.launch { live.run() }
         scope.launch { outbox.run() }
+        scope.launch { mailOutbox.run() }
         // Der Server ist wieder da: Was wartet, geht gleich hinaus.
-        scope.launch { live.connected.collect { if (it) retryOutbox() } }
+        scope.launch {
+            live.connected.collect {
+                if (!it) return@collect
+                retryOutbox()
+                withDatabaseErrors({ }) { documents.refresh(maxAge = ComposeDocuments.AGE_MS) }
+            }
+        }
         val process = ProcessLifecycleOwner.get()
         process.lifecycleScope.launch(Dispatchers.Default) {
             process.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -143,6 +165,14 @@ class HmeljApplication : Application() {
         if (asked) loginPauses.clear()
         database.outbox().retryNow()
         outbox.kick()
+        database.drafts().retryNow()
+        mailOutbox.kick()
+    }
+
+    /** Nach dem Senden oder Sichern: Gesendet, Entwürfe und die Listen darum haben sich geändert. */
+    suspend fun afterMail(accountId: String) {
+        sync.syncAccount(accountId)
+        withDatabaseErrors({ }) { documents.refresh(ComposeDocuments.MOVING) }
     }
 
     /** „Weiter laden“: Auch was sich zuletzt nicht laden ließ, kommt sofort noch einmal dran. */
@@ -174,6 +204,7 @@ class HmeljApplication : Application() {
         if (old != null && old.username != new.username) {
             database.accounts().everyone().forEach { ChangeApplier(database).deleteAccount(it.id) }
             database.accounts().deleteDocuments()
+            drafts.deleteAll()
             prefs.forgetUser()
             push.prefs.forgetUser()
             Notifier.forgetEverything(this)
@@ -187,6 +218,7 @@ class HmeljApplication : Application() {
         push.update()
         // Was mit der alten Sitzung liegen blieb.
         outbox.queued()
+        mailOutbox.queued()
     }
 
     /** Die Rückkehr aus dem Browser. */

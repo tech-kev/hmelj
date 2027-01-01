@@ -21,7 +21,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Welche Mail oder welchen Ordner der Nutzer mit einer Benachrichtigung öffnen will. */
-data class OpenRequest(val mailId: Long?, val accountId: String, val folder: String?, val uid: String?)
+data class OpenRequest(
+    val mailId: Long?, val accountId: String?, val folder: String?, val uid: String?,
+    /** Statt einer Mail eine ganze Seite. */
+    val page: String? = null,
+) {
+    companion object {
+        const val FOLLOW_UPS = "nachfassen"
+        const val SCHEDULED = "geplant"
+    }
+}
 
 /**
  * Zeichnet die Benachrichtigungen: je Mail eine, nach Konto gruppiert und mit eigenem Kanal,
@@ -122,13 +131,8 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
     }
 
     private fun targetOf(payload: PushPayload, mail: NoticeMail?): PendingIntent {
-        // Kalender, Nachfassen und geplante Mails gibt es vorerst nur im Browser.
-        val page = when (payload.kind) {
-            NoticeKind.CALENDAR -> "calendar"
-            NoticeKind.FOLLOW_UP -> "followup"
-            NoticeKind.SCHEDULED -> "scheduled"
-            else -> null
-        }
+        // Den Kalender gibt es vorerst nur im Browser.
+        val page = if (payload.kind == NoticeKind.CALENDAR) "calendar" else null
         val base = server()
         val intent = if (page != null && base != null) {
             Intent(Intent.ACTION_VIEW, Uri.parse(base).buildUpon().appendQueryParameter("view", page).build()).addCategory(Intent.CATEGORY_BROWSABLE)
@@ -136,6 +140,11 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
             Intent(context, MainActivity::class.java).apply {
                 // Was eine unbekannte Art mit ihrer Mail meint, weiß diese Fassung nicht.
                 if (payload.kind == NoticeKind.OTHER) return@apply
+                when (payload.kind) {
+                    NoticeKind.FOLLOW_UP -> return@apply putExtra(PAGE, OpenRequest.FOLLOW_UPS).let { }
+                    NoticeKind.SCHEDULED -> return@apply putExtra(PAGE, OpenRequest.SCHEDULED).let { }
+                    else -> Unit
+                }
                 payload.accountId?.let { putExtra(ACCOUNT, it) }
                 putExtra(FOLDER, payload.folder)
                 putExtra(UID, payload.uid)
@@ -321,6 +330,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         private const val ACCOUNT = "com.hmelj.app.konto"
         private const val FOLDER = "com.hmelj.app.ordner"
         private const val UID = "com.hmelj.app.nummer"
+        private const val PAGE = "com.hmelj.app.seite"
         private const val KIND = "com.hmelj.app.art"
         private const val TAG = "com.hmelj.app.kennung"
         private const val MESSAGE_ID = "com.hmelj.app.merkmal"
@@ -339,6 +349,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
 
         /** Was der Nutzer angetippt hat. Null: Die App wurde anders geöffnet. */
         fun requestOf(intent: Intent): OpenRequest? {
+            intent.getStringExtra(PAGE)?.let { return OpenRequest(null, null, null, null, it) }
             val account = intent.getStringExtra(ACCOUNT) ?: return null
             return OpenRequest(intent.getLongExtra(MAIL, -1).takeIf { it >= 0 }, account, intent.getStringExtra(FOLDER), intent.getStringExtra(UID))
         }

@@ -4,4 +4,8 @@
     <cache-path
         name="anhang"
         path="geoeffnet/" />
+    <!-- Hierhin schreibt die Kamera ein Foto für eine Mail. -->
+    <cache-path
+        name="foto"
+        path="kamera/" />
 </paths>

@@ -27,7 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class Outbox(
     private val db: HmeljDatabase,
-    private val sender: OutboxSender,
+    private val sender: Drain,
     private val scope: CoroutineScope,
     private val awake: Awake,
     private val sync: suspend (accountId: String) -> Unit,

@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -42,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
+import com.hmelj.app.data.compose.followUps
+import com.hmelj.app.data.compose.scheduledItems
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.mail.snoozedItems
@@ -49,9 +50,9 @@ import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.AllAccountsMark
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.list.ListState
+import com.hmelj.app.ui.list.openCount
 import com.hmelj.app.ui.mail.HmeljMenu
 import com.hmelj.app.ui.mail.MenuEntry
-import com.hmelj.app.ui.openServer
 import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.theme.tabular
 import kotlinx.coroutines.flow.map
@@ -88,10 +89,11 @@ fun FolderSheet(
     onSettings: () -> Unit,
     onSnoozed: () -> Unit,
     onOutbox: () -> Unit,
+    onScheduled: () -> Unit,
+    onFollowUps: () -> Unit,
     app: HmeljApplication,
 ) {
     val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
     var closed by rememberSaveable(state.account?.id) { mutableStateOf(emptyList<String>()) }
     var showHidden by rememberSaveable(state.account?.id) { mutableStateOf(false) }
     val hidden = state.folders.count { it.hidden }
@@ -100,11 +102,13 @@ fun FolderSheet(
     }
     var search by rememberSaveable(state.account?.id) { mutableStateOf("") }
     val snoozed by remember { snoozedItems(app.database).map { it.size } }.collectAsStateWithLifecycle(0)
-    val waiting by remember { app.database.outbox().observeWaiting().map { it.count } }.collectAsStateWithLifecycle(0)
+    val waiting by remember { openCount(app).map { it.count } }.collectAsStateWithLifecycle(0)
+    val scheduled by remember { scheduledItems(app.database).map { it.size } }.collectAsStateWithLifecycle(0)
+    val unanswered by remember { followUps(app.database).map { it.due.size } }.collectAsStateWithLifecycle(0)
     val views = listOf(
         View(R.drawable.ic_snooze, "Zurückgestellt", snoozed, onSnoozed),
-        View(R.drawable.ic_send, "Geplant", 0) { openServer(context, app, "scheduled") },
-        View(R.drawable.ic_bell, "Nachfassen", 0) { openServer(context, app, "followup") },
+        View(R.drawable.ic_send, "Geplant", scheduled, onScheduled),
+        View(R.drawable.ic_bell, "Nachfassen", unanswered, onFollowUps),
         View(R.drawable.ic_outbox, "Postausgang", waiting, onOutbox),
     )
     val hits = remember(search, state.folders) { if (search.isBlank()) null else findFolders(state.folders, search) }

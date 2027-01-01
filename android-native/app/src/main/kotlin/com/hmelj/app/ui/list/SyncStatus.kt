@@ -1,6 +1,7 @@
 package com.hmelj.app.ui.list
 
 import com.hmelj.app.HmeljApplication
+import com.hmelj.app.data.db.OutboxCount
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.net.ServerSettings
 import com.hmelj.app.data.session.DownloadChoice
@@ -46,7 +47,7 @@ fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
     val question = combine(app.prefs.download, complete) { choice, ready -> choice == DownloadChoice.ASK && ready }.distinctUntilChanged()
         .flatMapLatest { ask -> if (ask) app.offline.observe().map { status -> status.takeIf { it.missing > 0 } } else flowOf(null) }
     // Meist ist eine Aktion sofort durch. Erst wenn sie liegen bleibt, steht sie in der Zustandszeile.
-    val waiting = app.database.outbox().observeWaiting().transformLatest { open ->
+    val waiting = openCount(app).transformLatest { open ->
         val oldest = open.oldest
         if (oldest == null) return@transformLatest emit(0)
         val wait = oldest + WAITING_AFTER_MS - System.currentTimeMillis()
@@ -59,6 +60,11 @@ fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
         }.combine(app.loginPauses.observe()) { status, rejected -> status.copy(rejected = rejected) },
         waiting, app.prefs.download, app.sync.storageFull, question,
     ) { status, waiting, download, noSpace, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL || noSpace, question = asked) }
+}
+
+/** Alles im Postausgang, was auf den Server wartet: Aktionen und Mails. */
+fun openCount(app: HmeljApplication): Flow<OutboxCount> = combine(app.database.outbox().observeWaiting(), app.database.drafts().observeWaiting()) { actions, mails ->
+    OutboxCount(actions.count + mails.count, listOfNotNull(actions.oldest, mails.oldest).minOrNull())
 }
 
 /** Die Einstellungen am Server. Null: noch nie geholt. */

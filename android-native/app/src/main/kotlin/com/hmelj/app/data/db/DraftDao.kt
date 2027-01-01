@@ -1,0 +1,260 @@
+package com.hmelj.app.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+/** Was der Editor ändert. Alles andere am Entwurf gehört dem Sendeweg, der gleichzeitig daran arbeitet. */
+data class DraftContent(
+    val id: Long,
+    val accountId: String,
+    val identityId: String?,
+    val fromAddress: String?,
+    val fromName: String?,
+    val recipientsTo: String,
+    val recipientsCc: String,
+    val recipientsBcc: String,
+    val subject: String,
+    val bodyHtml: String,
+    val bodyStyle: String?,
+    val signatureHtml: String?,
+    val signatureId: String?,
+    val quoteHtml: String?,
+    val quoteAbove: Boolean,
+    val priority: String,
+    val requestReceipt: Boolean,
+    val followUpDays: Int?,
+    val updatedAt: Long,
+)
+
+/** Was die Ansicht „Entwurf“ an einer Mail braucht, und wo die Fassung am Server liegt. */
+data class DraftPlace(val id: Long, val sourceMailId: Long?, val serverAccountId: String?, val serverFolder: String?, val serverUid: String?)
+
+@Dao
+abstract class DraftDao {
+    @Insert
+    abstract suspend fun insert(draft: DraftEntity): Long
+
+    @Query("SELECT * FROM draft WHERE id = :id")
+    abstract suspend fun byId(id: Long): DraftEntity?
+
+    @Query("SELECT * FROM draft WHERE id = :id")
+    abstract fun observe(id: Long): Flow<DraftEntity?>
+
+    @Update(entity = DraftEntity::class)
+    abstract suspend fun saveContent(content: DraftContent): Int
+
+    /** Unter welcher Kennung ein Entwurf des Servers schon auf dem Handy liegt. */
+    @Query("SELECT * FROM draft WHERE serverDraftId = :serverDraftId ORDER BY id DESC LIMIT 1")
+    abstract suspend fun byServerId(serverDraftId: String): DraftEntity?
+
+    @Query("SELECT * FROM draft WHERE serverAccountId = :accountId AND serverFolder = :folder AND serverUid = :uid LIMIT 1")
+    abstract suspend fun byPlace(accountId: String, folder: String, uid: String): DraftEntity?
+
+    /** Begonnene, wo der Nutzer wirklich etwas geschrieben hat, das Neueste zuerst. */
+    @Query("SELECT * FROM draft WHERE state = 'editing' AND (serverUid IS NOT NULL OR savedAt IS NULL OR updatedAt > savedAt) ORDER BY updatedAt DESC")
+    abstract fun observeWritten(): Flow<List<DraftEntity>>
+
+    /** Fassungen, die auf dem Handy liegen. Ihre Zeilen vom Server braucht die Entwurfsliste nicht noch einmal. */
+    @Query("SELECT id, sourceMailId, serverAccountId, serverFolder, serverUid FROM draft")
+    abstract fun observePlaces(): Flow<List<DraftPlace>>
+
+    /** Alles, was hinaus soll oder gescheitert ist. */
+    @Query("SELECT * FROM draft WHERE state NOT IN ('editing', 'discarded') ORDER BY queuedAt, id")
+    abstract fun observeSending(): Flow<List<DraftEntity>>
+
+    @Query("SELECT * FROM draft WHERE state NOT IN ('editing', 'discarded') ORDER BY queuedAt, id")
+    abstract suspend fun sending(): List<DraftEntity>
+
+    /** Mails im Postausgang, auf die der Server noch wartet. */
+    @Query("SELECT COUNT(*) AS count, MIN(queuedAt) AS oldest FROM draft WHERE state IN ('waiting', 'running', 'recalling', 'repeating')")
+    abstract fun observeWaiting(): Flow<OutboxCount>
+
+    @Query("SELECT * FROM draft ORDER BY id")
+    abstract suspend fun all(): List<DraftEntity>
+
+    /** Was mit dem Abmelden verloren ginge. */
+    @Query("SELECT COUNT(*) FROM draft WHERE state IN ('waiting', 'running') OR (state IN ('editing', 'failed') AND sendId IS NULL AND (savedAt IS NULL OR updatedAt > savedAt))")
+    abstract suspend fun onlyHere(): Int
+
+    /** Nach einem Abbruch mitten im Versuch. Der Server erkennt `sendKey` wieder. */
+    @Query("UPDATE draft SET state = 'waiting' WHERE state = 'running'")
+    abstract suspend fun requeueInterrupted()
+
+    @Query("UPDATE draft SET notBefore = 0 WHERE notBefore > 0 AND state != 'discarded'")
+    abstract suspend fun retryNow()
+
+    @Query("SELECT MIN(notBefore) FROM draft WHERE notBefore > 0 AND state IN ('waiting', 'accepted', 'recalling', 'repeating', 'unclear', 'discarded', 'editing')")
+    abstract suspend fun nextDue(): Long?
+
+    // Senden
+
+    /** Aus dem Schreiben heraus, oder weil der Nutzer es nach einem Fehler noch einmal will. Zweimal getippt sendet nicht zweimal. */
+    @Query(
+        "UPDATE draft SET state = 'waiting', sendKey = :key, sendAt = :sendAt, queuedAt = :now, attempts = 0, notBefore = 0, handed = 0, error = NULL, errorText = NULL, " +
+            "sendId = NULL, resend = :resend, discard = 0 WHERE id = :id AND (state IN ('editing', 'failed') OR (state = 'unclear' AND sendId IS NULL))",
+    )
+    abstract suspend fun queue(id: Long, key: String, sendAt: Long?, now: Long, resend: String? = null): Int
+
+    /** Ab hier kann die Mail beim Server ankommen. */
+    @Query("UPDATE draft SET state = 'running', attempts = attempts + 1, handed = 1 WHERE id = :id AND state = 'waiting'")
+    abstract suspend fun begin(id: Long): Int
+
+    @Query("UPDATE draft SET state = CASE state WHEN 'running' THEN 'waiting' ELSE state END, notBefore = :notBefore, handed = :handed, error = :error WHERE id = :id AND state IN ('running', 'recalling')")
+    abstract suspend fun postpone(id: Long, notBefore: Long, handed: Boolean, error: String? = null)
+
+    /** Der Server hat sie. Die Fassung unter den Entwürfen hat er dabei weggeräumt. */
+    @Query(
+        "UPDATE draft SET state = CASE state WHEN 'running' THEN 'accepted' WHEN 'waiting' THEN 'accepted' WHEN 'repeating' THEN 'accepted' WHEN 'unclear' THEN 'accepted' ELSE state END, " +
+            "sendId = :sendId, sendAt = CASE WHEN :scheduled THEN :sendAt ELSE NULL END, notBefore = :notBefore, error = :error, errorText = NULL, handed = 1, attempts = :checks, " +
+            "serverAccountId = NULL, serverFolder = NULL, serverUid = NULL, serverUidv = NULL, uploadMark = NULL WHERE id = :id",
+    )
+    abstract suspend fun accepted(id: Long, sendId: String?, scheduled: Boolean, sendAt: Long?, notBefore: Long, error: String?, checks: Int)
+
+    @Query("UPDATE draft SET state = :state, error = :error, errorText = :text, notBefore = :notBefore, resend = :resend, sendId = :sendId WHERE id = :id")
+    abstract suspend fun setState(id: Long, state: String, error: String? = null, text: String? = null, notBefore: Long = 0, resend: String? = null, sendId: String? = null)
+
+    @Query("UPDATE draft SET notBefore = :notBefore, attempts = attempts + 1 WHERE id = :id")
+    abstract suspend fun checkAgain(id: Long, notBefore: Long)
+
+    /** Gespeichert hat der Server sie nach dem Scheitern unter den Entwürfen. */
+    @Query("UPDATE draft SET serverAccountId = :accountId, serverFolder = :folder, serverUid = :uid, serverUidv = NULL, savedAt = updatedAt WHERE id = :id")
+    abstract suspend fun keptInDrafts(id: Long, accountId: String, folder: String, uid: String)
+
+    /** Noch nie unterwegs gewesen: gleich wieder zum Bearbeiten. */
+    @Query("UPDATE draft SET state = 'editing', sendAt = NULL, error = NULL, errorText = NULL, notBefore = 0 WHERE id = :id AND state = 'waiting' AND handed = 0")
+    abstract suspend fun takeBack(id: Long): Int
+
+    /** Gescheitert und beim Server nicht mehr in der Warteschlange: Er weiß nichts mehr davon oder hat sie zurückgelegt. */
+    @Query(
+        "UPDATE draft SET state = 'editing', sendKey = :key, sendAt = NULL, queuedAt = NULL, attempts = 0, notBefore = 0, handed = 0, error = NULL, errorText = NULL, " +
+            "updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id AND state = 'failed' AND sendId IS NULL",
+    )
+    abstract suspend fun takeBackFailed(id: Long, key: String, now: Long): Int
+
+    /** Solange der Server sie nicht hat, ändert sich die Zeit nur hier. */
+    @Query("UPDATE draft SET sendAt = :sendAt WHERE id = :id AND state = 'waiting' AND handed = 0")
+    abstract suspend fun changeTime(id: Long, sendAt: Long?): Int
+
+    /** Der Server hat die neue Zeit schon. */
+    @Query("UPDATE draft SET state = 'accepted', sendAt = :sendAt, notBefore = 0, attempts = 0, error = NULL, errorText = NULL WHERE id = :id AND state IN ('accepted', 'failed', 'unclear')")
+    abstract suspend fun newTime(id: Long, sendAt: Long?)
+
+    @Query("UPDATE draft SET state = 'recalling', discard = :discard, notBefore = 0, attempts = 0 WHERE id = :id AND state IN ('waiting', 'running', 'accepted', 'unclear', 'failed')")
+    abstract suspend fun recall(id: Long, discard: Boolean): Int
+
+    @Query("UPDATE draft SET state = 'repeating', handed = 0, notBefore = 0, attempts = 0 WHERE id = :id AND state IN ('unclear', 'failed') AND sendId IS NOT NULL")
+    abstract suspend fun repeat(id: Long): Int
+
+    @Query("UPDATE draft SET handed = :handed WHERE id = :id")
+    abstract suspend fun setHanded(id: Long, handed: Boolean)
+
+    /** Wieder ein gewöhnlicher Entwurf. Der alte Schlüssel ist verbraucht. */
+    @Query(
+        "UPDATE draft SET state = 'editing', sendKey = :key, sendAt = NULL, queuedAt = NULL, attempts = 0, notBefore = 0, handed = 0, error = NULL, errorText = NULL, sendId = NULL, resend = NULL, " +
+            "discard = 0, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id",
+    )
+    abstract suspend fun editAgain(id: Long, key: String, now: Long)
+
+    /** Nur noch an die, bei denen sie nicht ankam. Das ist eine neue Mail, die alte ist verschickt. */
+    @Query(
+        "UPDATE draft SET state = 'editing', serverDraftId = :serverDraftId, sendKey = :key, recipientsTo = :to, recipientsCc = '', recipientsBcc = '', sendAt = NULL, queuedAt = NULL, attempts = 0, " +
+            "notBefore = 0, handed = 0, error = NULL, errorText = NULL, sendId = NULL, resend = NULL, savedAt = NULL, updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id AND state = 'partly'",
+    )
+    abstract suspend fun onlyFor(id: Long, to: String, serverDraftId: String, key: String, now: Long): Int
+
+    // Die Fassung am Server
+
+    @Query("UPDATE draft SET uploadMark = :mark WHERE id = :id AND state = 'editing'")
+    abstract suspend fun beginUpload(id: Long, mark: String): Int
+
+    /** [savedAt] ist der Stand, der hochgeladen wurde. Ist inzwischen weitergeschrieben worden, bleibt der Entwurf ungesichert. */
+    @Query(
+        "UPDATE draft SET serverAccountId = :accountId, serverFolder = :folder, serverUid = :uid, serverUidv = :uidv, savedAt = :savedAt, uploadMark = NULL, notBefore = 0, attempts = 0 WHERE id = :id",
+    )
+    abstract suspend fun uploaded(id: Long, accountId: String, folder: String, uid: String, uidv: String?, savedAt: Long)
+
+    @Query("UPDATE draft SET serverAccountId = NULL, serverFolder = NULL, serverUid = NULL, serverUidv = NULL, uploadMark = NULL WHERE id = :id")
+    abstract suspend fun forgetUpload(id: Long)
+
+    /** Diese Fassung hat die App selbst abgelegt, nur die Antwort kam nicht an. */
+    @Query("UPDATE draft SET serverAccountId = :accountId, serverFolder = :folder, serverUid = :uid, serverUidv = NULL, uploadMark = NULL WHERE id = :id")
+    abstract suspend fun adopt(id: Long, accountId: String, folder: String, uid: String)
+
+    /** Es ging gar nichts hinaus. */
+    @Query("UPDATE draft SET uploadMark = NULL WHERE id = :id")
+    abstract suspend fun forgetMark(id: Long)
+
+    @Query("UPDATE draft SET notBefore = :notBefore, attempts = attempts + 1 WHERE id = :id AND state IN ('editing', 'discarded')")
+    abstract suspend fun uploadLater(id: Long, notBefore: Long)
+
+    /** Erst nach [until] wirklich, so lange lässt es sich zurückholen. */
+    @Query("UPDATE draft SET state = 'discarded', notBefore = :until, sendKey = :key, attempts = 0 WHERE id = :id AND state IN ('editing', 'failed')")
+    abstract suspend fun discard(id: Long, until: Long, key: String): Int
+
+    @Query("UPDATE draft SET state = 'editing', notBefore = 0 WHERE id = :id AND state = 'discarded'")
+    abstract suspend fun undiscard(id: Long): Int
+
+    @Query("DELETE FROM draft WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("DELETE FROM draft")
+    abstract suspend fun deleteAll()
+
+    // Anhänge
+
+    @Query("SELECT * FROM draft_attachment WHERE draftId = :draftId ORDER BY position")
+    abstract suspend fun attachments(draftId: Long): List<DraftAttachmentEntity>
+
+    @Query("SELECT * FROM draft_attachment WHERE draftId = :draftId ORDER BY position")
+    abstract fun observeAttachments(draftId: Long): Flow<List<DraftAttachmentEntity>>
+
+    @Query("SELECT draftId, COUNT(*) AS count FROM draft_attachment WHERE contentId IS NULL GROUP BY draftId")
+    abstract fun observeAttachmentCounts(): Flow<List<AttachmentCount>>
+
+    @Query("SELECT storedPath FROM draft_attachment WHERE storedPath IS NOT NULL")
+    abstract suspend fun storedPaths(): List<String>
+
+    /** Ab jetzt eine eigene Kopie statt eines Verweises. */
+    @Query("UPDATE draft_attachment SET storedPath = :path, size = :size, sourceMailId = NULL, sourcePosition = NULL, sourceRef = NULL, fromDraft = 0 WHERE draftId = :draftId AND position = :position")
+    abstract suspend fun ownCopy(draftId: Long, position: Int, path: String, size: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putAttachment(attachment: DraftAttachmentEntity)
+
+    @Query("SELECT COALESCE(MAX(position) + 1, 0) FROM draft_attachment WHERE draftId = :draftId")
+    protected abstract suspend fun nextPosition(draftId: Long): Int
+
+    @Query("UPDATE draft SET updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id")
+    abstract suspend fun touch(id: Long, now: Long)
+
+    @Transaction
+    open suspend fun addAttachment(attachment: DraftAttachmentEntity, now: Long): Int {
+        val position = nextPosition(attachment.draftId)
+        putAttachment(attachment.copy(position = position))
+        touch(attachment.draftId, now)
+        return position
+    }
+
+    @Query("DELETE FROM draft_attachment WHERE draftId = :draftId AND position = :position")
+    protected abstract suspend fun deleteAttachment(draftId: Long, position: Int)
+
+    @Transaction
+    open suspend fun removeAttachment(draftId: Long, position: Int, now: Long) {
+        deleteAttachment(draftId, position)
+        touch(draftId, now)
+    }
+
+    @Transaction
+    open suspend fun insert(draft: DraftEntity, attachments: List<DraftAttachmentEntity>): Long {
+        val id = insert(draft)
+        attachments.forEachIndexed { i, file -> putAttachment(file.copy(draftId = id, position = i)) }
+        return id
+    }
+}
+
+data class AttachmentCount(val draftId: Long, val count: Int)

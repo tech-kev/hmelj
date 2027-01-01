@@ -25,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
         SnoozedEntity::class,
         DraftEntity::class,
         DraftAttachmentEntity::class,
-        ContactEntity::class,
         ServerDocumentEntity::class,
     ],
 )
@@ -35,6 +34,7 @@ abstract class HmeljDatabase : RoomDatabase() {
     abstract fun mails(): MailDao
     abstract fun outbox(): OutboxDao
     abstract fun snoozed(): SnoozedDao
+    abstract fun drafts(): DraftDao
 
     companion object {
         const val FILE = "mail.db"

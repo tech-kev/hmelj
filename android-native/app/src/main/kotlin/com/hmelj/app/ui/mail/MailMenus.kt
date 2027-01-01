@@ -106,9 +106,23 @@ fun TextSizeDialog(size: Int, onSize: (Int) -> Unit, onClose: () -> Unit) {
     )
 }
 
+/** Zu dieser Mail gibt es eine Antwort, die noch nicht verschickt ist. */
+@Composable
+fun StartedReplyLine(onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Entwurf", style = MaterialTheme.typography.labelMedium, color = colors.error)
+        Text("Angefangene Antwort", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+        TextButton(onClick = onOpen) { Text("Weiterschreiben", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer) }
+    }
+}
+
 /** Unten fest: antworten, archivieren, zurückstellen, löschen. Gilt für die ganze Unterhaltung. */
 @Composable
-fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, actions: List<BarAction>, modifier: Modifier = Modifier) {
+fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, actions: List<BarAction>, modifier: Modifier = Modifier,
+    /** Ein eigener Entwurf: Ihn beantwortet niemand, er geht weiter. */
+    draft: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
     Row(modifier.padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -119,11 +133,11 @@ fun ActionBar(repliesToAll: Boolean, onReply: () -> Unit, onOther: () -> Unit, a
                 Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onReply).padding(start = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(if (repliesToAll) R.drawable.ic_reply_all else R.drawable.ic_reply), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary)
-                Text(if (repliesToAll) "Allen antworten" else "Antworten", style = MaterialTheme.typography.labelLarge, color = colors.onPrimary)
+                Icon(painterResource(if (draft) R.drawable.ic_compose else if (repliesToAll) R.drawable.ic_reply_all else R.drawable.ic_reply), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary)
+                Text(if (draft) "Weiterschreiben" else if (repliesToAll) "Allen antworten" else "Antworten", style = MaterialTheme.typography.labelLarge, color = colors.onPrimary)
             }
-            Box(Modifier.width(1.dp).height(28.dp).background(colors.onPrimary.copy(alpha = .35f)))
-            Box(
+            if (!draft) Box(Modifier.width(1.dp).height(28.dp).background(colors.onPrimary.copy(alpha = .35f)))
+            if (!draft) Box(
                 Modifier.width(48.dp).fillMaxHeight().clickable(role = Role.Button, onClick = onOther).semantics { contentDescription = "Andere Antwort" },
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(R.drawable.ic_chevron_up), contentDescription = null, Modifier.size(20.dp), tint = colors.onPrimary) }

@@ -16,14 +16,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.data.actions.outboxEntries
+import com.hmelj.app.data.db.DraftEntity
+import com.hmelj.app.data.db.DraftError
+import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.net.ServerJson
+import com.hmelj.app.push.OpenRequest
+import com.hmelj.app.ui.compose.ComposeOverlay
+import com.hmelj.app.ui.compose.ComposeScreen
+import com.hmelj.app.ui.compose.ComposeViewModel
+import com.hmelj.app.ui.compose.failedTitle
+import com.hmelj.app.ui.compose.hasFailed
+import com.hmelj.app.ui.compose.reasonOf
+import com.hmelj.app.ui.compose.subjectOf
 import com.hmelj.app.ui.list.MailListScreen
 import com.hmelj.app.ui.list.MailListViewModel
 import com.hmelj.app.ui.login.LoginScreen
@@ -36,8 +48,11 @@ import com.hmelj.app.ui.settings.OfflineScreen
 import com.hmelj.app.ui.settings.ReadingScreen
 import com.hmelj.app.ui.settings.SettingsScreen
 import com.hmelj.app.ui.settings.SwipesScreen
+import com.hmelj.app.ui.settings.WritingScreen
 import com.hmelj.app.ui.sort.SortOverlay
+import com.hmelj.app.ui.views.FollowUpScreen
 import com.hmelj.app.ui.views.OutboxScreen
+import com.hmelj.app.ui.views.ScheduledScreen
 import com.hmelj.app.ui.views.SnoozedScreen
 import com.hmelj.app.ui.views.failedTitle
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -56,6 +71,18 @@ object SnoozedRoute
 
 @Serializable
 object OutboxRoute
+
+@Serializable
+object ScheduledRoute
+
+@Serializable
+object FollowUpRoute
+
+@Serializable
+data class ComposeRoute(val draftId: Long)
+
+@Serializable
+object WritingRoute
 
 /** [accountId] null: in allen Konten. */
 @Serializable
@@ -98,6 +125,30 @@ private fun AnnounceFailures(app: HmeljApplication, onShow: () -> Unit) {
     }
 }
 
+/** Dasselbe für Mails, die nicht hinausgingen. */
+@Composable
+private fun AnnounceUnsent(app: HmeljApplication, onShow: () -> Unit) {
+    val show by rememberUpdatedState(onShow)
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            app.database.drafts().observeSending().map { all -> all.filter { it.hasFailed } }.distinctUntilChanged().collect { failed ->
+                fun keyOf(draft: DraftEntity) = "${draft.id}/${draft.sendKey}/${draft.state}"
+                val known = app.prefs.announcedMails
+                val new = failed.filter { keyOf(it) !in known }
+                app.prefs.announcedMails = failed.mapTo(HashSet(), ::keyOf)
+                val one = new.singleOrNull()
+                when {
+                    new.isEmpty() -> Unit
+                    one == null -> app.messages.say("${new.size} Mails wurden nicht gesendet", "Ansehen") { show() }
+                    one.state == DraftState.FAILED && one.sendId == null && one.error != DraftError.FATE -> app.messages.say("Nicht gesendet: ${subjectOf(one.subject)}. ${reasonOf(one)}", "Bearbeiten") { app.outgoing.editAgain(one.id) }
+                    else -> app.messages.say("${failedTitle(one)}: ${subjectOf(one.subject)}", "Ansehen") { show() }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun HmeljApp(onListVisible: () -> Unit) {
     val app = LocalContext.current.applicationContext as HmeljApplication
@@ -120,6 +171,8 @@ fun HmeljApp(onListVisible: () -> Unit) {
                 onOpenMail = { id, list -> navigation.navigate(MailRoute(id, ServerJson.encodeToString(MailListSpec.serializer(), list))) { launchSingleTop = true } },
                 onSnoozed = { navigation.navigate(SnoozedRoute) { launchSingleTop = true } },
                 onOutbox = { navigation.navigate(OutboxRoute) { launchSingleTop = true } },
+                onScheduled = { navigation.navigate(ScheduledRoute) { launchSingleTop = true } },
+                onFollowUps = { navigation.navigate(FollowUpRoute) { launchSingleTop = true } },
                 onSearch = { navigation.navigate(SearchRoute(it)) { launchSingleTop = true } },
                 onVisible = onListVisible,
             )
@@ -127,7 +180,7 @@ fun HmeljApp(onListVisible: () -> Unit) {
         composable<SearchRoute> { entry ->
             SearchScreen(
                 viewModel(factory = SearchViewModel.Factory), app, onBack = { leave(entry) },
-                onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } },
+                onOpenMail = { id -> app.outgoing.openMail(id) { if (navigation.currentBackStackEntry == entry) navigation.navigate(MailRoute(id)) { launchSingleTop = true } } },
             )
         }
         composable<MailRoute> { entry ->
@@ -139,12 +192,17 @@ fun HmeljApp(onListVisible: () -> Unit) {
             )
         }
         composable<SnoozedRoute> { entry -> SnoozedScreen(app, onBack = { leave(entry) }, onOpenMail = { navigation.navigate(MailRoute(it, peeking = true)) { launchSingleTop = true } }) }
+        composable<ScheduledRoute> { entry -> ScheduledScreen(app, onBack = { leave(entry) }) }
+        composable<FollowUpRoute> { entry -> FollowUpScreen(app, onBack = { leave(entry) }, onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } }) }
+        composable<ComposeRoute> { entry -> ComposeScreen(remember(entry) { entry.toRoute<ComposeRoute>().draftId }, viewModel(factory = ComposeViewModel.Factory), app, onDone = { leave(entry) }) }
+        composable<WritingRoute> { entry -> WritingScreen(app, onBack = { leave(entry) }) }
         composable<OutboxRoute> { entry -> OutboxScreen(app, onBack = { leave(entry) }) }
         composable<SettingsRoute> { entry ->
             SettingsScreen(
                 app, onBack = { leave(entry) }, onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
                 onNotifications = { navigation.navigate(NotificationsRoute) { launchSingleTop = true } },
                 onSwipes = { navigation.navigate(SwipesRoute) { launchSingleTop = true } }, onReading = { navigation.navigate(ReadingRoute) { launchSingleTop = true } },
+                onWriting = { navigation.navigate(WritingRoute) { launchSingleTop = true } },
             )
         }
         composable<SwipesRoute> { entry -> SwipesScreen(app, onBack = { leave(entry) }) }
@@ -157,10 +215,24 @@ fun HmeljApp(onListVisible: () -> Unit) {
         }
     }
     SortOverlay(app)
+    ComposeOverlay(app)
+    val draft by app.outgoing.toOpen.collectAsStateWithLifecycle()
+    LaunchedEffect(draft) {
+        val id = draft ?: return@LaunchedEffect
+        // Jede Mail hat ihre eigene Seite. Derselbe Entwurf steht höchstens einmal oben.
+        val top = navigation.currentBackStackEntry?.takeIf { it.destination.hasRoute<ComposeRoute>() }?.toRoute<ComposeRoute>()
+        if (top?.draftId != id) navigation.navigate(ComposeRoute(id))
+        app.outgoing.opened(id)
+    }
+    AnnounceUnsent(app) { navigation.navigate(OutboxRoute) { launchSingleTop = true } }
     AnnounceFailures(app) { navigation.navigate(OutboxRoute) { launchSingleTop = true } }
     LaunchedEffect(request) {
         val wanted = request ?: return@LaunchedEffect
         navigation.popBackStack(ListRoute, inclusive = false)
+        when (wanted.page) {
+            OpenRequest.FOLLOW_UPS -> navigation.navigate(FollowUpRoute)
+            OpenRequest.SCHEDULED -> navigation.navigate(ScheduledRoute)
+        }
         app.push.resolve(wanted)?.let { navigation.navigate(MailRoute(it)) }
         app.push.opened(wanted)
     }

@@ -76,7 +76,7 @@ fun SettingsHeading(text: String) = Text(
 
 /** Eine Auswahl aus Punkten direkt auf der Seite. */
 @Composable
-private fun <T> Choices(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, leading: (@Composable (T) -> Unit)? = null) {
+internal fun <T> Choices(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, leading: (@Composable (T) -> Unit)? = null) {
     Column(Modifier.selectableGroup()) {
         for ((value, label) in options) {
             Row(
