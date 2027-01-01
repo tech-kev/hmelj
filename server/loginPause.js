@@ -10,7 +10,7 @@
 // vor einer Pause stehen. Gelingt dabei eine Anmeldung, ist die Pause für alle vorbei.
 // Ebenso, sobald das Konto neu gespeichert wird. Nur im Arbeitsspeicher: Nach einem
 // Neustart kostet es einen Versuch.
-import { currentUser } from './session.js';
+import { heedsPause } from './session.js';
 
 // Verdoppelt sich wie in idle.js, mit derselben Obergrenze, beginnt aber bei einer Minute:
 // Ein falsches Kennwort wird nicht in Sekunden richtig.
@@ -20,7 +20,7 @@ const MAX_MS = 10 * 60e3;
 const paused = new Map(); // Konto -> { failures, until, message, trying }
 const edits = new Map(); // Konto -> wie oft es neu gespeichert wurde
 
-const BUSY = /\b(UNAVAILABLE|INUSE|LIMIT|SERVERBUG|THROTTLED|CONTACTADMIN)\b/i;
+const BUSY = /\b(UNAVAILABLE|INUSE|LIMITS?|SERVERBUG|THROTTLED|CONTACTADMIN)\b/i;
 /** Ein Nein eines IMAP-Servers, das er selbst als vorübergehend bezeichnet. */
 export const imapBusy = (no) => BUSY.test(`${no.serverResponseCode || ''} ${no.responseText || ''}`)
   || /try again|too many|temporar/i.test(no.responseText || '');
@@ -39,7 +39,7 @@ const secondsLeft = (p, now = Date.now()) => Math.max(5, Math.ceil((p.until - no
 /** Wirft für eine Anfrage der App, solange die Pause läuft oder gerade jemand nachsieht. */
 export function gate(accountId, now = Date.now()) {
   const p = paused.get(accountId);
-  if (!p || !currentUser().heedPause || (now >= p.until && !p.trying)) return;
+  if (!p || !heedsPause() || (now >= p.until && !p.trying)) return;
   throw Object.assign(new Error(p.message), { loginRejected: true, paused: true, retryAfter: secondsLeft(p, now) });
 }
 

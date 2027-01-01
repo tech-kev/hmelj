@@ -94,6 +94,20 @@ async function rejectedToken(t) {
   if (t.name === 'jmap') same((await bodies(uids)).messages?.length, 5, '  nach einer gelungenen Anmeldung geht es weiter');
 }
 
+/** Die Live-Überwachung verbindet sich ohne Anfrage eines Benutzers. Auch sie muss nach
+ *  einer Ablehnung von selbst zurückkommen, sonst kommt Neues erst mit dem nächsten Abruf. */
+async function watched(t) {
+  const m = await t.fresh('Vorher');
+  await t.call('PATCH', `/api/accounts/${t.acc.id}`, { monitorMode: 'idle' });
+  const before = t.refusals;
+  await forget(t, [m], () => { t.offline = 401; }); // neu gestartet: der regelmäßige Abruf hat es gleich versucht und kommt erst in fünf Minuten wieder
+  ok(await until(() => t.refusals > before), 'Live-Überwachung: abgelehnt');
+  await quiet(t);
+  t.offline = false;
+  t.box.put('Live');
+  ok(await until(() => t.mailIn('Live'), 40000), '  sie meldet sich von selbst wieder an und holt, was neu ist');
+}
+
 /** Nein, aber nicht wegen des Kennworts. */
 async function busy(t) {
   const bodies = ask(t), a = await t.fresh('Erste'), b = await t.fresh('Zweite');
@@ -154,8 +168,8 @@ async function oneBad(t) {
   same([(await old).loginRejected, shut(Date.now())], [false, 0], 'eine Ablehnung der alten Zugangsdaten hält die neuen nicht auf');
 
   same([no('Invalid credentials'), no('LOGIN failed.'), { httpStatus: 401 }, { graphStatus: 401 }, { needsReauth: true }].map(loginPause.isRejection), [true, true, true, true, true], 'abgelehnt');
-  same([no('x', { serverResponseCode: 'UNAVAILABLE' }), no('Temporary authentication failure'), no('Too many simultaneous connections'), { httpStatus: 503 }, { graphStatus: 403 }, { code: 'ECONNREFUSED' }, new Error('timed out')].map(loginPause.isRejection), Array(7).fill(false), 'nicht abgelehnt');
-  same(['ErrorMessageSizeExceeded', 'ErrorExceededConnectionCount'].map((c) => refused({ ewsResponseCode: c })), [true, false], 'zu groß bleibt zu groß, zu viele Verbindungen nicht');
+  same([no('x', { serverResponseCode: 'UNAVAILABLE' }), no('Temporary authentication failure'), no('Too many simultaneous connections'), no('Account exceeded command or bandwidth limits.'), { httpStatus: 503 }, { graphStatus: 403 }, { code: 'ECONNREFUSED' }, new Error('timed out')].map(loginPause.isRejection), Array(8).fill(false), 'nicht abgelehnt');
+  same(['ErrorMessageSizeExceeded', 'ErrorExceededConnectionCount', 'ErrorMailboxMoveInProgress', 'ErrorMailboxFailover'].map((c) => refused({ ewsResponseCode: c })), [true, false, false, false], 'zu groß bleibt zu groß, zu viele Verbindungen oder ein Umzug des Postfachs nicht');
 }
 
-await run(['imap', rejected, busy], ['ews', rejected, oneBad], ['graph', oneBad, rejectedToken], ['jmap', oneBad, rejectedToken]);
+await run(['imap', rejected, busy, watched], ['ews', rejected, oneBad], ['graph', oneBad, rejectedToken], ['jmap', oneBad, rejectedToken]);

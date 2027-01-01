@@ -592,6 +592,10 @@ export function currentUser() {
   return u;
 }
 
+/** Is this done for an app that has to wait while the mail server rejects the login
+ * (loginPause.js)? Callable without any context: the live watchers have none. */
+export function heedsPause() { return !!als.getStore()?.heedPause; }
+
 /** Run fn inside the current user's context but bound to a specific mail
  * account. `purpose` (currently only 'sync' means anything) lets
  * imapClient.js's connection pool pick a per-account second connection when

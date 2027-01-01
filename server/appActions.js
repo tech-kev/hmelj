@@ -268,7 +268,7 @@ export function later(e) {
   return Object.assign(fail(503, e.message, loginRejected ? { code: 'login-rejected', retryAfter } : { code: 'try-again' }), { later: true, loginRejected, retryAfter, paused, cause: e });
 }
 
-const EWS_BUSY = /Busy|Timeout|Transient|Unavailable|Concurrency|Exceeded/, EWS_TOO_BIG = /Size(Limit)?Exceeded/;
+const EWS_BUSY = /Busy|Timeout|Transient|Unavailable|Concurrency|Exceeded|MoveInProgress|Failover/, EWS_TOO_BIG = /Size(Limit)?Exceeded/;
 /** Der Mailserver hat klar Nein gesagt. Alles andere kann beim nächsten Mal gehen. */
 export function refused(e) {
   if (!e || e.renumbered || e.later || e.authFailed || e.authenticationFailed || e.needsReauth) return false;
