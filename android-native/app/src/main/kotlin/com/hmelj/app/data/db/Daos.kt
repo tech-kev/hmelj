@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.hmelj.app.data.actions.MailBefore
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -85,7 +86,27 @@ interface FolderDao {
 
     @Query("DELETE FROM folder WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("UPDATE folder SET unread = MAX(0, unread + :unread), total = MAX(0, total + :total) WHERE id = :id")
+    suspend fun adjustCounts(id: Long, unread: Int, total: Int)
+
+    /** Wie sich offene Aktionen auf die Zahlen der Ordner auswirken. Die des Servers kennen sie noch nicht. */
+    @Query(
+        "SELECT folderId, SUM(CASE WHEN seen THEN 0 ELSE n END) AS unread, SUM(n) AS total FROM (" +
+            "SELECT a.folderId, -1 AS n, m.seen FROM overlay o JOIN mail m ON m.id = o.mailId JOIN mail_address a ON a.mailId = m.id " +
+            "UNION ALL SELECT a.folderId, 1, COALESCE(o.seen, m.seen) FROM overlay o JOIN mail m ON m.id = o.mailId JOIN mail_address a ON a.mailId = m.id " +
+            "WHERE o.moved = 0 AND NOT EXISTS (SELECT 1 FROM overlay_place p WHERE p.folderId = a.folderId AND p.mailId = a.mailId) " +
+            "UNION ALL SELECT p.folderId, 1, COALESCE(o.seen, m.seen) FROM overlay_place p JOIN overlay o ON o.mailId = p.mailId JOIN mail m ON m.id = p.mailId WHERE p.shown = 1" +
+            ") GROUP BY folderId",
+    )
+    fun observePending(): Flow<List<FolderChange>>
 }
+
+/** Um wie viel offene Aktionen die Zahlen eines Ordners verändern. */
+data class FolderChange(val folderId: Long, val unread: Int, val total: Int)
+
+/** Ein Ordner, in dem der Nutzer eine Mail gerade sieht. */
+data class VisiblePlace(val mailId: Long, val folderId: Long)
 
 /** Eine Mail so, wie der Abgleich sie wiedererkennt. */
 data class KnownMail(val id: Long, val bodyState: Int, val orphanedAt: Long?, val size: Long)
@@ -162,12 +183,35 @@ interface MailDao {
 
     /** Eigene Aktionen, die der Server noch nicht kennt, zählen mit. */
     @Query(
-        "SELECT COALESCE(o.seen, m.seen) AS seen, m.returnedAt IS NOT NULL AS returned, EXISTS (" +
+        "SELECT COALESCE(o.seen, m.seen) AS seen, COALESCE(o.returned, m.returnedAt, 0) != 0 AS returned, EXISTS (" +
             "SELECT 1 FROM mail_address a JOIN folder f ON f.id = a.folderId LEFT JOIN overlay_place p ON p.mailId = a.mailId AND p.folderId = a.folderId " +
-            "WHERE a.mailId = m.id AND f.path = :path AND COALESCE(p.shown, 1)) AS present " +
+            "WHERE a.mailId = m.id AND f.path = :path AND COALESCE(p.shown, COALESCE(o.moved, 0) = 0)) AS present " +
             "FROM mail m LEFT JOIN overlay o ON o.mailId = m.id WHERE m.id = :id",
     )
     suspend fun noticeState(id: Long, path: String): NoticeState?
+
+    @Query("SELECT * FROM mail WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<Long>): List<MailEntity>
+
+    @Query("SELECT * FROM mail_address WHERE mailId IN (:ids)")
+    suspend fun addressesOfAll(ids: List<Long>): List<MailAddressEntity>
+
+    /** Offene Aktionen zählen mit. */
+    @Query(
+        "SELECT a.mailId, a.folderId FROM mail_address a WHERE a.mailId IN (:ids) AND NOT EXISTS (SELECT 1 FROM overlay o WHERE o.mailId = a.mailId AND o.moved = 1) " +
+            "AND NOT EXISTS (SELECT 1 FROM overlay_place p WHERE p.folderId = a.folderId AND p.mailId = a.mailId) " +
+            "UNION ALL SELECT p.mailId, p.folderId FROM overlay_place p WHERE p.mailId IN (:ids) AND p.shown = 1",
+    )
+    suspend fun visiblePlaces(ids: List<Long>): List<VisiblePlace>
+
+    @Query("SELECT * FROM overlay WHERE mailId IN (:ids)")
+    suspend fun overlays(ids: List<Long>): List<OverlayEntity>
+
+    @Query("UPDATE mail SET returnedAt = :at, returnedIds = :ids WHERE id = :id")
+    suspend fun setReturned(id: Long, at: Long?, ids: String?)
+
+    @Query("SELECT * FROM mail WHERE returnedAt IS NOT NULL AND accountId = :accountId")
+    suspend fun returnedIn(accountId: String): List<MailEntity>
 
     @Query("UPDATE mail_address SET confirmed = 0 WHERE folderId = :folderId AND confirmed = 1")
     suspend fun unconfirm(folderId: Long)
@@ -286,6 +330,27 @@ interface MailDao {
 }
 
 @Dao
+interface SnoozedDao {
+    @Query("SELECT s.* FROM snoozed s JOIN account a ON a.id = s.accountId WHERE a.disabled = 0 ORDER BY s.wakeAt, s.id")
+    fun observeAll(): Flow<List<SnoozedEntity>>
+
+    @Query("SELECT * FROM snoozed WHERE accountId = :accountId")
+    suspend fun ofAccount(accountId: String): List<SnoozedEntity>
+
+    @Query("SELECT * FROM snoozed WHERE id = :id")
+    suspend fun byId(id: String): SnoozedEntity?
+
+    @Upsert
+    suspend fun upsert(snoozed: List<SnoozedEntity>)
+
+    @Query("DELETE FROM snoozed WHERE id IN (:ids)")
+    suspend fun delete(ids: List<String>)
+}
+
+/** Was im Ausgang liegt, auf einen Blick. */
+data class OutboxCount(val count: Int, val oldest: Long?)
+
+@Dao
 abstract class OutboxDao {
     @Insert
     protected abstract suspend fun insert(action: OutboxEntity): Long
@@ -297,33 +362,63 @@ abstract class OutboxDao {
     @Transaction
     open suspend fun enqueue(action: OutboxEntity, targets: List<OutboxTargetEntity>): Long {
         val id = insert(action)
-        insertTargets(targets.map { it.copy(outboxId = id) })
-        targets.forEach { refreshOverlay(it.mailId) }
+        // Eine Rücknahme bringt die Stellen der ursprünglichen Aktion mit.
+        val numbered = targets.any { it.position != 0 }
+        insertTargets(targets.mapIndexed { i, target -> target.copy(outboxId = id, position = if (numbered) target.position else i) })
+        refreshOverlays(targets.map { it.mailId })
         return id
     }
 
     /**
      * Die nächste Aktion, die laufen darf: fällig, und keine frühere betrifft eine ihrer
      * Mails. So bleibt die Reihenfolge je Mail erhalten, ohne dass eine hängende Aktion
-     * alle anderen aufhält. Erledigte und gescheiterte halten nichts auf.
+     * alle anderen aufhält. Erledigte und gescheiterte halten nichts auf. Aktionen an
+     * Zurückgestelltem nennen keine Mails, sie warten deshalb aufeinander.
      */
     @Query(
         """
         SELECT * FROM outbox o
-        WHERE o.state = 'waiting' AND o.notBefore <= :now
+        WHERE o.state = 'waiting' AND o.notBefore <= :now AND (:accountId IS NULL OR o.accountId = :accountId)
           AND NOT EXISTS (
             SELECT 1 FROM outbox_target t
             JOIN outbox_target earlier ON earlier.mailId = t.mailId AND earlier.outboxId < t.outboxId
             JOIN outbox e ON e.id = earlier.outboxId AND e.state IN ('waiting', 'running')
             WHERE t.outboxId = o.id
           )
+          AND (o.kind NOT IN ('resnooze', 'wake', 'returned-done', 'undo') OR NOT EXISTS (
+            SELECT 1 FROM outbox e WHERE e.accountId = o.accountId AND e.id < o.id AND e.state IN ('waiting', 'running')
+              AND e.kind IN ('snooze', 'resnooze', 'wake', 'returned-done', 'undo')
+          ))
         ORDER BY o.id LIMIT 1
         """,
     )
-    abstract suspend fun nextReady(now: Long): OutboxEntity?
+    abstract suspend fun nextReady(now: Long, accountId: String? = null): OutboxEntity?
 
-    @Query("SELECT * FROM outbox_target WHERE outboxId = :outboxId")
+    /** Wann die nächste Wartezeit endet. */
+    @Query("SELECT MIN(notBefore) FROM outbox WHERE state = 'waiting' AND notBefore > :now")
+    abstract suspend fun nextDue(now: Long): Long?
+
+    @Query("SELECT DISTINCT accountId FROM outbox WHERE state IN ('waiting', 'running')")
+    abstract suspend fun accountsWaiting(): List<String>
+
+    @Query("SELECT * FROM outbox_target WHERE outboxId = :outboxId ORDER BY position, mailId")
     abstract suspend fun targets(outboxId: Long): List<OutboxTargetEntity>
+
+    /** Unter welcher Adresse die jüngste offene Aktion eine Mail nennt. */
+    @Query("SELECT t.* FROM outbox_target t WHERE t.mailId = :mailId ORDER BY t.outboxId DESC LIMIT 1")
+    abstract suspend fun lastTarget(mailId: Long): OutboxTargetEntity?
+
+    @Query("SELECT * FROM outbox WHERE id = :id")
+    abstract suspend fun byId(id: Long): OutboxEntity?
+
+    @Query("SELECT * FROM outbox WHERE operationId = :operationId")
+    abstract suspend fun byOperation(operationId: String): OutboxEntity?
+
+    @Query("SELECT * FROM outbox WHERE accountId = :accountId AND kind = 'job-undo'")
+    abstract suspend fun undoOf(accountId: String): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox WHERE batch = :batch ORDER BY id")
+    abstract suspend fun ofBatch(batch: String): List<OutboxEntity>
 
     @Query("UPDATE outbox SET state = :state, attempts = :attempts, error = :error, notBefore = :notBefore WHERE id = :id")
     protected abstract suspend fun writeState(id: Long, state: String, attempts: Int, error: String?, notBefore: Long)
@@ -331,91 +426,160 @@ abstract class OutboxDao {
     @Transaction
     open suspend fun setState(id: Long, state: String, attempts: Int = 0, error: String? = null, notBefore: Long = 0) {
         writeState(id, state, attempts, error, notBefore)
-        targets(id).forEach { refreshOverlay(it.mailId) }
+        if (state == OutboxState.FAILED || state == OutboxState.WAITING) refreshOverlays(targets(id).map { it.mailId })
     }
 
+    /** Sie geht jetzt raus. Ab hier kann der Server sie kennen. */
+    @Query("UPDATE outbox SET state = 'running', attempts = attempts + 1, payload = :payload WHERE id = :id AND state = 'waiting'")
+    abstract suspend fun begin(id: Long, payload: String): Int
+
+    /** Keine Antwort, oder „später noch einmal“. */
+    @Query("UPDATE outbox SET state = 'waiting', error = :error, notBefore = :notBefore WHERE id = :id AND state = 'running'")
+    abstract suspend fun postpone(id: Long, error: String?, notBefore: Long)
+
+    @Query("UPDATE outbox SET payload = :payload WHERE id = :id")
+    abstract suspend fun setPayload(id: Long, payload: String)
+
     /** Nach einem Abbruch mitten in der Übertragung: noch einmal, der Server erkennt die Kennung. */
-    @Query("UPDATE outbox SET state = 'waiting' WHERE state = 'running'")
-    abstract suspend fun requeueInterrupted()
+    @Query("UPDATE outbox SET state = 'waiting' WHERE state = 'running' AND (:accountId IS NULL OR accountId = :accountId)")
+    abstract suspend fun requeueInterrupted(accountId: String? = null)
+
+    /** „Jetzt versuchen“. */
+    @Query("UPDATE outbox SET notBefore = 0 WHERE state = 'waiting' AND notBefore > 0")
+    abstract suspend fun retryNow()
 
     @Query("DELETE FROM outbox WHERE id = :id")
     protected abstract suspend fun deleteRow(id: Long)
 
-    /** Zurückgenommen, oder der Abgleich hat das Ergebnis gebracht. */
+    /** Zurückgenommen, oder ihr Ergebnis steht schon in den Mails. */
     @Transaction
     open suspend fun remove(id: Long) {
         val touched = targets(id)
         deleteRow(id)
-        touched.forEach { refreshOverlay(it.mailId) }
+        refreshOverlays(touched.map { it.mailId })
     }
 
-    @Query("SELECT COUNT(*) FROM outbox WHERE state != 'accepted'")
-    abstract fun observeCount(): Flow<Int>
+    @Query("DELETE FROM outbox_target WHERE outboxId = :outboxId AND mailId IN (:mailIds)")
+    protected abstract suspend fun deleteTargets(outboxId: Long, mailIds: List<Long>)
 
-    @Query("SELECT outboxId FROM outbox_target WHERE mailId = :mailId")
-    protected abstract suspend fun actionsOf(mailId: Long): List<Long>
+    /** Diese Mails sind erledigt. Was danach noch an der Aktion hängt, ist gescheitert. */
+    @Transaction
+    open suspend fun fail(id: Long, done: List<Long>, error: String) {
+        for (part in done.chunked(MANY)) deleteTargets(id, part)
+        setState(id, OutboxState.FAILED, error = error)
+        refreshOverlays(done)
+    }
+
+    /** Spätere Aktionen an dieser Mail nennen ihre neue Adresse. */
+    @Query(
+        "UPDATE outbox_target SET path = :path, uid = :uid, uidValidity = :uidValidity WHERE mailId = :mailId AND outboxId != :except " +
+            "AND outboxId IN (SELECT id FROM outbox WHERE state = 'waiting')",
+    )
+    abstract suspend fun updateAddress(mailId: Long, except: Long, path: String, uid: String, uidValidity: String?)
+
+    @Query("SELECT COUNT(DISTINCT CASE WHEN batch = '' THEN operationId ELSE batch END) AS count, MIN(createdAt) AS oldest FROM outbox WHERE state != 'accepted'")
+    abstract fun observeWaiting(): Flow<OutboxCount>
+
+    @Query("SELECT * FROM outbox WHERE state != 'accepted' ORDER BY id")
+    abstract fun observeOpen(): Flow<List<OutboxEntity>>
+
+    @Query("SELECT t.* FROM outbox_target t JOIN outbox o ON o.id = t.outboxId WHERE o.kind IN (:kinds) AND o.state != 'accepted' ORDER BY t.outboxId, t.position")
+    abstract fun observeTargets(kinds: List<String>): Flow<List<OutboxTargetEntity>>
+
+    /** Die erste Mail und wie viele es sind, je Aktion. */
+    @Query(
+        "SELECT t.outboxId, COUNT(*) AS count, (SELECT m.subject FROM outbox_target f JOIN mail m ON m.id = f.mailId WHERE f.outboxId = t.outboxId ORDER BY f.position LIMIT 1) AS subject, " +
+            "(SELECT COALESCE(NULLIF(m.fromName, ''), m.fromAddress) FROM outbox_target f JOIN mail m ON m.id = f.mailId WHERE f.outboxId = t.outboxId ORDER BY f.position LIMIT 1) AS sender " +
+            "FROM outbox_target t GROUP BY t.outboxId",
+    )
+    abstract fun observeSummaries(): Flow<List<OutboxSummary>>
+
+    @Query("SELECT EXISTS (SELECT 1 FROM outbox_target WHERE mailId = :mailId)")
+    abstract suspend fun concerns(mailId: Long): Boolean
 
     @Query("UPDATE OR IGNORE outbox_target SET mailId = :toMailId WHERE mailId = :fromMailId")
     protected abstract suspend fun rewriteTargets(fromMailId: Long, toMailId: Long)
 
     @Transaction
     open suspend fun moveTargets(fromMailId: Long, toMailId: Long) {
-        if (actionsOf(fromMailId).isEmpty()) return
+        if (!concerns(fromMailId)) return
         rewriteTargets(fromMailId, toMailId)
-        refreshOverlay(fromMailId)
-        refreshOverlay(toMailId)
+        refreshOverlays(listOf(fromMailId, toMailId))
     }
 
     // Überlagerung
 
-    @Query("SELECT mailId FROM overlay")
-    protected abstract suspend fun overlaidMails(): List<Long>
-
-    /** Nach einem Abgleich: Die Mails können inzwischen woanders liegen. */
+    /** Nach einem Abgleich: Ein Zielordner kann inzwischen gelöscht sein. */
     @Transaction
     open suspend fun refreshOverlays() {
-        failWithoutFolder()
-        overlaidMails().forEach { refreshOverlay(it) }
+        for (id in withoutFolder()) setState(id, OutboxState.FAILED, error = OutboxError.FOLDER_GONE)
     }
 
-    /** Den Zielordner hat inzwischen jemand gelöscht. */
+    /** Nur was noch nie unterwegs war. Sonst weiß es der Server besser. */
     @Query(
-        "UPDATE outbox SET state = 'failed', error = '${OutboxError.FOLDER_GONE}' WHERE state = 'waiting' AND id IN " +
+        "SELECT id FROM outbox WHERE state = 'waiting' AND attempts = 0 AND id IN " +
             "(SELECT outboxId FROM outbox_target WHERE toFolderId IS NOT NULL AND toFolderId NOT IN (SELECT id FROM folder))",
     )
-    protected abstract suspend fun failWithoutFolder()
+    protected abstract suspend fun withoutFolder(): List<Long>
 
     @Query("SELECT id FROM folder WHERE id IN (:ids)")
     protected abstract suspend fun existing(ids: List<Long>): List<Long>
 
-    @Query("SELECT t.* FROM outbox_target t JOIN outbox o ON o.id = t.outboxId WHERE t.mailId = :mailId AND o.state != 'failed' ORDER BY o.id")
-    protected abstract suspend fun openTargets(mailId: Long): List<OutboxTargetEntity>
+    @Query("SELECT t.* FROM outbox_target t JOIN outbox o ON o.id = t.outboxId WHERE t.mailId IN (:mailIds) AND o.state != 'failed' ORDER BY o.id")
+    protected abstract suspend fun openTargets(mailIds: List<Long>): List<OutboxTargetEntity>
 
-    @Query("SELECT folderId FROM mail_address WHERE mailId = :mailId")
-    protected abstract suspend fun foldersOf(mailId: Long): List<Long>
-
-    @Query("DELETE FROM overlay WHERE mailId = :mailId")
-    protected abstract suspend fun deleteOverlay(mailId: Long)
+    @Query("DELETE FROM overlay WHERE mailId IN (:mailIds)")
+    protected abstract suspend fun deleteOverlays(mailIds: List<Long>)
 
     @Insert
-    protected abstract suspend fun insertOverlay(overlay: OverlayEntity)
+    protected abstract suspend fun insertOverlays(overlays: List<OverlayEntity>)
 
     @Insert
     protected abstract suspend fun insertOverlayPlaces(places: List<OverlayPlaceEntity>)
 
-    /** Offene Aktionen der Reihe nach auf den Serverstand anwenden und den Unterschied ablegen. */
-    protected suspend fun refreshOverlay(mailId: Long) {
-        deleteOverlay(mailId)
-        val open = openTargets(mailId)
-        if (open.isEmpty()) return
-        val places = foldersOf(mailId).associateWithTo(HashMap()) { true }
-        for (target in open) {
-            if (target.fromFolderId != null) places[target.fromFolderId] = false
-            else if (target.toFolderId != null) places.keys.toList().forEach { places[it] = false }
-            if (target.toFolderId != null) places[target.toFolderId] = true
+    /** Offene Aktionen der Reihe nach anwenden und ablegen, was der Nutzer statt des Serverstands sieht. */
+    protected suspend fun refreshOverlays(mailIds: List<Long>) {
+        for (part in mailIds.distinct().chunked(MANY)) {
+            deleteOverlays(part)
+            val open = openTargets(part).groupBy { it.mailId }
+            if (open.isEmpty()) continue
+            val places = open.mapValues { (_, targets) -> placesAfter(targets) }
+            insertOverlays(
+                open.map { (mailId, targets) ->
+                    OverlayEntity(
+                        mailId, targets.mapNotNull { it.seen }.lastOrNull(), targets.mapNotNull { it.flagged }.lastOrNull(), targets.mapNotNull { it.returned }.lastOrNull(),
+                        moved = places.getValue(mailId).first,
+                    )
+                },
+            )
+            // Ein Ordner aus einer älteren Aktion kann inzwischen gelöscht sein.
+            val known = existing(places.values.flatMap { it.second.keys }.distinct()).toSet()
+            insertOverlayPlaces(places.flatMap { (mailId, entry) -> entry.second.filterKeys { it in known }.map { (folder, shown) -> OverlayPlaceEntity(folder, mailId, shown) } })
         }
-        insertOverlay(OverlayEntity(mailId, open.mapNotNull { it.seen }.lastOrNull(), open.mapNotNull { it.flagged }.lastOrNull()))
-        // Ein Ordner aus einer älteren Aktion kann inzwischen gelöscht sein.
-        insertOverlayPlaces(existing(places.keys.toList()).map { OverlayPlaceEntity(it, mailId, places.getValue(it)) })
+    }
+
+    /** Ob nur noch die genannten Ordner zählen, und welche es sind. */
+    private fun placesAfter(targets: List<OutboxTargetEntity>): Pair<Boolean, Map<Long, Boolean>> {
+        var moved = false
+        val places = HashMap<Long, Boolean>()
+        for (target in targets) {
+            val everywhere = target.restores || target.vanishes || (target.toFolderId != null && target.fromFolderId == null && !target.stays)
+            if (everywhere) {
+                moved = true
+                places.clear()
+                if (target.restores) MailBefore.of(target.before).folders.forEach { places[it] = true }
+            } else if (target.fromFolderId != null) {
+                places[target.fromFolderId] = false
+            }
+            if (target.toFolderId != null && !target.restores) places[target.toFolderId] = true
+        }
+        return moved to places
+    }
+
+    protected companion object {
+        /** So viele Mails auf einmal in einer Abfrage. */
+        const val MANY = 500
     }
 }
+
+data class OutboxSummary(val outboxId: Long, val count: Int, val subject: String?, val sender: String?)

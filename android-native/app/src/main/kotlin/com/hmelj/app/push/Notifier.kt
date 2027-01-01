@@ -99,6 +99,8 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
             Intent(Intent.ACTION_VIEW, Uri.parse(base).buildUpon().appendQueryParameter("view", page).build()).addCategory(Intent.CATEGORY_BROWSABLE)
         } else {
             Intent(context, MainActivity::class.java).apply {
+                // Was eine unbekannte Art mit ihrer Mail meint, weiß diese Fassung nicht.
+                if (payload.kind == NoticeKind.OTHER) return@apply
                 payload.accountId?.let { putExtra(ACCOUNT, it) }
                 putExtra(FOLDER, payload.folder)
                 putExtra(UID, payload.uid)

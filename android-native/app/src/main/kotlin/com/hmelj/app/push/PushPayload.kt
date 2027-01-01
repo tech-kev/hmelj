@@ -98,7 +98,8 @@ data class PushPayload(
 
         /** Server bis 1.18.0 nennen hier keine Art, nur diese Kennungen. */
         private fun kindOf(tag: String) = when {
-            tag.startsWith("hmelj-send-fail-") || tag.startsWith("hmelj-sched-fail-") -> "send-failed"
+            tag.startsWith("hmelj-send-fail-") -> "send-failed"
+            tag.startsWith("hmelj-sched-fail-") -> "scheduled-failed"
             tag.startsWith("hmelj-snooze-fail-") -> "return-failed"
             tag == "hmelj-catchup" -> "more"
             else -> null

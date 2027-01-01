@@ -10,6 +10,79 @@ import kotlinx.serialization.json.JsonPrimitive
  * fehlendes Feld darf einen Abgleich nie scheitern lassen.
  */
 
+/** Eine Mail in `POST /api/actions`, oder ein Eintrag von „Zurückgestellt“ oder „Wieder da“. */
+@Serializable
+data class ActionMail(
+    val folder: String? = null,
+    val uid: JsonPrimitive? = null,
+    val uidv: String? = null,
+    val messageId: String? = null,
+    val snoozeId: String? = null,
+    val returnedId: String? = null,
+)
+
+@Serializable
+data class ActionRequest(
+    val id: String,
+    val kind: String,
+    val at: Long,
+    val mails: List<ActionMail>? = null,
+    val add: List<String>? = null,
+    val remove: List<String>? = null,
+    val target: String? = null,
+    val box: String? = null,
+    val revert: Boolean? = null,
+    val wakeAt: Long? = null,
+    val of: String? = null,
+)
+
+@Serializable
+data class ActionNow(val folder: String = "", val uid: JsonPrimitive? = null, val uidv: String? = null)
+
+@Serializable
+data class ActionMailResult(val status: String = "", val now: ActionNow? = null, val reason: String? = null, val snoozeId: String? = null)
+
+@Serializable
+data class ActionAnswer(val mails: List<ActionMailResult> = emptyList(), val cancelled: Boolean = false)
+
+/** `GET /api/snoozed`. */
+@Serializable
+data class WireSnoozed(
+    val id: String,
+    val wakeAt: Long = 0,
+    val accountId: String = "",
+    /** Wo sie schläft, und woher sie kam. */
+    val folder: String = "",
+    val from: String = "",
+    val uid: JsonPrimitive? = null,
+    val subject: String? = null,
+    val fromAddr: String? = null,
+    val fromName: String? = null,
+    val lastError: String? = null,
+)
+
+@Serializable
+data class WireReturned(val ids: List<String> = emptyList(), val since: Long = 0, val top: Boolean = false)
+
+/** Eine Seite von `GET /api/messages/:folder`, nur für „Wieder da“. */
+@Serializable
+data class ListPage(val messages: List<ListRow> = emptyList())
+
+@Serializable
+data class ListRow(val uid: JsonPrimitive? = null, val folder: String? = null, val messageId: String? = null, val returned: WireReturned? = null)
+
+@Serializable
+data class JobGroup(val folder: String, val uids: List<JsonPrimitive>, val uidv: String? = null)
+
+/** `POST /api/jobs`. */
+@Serializable
+data class JobRequest(
+    val op: String, val groups: List<JobGroup>, val target: String? = null, val add: List<String>? = null, val remove: List<String>? = null, val box: String? = null,
+)
+
+@Serializable
+data class WireJob(val id: String, val accountId: String = "", val type: String = "", val status: String = "", val total: Int = 0, val done: Int = 0, val failed: Int = 0)
+
 /** `GET /api/session`, auch ohne Sitzung. */
 @Serializable
 data class SessionInfo(
@@ -180,4 +253,19 @@ data class ServerSettings(
     val senderAuthBadge: Boolean = true,
     val unsubscribeButton: Boolean = true,
     val listGroupByDay: Boolean = true,
-)
+    /** trash, flag (nur zum Löschen vormerken) oder expunge (sofort endgültig). */
+    val deleteBehavior: String = "trash",
+    val markReadOnDelete: Boolean = true,
+    /** never, immediate, delay oder manual. */
+    val autoMarkRead: String = "delay",
+    /** Sekunden, bei `delay`. */
+    val autoMarkReadDelay: Double = 2.0,
+) {
+    companion object {
+        /** Unter diesem Schlüssel liegen sie bei den Dokumenten des Servers. */
+        const val KEY = "settings"
+
+        fun of(json: String?): ServerSettings =
+            json?.let { runCatching { ServerJson.decodeFromString(serializer(), it) }.getOrNull() } ?: ServerSettings()
+    }
+}

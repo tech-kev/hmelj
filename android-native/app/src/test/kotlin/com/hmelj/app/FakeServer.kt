@@ -131,7 +131,218 @@ class FakeServer : Dispatcher() {
         floor = 0
     }
 
-    override fun dispatch(request: RecordedRequest): MockResponse {
+    // Aktionen aus dem Ausgang, wie server/appActions.js
+
+    private data class Spot(val folder: String, val uid: Int)
+
+    private class Entry2(val before: Row?, val from: Spot, var now: Spot?, var status: String, val reason: String? = null, var snoozeId: String? = null, val undo: (() -> Unit)? = null)
+
+    private class Done(val print: String, val entries: List<Entry2>, var undone: Boolean = false)
+
+    class Snoozed(val id: String, var wakeAt: Long, var folder: String, var uid: Int, val from: String, val subject: String)
+
+    private val ledger = HashMap<String, Done>()
+    private val cancelled = HashSet<String>()
+    private val nextUid = HashMap<String, Int>()
+    val snoozed = ArrayList<Snoozed>()
+
+    /** „Wieder da“: Message-ID → Kennung und Zeit. */
+    val returned = HashMap<String, Pair<String, Long>>()
+    private var counter = 0
+
+    /** So oft hat eine Aktion wirklich etwas getan, je Kennung. */
+    val executed = HashMap<String, Int>()
+
+    /** Lehnt jede neue Aktion so ab: Status und Code. */
+    var refuse: Pair<Int, String?>? = null
+
+    /** Ordner, in die der Mailserver nichts aufnimmt. */
+    val readOnly = HashSet<String>()
+
+    /** Ein Archivfilter: Betreff enthält → Ordner. */
+    var archiveFilter: Pair<String, String>? = null
+
+    fun freshUid(folder: String): Int = maxOf(nextUid[folder] ?: 0, mails.keys.filter { it.first == folder }.maxOfOrNull { it.second } ?: 0).plus(1).also { nextUid[folder] = it }
+
+    fun moveTo(folder: String, uid: Int, to: String): Int = freshUid(to).also {
+        move(folder, uid, to, it)
+        changed(folder)
+        changed(to)
+    }
+
+    private fun find(mail: JsonObject): Spot? {
+        val folder = mail["folder"]!!.jsonPrimitive.content
+        val uid = mail["uid"]!!.jsonPrimitive.content.toLong().toInt()
+        val messageId = mail["messageId"]?.jsonPrimitive?.contentOrNull
+        val uidv = mail["uidv"]?.jsonPrimitive?.contentOrNull
+        val here = mails[folder to uid]?.takeIf { (uidv == null || uidv == "${folders[folder]?.uidv}") && (messageId == null || it.messageId == messageId) }
+        if (here != null) return Spot(folder, uid)
+        if (messageId == null) return null
+        return mails.values.filter { it.messageId == messageId && it.folder != "Trash" }.singleOrNull()?.let { Spot(it.folder, it.uid) }
+    }
+
+    private fun actions(body: JsonObject): MockResponse {
+        val id = body["id"]!!.jsonPrimitive.content
+        val kind = body["kind"]!!.jsonPrimitive.content
+        val list = body["mails"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+        val print = (body - "mails" - "at").toString() + list.map { it["messageId"] ?: it["snoozeId"] ?: it["returnedId"] }
+        val known = ledger[id]
+        if (known != null) return if (known.print != print) json(ServerJson.parseToJsonElement("""{"error":"x","code":"action-conflict"}"""), 409) else answerOf(id, kind, known.entries, false)
+        refuse?.let { (status, code) -> return json(buildJsonObject { put("error", "x"); put("code", code) }, status) }
+        if (kind == "undo") {
+            val of = body["of"]!!.jsonPrimitive.content
+            val done = ledger[of]
+            if (done == null) {
+                cancelled += of
+                ledger[id] = Done(print, emptyList())
+                return answerOf(id, kind, emptyList(), true)
+            }
+            executed.merge(id, 1, Int::plus)
+            val entries = done.entries.map(::takeBack)
+            done.undone = true
+            ledger[id] = Done(print, entries)
+            return answerOf(id, kind, entries, false)
+        }
+        require(list.size in 1..100 && list.map { it - "messageId" }.distinct().size == list.size) { "Dieselbe Mail zweimal, oder zu viele: $list" }
+        val entries = if (id in cancelled) list.map { Entry2(null, Spot("", 0), null, "cancelled") } else list.map { run(kind, body, it) }
+        executed.merge(id, 1, Int::plus)
+        ledger[id] = Done(print, entries)
+        return answerOf(id, kind, entries, id in cancelled)
+    }
+
+    private fun run(kind: String, body: JsonObject, mail: JsonObject): Entry2 {
+        if (kind == "returned-done") {
+            val record = returned.entries.firstOrNull { it.value.first == mail["returnedId"]!!.jsonPrimitive.content } ?: return Entry2(null, Spot("", 0), null, "gone")
+            val (key, value) = record.key to record.value
+            returned -= key
+            return Entry2(null, Spot("", 0), null, "done", undo = { returned[key] = "r${++counter}" to value.second })
+        }
+        mail["snoozeId"]?.jsonPrimitive?.contentOrNull?.let { wanted ->
+            val record = snoozed.firstOrNull { it.id == wanted } ?: return Entry2(null, Spot("", 0), null, "gone")
+            if (kind == "resnooze") {
+                val before = record.wakeAt
+                record.wakeAt = body["wakeAt"]!!.jsonPrimitive.content.toLong()
+                return Entry2(null, Spot("", 0), Spot(record.folder, record.uid), "done", undo = { record.wakeAt = before })
+            }
+            snoozed -= record
+            val row = mails.getValue(record.folder to record.uid)
+            val at = Spot(record.from, moveTo(record.folder, record.uid, record.from))
+            return Entry2(row, Spot(record.folder, record.uid), at, "done", undo = { snoozed += record })
+        }
+        val at = find(mail) ?: return Entry2(null, Spot("", 0), null, "gone")
+        val row = mails.getValue(at.folder to at.uid)
+        fun to(target: String, after: (Int) -> Unit = {}, id: String? = null, undo: (() -> Unit)? = null): Entry2 {
+            if (target !in folders) return Entry2(row, at, at, "failed", "folder-gone")
+            if (target in readOnly) return Entry2(row, at, at, "failed", "refused")
+            if (at.folder == target) return Entry2(null, at, at, "already")
+            val was = returned.remove(row.messageId)
+            val uid = moveTo(at.folder, at.uid, target)
+            after(uid)
+            return Entry2(row, at, Spot(target, uid), "done", snoozeId = id, undo = { undo?.invoke(); if (was != null) returned[row.messageId!!] = "r${++counter}" to was.second })
+        }
+        return when (kind) {
+            "flags" -> {
+                val add = body["add"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+                val remove = body["remove"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+                val new = row.copy(
+                    seen = if ("\\Seen" in add) true else if ("\\Seen" in remove) false else row.seen,
+                    flagged = if ("\\Flagged" in add) true else if ("\\Flagged" in remove) false else row.flagged,
+                )
+                if (new == row) return Entry2(null, at, at, "already")
+                put(new)
+                changed(new.folder)
+                Entry2(row, at, at, "done")
+            }
+            "move" -> to(body["target"]!!.jsonPrimitive.content)
+            "refile" -> {
+                val revert = body["revert"]?.jsonPrimitive?.content == "true"
+                val box = body["box"]!!.jsonPrimitive.content
+                to(if (revert) "INBOX" else if (box == "junk") "Spam" else archiveFilter?.takeIf { it.first in row.subject }?.second ?: "Archive")
+            }
+            "delete" -> if (at.folder == "Trash") {
+                if (mail["folder"]!!.jsonPrimitive.content != "Trash") return Entry2(null, at, at, "already")
+                remove(at.folder, at.uid)
+                changed(at.folder)
+                Entry2(null, at, null, "done")
+            } else to("Trash", after = { uid -> put(mails.getValue("Trash" to uid).copy(seen = true)) })
+            "snooze" -> {
+                if ("Snoozed" !in folders) folder("Snoozed")
+                val id = "s${++counter}"
+                to("Snoozed", { uid -> snoozed += Snoozed(id, body["wakeAt"]!!.jsonPrimitive.content.toLong(), "Snoozed", uid, at.folder, row.subject) }, id) { snoozed.removeAll { it.id == id } }
+            }
+            else -> error(kind)
+        }
+    }
+
+    private fun takeBack(entry: Entry2): Entry2 {
+        if (entry.status != "done") return Entry2(null, entry.from, null, "gone")
+        val before = entry.before ?: return Entry2(null, entry.from, entry.now, "done").also { entry.undo?.invoke() }
+        val now = entry.now?.let { at -> mails[at.folder to at.uid]?.takeIf { it.messageId == before.messageId }?.let { at } }
+            ?: mails.values.filter { it.messageId == before.messageId }.singleOrNull()?.let { Spot(it.folder, it.uid) } ?: return Entry2(null, entry.from, null, "gone")
+        val after = entry.now
+        // Inzwischen hat jemand sie woanders hingelegt: Das gilt.
+        if (after != null && now.folder != after.folder) return Entry2(null, now, now, "failed", "moved")
+        entry.undo?.invoke()
+        val uid = if (now.folder == before.folder) now.uid else moveTo(now.folder, now.uid, before.folder)
+        if (mails.getValue(before.folder to uid).seen != before.seen || entry.from == after) put(mails.getValue(before.folder to uid).copy(seen = before.seen, flagged = before.flagged)).also { changed(before.folder) }
+        return Entry2(before, now, Spot(before.folder, uid), "done")
+    }
+
+    private fun answerOf(id: String, kind: String, entries: List<Entry2>, cancelled: Boolean) = json(buildJsonObject {
+        put("id", id); put("kind", kind)
+        if (cancelled) put("cancelled", true)
+        put("mails", JsonArray(entries.map { entry ->
+            buildJsonObject {
+                put("status", entry.status)
+                entry.reason?.let { put("reason", it) }
+                entry.snoozeId?.let { put("snoozeId", it) }
+                val now = entry.now
+                if (now == null) put("now", null as String?) else put("now", buildJsonObject { put("folder", now.folder); put("uid", now.uid); put("uidv", "${folders[now.folder]?.uidv}") })
+            }
+        }))
+    })
+
+    private fun returnedOf(folder: String) = json(buildJsonObject {
+        put("messages", JsonArray(mails.values.filter { it.folder == folder && it.messageId in returned }.map { row ->
+            val (id, since) = returned.getValue(row.messageId!!)
+            buildJsonObject { put("uid", row.uid); put("returned", buildJsonObject { put("ids", JsonArray(listOf(JsonPrimitive(id)))); put("since", since); put("top", true) }) }
+        }))
+    })
+
+    // Serveraufgaben: fertig beim zweiten Nachsehen
+
+    private class Job(val id: String, val account: String, val total: Int, val kind: String, val undo: List<Pair<Spot, String>>, var polls: Int = 0)
+
+    private val jobs = ArrayList<Job>()
+    val jobCount get() = jobs.size
+
+    private fun jobs(request: RecordedRequest, path: String, account: String?): MockResponse {
+        fun view(job: Job) = buildJsonObject {
+            put("id", job.id); put("accountId", job.account); put("type", "mail"); put("total", job.total)
+            put("status", if (job.polls > 1) "done" else "running"); put("done", if (job.polls > 1) job.total else 0); put("failed", 0)
+        }
+        if (path == "/api/jobs" && request.method == "GET") return json(buildJsonObject { put("jobs", JsonArray(jobs.map(::view))) })
+        if (path.endsWith("/undo")) {
+            val job = jobs.first { it.id == path.split('/')[3] }
+            if (job.polls < 2) return json(ServerJson.parseToJsonElement("{}"), 409)
+            job.undo.forEach { (at, home) -> moveTo(at.folder, at.uid, home) }
+            return json(view(Job("j${++counter}", job.account, job.undo.size, "undo", emptyList()).also { jobs += it }), 202)
+        }
+        if (path != "/api/jobs") return json(view(jobs.first { it.id == path.split('/')[3] }.also { if (!path.endsWith("/cancel")) it.polls++ }))
+        val body = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject
+        val spots = body.getValue("groups").jsonArray.map { it.jsonObject }.flatMap { group -> group.getValue("uids").jsonArray.map { Spot(group["folder"]!!.jsonPrimitive.content, it.jsonPrimitive.int) } }
+        val op = body["op"]!!.jsonPrimitive.content
+        val back = ArrayList<Pair<Spot, String>>()
+        for (at in spots) {
+            val row = mails.getValue(at.folder to at.uid)
+            if (op == "delete" && !row.seen) put(row.copy(seen = true))
+            if (op == "flags") put(row.copy(seen = "Seen" in body["add"].toString())).also { changed(at.folder) }
+            else (if (op == "delete") "Trash" else body["target"]!!.jsonPrimitive.content).let { to -> back += Spot(to, moveTo(at.folder, at.uid, to)) to at.folder }
+        }
+        return json(view(Job("j${++counter}", account!!, spots.size, op, back).also { jobs += it }), 202)
+    }
+
+    override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this) {
         val path = request.url.encodedPath
         requests += path + "?" + request.url.encodedQuery.orEmpty()
         val answer = answer(path, request)
@@ -139,15 +350,20 @@ class FakeServer : Dispatcher() {
     }
 
     private fun answer(path: String, request: RecordedRequest): MockResponse {
-        if (path == "/api/accounts") return json(JsonArray(accounts.map { buildJsonObject { put("id", it); put("label", it); put("email", "$it@post.example") } }))
+        if (path == "/api/accounts") return json(JsonArray(accounts.map { buildJsonObject { put("id", it); put("label", it); put("email", "$it@post.example"); put("archiveFolder", "Archive"); put("junkFolder", "Spam") } }))
         if (path == "/api/subject-rules") return json(ServerJson.parseToJsonElement(subjectRules))
+        if (path == "/api/snoozed") return json(JsonArray(snoozed.map {
+            buildJsonObject { put("id", it.id); put("wakeAt", it.wakeAt); put("accountId", accounts.first()); put("folder", it.folder); put("uid", it.uid); put("from", it.from); put("subject", it.subject); put("fromName", "Nora"); put("fromAddr", "nora@post.example") }
+        }))
+        if (path.startsWith("/api/jobs")) return jobs(request, path, request.url.queryParameter("account"))
         if (path == "/api/settings") return json(ServerJson.parseToJsonElement(settings))
         if (request.url.queryParameter("account") !in accounts) return json(ServerJson.parseToJsonElement("""{"error":"x","code":"account-gone"}"""), 404)
         val limit = (request.url.queryParameter("limit") ?: "500").toInt()
         return when (path) {
             "/api/changes" -> changes(request.url.queryParameter("since"), limit)
             "/api/changes/rows" -> rows(ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject)
-            else -> content(request)
+            "/api/actions" -> actions(ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject)
+            else -> if (request.method == "GET" && request.url.pathSegments.size == 3 && request.url.pathSegments[1] == "messages") returnedOf(request.url.pathSegments[2]) else content(request)
         }
     }
 
@@ -210,8 +426,8 @@ class FakeServer : Dispatcher() {
         put("folders", JsonArray(shown.map { path ->
             val folder = folders.getValue(path)
             buildJsonObject {
-                put("path", path); put("name", path); put("order", folder.order); put("rows", folder.rows); put("uidv", "${folder.uidv}")
-                put("specialUse", folder.specialUse); put("unseen", mails.values.count { it.folder == path && !it.seen })
+                put("path", path); put("name", path); put("parent", path.substringBeforeLast('/', "").ifEmpty { null }); put("order", folder.order); put("rows", folder.rows); put("uidv", "${folder.uidv}")
+                put("specialUse", folder.specialUse); put("system", path == "Snoozed"); put("total", mails.values.count { it.folder == path }); put("unseen", mails.values.count { it.folder == path && !it.seen })
             }
         }))
         put("foldersGone", JsonArray(gone.map(::JsonPrimitive)))

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
+import com.hmelj.app.data.db.OutboxCount
 import com.hmelj.app.ui.components.PageHeader
 import kotlinx.coroutines.launch
 
@@ -43,7 +44,8 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(app: HmeljApplication, onBack: () -> Unit, onOffline: () -> Unit, onNotifications: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val session by app.sessions.session.collectAsStateWithLifecycle()
-    val waiting by app.database.outbox().observeCount().collectAsStateWithLifecycle(0)
+    val open by app.database.outbox().observeWaiting().collectAsStateWithLifecycle(OutboxCount(0, null))
+    val waiting = open.count
     var asking by rememberSaveable { mutableStateOf(false) }
     var leaving by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {

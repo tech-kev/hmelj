@@ -147,7 +147,6 @@ object FolderRole {
         // Mails einer Unterhaltung.
         Index("threadKey", "date"),
         Index("returnedAt"),
-        Index("snoozedUntil"),
         Index("orphanedAt"),
     ],
 )
@@ -179,9 +178,10 @@ data class MailEntity(
     @ColumnInfo(defaultValue = "0") val bodyAttempts: Int = 0,
     /** Bei [BodyState.FAILED]: ab wann es wieder versucht wird. */
     @ColumnInfo(defaultValue = "0") val bodyRetryAt: Long = 0,
-    val snoozedUntil: Long? = null,
     /** Zurück aus dem Zurückstellen und noch nicht abgehakt („Wieder da“). */
     val returnedAt: Long? = null,
+    /** Kennungen des Servers dazu, durch Komma getrennt. Bei einer Unterhaltung können es mehrere sein. */
+    val returnedIds: String? = null,
     /** Seit wann die Mail in keinem Ordner mehr liegt. Sie bleibt eine Weile, weil sie
      *  meist nur verschoben wurde und in einem anderen Ordner wieder auftaucht. */
     val orphanedAt: Long? = null,
@@ -293,9 +293,12 @@ data class OutboxEntity(
     /** Einmalige Kennung, an der der Server eine Wiederholung erkennt. */
     val operationId: String,
     val accountId: String,
+    /** Siehe ActionKind. */
     val kind: String,
-    /** Angaben zur Aktion als JSON, zum Beispiel der Zielordner. */
+    /** Angaben zur Aktion als JSON (ActionPayload), zum Beispiel der Zielordner. */
     val payload: String,
+    /** Was der Nutzer in einem Zug getan hat, trägt dieselbe Kennung: Viele Mails gehen in Paketen. */
+    @ColumnInfo(defaultValue = "") val batch: String = "",
     val state: String = OutboxState.WAITING,
     val attempts: Int = 0,
     val error: String? = null,
@@ -319,6 +322,20 @@ object OutboxState {
 object OutboxError {
     /** Der Zielordner ist weg. */
     const val FOLDER_GONE = "folder-gone"
+
+    /** Der Mailserver hat abgelehnt. */
+    const val REFUSED = "refused"
+
+    /** Inzwischen woanders, und dort wollte sie niemand endgültig löschen. */
+    const val MOVED = "moved"
+    const val DELETED_FOR_GOOD = "deleted-for-good"
+    const val ACCOUNT_GONE = "account-gone"
+
+    /** Kein Archiv- oder Spamordner festgelegt. */
+    const val NO_FOLDER = "no-folder"
+
+    /** Lag länger als 30 Tage im Ausgang. */
+    const val EXPIRED = "action-expired"
 }
 
 @Entity(
@@ -333,14 +350,29 @@ object OutboxError {
 data class OutboxTargetEntity(
     val outboxId: Long,
     val mailId: Long,
+    /** Stelle in der Anfrage. Sie muss bei jeder Wiederholung dieselbe sein. */
+    @ColumnInfo(defaultValue = "0") val position: Int = 0,
     /** Neuer Zustand, null wenn die Aktion daran nichts ändert. */
     val seen: Boolean? = null,
     val flagged: Boolean? = null,
+    /** „Wieder da“: 0 heißt abgehakt, sonst seit wann. Null: unverändert. */
+    val returned: Long? = null,
     /** Aus diesem Ordner heraus. Null bei gesetztem [toFolderId]: aus allen. */
     val fromFolderId: Long? = null,
     /** In diesen Ordner. Null bei gesetztem [fromFolderId]: Bei Gmail fällt nur das Label weg. */
     val toFolderId: Long? = null,
-    /** Ordner und Markierungen davor als JSON, um eine schon erledigte Aktion zurückzunehmen. */
+    /** Kommt zu [toFolderId] dazu und bleibt sonst, wo sie ist: bei Gmail aus „Alle Nachrichten“. */
+    @ColumnInfo(defaultValue = "0") val stays: Boolean = false,
+    /** Danach in keinem Ordner mehr. */
+    @ColumnInfo(defaultValue = "0") val vanishes: Boolean = false,
+    /** Eine Rücknahme: Die Mail liegt wieder genau dort, wo [before] es sagt. */
+    @ColumnInfo(defaultValue = "0") val restores: Boolean = false,
+    /** Adresse, unter der die Aktion die Mail nennt. Zieht die Mail um, findet sie der Server über [messageId]. */
+    @ColumnInfo(defaultValue = "") val path: String = "",
+    val uid: String? = null,
+    val uidValidity: String? = null,
+    val messageId: String? = null,
+    /** Ordner und Markierungen davor als JSON (MailBefore), um eine schon erledigte Aktion zurückzunehmen. */
     val before: String = "{}",
 )
 
@@ -353,7 +385,15 @@ data class OutboxTargetEntity(
     tableName = "overlay",
     foreignKeys = [ForeignKey(MailEntity::class, ["id"], ["mailId"], onDelete = ForeignKey.CASCADE)],
 )
-data class OverlayEntity(@PrimaryKey val mailId: Long, val seen: Boolean?, val flagged: Boolean?)
+data class OverlayEntity(
+    @PrimaryKey val mailId: Long,
+    val seen: Boolean?,
+    val flagged: Boolean?,
+    /** Wie [OutboxTargetEntity.returned]. */
+    val returned: Long? = null,
+    /** Sie liegt nur noch dort, wo [OverlayPlaceEntity] es sagt. Ihre Adressen am Server zählen nicht. */
+    @ColumnInfo(defaultValue = "0") val moved: Boolean = false,
+)
 
 /** Ordner, in denen eine Mail wegen offener Aktionen erscheint oder fehlt. */
 @Entity(
@@ -366,6 +406,28 @@ data class OverlayEntity(@PrimaryKey val mailId: Long, val seen: Boolean?, val f
     indices = [Index("mailId")],
 )
 data class OverlayPlaceEntity(val folderId: Long, val mailId: Long, val shown: Boolean)
+
+/** Eine zurückgestellte Mail, wie der Server sie führt. Neu geschrieben bei jedem Abgleich. */
+@Entity(
+    tableName = "snoozed",
+    foreignKeys = [ForeignKey(AccountEntity::class, ["id"], ["accountId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("accountId"), Index("wakeAt")],
+)
+data class SnoozedEntity(
+    /** Kennung des Servers. */
+    @PrimaryKey val id: String,
+    val accountId: String,
+    val wakeAt: Long,
+    /** Wo sie schläft, und wohin sie zurückkommt. */
+    val path: String,
+    val uid: String?,
+    val homePath: String,
+    val subject: String,
+    val fromName: String,
+    val fromAddress: String,
+    /** Zurückholen ist zuletzt gescheitert. */
+    val error: String? = null,
+)
 
 /** Eine Mail, die gerade geschrieben wird oder auf das Senden wartet. */
 @Entity(

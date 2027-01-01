@@ -45,7 +45,10 @@ object MailListQuery {
     /** Aus diesen Ordnern kommt eine Unterhaltung zusammen, wie am Server. */
     private const val CONVERSATION = "((f.role IS NULL OR f.role NOT IN ('trash', 'junk', 'drafts')) AND f.hidden = 0 AND f.system = 0)"
     private const val OVERLAY = "LEFT JOIN overlay o ON o.mailId = m.id"
-    private const val RETURNED = "(SELECT id FROM mail WHERE returnedAt IS NOT NULL)"
+
+    /** „Wieder da“, mit offenen Aktionen: 0 heißt abgehakt. */
+    private const val RETURNED = "(SELECT id FROM mail WHERE returnedAt IS NOT NULL AND id NOT IN (SELECT mailId FROM overlay WHERE returned IS NOT NULL) " +
+        "UNION ALL SELECT mailId FROM overlay WHERE returned > 0)"
 
     fun older(spec: MailListSpec, from: ListKey?, limit: Int): SqlQuery = build(spec, from, limit, newer = false)
 
@@ -108,7 +111,7 @@ object MailListQuery {
         val sql = StringBuilder(
             "SELECT m.date, m.id AS mailId, f.id AS folderId, m.threadKey FROM folder f JOIN overlay o CROSS JOIN mail m ON m.id = o.mailId " +
                 "WHERE f.id = ? AND COALESCE((SELECT p.shown FROM overlay_place p WHERE p.folderId = f.id AND p.mailId = m.id), " +
-                "EXISTS (SELECT 1 FROM mail_address a WHERE a.folderId = f.id AND a.mailId = m.id))",
+                "o.moved = 0 AND EXISTS (SELECT 1 FROM mail_address a WHERE a.folderId = f.id AND a.mailId = m.id))",
         )
         args += folder.folderId
         if (ListFilter.UNREAD in spec.filters) sql.append(" AND COALESCE(o.seen, m.seen) = 0")
@@ -118,7 +121,7 @@ object MailListQuery {
             sql.append(
                 " AND NOT EXISTS (SELECT 1 FROM folder x WHERE x.id IN (${spec.archive.joinToString()}) AND COALESCE(" +
                     "(SELECT p.shown FROM overlay_place p WHERE p.folderId = x.id AND p.mailId = m.id), " +
-                    "EXISTS (SELECT 1 FROM mail_address a WHERE a.folderId = x.id AND a.mailId = m.id)))",
+                    "o.moved = 0 AND EXISTS (SELECT 1 FROM mail_address a WHERE a.folderId = x.id AND a.mailId = m.id)))",
             )
         }
         sql.append(rest(spec, "m.date", "m.id", "f.id", "m.threadKey", from, newer, order, args, limit))
@@ -135,13 +138,15 @@ object MailListQuery {
             args += from.date
             args += from.mailId
         }
-        // „Wieder da“ steht abgesetzt über der Liste, nicht noch einmal darin.
-        sql.append(" AND $id NOT IN $RETURNED")
+        // „Wieder da“ steht abgesetzt über der Liste, nicht noch einmal darin. Eine Unterhaltung steht dort als Ganzes.
+        sql.append(
+            if (spec.threaded) " AND $threadKey NOT IN (SELECT r.threadKey FROM mail r WHERE r.id IN $RETURNED AND ${visible("r.id", shown(spec))})" else " AND $id NOT IN $RETURNED",
+        )
         // Eine neuere derselben Unterhaltung in den gezeigten Ordnern steht für alle.
         if (spec.threaded) {
             sql.append(
                 " AND NOT EXISTS (SELECT 1 FROM mail n LEFT JOIN overlay no ON no.mailId = n.id WHERE n.threadKey = $threadKey AND (n.date, n.id) > ($date, $id) " +
-                    "AND n.id NOT IN $RETURNED AND ${visible("n.id", shown(spec))}${passes(spec)})",
+                    "AND ${visible("n.id", shown(spec))}${passes(spec)})",
             )
         }
         sql.append(" ORDER BY $date $order, $id $order LIMIT ?")
@@ -164,7 +169,7 @@ object MailListQuery {
     /** Liegt die Mail für den Nutzer in einem Ordner f, auf den [where] zutrifft? Offene Aktionen zählen mit. */
     private fun visible(mail: String, where: String) =
         "(EXISTS (SELECT 1 FROM mail_address va CROSS JOIN folder f ON f.id = va.folderId WHERE va.mailId = $mail AND $where AND NOT EXISTS " +
-            "(SELECT 1 FROM overlay_place vp WHERE vp.folderId = va.folderId AND vp.mailId = va.mailId AND vp.shown = 0)) OR EXISTS " +
+            "(SELECT 1 FROM overlay vo LEFT JOIN overlay_place vp ON vp.folderId = va.folderId AND vp.mailId = vo.mailId WHERE vo.mailId = va.mailId AND COALESCE(vp.shown, vo.moved = 0) = 0)) OR EXISTS " +
             "(SELECT 1 FROM overlay_place vp CROSS JOIN folder f ON f.id = vp.folderId WHERE vp.mailId = $mail AND vp.shown = 1 AND $where))"
 
     /** Die Filter der Liste für die Mail n. */
@@ -190,12 +195,21 @@ object MailListQuery {
 
     /** Zurückgekehrte Mails der gezeigten Ordner. */
     fun returned(spec: MailListSpec): SqlQuery = SqlQuery(
-        "SELECT $COLUMNS, 1 AS threadCount, m.returnedAt FROM mail m $OVERLAY WHERE m.returnedAt IS NOT NULL AND EXISTS " +
-            "(SELECT 1 FROM mail_address a WHERE a.mailId = m.id AND a.folderId IN (${spec.folders.joinToString { "?" }}) AND NOT EXISTS " +
-            "(SELECT 1 FROM overlay_place p WHERE p.folderId = a.folderId AND p.mailId = m.id AND p.shown = 0)) " +
-            "ORDER BY m.returnedAt DESC, m.id DESC",
-        spec.folders.map { it.folderId },
+        "SELECT ${if (spec.threaded) threadColumns(spec) else "$COLUMNS, 1"}, COALESCE(NULLIF(o.returned, 0), m.returnedAt) AS since FROM mail m $OVERLAY " +
+            "WHERE m.id IN $RETURNED AND ${visible("m.id", shown(spec))} ORDER BY since DESC, m.id DESC",
+        emptyList(),
     )
+
+    /** Die Zeilen der Liste ohne ihren Inhalt, für „Alle auswählen“. */
+    fun rowIds(spec: MailListSpec): SqlQuery = older(spec, null, Int.MAX_VALUE).let { SqlQuery("SELECT id FROM (${it.sql})", it.args) }
+
+    /** Alle Mails, für die diese Zeilen stehen: die der Unterhaltung, soweit sie in den gezeigten Ordnern liegen. */
+    fun behind(rows: List<Long>, folders: Collection<Long>): SqlQuery {
+        val shown = visible("m.id", "f.id IN (${folders.joinToString()})")
+        return SqlQuery(
+            "SELECT m.id FROM mail m WHERE m.threadKey IN (SELECT threadKey FROM mail WHERE id IN (${rows.joinToString()})) AND $shown ORDER BY m.date DESC, m.id DESC", emptyList(),
+        )
+    }
 
     /**
      * Suche im Bestand, neueste zuerst. Geht die Mails nach Datum durch und prüft sie gegen

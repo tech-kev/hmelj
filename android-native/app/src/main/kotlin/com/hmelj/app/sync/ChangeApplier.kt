@@ -2,6 +2,9 @@ package com.hmelj.app.sync
 
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
+import com.hmelj.app.data.actions.ActionKind
+import com.hmelj.app.data.actions.ActionPayload
+import com.hmelj.app.data.actions.MailBefore
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.AccountSyncEntity
@@ -14,7 +17,12 @@ import com.hmelj.app.data.db.KnownMail
 import com.hmelj.app.data.db.MailAddressEntity
 import com.hmelj.app.data.db.MailEntity
 import com.hmelj.app.data.db.MailFlags
+import com.hmelj.app.data.db.OutboxEntity
+import com.hmelj.app.data.db.OutboxError
+import com.hmelj.app.data.db.OutboxState
+import com.hmelj.app.data.db.OutboxTargetEntity
 import com.hmelj.app.data.db.SearchIndex
+import com.hmelj.app.data.db.SnoozedEntity
 import com.hmelj.app.data.db.threadKeyOf
 import com.hmelj.app.data.net.ServerJson
 import kotlinx.serialization.builtins.ListSerializer
@@ -67,6 +75,19 @@ data class ChangeBatch(
     /** Falsch, wenn der Server seine Ordner selbst noch nicht kennt. Dann verschwindet keiner. */
     val ready: Boolean = true,
 )
+
+/** Wo eine Mail nach einer Aktion liegt. Ihre Nummer kennt der Server selten einmal nicht. */
+data class MailAt(val folder: String, val uid: String?, val uidv: String?)
+
+/** Was aus einer Mail einer Aktion wurde. [position] wie in der Anfrage. */
+data class ActionResult(val position: Int, val status: String, val now: MailAt?, val reason: String? = null, val snoozeId: String? = null) {
+    companion object {
+        const val DONE = "done"
+        const val GONE = "gone"
+        const val FAILED = "failed"
+        const val CANCELLED = "cancelled"
+    }
+}
 
 /**
  * Trägt ein, was der Server meldet, und erkennt dabei Mails wieder, die nur ihre Adresse
@@ -259,7 +280,7 @@ class ChangeApplier(private val db: HmeljDatabase) {
                 bodyAttempts = old.bodyAttempts,
                 bodyRetryAt = old.bodyRetryAt,
                 messageId = new.messageId ?: old.messageId,
-                snoozedUntil = old.snoozedUntil,
+                returnedIds = old.returnedIds,
                 returnedAt = old.returnedAt,
                 preview = remote.preview.ifEmpty { old.preview },
                 attachmentCount = maxOf(remote.attachmentCount, old.attachmentCount),
@@ -349,15 +370,160 @@ class ChangeApplier(private val db: HmeljDatabase) {
         // Der Server kann den neuen Ort vor dem alten gemeldet haben. Dann gibt es die Mail
         // schon ein zweites Mal, nur ohne Text: Die alte übernimmt deren Platz.
         val messageId = old.messageId ?: return
-        if (old.bodyState != BodyState.STORED || account.kind == AccountKind.GMAIL) return
-        val twin = mails.byMessageId(account.id, messageId)
-            .firstOrNull { it.id != old.id && it.orphanedAt == null && it.bodyState != BodyState.STORED && it.size == old.size } ?: return
+        if (account.kind == AccountKind.GMAIL) return
+        val waiting = db.outbox().concerns(old.id)
+        if (old.bodyState != BodyState.STORED && !waiting) return
+        val twins = mails.byMessageId(account.id, messageId).filter { it.id != old.id && it.orphanedAt == null && it.size == old.size }
+        val twin = twins.firstOrNull { it.bodyState != BodyState.STORED }
+        if (twin == null) {
+            // Der Text ist schon bei der neuen. Nur die offenen Aktionen müssen mit.
+            val other = twins.firstOrNull() ?: return
+            if (!waiting) return
+            db.outbox().moveTargets(old.id, other.id)
+            if (old.returnedAt != null) mails.setReturned(other.id, old.returnedAt, old.returnedIds)
+            delete(old.id)
+            return
+        }
         val twinMail = requireNotNull(mails.byId(twin.id))
         val places = mails.addressesOf(twin.id)
         db.outbox().moveTargets(twin.id, old.id)
         delete(twin.id)
-        mails.update(twinMail.copy(id = old.id, bodyState = old.bodyState, preview = twinMail.preview.ifEmpty { old.preview }, orphanedAt = null))
+        mails.update(
+            twinMail.copy(
+                id = old.id, bodyState = old.bodyState, preview = twinMail.preview.ifEmpty { old.preview }, orphanedAt = null,
+                returnedAt = twinMail.returnedAt ?: old.returnedAt, returnedIds = twinMail.returnedIds ?: old.returnedIds,
+            ),
+        )
         for (place in places) mails.upsertAddress(place.copy(mailId = old.id))
+    }
+
+    // Ergebnis einer eigenen Aktion
+
+    /**
+     * Trägt ein, was der Server mit den Mails einer Aktion gemacht hat, und nimmt sie aus dem
+     * Ausgang, alles in einem Zug: Die Liste zeigt vorher und nachher dasselbe. Was scheiterte,
+     * bleibt mit seinem Grund im Ausgang stehen.
+     */
+    suspend fun settle(action: OutboxEntity, results: List<ActionResult>, now: Long) = transaction {
+        val outbox = db.outbox()
+        if (outbox.byId(action.id)?.state != OutboxState.RUNNING) return@transaction
+        val account = db.accounts().byId(action.accountId) ?: return@transaction
+        val folders = db.folders().ofAccount(account.id).associateByTo(HashMap()) { it.path }
+        val payload = ActionPayload.of(action.payload)
+        val targets = outbox.targets(action.id)
+        val done = ArrayList<Long>()
+        var error: String? = null
+        val counts = HashMap<Long, IntArray>()
+        for (result in results) {
+            val target = targets.firstOrNull { it.position == result.position }
+            if (result.status == ActionResult.FAILED) {
+                error = error ?: result.reason ?: OutboxError.REFUSED
+                continue
+            }
+            val mail = target?.let { db.mails().byId(it.mailId) } ?: continue
+            done += mail.id
+            val places = db.mails().addressesOf(mail.id)
+            if (result.status != ActionResult.CANCELLED) settle(account, action, payload, target, mail, places, result, folders, now)
+            count(counts, places, mail.seen, -1)
+            count(counts, db.mails().addressesOf(mail.id), db.mails().byId(mail.id)?.seen ?: true, 1)
+        }
+        if (targets.isEmpty() || action.kind in ActionKind.ON_RECORDS) settleRecords(payload, action.kind, results)
+        for ((folder, change) in counts) if (change[0] != 0 || change[1] != 0) db.folders().adjustCounts(folder, change[0], change[1])
+        if (error == null) outbox.remove(action.id) else outbox.fail(action.id, done, error)
+    }
+
+    /** Zurückgestelltes: die Liste sofort nachziehen, der Abgleich bestätigt sie gleich. */
+    private suspend fun settleRecords(payload: ActionPayload, kind: String, results: List<ActionResult>) {
+        for (result in results.filter { it.status != ActionResult.FAILED }) {
+            val record = db.snoozed().byId(payload.records.getOrNull(result.position) ?: continue) ?: continue
+            when {
+                kind == ActionKind.WAKE || result.status == ActionResult.GONE -> db.snoozed().delete(listOf(record.id))
+                kind == ActionKind.RESNOOZE -> db.snoozed().upsert(listOf(record.copy(wakeAt = payload.wakeAt ?: record.wakeAt)))
+                payload.ofKind == ActionKind.RESNOOZE -> db.snoozed().upsert(listOf(record.copy(wakeAt = payload.wakeBefore ?: record.wakeAt)))
+            }
+        }
+    }
+
+    private fun count(counts: HashMap<Long, IntArray>, places: List<MailAddressEntity>, seen: Boolean, by: Int) = places.forEach {
+        val change = counts.getOrPut(it.folderId) { IntArray(2) }
+        if (!seen) change[0] += by
+        change[1] += by
+    }
+
+    private suspend fun settle(
+        account: AccountEntity, action: OutboxEntity, payload: ActionPayload, target: OutboxTargetEntity, mail: MailEntity, places: List<MailAddressEntity>,
+        result: ActionResult, folders: MutableMap<String, FolderEntity>, now: Long,
+    ) {
+        val mails = db.mails()
+        val at = result.now?.takeIf { it.folder.isNotEmpty() }
+        val sent = places.firstOrNull { place -> place.uid == target.uid && folders[target.path]?.id == place.folderId }
+        if (result.status == ActionResult.GONE) {
+            // Nicht mehr, wo sie war. Wo sie jetzt ist, sagt der Server hier oder gleich beim Abgleich.
+            if (at != null) relocate(account, mail, places, at, folders, keep = emptySet(), now) else if (sent != null) release(account, sent, now)
+            return
+        }
+        val settled = mail.copy(
+            seen = target.seen ?: mail.seen, flagged = target.flagged ?: mail.flagged,
+            returnedAt = if (target.returned == null) mail.returnedAt else target.returned.takeIf { it != 0L },
+            // Nach einer Rücknahme hat der Eintrag eine neue Kennung, sie kommt mit dem Abgleich.
+            returnedIds = if (target.returned == null) mail.returnedIds else null,
+        )
+        if (settled != mail) mails.update(settled)
+        val gmail = account.kind == AccountKind.GMAIL
+        when {
+            (target.vanishes && at == null) || (action.kind == ActionKind.DELETE && (at == null || at.folder == target.path)) -> for (place in places) release(account, place, now)
+            target.toFolderId == null && target.fromFolderId == null && !target.restores && !target.vanishes -> {
+                // Nur Markierungen. An den übrigen Adressen (Gmail) bleiben sie, wie der Server sie zuletzt
+                // gemeldet hat: So gilt eine alte Zeile von dort nicht als Neuigkeit.
+                val here = places.firstOrNull { it.uid != null && it.uid == at?.uid && folders[at.folder]?.id == it.folderId } ?: sent
+                if (here != null) mails.upsertAddress(here.copy(flags = settled.flags()))
+            }
+            gmail && target.restores -> {
+                val before = MailBefore.of(target.before).folders.toSet()
+                if (at != null) relocate(account, settled, places, at, folders, before, now)
+                for (folder in folders.values.filter { it.id in before }) {
+                    if (mails.addressesOf(mail.id).none { it.folderId == folder.id }) mails.upsertAddress(labelAt(folder.id, settled))
+                }
+            }
+            gmail && (target.stays || target.fromFolderId != null) -> {
+                val left = target.fromFolderId
+                if (at != null) relocate(account, settled, places, at, folders, places.mapTo(HashSet()) { it.folderId } - setOfNotNull(left), now)
+                else if (target.toFolderId != null) mails.upsertAddress(labelAt(target.toFolderId, settled))
+                if (at == null && left != null) places.firstOrNull { it.folderId == left }?.let { release(account, it, now) }
+            }
+            // Ohne neue Adresse findet der Abgleich sie wieder.
+            at == null -> for (place in places) release(account, place, now)
+            else -> relocate(account, settled, places, at, folders, keep = emptySet(), now)
+        }
+        // Spätere Aktionen an dieser Mail nennen gleich die neue Adresse. Findet der Server sie dort nicht, sucht er selbst.
+        if (at?.uid != null && folders[at.folder]?.rows != FolderRows.NONE) db.outbox().updateAddress(mail.id, action.id, at.folder, at.uid, at.uidv)
+        if (action.kind == ActionKind.SNOOZE && result.snoozeId != null && at != null && payload.wakeAt != null) {
+            db.snoozed().upsert(
+                listOf(SnoozedEntity(result.snoozeId, account.id, payload.wakeAt, at.folder, at.uid, target.path, mail.subject, mail.fromName, mail.fromAddress)),
+            )
+        }
+    }
+
+    private fun labelAt(folderId: Long, mail: MailEntity) = MailAddressEntity(folderId, mail.id, uid = null, confirmed = true, mail.flags(), mail.date, mail.threadKey)
+
+    /** Die Mail liegt jetzt unter [at]. Alle anderen Adressen außer denen in [keep] gelten nicht mehr. */
+    private suspend fun relocate(
+        account: AccountEntity, mail: MailEntity, places: List<MailAddressEntity>, at: MailAt, folders: MutableMap<String, FolderEntity>, keep: Set<Long>, now: Long,
+    ) {
+        val mails = db.mails()
+        val folder = folders[at.folder] ?: unknownFolder(account, at.folder, fetch = true).also { folders[it.path] = it }
+        val uid = at.uid?.takeIf { folder.rows != FolderRows.NONE }
+        // Der Abgleich war schneller und führt sie dort als eigene Mail. [release] legt beide zusammen.
+        val taken = uid != null && mails.addressByUid(folder.id, uid).let { it != null && it.mailId != mail.id }
+        if (!taken) {
+            val old = places.firstOrNull { it.folderId == folder.id }
+            // Ohne neue Nummer gilt die bekannte weiter.
+            val address = labelAt(folder.id, mail).copy(uid = uid ?: old?.uid)
+            if (address != old) mails.upsertAddress(address)
+            if (mail.orphanedAt != null) mails.setOrphaned(mail.id, null)
+        }
+        for (place in places) if (place.folderId != folder.id && place.folderId !in keep) release(account, place, now)
+        if (taken) places.firstOrNull { it.folderId == folder.id && it.uid != uid }?.let { release(account, it, now) }
     }
 
     private suspend fun delete(mailId: Long) {

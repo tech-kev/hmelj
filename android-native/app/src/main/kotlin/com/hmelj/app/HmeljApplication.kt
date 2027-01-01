@@ -13,6 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.sqlite.SQLiteException
 import androidx.work.WorkManager
+import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.OfflineScope
 import com.hmelj.app.data.mail.MailRepository
@@ -32,12 +33,16 @@ import com.hmelj.app.login.SignInResult
 import com.hmelj.app.login.SsoLogin
 import com.hmelj.app.push.Notifier
 import com.hmelj.app.push.Push
+import com.hmelj.app.sync.AccountGate
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ContentLoader
 import com.hmelj.app.sync.Downloads
 import com.hmelj.app.sync.LiveConnection
 import com.hmelj.app.sync.LiveReason
 import com.hmelj.app.sync.MailSync
+import com.hmelj.app.sync.Outbox
+import com.hmelj.app.sync.OutboxSender
+import com.hmelj.app.sync.OutboxWorker
 import com.hmelj.app.sync.SyncWorker
 import com.hmelj.app.ui.mail.RemoteImages
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -68,10 +73,14 @@ class HmeljApplication : Application() {
     val sharedFiles by lazy { SharedFiles(this) }
     val remoteImages by lazy { RemoteImages(cacheDir) }
     val link by lazy { ServerLink(sessions) }
-    val sync by lazy { MailSync(database, link::client, onSynced = { if (sessions.session.value != null) push.notifier.removeDone() }) }
+    private val gate = AccountGate()
+    val sync by lazy { MailSync(database, link::client, gate, onSynced = { if (sessions.session.value != null) push.notifier.removeDone() }) }
     val content by lazy {
         ContentLoader(database, mails, files, link::client, unmetered = ::isUnmetered, wantsAll = { prefs.download.value == DownloadChoice.ON })
     }
+    val sender by lazy { OutboxSender(database, link::client, gate, sync::syncAccount, sync::loadRemindersHeld) }
+    val outbox by lazy { Outbox(database, sender, scope, push.awake, { sync.syncAccount(it) }) { OutboxWorker.schedule(this) } }
+    val actions by lazy { MailActions(database, jobOf = { sender.jobs[it] }) { outbox.queued() } }
     val offline by lazy { OfflineStatusReader(database, files) }
     val downloads by lazy { Downloads(this, prefs) }
     val live by lazy {
@@ -98,6 +107,9 @@ class HmeljApplication : Application() {
         // Ein Abmelden, das nicht fertig wurde, geht jeder anderen Arbeit vor.
         LocalData.finishDeletion(this)
         scope.launch { live.run() }
+        scope.launch { outbox.run() }
+        // Der Server ist wieder da: Was wartet, geht gleich hinaus.
+        scope.launch { live.connected.collect { if (it) retryOutbox() } }
         val process = ProcessLifecycleOwner.get()
         process.lifecycleScope.launch(Dispatchers.Default) {
             process.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -112,6 +124,12 @@ class HmeljApplication : Application() {
                 }
             }
         }
+    }
+
+    /** „Jetzt versuchen“, ohne eine Wartezeit abzuwarten. */
+    suspend fun retryOutbox() {
+        database.outbox().retryNow()
+        outbox.kick()
     }
 
     /** „Weiter laden“: Auch was sich zuletzt nicht laden ließ, kommt sofort noch einmal dran. */
@@ -154,6 +172,8 @@ class HmeljApplication : Application() {
         ssoResult.value = SsoState.Idle
         SyncWorker.schedule(this)
         push.update()
+        // Was mit der alten Sitzung liegen blieb.
+        outbox.queued()
     }
 
     /** Die Rückkehr aus dem Browser. */

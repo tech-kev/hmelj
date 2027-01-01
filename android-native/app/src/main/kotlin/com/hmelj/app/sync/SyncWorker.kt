@@ -21,6 +21,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val app = applicationContext as HmeljApplication
         if (app.sessions.session.value?.expired != false) return Result.success()
+        withDatabaseErrors({ }) { app.sender.drain() }
         val outcome = app.sync.syncAll()
         if (outcome != SyncOutcome.OFFLINE && outcome != SyncOutcome.SIGNED_OUT) app.content.loadRecent()
         withDatabaseErrors({ }) {

@@ -46,6 +46,7 @@ class AccountSync(
     /** Null, wenn keine Sitzung gilt. */
     private val client: () -> ServerClient?,
     private val applier: ChangeApplier = ChangeApplier(db),
+    private val gate: AccountGate = AccountGate(),
     private val pageSize: Int = 500,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
@@ -83,7 +84,7 @@ class AccountSync(
         return SyncOutcome.FAILED
     }
 
-    private suspend fun begin(accountId: String) {
+    private suspend fun begin(accountId: String) = gate.hold(accountId) {
         val start = changes(accountId, null)
         if (start?.ready != true) throw Stop(SyncOutcome.NOT_READY)
         val folders = start.folders.map { it.toEntity(accountId) }
@@ -93,20 +94,24 @@ class AccountSync(
 
     /** Alle Zeilen der Ordner, die noch fehlen. */
     private suspend fun finishFull(accountId: String) {
-        while (true) {
-            val state = db.accounts().sync(accountId) ?: return
-            val left = decodePaths(state.fullFolders ?: return)
-            val page = rows(accountId, left, state.fullAfter)
-            applier.applyFullPage(accountId, page.rows.map { it.toMail() }, left - page.done.toSet(), page.after, now())
-        }
+        do {
+            val more = gate.hold(accountId) {
+                val state = db.accounts().sync(accountId)
+                val left = decodePaths(state?.fullFolders ?: return@hold false)
+                val page = rows(accountId, left, state.fullAfter)
+                applier.applyFullPage(accountId, page.rows.map { it.toMail() }, left - page.done.toSet(), page.after, now())
+                true
+            }
+        } while (more)
     }
 
     /** Holt Änderungen, bis keine mehr da sind. Falsch: Der Stand gilt nicht mehr. */
     private suspend fun pull(accountId: String): Boolean {
         while (true) {
-            val cursor = db.accounts().sync(accountId)?.cursor ?: return false
-            val page = changes(accountId, cursor) ?: return false
-            applier.apply(accountId, page.toBatch(accountId), now())
+            val page = gate.hold(accountId) {
+                val cursor = db.accounts().sync(accountId)?.cursor ?: return@hold null
+                changes(accountId, cursor)?.also { applier.apply(accountId, it.toBatch(accountId), now()) }
+            } ?: return false
             if (page.more) continue
             fetchMarked(accountId)
             if (page.ready != false) applier.removeUnconfirmed(accountId, page.pending, now())
@@ -119,8 +124,8 @@ class AccountSync(
         var left = db.folders().ofAccount(accountId).filter { it.fetchRows }.map { it.path }
         var after: String? = null
         while (left.isNotEmpty()) {
-            val page = rows(accountId, left, after)
-            applier.applyFetched(accountId, page.rows.map { it.toMail() }, page.done, now())
+            val (folders, from) = left to after
+            val page = gate.hold(accountId) { rows(accountId, folders, from).also { page -> applier.applyFetched(accountId, page.rows.map { it.toMail() }, page.done, now()) } }
             left = left - page.done.toSet()
             after = page.after
         }

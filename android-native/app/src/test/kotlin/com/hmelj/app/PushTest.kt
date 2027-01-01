@@ -196,7 +196,7 @@ class PushTest {
         val failed = """{"title":"Geplante Nachricht fehlgeschlagen","body":"x","tag":"hmelj-sched-fail-1","catchUp":true,"data":{}}"""
         // Die Reihenfolge eines Servers bis 1.18.0: Die Zusammenfassung trägt die Nummer der letzten ausgelassenen Mail.
         events.take(json("""{"cursor":9,"events":[{"seq":7,"payload":$more},{"seq":4,"payload":$failed},{"seq":8,"payload":${mail(8)}}]}"""))
-        assertEquals(listOf(NoticeKind.MORE, NoticeKind.SEND_FAILED, NoticeKind.MAIL), recorder.shown.map { it.first.kind })
+        assertEquals(listOf(NoticeKind.MORE, NoticeKind.SCHEDULED, NoticeKind.MAIL), recorder.shown.map { it.first.kind })
         assertEquals(9L, prefs.cursor)
         recorder.shown.clear()
         prefs.cursor = 1

@@ -30,11 +30,13 @@ import kotlinx.serialization.json.JsonPrimitive
 class MailSync(
     private val db: HmeljDatabase,
     private val client: () -> ServerClient?,
+    private val gate: AccountGate = AccountGate(),
     /** Nach jedem Abgleich eines Kontos, und wenn eins weg ist. */
     private val onSynced: suspend () -> Unit = {},
 ) {
     private val applier = ChangeApplier(db)
-    private val engine = AccountSync(db, client, applier)
+    private val engine = AccountSync(db, client, applier, gate)
+    private val reminders = Reminders(db, client, gate)
 
     /** Holt Konten und Einstellungen und danach die Änderungen aller Konten. Das Ergebnis ist das schlechteste davon. */
     suspend fun syncAll(): SyncOutcome = guarded {
@@ -61,6 +63,9 @@ class MailSync(
         return outcome
     }
 
+    /** Nur „Wieder da“ und Zurückgestelltes, wenn der Aufrufer das Konto schon für sich hat. */
+    suspend fun loadRemindersHeld(accountId: String) = reminders.loadHeld(accountId)
+
     private suspend fun syncOne(accountId: String): SyncOutcome {
         // Den Betreff nach geänderten Betreffregeln schickt der Server nicht von selbst neu.
         val rules = db.accounts().document(SUBJECT_RULES)?.json
@@ -68,7 +73,10 @@ class MailSync(
         val remember: suspend () -> Unit = { if (rules != null) db.accounts().putDocument(ServerDocumentEntity(rulesOf(accountId), rules, System.currentTimeMillis())) }
         if (rules != null && applied == null) remember()
         val outcome = engine.sync(accountId, whole = applied != null && rules != null && applied != rules, onBegun = remember)
-        if (outcome == SyncOutcome.DONE) onSynced()
+        if (outcome == SyncOutcome.DONE) {
+            reminders.load(accountId)
+            onSynced()
+        }
         if (outcome != SyncOutcome.GONE) return outcome
         // Erst wenn es auch in der Liste fehlt, ist es wirklich weg.
         val listed = when (val result = accounts()) {
@@ -179,7 +187,7 @@ class MailSync(
         client()?.get("api/accounts", ListSerializer(WireAccount.serializer())) ?: ServerResult.SignedOut
 
     companion object {
-        const val SETTINGS = "settings"
+        const val SETTINGS = ServerSettings.KEY
         const val CONTACTS = "contacts"
         const val TRUSTED_SENDERS = "trusted-senders"
         const val IDENTITIES = "identities"

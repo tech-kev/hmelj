@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
 
 /** Wie es um die Verbindung zum Server steht, für Zustandszeile und Hinweise über der Liste. */
@@ -42,11 +43,19 @@ fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
     val complete = syncs.map { states -> states.isNotEmpty() && states.all { it.cursor != null } }.distinctUntilChanged()
     val question = combine(app.prefs.download, complete) { choice, ready -> choice == DownloadChoice.ASK && ready }.distinctUntilChanged()
         .flatMapLatest { ask -> if (ask) app.offline.observe().map { status -> status.takeIf { it.missing > 0 } } else flowOf(null) }
+    // Meist ist eine Aktion sofort durch. Erst wenn sie liegen bleibt, steht sie in der Zustandszeile.
+    val waiting = app.database.outbox().observeWaiting().transformLatest { open ->
+        val oldest = open.oldest
+        if (oldest == null) return@transformLatest emit(0)
+        val wait = oldest + WAITING_AFTER_MS - System.currentTimeMillis()
+        if (wait > 0) delay(wait)
+        emit(open.count)
+    }.onStart { emit(0) }.distinctUntilChanged()
     return combine(
         combine(offline, app.sessions.session, syncs) { away, session, states ->
             SyncStatus(offline = away, expired = session?.expired == true, unsupported = states.any { it.error == SyncError.UNSUPPORTED })
         },
-        app.database.outbox().observeCount(), app.prefs.download, app.sync.storageFull, question,
+        waiting, app.prefs.download, app.sync.storageFull, question,
     ) { status, waiting, download, noSpace, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL || noSpace, question = asked) }
 }
 
@@ -56,3 +65,4 @@ fun serverSettings(app: HmeljApplication): Flow<ServerSettings?> = app.database.
     .distinctUntilChanged()
 
 private const val OFFLINE_AFTER_MS = 5_000L
+private const val WAITING_AFTER_MS = 10_000L
