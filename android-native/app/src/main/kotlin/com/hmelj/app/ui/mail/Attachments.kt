@@ -127,6 +127,8 @@ private fun AttachmentTile(file: AttachmentEntity, progress: Float?, context: Co
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     val stored = file.storedPath != null
+    // So, wie die Datei auch beim Speichern heißt. Der Absender könnte sonst einen Pfad vortäuschen.
+    val name = SafeFileName.of(file.name)
     Box {
         Row(
             Modifier.widthIn(max = 270.dp).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
@@ -137,12 +139,12 @@ private fun AttachmentTile(file: AttachmentEntity, progress: Float?, context: Co
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(38.dp, 42.dp).background(colors.errorContainer, MaterialTheme.shapes.extraSmall), contentAlignment = Alignment.Center) {
-                val extension = File(file.name).extension.take(4).uppercase()
+                val extension = File(name).extension.take(4).uppercase()
                 if (extension.isEmpty()) Icon(painterResource(R.drawable.ic_file), contentDescription = null, Modifier.size(20.dp), tint = colors.error)
                 else Text(extension, style = HmeljTheme.badge, color = colors.error, maxLines = 1)
             }
             Column {
-                Text(file.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (progress != null) CircularProgressIndicator({ progress }, Modifier.size(13.dp), color = colors.primary, strokeWidth = 2.dp, trackColor = colors.surfaceContainerHighest)
                     else Icon(
