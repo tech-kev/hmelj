@@ -46,12 +46,24 @@ class SendingTroubleTest : SendingFixture() {
     }
 
     @Test
-    fun `Geht dabei auch die Antwort verloren, wirkt Rückgängig beim nächsten Durchgang`() = runBlocking {
+    fun `Geht dabei auch die Antwort verloren, fragt die App sofort nach und holt sie zurück`() = runBlocking {
         sending.undoMs = 10_000
         val id = write("Halt ohne Antwort")
         queue(id)
         undoDuringSend(id)
         sending.lose = { _, path -> path == "/api/send" }
+        sender.drain()
+        assertEquals("cancelled", sending.sends.values.single().state)
+        assertEquals(DraftState.EDITING, dao.byId(id)!!.state)
+    }
+
+    @Test
+    fun `Ist hmelj danach ganz weg, wirkt Rückgängig beim nächsten Durchgang`() = runBlocking {
+        sending.undoMs = 10_000
+        val id = write("Halt ohne Netz")
+        queue(id)
+        undoDuringSend(id)
+        sending.lose = { _, _ -> true }
         assertEquals(Drained.OFFLINE, sender.drain().state)
         assertEquals("Noch nicht zurück, und das steht auch so da", DraftState.RECALLING, dao.byId(id)!!.state)
         assertEquals("Ohne Wartezeit", 0L, dao.byId(id)!!.notBefore)
@@ -196,12 +208,13 @@ class SendingTroubleTest : SendingFixture() {
     fun `Fehlt die Antwort auf das Zurückholen, gilt derselbe Schlüssel auch im nächsten Prozess`() = runBlocking {
         val id = accepted("Eigene")
         sending.lose = { method, path -> method == "DELETE" && path.startsWith("/api/scheduled/") }
-        assertEquals(Drained.OFFLINE, sender.drain().state)
+        assertEquals(Drained.LATER, sender.drain().state)
         assertEquals("Der Server hat sie schon zurückgelegt", 1, sending.kept)
         assertEquals(DraftState.RECALLING, dao.byId(id)!!.state)
         val key = dao.recallOf(id)!!.key
         restart()
         sending.lose = { _, _ -> false }
+        clock += 60_000
         sender.drain()
         assertEquals(DraftState.EDITING, dao.byId(id)!!.state)
         assertEquals("Bestätigt, er darf sie vergessen", 0, sending.kept)

@@ -27,10 +27,12 @@ class MainActivity : ComponentActivity() {
         // In der App-Übersicht steht mit Sperre kein Bild des Inhalts. Bildschirmfotos bleiben möglich.
         lifecycleScope.launch { app.lock.enabled.collect { setRecentsScreenshotEnabled(!it) } }
         if (savedInstanceState == null) {
-            // Ein zweites Fenster der App, etwa nach dem Teilen aus einer anderen, hält seine Entwürfe weiter.
-            if (getSystemService(ActivityManager::class.java).appTasks.size <= 1) app.prefs.releaseDrafts()
+            // Nur das erste Fenster eines neuen Prozesses weiß, dass kein anderes offen ist. Fenster in der
+            // Aufgabe einer fremden App zählt Android hier nicht mit.
+            if (!app.windowOpened && getSystemService(ActivityManager::class.java).appTasks.size <= 1) app.prefs.releaseDrafts()
             handle(intent)
         }
+        app.windowOpened = true
         // Nur ein echter Start in die Liste zählt, nicht das Zurückkommen in die laufende App und nicht die Anmeldung.
         val started = Process.getStartElapsedRealtime()
         val cold = savedInstanceState == null && app.sessions.session.value != null && !app.lock.locked.value && SystemClock.elapsedRealtime() - started < COLD_START_MS

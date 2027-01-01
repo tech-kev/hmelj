@@ -3,6 +3,7 @@ package com.hmelj.app.data.compose
 import com.hmelj.app.data.db.DraftAttachmentEntity
 import com.hmelj.app.data.net.ServerJson
 import java.io.File
+import java.io.IOException
 import java.util.Base64
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +29,11 @@ class MailRequest(fields: JsonObject, private val files: List<Part>) : RequestBo
     var started = false
         private set
 
+    /** Name des Anhangs, der sich beim Senden nicht mehr lesen ließ. An der Verbindung lag es dann nicht. */
+    @Volatile
+    var unreadable: String? = null
+        private set
+
     override fun contentType() = TYPE
 
     override fun contentLength(): Long {
@@ -46,20 +52,26 @@ class MailRequest(fields: JsonObject, private val files: List<Part>) : RequestBo
             if (i > 0) sink.writeUtf8(",")
             sink.writeUtf8(before(part))
             if (part is Part.Own) {
-                write(part.file, sink)
+                write(part, sink)
                 sink.writeUtf8(QUOTE)
             }
         }
         sink.writeUtf8(END)
     }
 
-    private fun write(file: File, sink: BufferedSink) {
+    private fun write(part: Part.Own, sink: BufferedSink) {
         val encoder = Base64.getEncoder()
         // Durch drei teilbar, damit kein Stück ein Füllzeichen braucht.
         val buffer = ByteArray(48 * 1024)
-        file.inputStream().use { source ->
+        fun <T> read(source: () -> T): T = try {
+            source()
+        } catch (e: IOException) {
+            unreadable = part.name
+            throw e
+        }
+        read(part.file::inputStream).use { source ->
             while (true) {
-                val count = source.readNBytes(buffer, 0, buffer.size)
+                val count = read { source.readNBytes(buffer, 0, buffer.size) }
                 if (count == 0) break
                 sink.write(encoder.encode(if (count == buffer.size) buffer else buffer.copyOf(count)))
             }
@@ -101,5 +113,5 @@ class MailRequest(fields: JsonObject, private val files: List<Part>) : RequestBo
     }
 }
 
-/** Ein Anhang, zu dem es weder eine Datei noch einen Verweis gibt. */
-class MissingFile(val attachment: DraftAttachmentEntity) : Exception()
+/** Ein Anhang, zu dem es weder eine Datei noch einen Verweis gibt. Null: Von ihm ist nur noch bekannt, dass er dazugehört. */
+class MissingFile(val attachment: DraftAttachmentEntity?) : Exception()

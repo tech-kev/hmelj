@@ -51,10 +51,11 @@ abstract class DraftDao {
     /**
      * Sichert, was im Editor steht, in jedem Fall: Ist die Zeile wider Erwarten weg, entsteht sie neu,
      * und ein verworfener Entwurf, an dem jemand weiterschreibt, ist nicht mehr verworfen.
+     * @param files die Anhänge, die der Editor noch kennt
      */
     @Transaction
-    open suspend fun keep(content: DraftContent, lost: DraftEntity) {
-        if (saveContent(content) == 0) insert(lost)
+    open suspend fun keep(content: DraftContent, lost: DraftEntity, files: List<DraftAttachmentEntity>) {
+        if (saveContent(content) == 0) insert(lost, files)
         else undiscard(content.id)
         saveContent(content)
     }
@@ -98,8 +99,29 @@ abstract class DraftDao {
     @Query("UPDATE draft SET state = 'waiting' WHERE state = 'running'")
     abstract suspend fun requeueInterrupted()
 
+    @Transaction
+    open suspend fun retryNow() {
+        retryDrafts()
+        retryRecalls()
+    }
+
     @Query("UPDATE draft SET notBefore = 0 WHERE notBefore > 0 AND state != 'discarded'")
-    abstract suspend fun retryNow()
+    protected abstract suspend fun retryDrafts()
+
+    @Query("UPDATE recall SET notBefore = 0 WHERE notBefore > 0")
+    protected abstract suspend fun retryRecalls()
+
+    /**
+     * Mit dieser Mail geht es gerade nicht weiter, die anderen warten nicht mit. Hat der Nutzer
+     * inzwischen etwas anderes mit ihr getan, gilt das. [attempts] zählt der Aufrufer, [error] steht in der Liste.
+     */
+    @Query(
+        "UPDATE draft SET notBefore = :notBefore, attempts = MAX(attempts, :attempts), state = CASE state WHEN 'running' THEN 'waiting' ELSE state END, " +
+            "error = CASE state WHEN 'unclear' THEN error WHEN 'accepted' THEN COALESCE(:error, error) ELSE :error END, " +
+            "errorText = CASE state WHEN 'unclear' THEN errorText WHEN 'accepted' THEN COALESCE(:text, errorText) ELSE :text END " +
+            "WHERE id = :id AND (state = :state OR (state = 'running' AND :state = 'waiting'))",
+    )
+    abstract suspend fun rest(id: Long, state: String, notBefore: Long, attempts: Int, error: String?, text: String?)
 
     /** Das Nächste, das erst nach [after] an der Reihe ist. Was früher dran war und noch dasteht, kann gerade nicht weiter. */
     @Query(
@@ -139,7 +161,11 @@ abstract class DraftDao {
     @Query("UPDATE draft SET state = :state, error = :error, errorText = :text, notBefore = :notBefore, resend = :resend, sendId = :sendId WHERE id = :id")
     abstract suspend fun setState(id: Long, state: String, error: String? = null, text: String? = null, notBefore: Long = 0, resend: String? = null, sendId: String? = null)
 
-    @Query("UPDATE draft SET notBefore = :notBefore, attempts = attempts + 1 WHERE id = :id")
+    /** Der Server hat geantwortet, nur fertig ist es noch nicht. Was vorher störte, ist vorbei. */
+    @Query(
+        "UPDATE draft SET notBefore = :notBefore, attempts = attempts + 1, errorText = CASE WHEN error IN ('trouble', 'no-answer', 'phone-full', 'phone') THEN NULL ELSE errorText END, " +
+            "error = CASE WHEN error IN ('trouble', 'no-answer', 'phone-full', 'phone') THEN NULL ELSE error END WHERE id = :id",
+    )
     abstract suspend fun checkAgain(id: Long, notBefore: Long)
 
     /** Gespeichert hat der Server sie nach dem Scheitern unter den Entwürfen. */
@@ -208,10 +234,14 @@ abstract class DraftDao {
     @Query("UPDATE recall SET asked = 1, attempts = attempts + 1 WHERE `key` = :key")
     abstract suspend fun recallAsked(key: String)
 
-    @Query("UPDATE recall SET notBefore = :notBefore, attempts = attempts + 1 WHERE `key` = :key")
+    @Query("UPDATE recall SET notBefore = :notBefore, attempts = attempts + 1, error = NULL, errorText = NULL WHERE `key` = :key")
     abstract suspend fun recallLater(key: String, notBefore: Long)
 
-    @Query("UPDATE recall SET stage = :stage, notBefore = 0, attempts = 0 WHERE `key` = :key")
+    /** Wie [rest]. */
+    @Query("UPDATE recall SET notBefore = :notBefore, attempts = MAX(attempts, :attempts), error = :error, errorText = :text WHERE `key` = :key")
+    abstract suspend fun recallRest(key: String, notBefore: Long, attempts: Int, error: String?, text: String?)
+
+    @Query("UPDATE recall SET stage = :stage, notBefore = 0, attempts = 0, error = NULL, errorText = NULL WHERE `key` = :key")
     abstract suspend fun recallStage(key: String, stage: String)
 
     @Query("DELETE FROM recall WHERE `key` = :key")
@@ -309,9 +339,17 @@ abstract class DraftDao {
         if (!exists(attachment.draftId)) return false
         val position = nextPosition(attachment.draftId)
         putAttachment(attachment.copy(position = position))
+        needAtLeastAll(attachment.draftId)
         touch(attachment.draftId, now)
         return true
     }
+
+    /** Fehlte schon einer, füllt der neue dessen Platz. */
+    @Query("UPDATE draft SET fileCount = MAX(fileCount, (SELECT COUNT(*) FROM draft_attachment WHERE draftId = :id)) WHERE id = :id")
+    protected abstract suspend fun needAtLeastAll(id: Long)
+
+    @Query("UPDATE draft SET fileCount = MAX(0, fileCount - :count) WHERE id = :id")
+    protected abstract suspend fun needFewer(id: Long, count: Int)
 
     @Query("SELECT EXISTS(SELECT 1 FROM draft WHERE id = :id)")
     protected abstract suspend fun exists(id: Long): Boolean
@@ -321,17 +359,26 @@ abstract class DraftDao {
     abstract suspend fun simplify(id: Long, html: String, now: Long)
 
     @Query("DELETE FROM draft_attachment WHERE draftId = :draftId AND position = :position")
-    protected abstract suspend fun deleteAttachment(draftId: Long, position: Int)
+    protected abstract suspend fun deleteAttachment(draftId: Long, position: Int): Int
 
     @Transaction
     open suspend fun removeAttachment(draftId: Long, position: Int, now: Long) {
-        deleteAttachment(draftId, position)
+        needFewer(draftId, deleteAttachment(draftId, position))
+        touch(draftId, now)
+    }
+
+    /** Der Nutzer weiß, dass [gone] fehlen. [without]: Er will ohne sie senden, sonst hängt er sie neu an. */
+    @Transaction
+    open suspend fun dropMissing(draftId: Long, gone: List<Int>, without: Boolean, now: Long) {
+        for (position in gone) deleteAttachment(draftId, position)
+        if (without) needFewer(draftId, Int.MAX_VALUE)
+        needAtLeastAll(draftId)
         touch(draftId, now)
     }
 
     @Transaction
     open suspend fun insert(draft: DraftEntity, attachments: List<DraftAttachmentEntity>): Long {
-        val id = insert(draft)
+        val id = insert(draft.copy(fileCount = maxOf(draft.fileCount, attachments.size)))
         attachments.forEachIndexed { i, file -> putAttachment(file.copy(draftId = id, position = i)) }
         return id
     }

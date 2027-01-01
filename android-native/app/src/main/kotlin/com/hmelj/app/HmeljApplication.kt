@@ -83,6 +83,9 @@ class HmeljApplication : Application() {
             if (error !is SQLiteException) Thread.getDefaultUncaughtExceptionHandler()?.uncaughtException(Thread.currentThread(), error)
         },
     )
+
+    /** In diesem Prozess gab es schon ein Fenster. */
+    var windowOpened = false
     val database by lazy { HmeljDatabase.open(this) }
     val mails by lazy { MailRepository(database) }
     val sessions by lazy { SessionStore(this) }

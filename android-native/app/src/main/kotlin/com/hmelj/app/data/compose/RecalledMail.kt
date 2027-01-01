@@ -7,6 +7,7 @@ import android.util.JsonToken
 import com.hmelj.app.data.storage.DraftFiles
 import java.io.File
 import java.io.IOException
+import java.io.Reader
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -24,8 +25,8 @@ class RecalledMail(
 ) {
     companion object {
         /** Nur die Angabe [unclear]. Den Inhalt eigener Mails hat das Handy selbst. Null: Das war nicht die Antwort des Servers, oder sie riss ab. */
-        fun unclear(answer: File): Boolean? = try {
-            JsonReader(answer.reader().buffered()).use { json ->
+        fun unclear(answer: Reader): Boolean? = try {
+            JsonReader(answer).use { json ->
                 var unclear = false
                 json.beginObject()
                 while (json.hasNext()) if (json.nextName() == "unclear" && json.peek() == JsonToken.BOOLEAN) unclear = json.nextBoolean() else json.skipValue()

@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hmelj.app.HmeljApplication
+import com.hmelj.app.data.compose.Drafts
 import com.hmelj.app.data.compose.Identities
 import com.hmelj.app.data.compose.PlainBody
 import com.hmelj.app.data.compose.QuoteHtml
@@ -50,6 +51,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -180,11 +183,20 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
     lateinit var attachments: StateFlow<List<DraftAttachmentEntity>>
         private set
 
+    /** Der letzte Stand der Zeile, auch wenn es sie nicht mehr gibt. */
+    private lateinit var row: StateFlow<DraftEntity?>
+
+    /** Was vor dem Senden fehlt und trotzdem dazugehört. */
+    var missing: Drafts.Missing? = null
+        private set
+
     fun open(id: Long) {
         if (draft != null || gone) return
         drafts.open += id
         app.prefs.holdDraft(id)
-        attachments = dao.observeAttachments(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        // Verschwindet die Zeile wider Erwarten, kennt der Editor die Anhänge noch und legt sie mit ihr neu an.
+        attachments = dao.observeAttachments(id).filter { it.isNotEmpty() || dao.byId(id) != null }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        row = dao.observe(id).filterNotNull().stateIn(viewModelScope, SharingStarted.Eagerly, null)
         viewModelScope.launch {
             val found = withDatabaseErrors({ null }) { dao.byId(id) }
             if (found == null || found.state != DraftState.EDITING) {
@@ -408,7 +420,11 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
         )
         val done = withDatabaseErrors({ false }) {
             // Was zum Server gehörte, weiß nur die Zeile selbst. Fehlt sie, beginnt der Text als neuer Entwurf.
-            dao.keep(content, old.copy(sendKey = UUID.randomUUID().toString(), savedAt = null, serverAccountId = null, serverFolder = null, serverUid = null, serverUidv = null, uploadMark = null))
+            val lost = old.copy(
+                sendKey = UUID.randomUUID().toString(), savedAt = null, serverAccountId = null, serverFolder = null, serverUid = null, serverUidv = null, uploadMark = null,
+                fileCount = row.value?.fileCount ?: old.fileCount,
+            )
+            dao.keep(content, lost, attachments.value)
             true
         }
         if (done) lastSaved = at else changed = true
@@ -474,8 +490,19 @@ class ComposeViewModel(private val app: HmeljApplication) : ViewModel() {
     suspend fun questions(): List<SendQuestion> {
         takeText()
         val own = body
-        val count = dao.attachments(id).count { it.contentId == null }
+        // Erst sichern: Fehlt die ganze Zeile, zeigt sich erst danach, was noch da ist.
+        save()
+        val gone = drafts.missing(id).also { missing = it }
+        val count = dao.attachments(id).count { it.contentId == null } + (gone?.count ?: 0)
         return withContext(Dispatchers.Default) { SendGuards.questions(settings, subject, PlainBody.of(own), count) }
+            .let { if (gone == null) it else listOf(SendQuestion.FILE_MISSING) + it }
+    }
+
+    /** Der Nutzer hat gelesen, dass Anhänge fehlen. @param without Er sendet ohne sie, sonst hängt er sie neu an. */
+    suspend fun dropMissing(without: Boolean) {
+        val gone = missing ?: return
+        missing = null
+        withDatabaseErrors({ app.messages.say(Outgoing.FULL) }) { dao.dropMissing(id, gone.positions, without, System.currentTimeMillis()) }
     }
 
     /** Wahr, wenn sie im Postausgang steht. */

@@ -50,6 +50,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- Teilen und mailto: kommen hier an und gehen an das eine Fenster der App. -->
+        <activity
+            android:name=".ui.compose.IncomingActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <!-- Teilen aus anderen Apps. Was ankommt, ist fremd und steht erst im Editor (ui/compose/Incoming). -->
             <intent-filter android:label="@string/share_label">
                 <action android:name="android.intent.action.SEND" />

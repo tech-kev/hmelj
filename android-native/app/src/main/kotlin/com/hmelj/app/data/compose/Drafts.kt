@@ -22,6 +22,7 @@ import com.hmelj.app.sync.uidForServer
 import com.hmelj.app.ui.editor.ComposeHtml
 import com.hmelj.app.ui.editor.ComposeParts
 import com.hmelj.app.ui.editor.RichHtml
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -281,7 +282,7 @@ class Drafts(
     private fun line(people: List<WirePerson>) = Recipients.format(people.map(Recipients::of).filter { it.address.isNotEmpty() || it.name.isNotEmpty() })
 
     /** Ein Entwurf aus dem, was der Server beim Zurücknehmen einer geplanten Mail herausgibt. Die Dateien liegen schon auf dem Handy. */
-    suspend fun fromPayload(payload: Map<String, JsonElement>, taken: List<Pair<DraftFiles.Taken, String?>>, recallKey: String, maybeSent: Boolean): Long {
+    suspend fun fromPayload(payload: Map<String, JsonElement>, taken: List<Pair<DraftFiles.Taken, String?>>, recallKey: String, maybeSent: Boolean, lostFiles: Int = 0): Long {
         fun text(name: String) = (payload[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
         val identity = identities().let { all -> all.firstOrNull { it.id == text("identityId") } ?: Identities.usual(all, null) }
         val html = text("html").ifEmpty { text("text").takeIf { it.isNotEmpty() }?.let { "<div>${escapeHtml(it).replace("\n", "<br>")}</div>" }.orEmpty() }
@@ -292,9 +293,19 @@ class Drafts(
             inReplyTo = text("inReplyTo").ifEmpty { null }, referenceIds = text("references").ifEmpty { null }, original = (payload["original"])?.toString()?.takeIf { it.startsWith("{") },
             bodyHtml = parts.body, bodyStyle = parts.bodyStyle, signatureHtml = parts.signature, quoteHtml = parts.quote, quoteAbove = parts.quoteAbove,
             priority = text("priority").ifEmpty { "normal" }, requestReceipt = text("readReceipt") == "true", followUpDays = text("followUpDays").toIntOrNull(), savedAt = null,
-            state = if (maybeSent) DraftState.FAILED else DraftState.EDITING, error = DraftError.MAYBE_SENT.takeIf { maybeSent }, queuedAt = now().takeIf { maybeSent },
+            state = if (maybeSent) DraftState.FAILED else DraftState.EDITING, error = DraftError.MAYBE_SENT.takeIf { maybeSent }, queuedAt = now().takeIf { maybeSent }, fileCount = lostFiles,
         )
         return dao.insertRecalled(draft, taken.map { (file, cid) -> DraftAttachmentEntity(0, 0, file.name, file.mimeType, file.size, storedPath = file.path, contentId = cid?.ifEmpty { null }) }, recallKey)
+    }
+
+    /** Anhänge, die dazugehören und nicht mehr da sind. [names] kann kürzer sein als [count]. */
+    class Missing(val count: Int, val names: List<String>, val positions: List<Int>)
+
+    suspend fun missing(id: Long): Missing? {
+        val there = dao.attachments(id)
+        val gone = withContext(Dispatchers.IO) { there.filter { file -> file.storedPath?.let { !File(it).exists() } ?: (currentRef(file) == null) } }
+        val count = gone.size + ((dao.byId(id)?.fileCount ?: 0) - there.size).coerceAtLeast(0)
+        return if (count == 0) null else Missing(count, gone.map { it.name }, gone.map { it.position })
     }
 
     /** Was der Editor nicht ohne Verlust bearbeiten kann, darf er auch nach dem Zurückholen nicht still verändern. */

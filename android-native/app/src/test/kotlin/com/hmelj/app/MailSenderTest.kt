@@ -86,7 +86,7 @@ class MailSenderTest : SendingFixture() {
         val id = write("Verloren")
         queue(id)
         sending.lose = { _, path -> path == "/api/send" }
-        assertEquals(Drained.OFFLINE, sender.drain().state)
+        assertEquals(Drained.LATER, sender.drain().state)
         assertTrue("Der Server kann sie haben", dao.byId(id)!!.handed)
         // Android beendet die App mitten im nächsten Versuch.
         dao.begin(id)

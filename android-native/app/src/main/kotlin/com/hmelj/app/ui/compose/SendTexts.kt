@@ -3,6 +3,7 @@ package com.hmelj.app.ui.compose
 import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.DraftError
 import com.hmelj.app.data.db.DraftState
+import com.hmelj.app.data.db.RecallEntity
 import com.hmelj.app.data.compose.Recipients
 import com.hmelj.app.ui.sort.shortMoment
 
@@ -24,7 +25,7 @@ fun reasonOf(draft: DraftEntity): String = when (draft.state) {
             else -> "Dieser Entwurf geht gerade von einem anderen Gerät hinaus."
         }
         DraftError.ATTACHMENT_GONE -> "Der Anhang „${draft.errorText.orEmpty()}“ liegt nicht mehr am Server."
-        DraftError.FILE_MISSING -> "Der Anhang „${draft.errorText.orEmpty()}“ fehlt auf dem Handy."
+        DraftError.FILE_MISSING -> (draft.errorText?.let { "Der Anhang „$it“ fehlt" } ?: "Ein Anhang fehlt") + " auf dem Handy. Öffne sie, hänge ihn neu an oder sende ohne ihn."
         DraftError.TOO_BIG -> "Die Anhänge sind zusammen zu groß."
         DraftError.ACCOUNT_GONE -> "Das Konto gibt es nicht mehr."
         DraftError.EXPIRED -> "Sie wartet seit über 80 Tagen. Ob sie doch verschickt wurde, lässt sich nicht mehr feststellen."
@@ -37,9 +38,18 @@ fun reasonOf(draft: DraftEntity): String = when (draft.state) {
 /** Solange das Zurückholen nicht feststeht. */
 const val MAY_STILL_GO = "Bis der Server antwortet, kann sie noch hinausgehen."
 
-/** Was der Server schon mehrmals nicht annahm. Aufgegeben ist es nicht. */
-fun troubleOf(draft: DraftEntity): String? =
-    if (draft.error != DraftError.TROUBLE) null else "Der Server nimmt sie gerade nicht an" + draft.errorText?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
+/** Was schon mehrmals nicht ging. Aufgegeben ist es nicht. */
+fun troubleOf(draft: DraftEntity): String? = troubleOf(draft.error, draft.errorText, draft.state == DraftState.RECALLING)
+
+fun troubleOf(recall: RecallEntity): String? = troubleOf(recall.error, recall.errorText, recalling = true)
+
+private fun troubleOf(error: String?, text: String?, recalling: Boolean): String? = when (error) {
+    DraftError.TROUBLE -> (if (recalling) "Der Server gibt sie gerade nicht zurück" else "Der Server nimmt sie gerade nicht an") + text?.ifBlank { null }?.let { ": $it" }.orEmpty().trimEnd('.') + "."
+    DraftError.NO_ANSWER -> "Der Server ist da, antwortet hier aber nicht."
+    DraftError.PHONE_FULL -> "Das Handy ist voll. Schaffe Platz."
+    DraftError.PHONE -> "Auf dem Handy ging dabei etwas schief."
+    else -> null
+}
 
 fun failedTitle(draft: DraftEntity): String = when (draft.state) {
     DraftState.UNCLEAR -> "Vielleicht nicht gesendet"

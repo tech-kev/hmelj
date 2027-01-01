@@ -510,6 +510,8 @@ data class DraftEntity(
     val resend: String? = null,
     /** Nach dem Zurückholen wegwerfen statt weiterschreiben. */
     val discard: Boolean = false,
+    /** So viele Anhänge gehören dazu. Liegen weniger da, geht sie nicht hinaus, bis der Nutzer entschieden hat. */
+    val fileCount: Int = 0,
 )
 
 object DraftMode {
@@ -559,6 +561,13 @@ object DraftError {
     /** Der Server hat sie mehrmals nicht angenommen, hmelj versucht es weiter. */
     const val TROUBLE = "trouble"
 
+    /** hmelj ist erreichbar, aber bei dieser Mail kommt mehrmals keine Antwort. */
+    const val NO_ANSWER = "no-answer"
+    const val PHONE_FULL = "phone-full"
+
+    /** Auf dem Handy ging mehrmals etwas schief. */
+    const val PHONE = "phone"
+
     /** Der Mailserver hat sie abgelehnt. Beim Server gespeichert oder in der Warteschlange geblieben. */
     const val MAIL_SERVER = "mail-server"
 
@@ -588,6 +597,9 @@ data class RecallEntity(
     val createdAt: Long,
     val notBefore: Long = 0,
     val attempts: Int = 0,
+    /** Warum es nicht weitergeht, siehe [Trouble][com.hmelj.app.sync.Trouble]. */
+    val error: String? = null,
+    val errorText: String? = null,
 )
 
 object RecallStage {

@@ -236,13 +236,26 @@ private fun Editor(draft: DraftEntity, model: ComposeViewModel, app: HmeljApplic
             launch { camera.launch(FileProvider.getUriForFile(app, "${app.packageName}.dateien", target)) }
         },
     ) { attach = false }
-    pending?.let { Confirm(it, onSend = { finish(it.at) }, onAttach = { attach = true }) { pending = null } }
+    pending?.let {
+        Confirm(
+            it, model.missing?.names.orEmpty(), onSend = { scope.launch { model.dropMissing(without = true); finish(it.at) } },
+            onAttach = { attach = true; scope.launch { model.dropMissing(without = false) } },
+        ) { pending = null }
+    }
 }
 
 @Composable
-private fun Confirm(pending: Pending, onSend: () -> Unit, onAttach: () -> Unit, onClose: () -> Unit) {
+private fun Confirm(pending: Pending, missing: List<String>, onSend: () -> Unit, onAttach: () -> Unit, onClose: () -> Unit) {
     val noFile = SendQuestion.NO_ATTACHMENT in pending.questions
     val noSubject = SendQuestion.NO_SUBJECT in pending.questions
+    if (SendQuestion.FILE_MISSING in pending.questions) return Ask(
+        "Ein Anhang fehlt",
+        listOfNotNull(
+            if (missing.isEmpty()) "An dieser Mail hing mehr, als jetzt noch auf dem Handy liegt." else "Nicht mehr auf dem Handy: ${missing.joinToString(", ")}.",
+            "Der Betreff fehlt auch.".takeIf { noSubject },
+        ).joinToString(" "),
+        listOf("Neu anhängen" to onAttach, (if (pending.at == null) "So senden" else "So planen") to onSend), onClose,
+    )
     Ask(
         if (noFile) "Anhang vergessen?" else "Ohne Betreff senden?",
         listOfNotNull("Im Text geht es um einen Anhang, es hängt aber keiner an.".takeIf { noFile }, "Der Betreff fehlt auch.".takeIf { noFile && noSubject }).joinToString(" ").ifEmpty { null },

@@ -49,6 +49,7 @@ import com.hmelj.app.ui.components.PageSurface
 import com.hmelj.app.ui.compose.ComposeAsk
 import com.hmelj.app.ui.compose.MAY_STILL_GO
 import com.hmelj.app.ui.compose.subjectOf
+import com.hmelj.app.ui.compose.troubleOf
 import com.hmelj.app.ui.compose.toLine
 import com.hmelj.app.ui.mail.HmeljMenu
 import com.hmelj.app.ui.mail.MenuEntry
@@ -101,6 +102,7 @@ private fun ScheduledLine(app: HmeljApplication, item: ScheduledItem) {
             Text(subjectOf(item.subject), style = MaterialTheme.typography.titleMedium, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(toLine(item.to), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (item.recalling) Text((if (item.draft?.discard == true) "Wird verworfen. " else "Wird zurückgeholt. ") + MAY_STILL_GO, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            (item.draft?.let(::troubleOf) ?: item.recall?.let(::troubleOf))?.let { Text("$it hmelj versucht es weiter.", style = MaterialTheme.typography.bodySmall, color = colors.error) }
             if (item.draft != null && item.draft.state != DraftState.ACCEPTED && !item.recalling) Text("Noch nicht am Server", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         if (!item.recalling) Box {

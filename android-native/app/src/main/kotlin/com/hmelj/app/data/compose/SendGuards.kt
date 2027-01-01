@@ -4,7 +4,12 @@ import com.hmelj.app.data.net.ServerSettings
 import java.text.Normalizer
 
 /** Was vor dem Senden zu fragen ist. */
-enum class SendQuestion { NO_ATTACHMENT, NO_SUBJECT }
+enum class SendQuestion {
+    /** Ein Anhang, den niemand entfernt hat, ist nicht mehr da. */
+    FILE_MISSING,
+    NO_ATTACHMENT,
+    NO_SUBJECT,
+}
 
 /** Die Nachfragen vor dem Senden, wie public/js/composeGuards.js. */
 object SendGuards {

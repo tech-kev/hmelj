@@ -70,11 +70,17 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
     /** Die Anfrage kommt an, die Antwort nicht. */
     var lose: (String, String) -> Boolean = { _, _ -> false }
 
+    /** Antwortet statt des Servers, der von der Anfrage nichts mitbekommt. */
+    var instead: (RecordedRequest) -> MockResponse? = { null }
+
+    /** Der Server hat die Anfrage ausgeführt, an der App kommt aber das hier an. */
+    var after: (RecordedRequest) -> MockResponse? = { null }
+
     init {
         if ("Drafts" !in server.folders) server.folder("Drafts", specialUse = "\\Drafts")
         server.extra = { request ->
             val path = request.url.encodedPath
-            val answer = answer(path, request)
+            val answer = instead(request) ?: answer(path, request).let { after(request) ?: it }
             if (answer != null) during(request.method, path)
             if (answer != null && lose(request.method, path)) (if (request.method == "DELETE") LOST else FakeServer.HANG_UP) else answer
         }
@@ -141,6 +147,7 @@ class FakeSending(private val server: FakeServer, private val now: () -> Long) {
         fun body() = ServerJson.parseToJsonElement(request.body!!.utf8()).jsonObject
         val parts = request.url.pathSegments
         return when {
+            path == "/api/session" -> FakeServer.json(buildJsonObject { put("loggedIn", true) })
             path == "/api/send" -> refuse ?: body().let { refuseMail(it) ?: send(it) }
             path == "/api/sends" -> FakeServer.json(buildJsonObject { put("sends", JsonArray(request.url.queryParameter("keys")!!.split(',').map { view(sends[it], it) })) })
             path == "/api/drafts" -> body().let { refuseDraft(it) ?: save(it) }

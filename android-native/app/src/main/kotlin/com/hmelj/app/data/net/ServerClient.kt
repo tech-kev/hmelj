@@ -2,6 +2,7 @@ package com.hmelj.app.data.net
 
 import java.io.File
 import java.io.IOException
+import java.io.Reader
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -64,6 +65,9 @@ val ServerJson = Json {
     coerceInputValues = true
 }
 
+/** Das Handy konnte eine Antwort nicht ablegen, meist weil es voll ist. */
+class PhoneStorageException(cause: IOException) : Exception(cause)
+
 /** Für Teile einer Adresse, auch mit `/` und Umlauten in Ordnernamen. */
 fun encodePath(part: String): String = URLEncoder.encode(part, "UTF-8").replace("+", "%20")
 
@@ -112,9 +116,29 @@ class ServerClient private constructor(val base: HttpUrl, cookies: CookieJar, pr
         }
     }
 
-    /** Wie [delete], die Antwort geht ungelesen nach [target]: Darin können große Dateien stecken. */
+    /**
+     * Wie [delete], die Antwort geht ungelesen nach [target]: Darin können große Dateien stecken.
+     * @throws PhoneStorageException Sie ließ sich nicht ablegen. Mit der Verbindung hat das nichts zu tun.
+     */
     suspend fun deleteTo(path: String, target: File): ServerResult<Unit> = call(request(path).delete().build()) { response ->
-        target.outputStream().use { response.body.byteStream().copyTo(it) }
+        onPhone { target.outputStream() }.use { out ->
+            val source = response.body.byteStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = source.read(buffer)
+                if (count < 0) break
+                onPhone { out.write(buffer, 0, count) }
+            }
+        }
+    }
+
+    /** Wie [deleteTo], aber ohne sie abzulegen. [read] liest, so weit es will. */
+    suspend fun <T> deleteReading(path: String, read: (Reader) -> T): ServerResult<T> = call(request(path).delete().build()) { read(it.body.charStream()) }
+
+    private inline fun <T> onPhone(write: () -> T): T = try {
+        write()
+    } catch (e: IOException) {
+        throw PhoneStorageException(e)
     }
 
     /**

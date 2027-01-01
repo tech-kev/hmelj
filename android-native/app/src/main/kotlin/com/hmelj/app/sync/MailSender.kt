@@ -6,7 +6,6 @@ import com.hmelj.app.data.compose.MailRequest
 import com.hmelj.app.data.compose.MissingFile
 import com.hmelj.app.data.compose.OriginalRef
 import com.hmelj.app.data.compose.PlainBody
-import com.hmelj.app.data.compose.RecalledMail
 import com.hmelj.app.data.compose.SendAnswer
 import com.hmelj.app.data.compose.SendsAnswer
 import com.hmelj.app.data.compose.WireDraftState
@@ -21,6 +20,7 @@ import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.RecallEntity
+import com.hmelj.app.data.db.RecallStage
 import com.hmelj.app.data.mail.MailDetails
 import com.hmelj.app.data.mail.MailText
 import com.hmelj.app.data.net.ActionAnswer
@@ -32,11 +32,13 @@ import com.hmelj.app.data.net.ListPage
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.net.ServerResult
+import com.hmelj.app.data.net.SessionInfo
 import com.hmelj.app.data.net.encodePath
 import com.hmelj.app.data.storage.DraftFiles
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.sync.Mutex
@@ -87,9 +89,8 @@ class MailSender(
     /** Beginn des letzten Durchgangs. Was davor fällig war und noch dasteht, ist offen im Editor oder leer und weckt niemanden. */
     private var lastRun = 0L
 
-    private class Halt(val state: Drained) : Exception() {
-        override fun fillInStackTrace(): Throwable = this
-    }
+    /** Nicht einmal die Wartezeit ließ sich festhalten. Der Ausgang versucht es dann selbst in wachsenden Abständen. */
+    private var unsaved = false
 
     /** Wann wieder etwas an der Reihe ist, in Millisekunden. */
     override suspend fun nextIn(): Long? = dao.nextDue(after = lastRun)?.let { (it - now()).coerceAtLeast(0) }
@@ -103,28 +104,30 @@ class MailSender(
         if (before.isEmpty() && dao.recalls().isEmpty()) return DrainResult(Drained.EMPTY, touched)
         val client = client()?.exact() ?: return DrainResult(Drained.SIGNED_OUT, touched)
         val state = try {
-            recalls.fetch(client)?.let(::halt)
-            check(client, before, touched)
+            unsaved = false
+            for (row in recalls.due(RecallStage.ASKED)) alone(client, { recalls.rest(row, it) }) { recalls.fetch(client, row) }
+            val apart = check(client, before, touched)
             // Erst was hinaus oder zurück soll, dann das Sichern. Was mehrmals nicht ging, kommt zuletzt.
             val order = before.sortedWith(compareBy({ it.attempts / TROUBLED }, { it.id })).map { it.id }
             for (saving in listOf(false, true)) for (id in order) {
                 // Nach dem Nachsehen ist manches schon erledigt, deshalb jeden frisch lesen.
                 val draft = dao.byId(id)?.takeIf { it.notBefore <= now() } ?: continue
                 if (saving != (draft.state == DraftState.EDITING || draft.state == DraftState.DISCARDED)) continue
-                when (draft.state) {
-                    DraftState.WAITING -> {
-                        send(client, draft, touched)
-                        // „Rückgängig“, während die Anfrage lief: sofort zurückholen, die Frist läuft.
-                        dao.byId(id)?.takeIf { it.state == DraftState.RECALLING }?.let { recall(client, it) }
+                alone(client, draft) {
+                    when (draft.state) {
+                        DraftState.WAITING -> send(client, draft, touched)
+                        DraftState.RECALLING -> recall(client, draft)
+                        DraftState.REPEATING -> repeat(client, draft)
+                        DraftState.EDITING -> if (id !in drafts.open) save(client, draft, touched)
+                        DraftState.DISCARDED -> discard(client, draft, touched)
                     }
-                    DraftState.RECALLING -> recall(client, draft)
-                    DraftState.REPEATING -> repeat(client, draft)
-                    DraftState.EDITING -> if (id !in drafts.open) save(client, draft, touched)
-                    DraftState.DISCARDED -> discard(client, draft, touched)
                 }
+                // „Rückgängig“, während die Anfrage lief: sofort zurückholen, die Frist läuft.
+                if (draft.state == DraftState.WAITING) dao.byId(id)?.takeIf { it.state == DraftState.RECALLING }?.let { back -> alone(client, back) { recall(client, back) } }
             }
-            recalls.confirm(client)
-            if (waiting()) Drained.LATER else Drained.EMPTY
+            checkApart(client, apart, touched)
+            for (row in recalls.due(RecallStage.KEPT)) alone(client, { recalls.rest(row, it) }) { recalls.confirm(client, row) }
+            if (unsaved) Drained.OFFLINE else if (waiting()) Drained.LATER else Drained.EMPTY
         } catch (halt: Halt) {
             halt.state
         }
@@ -150,26 +153,77 @@ class MailSender(
         }
     }
 
-    private fun halt(result: ServerResult.Failure): Nothing = throw Halt(if (result == ServerResult.SignedOut) Drained.SIGNED_OUT else Drained.OFFLINE)
-
-    // Nachsehen, was aus angenommenen Mails wurde
-
-    private suspend fun check(client: ServerClient, all: List<DraftEntity>, touched: MutableSet<String>) {
-        val due = all.filter { it.notBefore <= now() && (it.state == DraftState.ACCEPTED || it.state == DraftState.UNCLEAR) }
-        for (part in due.chunked(MOST_KEYS)) {
-            val states = states(client, part) ?: continue
-            for (draft in part) states[draft.sendKey]?.let { settle(draft, it, touched) }
+    /**
+     * Eine Mail für sich: Was bei ihr schiefgeht, hält keine andere auf, gleich was es ist. Den ganzen
+     * Durchgang beendet nur, was alle trifft, also keine Verbindung zu hmelj oder keine gültige Sitzung.
+     */
+    private suspend fun alone(client: ServerClient, later: suspend (Trouble) -> Unit, work: suspend () -> Unit) {
+        val trouble = try {
+            return work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Halt) {
+            throw e
+        } catch (_: NoAnswer) {
+            if (!reachable(client)) throw Halt(Drained.OFFLINE)
+            Trouble(DraftError.NO_ANSWER)
+        } catch (e: Refused) {
+            e.trouble
+        } catch (e: Exception) {
+            Trouble.of(e)
+        } catch (e: VirtualMachineError) {
+            // Auch ein zu großer Anhang: Die App soll daran nicht bei jedem Start enden.
+            Trouble.of(e)
+        }
+        try {
+            later(trouble)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            unsaved = true
         }
     }
 
-    private suspend fun states(client: ServerClient, part: List<DraftEntity>): Map<String, WireSend>? =
+    private suspend fun alone(client: ServerClient, draft: DraftEntity, work: suspend () -> Unit) = alone(client, { rest(draft, it) }, work)
+
+    /** Lag es an dieser einen Mail oder an der Verbindung? Das zeigt eine kleine Anfrage, die immer geht. */
+    private suspend fun reachable(client: ServerClient) = client.get("api/session", SessionInfo.serializer()).let { it is ServerResult.Success && it.value.loggedIn != null || it is ServerResult.Rejected }
+
+    /** [draft], wie sie vor dem Versuch war. */
+    private suspend fun rest(draft: DraftEntity, trouble: Trouble) {
+        val shown = trouble.takeIf { it.urgent || draft.attempts + 1 >= TROUBLED }
+        dao.rest(draft.id, draft.state, now() + pause(draft.attempts), draft.attempts + 1, shown?.error, shown?.text)
+    }
+
+    // Nachsehen, was aus angenommenen Mails wurde
+
+    /** Fragt nach vielen auf einmal. @return Mails, nach denen einzeln zu fragen ist, weil es zusammen nicht ging */
+    private suspend fun check(client: ServerClient, all: List<DraftEntity>, touched: MutableSet<String>): List<DraftEntity> {
+        val due = all.filter { it.notBefore <= now() && (it.state == DraftState.ACCEPTED || it.state == DraftState.UNCLEAR) }
+        val apart = ArrayList<DraftEntity>()
+        for (part in due.chunked(MOST_KEYS)) alone(client, { apart += part }) {
+            val states = states(client, part)
+            for (draft in part) states[draft.sendKey]?.let { send -> alone(client, draft) { settle(draft, send, touched) } } ?: apart.add(draft)
+        }
+        return apart
+    }
+
+    /** Zuletzt, damit Ausgehendes nicht wartet. Nach einigen Fehlschlägen ist es nicht mehr die einzelne Mail, dann warten die übrigen. */
+    private suspend fun checkApart(client: ServerClient, apart: List<DraftEntity>, touched: MutableSet<String>) {
+        var failures = 0
+        for (draft in apart.sortedBy { it.attempts }) {
+            if (failures >= TROUBLED) dao.rest(draft.id, draft.state, now() + pause(draft.attempts), draft.attempts, null, null)
+            else alone(client, { failures++; rest(draft, it) }) { settle(draft, stateOf(client, draft), touched) }
+        }
+    }
+
+    private suspend fun states(client: ServerClient, part: List<DraftEntity>): Map<String, WireSend> =
         when (val result = client.get("api/sends?keys=${part.joinToString(",") { it.sendKey }}", SendsAnswer.serializer())) {
             is ServerResult.Success -> result.value.sends.associateBy { it.sendKey }
-            is ServerResult.Rejected -> null.also { part.forEach { dao.checkAgain(it.id, now() + pause(it.attempts)) } }
-            is ServerResult.Failure -> halt(result)
+            is ServerResult.Failure -> noAnswer(result)
         }
 
-    private suspend fun stateOf(client: ServerClient, draft: DraftEntity): WireSend? = states(client, listOf(draft))?.get(draft.sendKey)
+    private suspend fun stateOf(client: ServerClient, draft: DraftEntity): WireSend = states(client, listOf(draft))[draft.sendKey] ?: throw Refused(Trouble(DraftError.TROUBLE))
 
     /** Übernimmt, was der Server zu dieser Mail sagt. */
     private suspend fun settle(draft: DraftEntity, send: WireSend, touched: MutableSet<String>? = null) {
@@ -209,7 +263,8 @@ class MailSender(
         pauses.of(first.accountId)?.let { if (first.error == LoginPauses.CODE) return dao.postpone(first.id, it, first.handed, first.error) }
         forgetGone(first)
         // Eine Fassung, deren Antwort ausblieb, bliebe sonst für immer bei den Entwürfen liegen.
-        if (first.uploadMark != null) previous(client, first, quiet = true)
+        // Lässt sie sich gerade nicht finden, geht die Mail trotzdem hinaus.
+        if (first.uploadMark != null) alone(client, { }) { previous(client, first, quiet = true) }
         var tries = 0
         while (true) {
             val draft = dao.byId(first.id) ?: return
@@ -217,9 +272,9 @@ class MailSender(
                 request(draft, sending = true)
             } catch (missing: MissingFile) {
                 // Ein früherer Versuch kann angekommen sein, dann braucht es die Datei nicht mehr.
-                val sent = if (draft.handed) stateOf(client, draft)?.takeIf { it.state != "unknown" } else null
+                val sent = if (draft.handed) stateOf(client, draft).takeIf { it.state != "unknown" } else null
                 if (sent != null) return settle(draft, sent, touched)
-                return dao.setState(draft.id, DraftState.FAILED, DraftError.FILE_MISSING, missing.attachment.name)
+                return dao.setState(draft.id, DraftState.FAILED, DraftError.FILE_MISSING, missing.attachment?.name)
             }
             // Ab jetzt kann sie beim Server ankommen, auch wenn Android die App im nächsten Moment beendet.
             if (dao.begin(draft.id) == 0 && dao.byId(draft.id)?.state != DraftState.RUNNING) return
@@ -236,9 +291,12 @@ class MailSender(
                 }
                 is ServerResult.Rejected -> if (!rejected(draft, result) || tries++ > MOST_FILES) return
                 is ServerResult.Failure -> {
-                    // Nichts ging hinaus: Die Mail lässt sich ohne Nachfrage wieder öffnen.
+                    // Mitten in der Anfrage abgebrochen, eine halbe nimmt der Server nicht an.
+                    val unreadable = body.unreadable
+                    if (unreadable != null && !draft.handed) return fail(draft, DraftError.FILE_MISSING, unreadable)
+                    // Ging nichts hinaus, lässt sich die Mail ohne Nachfrage wieder öffnen.
                     dao.postpone(draft.id, 0, draft.handed || body.started)
-                    halt(result)
+                    noAnswer(result)
                 }
             }
         }
@@ -302,7 +360,10 @@ class MailSender(
 
     private suspend fun request(draft: DraftEntity, sending: Boolean): MailRequest {
         val html = drafts.html(draft)
-        val parts = dao.attachments(draft.id).map { file ->
+        val attached = dao.attachments(draft.id)
+        // Was nicht mehr dabei ist und niemand entfernt hat, darf nicht still fehlen.
+        if (attached.size < draft.fileCount) throw MissingFile(null)
+        val parts = attached.map { file ->
             when {
                 file.storedPath != null -> File(file.storedPath).takeIf { it.exists() }?.let { MailRequest.Part.Own(it, file.name, file.mimeType, file.contentId) } ?: throw MissingFile(file)
                 else -> MailRequest.Part.Reference(drafts.currentRef(file) ?: throw MissingFile(file), file.name, file.mimeType, file.contentId)
@@ -328,7 +389,7 @@ class MailSender(
     /** Erst fragen, dann zurücknehmen: Ohne Antwort weiß die App nicht, ob und unter welcher Kennung die Mail angekommen ist. */
     private suspend fun recall(client: ServerClient, draft: DraftEntity) {
         dao.recallOf(draft.id)?.let { return takeBack(client, draft, it) }
-        val send = stateOf(client, draft) ?: return
+        val send = stateOf(client, draft)
         when (send.state) {
             "unknown", "cancelled" -> back(draft)
             "sent" -> tooLate(draft, send)
@@ -348,14 +409,14 @@ class MailSender(
 
     /** Ab hier hält der Server sie zurück, auch wenn seine Antwort verloren geht. Text und Anhänge sind noch auf dem Handy. */
     private suspend fun takeBack(client: ServerClient, draft: DraftEntity, row: RecallEntity) {
-        val (result, unclear) = recalls.ask(client, row) { result, answer -> result to (if (result is ServerResult.Success) RecalledMail.unclear(answer) else false) }
-        when (result) {
+        when (val result = recalls.askOwn(client, row)) {
             // Unlesbar: Mit demselben Schlüssel gibt der Server sie noch einmal her.
-            is ServerResult.Success -> if (unclear == null) dao.checkAgain(draft.id, now() + pause(draft.attempts)) else back(draft, row.key, unclear)
+            is ServerResult.Success -> back(draft, row.key, result.value ?: throw Refused(Trouble(DraftError.TROUBLE)))
             is ServerResult.Rejected -> {
-                // 409: geht gerade raus. 404: schon fort, und hier steht, wohin.
-                val send = (if (result.status == 404) stateOf(client, draft) ?: return else null)
-                    ?: return dao.checkAgain(draft.id, now() + if (result.status == 409) FAST_MS else pause(draft.attempts))
+                if (result.status == 409) return dao.checkAgain(draft.id, now() + FAST_MS)
+                if (result.status != 404) noAnswer(result)
+                // Schon fort, und hier steht, wohin.
+                val send = stateOf(client, draft)
                 val gone = result.code == Recalls.GONE
                 when (send.state) {
                     "sent" -> tooLate(draft, send)
@@ -373,7 +434,7 @@ class MailSender(
                 }
                 dao.recallDone(row.key)
             }
-            is ServerResult.Failure -> halt(result)
+            is ServerResult.Failure -> noAnswer(result)
         }
     }
 
@@ -386,14 +447,13 @@ class MailSender(
     }
 
     private suspend fun repeat(client: ServerClient, draft: DraftEntity) {
-        val send = stateOf(client, draft) ?: return
+        val send = stateOf(client, draft)
         // Kam schon ein Versuch an und ist sie wieder unklar, kann sie jetzt zweimal hinausgegangen sein. Dann entscheidet wieder der Nutzer.
         if (send.state !in listOf("unclear", "failed") || draft.handed || send.id == null) return settle(draft, send)
         dao.setHanded(draft.id, true)
         when (val result = client.patch("api/scheduled/${encodePath(send.id)}", JsonObject(mapOf("sendAt" to JsonPrimitive(now()))), JsonElement.serializer())) {
             is ServerResult.Success -> dao.accepted(draft.id, send.id, false, null, now() + FAST_MS, null, 0)
-            is ServerResult.Rejected -> dao.checkAgain(draft.id, now() + if (result.status >= 500) pause(draft.attempts) else FAST_MS)
-            is ServerResult.Failure -> halt(result)
+            is ServerResult.Failure -> noAnswer(result)
         }
     }
 
@@ -441,9 +501,8 @@ class MailSender(
             }
             is ServerResult.Failure -> {
                 if (!body.started) dao.forgetMark(draft.id)
-                // Reißt es immer bei diesem einen ab, kommen beim nächsten Mal die anderen zuerst dran.
-                dao.uploadLater(draft.id, 0)
-                halt(result)
+                if (body.unreadable != null) return dao.uploadLater(draft.id, now() + LONGEST_MS)
+                noAnswer(result)
             }
         }
     }
@@ -468,7 +527,7 @@ class MailSender(
             val page = when (val result = client.get("api/messages/${encodePath(folder)}?account=${encodePath(account)}", ListPage.serializer())) {
                 is ServerResult.Success -> result.value.messages.mapNotNull { it.uid?.content }.take(NEWEST)
                 is ServerResult.Rejected -> return null
-                is ServerResult.Failure -> halt(result)
+                is ServerResult.Failure -> noAnswer(result)
             }
             if (page.isEmpty()) null else (look(client, account, folder, page, null) ?: return null).found.entries.firstOrNull { (_, mail) ->
                 mail.draftId == draft.serverDraftId && mail.mark == mark
@@ -499,7 +558,7 @@ class MailSender(
             )
             // Neu nummeriert: Die alte Nummer sagt nichts mehr.
             is ServerResult.Rejected -> if (result.status == 409) Looked(uids.toSet(), emptyMap()) else null.also { pauses.note(account, result) }
-            is ServerResult.Failure -> halt(result)
+            is ServerResult.Failure -> noAnswer(result)
         }
     }
 
@@ -551,7 +610,7 @@ class MailSender(
                 if (result.status in 400..499 && result.status != 429 && (result.status != 404 || result.code != null)) drafts.delete(draft.id)
                 else dao.uploadLater(draft.id, now() + pause(draft.attempts))
             }
-            is ServerResult.Failure -> halt(result)
+            is ServerResult.Failure -> noAnswer(result)
         }
     }
 
