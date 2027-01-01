@@ -286,7 +286,8 @@ class RealSendingTest {
             val serverId = listed.single { it.text("subject") == subject }.text("id")
             val preview = (client.get("api/scheduled/$serverId", JsonObject.serializer()) as ServerResult.Success).value
             dao.putRecall(RecallEntity(UUID.randomUUID().toString(), serverId, open = true, preview = preview.toString(), subject = subject, createdAt = System.currentTimeMillis()))
-            if (what.isNotEmpty()) steer("verliere?path=/api/scheduled/$serverId&what=$what&times=1")
+            // Mehr als einmal: Reißt eine Verbindung, die schon offen war, versucht OkHttp es selbst noch einmal.
+            if (what.isNotEmpty()) steer("verliere?path=/api/scheduled/$serverId&what=$what&times=5")
             sender.drain()
             if (what.isNotEmpty()) {
                 assertTrue("Ohne Antwort gibt es noch keinen Entwurf", dao.all().none { it.subject == subject })
