@@ -11,6 +11,8 @@ import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.AccountKind
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.FolderRows
+import com.hmelj.app.data.db.OutboxError
+import com.hmelj.app.data.db.OutboxState
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.push.NoticeMail
 import com.hmelj.app.push.PushPayload
@@ -19,6 +21,7 @@ import com.hmelj.app.sync.ChangeBatch
 import com.hmelj.app.sync.RemoteMail
 import com.hmelj.app.sync.RemovedMail
 import com.hmelj.app.ui.sort.Question
+import com.hmelj.app.ui.sort.SortSheet
 import com.hmelj.app.ui.sort.SortView
 import com.hmelj.app.ui.sort.Wish
 import kotlinx.coroutines.delay
@@ -108,6 +111,34 @@ class SorterTest {
         message("In den Papierkorb gelegt")
         assertEquals(setOf(mail(6)) to setOf(mail(5)), queued()[ActionKind.DELETE] to queued()[ActionKind.MOVE])
         assertNull(app.sorter.question.value)
+    }
+
+    @Test
+    fun `Zählt die Rückfrage mehr Mails als gewählte Zeilen, sagt sie warum`() = runBlocking<Unit> {
+        val trash = folder("Trash").id
+        // Zwei Mails einer Unterhaltung im Papierkorb, gewählt ist eine Zeile.
+        applier.apply("K", ChangeBatch(mails = listOf(row("Trash", 7).copy(threadId = "t"), row("Trash", 8).copy(threadId = "t")), cursor = "2"), 2)
+        app.sorter.perform(Wish(Doing.DELETE, listOf(mail(7)), SortView(listOf(trash), threaded = true)))
+        val question = question()
+        assertEquals("2 Mails endgültig löschen?" to "Sie lassen sich danach nicht zurückholen. Unterhaltungen zählen mit allen ihren Mails.", question.title to question.text)
+        app.sorter.decline()
+        app.sorter.perform(Wish(Doing.DELETE, listOf(mail(6)), SortView(listOf(trash), threaded = true)))
+        assertEquals("Sie lässt sich danach nicht zurückholen.", question().text)
+    }
+
+    @Test
+    fun `Der Hinweis auf einen fehlenden Ordner geht erst, wenn ein neuer gewählt ist`() = runBlocking<Unit> {
+        app.sorter.perform(Wish(Doing.MOVE, listOf(mail(5)), SortView(), target = folder("Spam").id))
+        val action = waitFor("Die Aktion") { db.outbox().observeOpen().first().singleOrNull() }
+        db.outbox().setState(action.id, OutboxState.FAILED, error = OutboxError.FOLDER_GONE)
+        assertEquals(1, db.outbox().observeFailed().first())
+        app.sorter.chooseFolder(listOf(mail(5)), SortView(), replaces = action.batch)
+        val sheet = waitFor("Das Blatt") { app.sorter.sheet.value as? SortSheet.Move }
+        app.sorter.closeSheet()
+        assertEquals(1, db.outbox().observeFailed().first())
+        app.sorter.perform(Wish(Doing.MOVE, sheet.rows, sheet.view, target = folder("Trash").id, replaces = sheet.replaces))
+        waitFor("Das Quittieren") { Unit.takeIf { db.outbox().observeFailed().first() == 0 } }
+        assertEquals(mapOf(ActionKind.MOVE to setOf(mail(5))), queued())
     }
 
     @Test

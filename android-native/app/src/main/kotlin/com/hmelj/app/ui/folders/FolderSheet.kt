@@ -152,7 +152,7 @@ fun FolderSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(painterResource(view.icon), contentDescription = null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
-                                    Text(view.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                    Text(view.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                                     if (view.count > 0) Text(number(view.count), style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant)
                                 }
                             }

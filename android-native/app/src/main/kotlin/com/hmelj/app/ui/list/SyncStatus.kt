@@ -27,6 +27,8 @@ data class SyncStatus(
     val unsupported: Boolean = false,
     /** Aktionen im Postausgang. */
     val waiting: Int = 0,
+    /** Darunter endgültig gescheiterte. */
+    val failed: Int = 0,
     val full: Boolean = false,
     /** Die Frage „Alle Mails aufs Handy laden?“ steht an, mit den Zahlen dazu. */
     val question: OfflineStatus? = null,
@@ -56,7 +58,8 @@ fun syncStatus(app: HmeljApplication): Flow<SyncStatus> {
     return combine(
         combine(offline, app.sessions.session, syncs) { away, session, states ->
             SyncStatus(offline = away, expired = session?.expired == true, unsupported = states.any { it.error == SyncError.UNSUPPORTED })
-        }.combine(app.loginPauses.observe()) { status, rejected -> status.copy(rejected = rejected) },
+        }.combine(app.loginPauses.observe()) { status, rejected -> status.copy(rejected = rejected) }
+            .combine(app.database.outbox().observeFailed()) { status, failed -> status.copy(failed = failed) },
         waiting, app.prefs.download, app.sync.storageFull, question,
     ) { status, waiting, download, noSpace, asked -> status.copy(waiting = waiting, full = download == DownloadChoice.FULL || noSpace, question = asked) }
 }

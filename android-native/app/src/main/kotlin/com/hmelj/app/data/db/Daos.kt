@@ -526,6 +526,9 @@ abstract class OutboxDao {
     @Query("SELECT COUNT(DISTINCT CASE WHEN batch = '' THEN operationId ELSE batch END) AS count, MIN(createdAt) AS oldest FROM outbox WHERE state != 'accepted'")
     abstract fun observeWaiting(): Flow<OutboxCount>
 
+    @Query("SELECT COUNT(DISTINCT CASE WHEN batch = '' THEN operationId ELSE batch END) FROM outbox WHERE state = 'failed'")
+    abstract fun observeFailed(): Flow<Int>
+
     @Query("SELECT * FROM outbox WHERE state != 'accepted' ORDER BY id")
     abstract fun observeOpen(): Flow<List<OutboxEntity>>
 

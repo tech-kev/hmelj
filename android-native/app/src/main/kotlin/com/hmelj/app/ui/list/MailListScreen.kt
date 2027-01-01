@@ -111,6 +111,7 @@ import com.hmelj.app.ui.sort.Wish
 import com.hmelj.app.ui.sort.longMoment
 import com.hmelj.app.ui.sort.shortMoment
 import com.hmelj.app.ui.theme.tabular
+import com.hmelj.app.ui.views.failedLine
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -254,7 +255,7 @@ private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, o
     var menuOpen by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 20.dp, top = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // Der ganze Titel ist der Knopf: So wird die Zeile darunter nicht höher und die Liste springt nicht.
-        val outbox = if (status.offline || status.waiting > 0) Modifier.clickable(role = Role.Button, onClickLabel = "Postausgang öffnen", onClick = onOutbox) else Modifier
+        val outbox = if (status.offline || status.waiting > 0 || status.failed > 0) Modifier.clickable(role = Role.Button, onClickLabel = "Postausgang öffnen", onClick = onOutbox) else Modifier
         Column(Modifier.weight(1f).then(outbox)) {
             Text(
                 state.title, Modifier.semantics { heading() },
@@ -265,6 +266,7 @@ private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, o
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (status.offline) Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else if (status.failed > 0) Icon(painterResource(R.drawable.ic_alert), contentDescription = null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
                 Text(stateLine(state, status), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -308,6 +310,8 @@ private fun MailList(
             selection, onSelect, { if (!tap.blocked) onOpenMail(row.id) }, onTick, ground, modifier,
         )
     }
+    // Das Blau der Auswahl reicht bis an die Liste, sonst klebte es am Suchfeld.
+    val ground = if (selection == null) colors.background else colors.primaryContainer
     val loaded = items.loadState.refresh is LoadState.NotLoading || state.accounts.isEmpty()
     // Jede Ansicht hat ihre eigene Stelle in der Liste.
     key(state.spec) {
@@ -318,13 +322,13 @@ private fun MailList(
         PullToRefreshBox(refreshing, onRefresh, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste").onlyRealTaps(tap, list), state = list) {
                 item(key = "suche", contentType = "suche") {
-                    Column(Modifier.fillMaxWidth().background(colors.background)) {
+                    Column(Modifier.fillMaxWidth().background(ground)) {
                         SearchField(state, onSearch)
                         if (state.filterOpen) FilterChips(state, onFilter, onSubfolders)
                     }
                 }
                 if (returned.isNotEmpty()) {
-                    item(key = "wiederda", contentType = "wiederda") { ReturnedHeading() }
+                    item(key = "wiederda", contentType = "wiederda") { ReturnedHeading(behind = ground) }
                     items(shownReturned, key = { "r${it.id}" }, contentType = { "zurueck" }) { mail ->
                         row(mail, colors.tertiaryContainer, { app.sorter.perform(Wish(Doing.RETURNED_DONE, listOf(mail.id), SortView.of(state.spec))) }, Modifier.rowMotion(this))
                     }
@@ -343,7 +347,7 @@ private fun MailList(
                 if (items.itemCount == 0 && state.firstLoad && !state.filtered) {
                     items(PLACEHOLDERS, key = { "platz$it" }, contentType = { "platz" }) { PlaceholderRow(it) }
                 } else if (loaded && items.itemCount == 0 && (returned.isEmpty() || state.filtered)) {
-                    item(key = "leer") { EmptyList(state, onClearFilters, nextReturn, onSnoozed, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer) }
+                    item(key = "leer") { EmptyList(state, onClearFilters, nextReturn, onSnoozed, behind = if (returned.isEmpty()) ground else colors.tertiaryContainer) }
                 }
                 items(
                     count = items.itemCount,
@@ -353,7 +357,7 @@ private fun MailList(
                     when (val item = items[index]) {
                         is ListItem.Mail -> row(item.row, colors.surfaceContainerLow, null, Modifier.rowMotion(this))
                         is ListItem.Heading ->
-                            DayHeading(item, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer, Modifier.rowMotion(this))
+                            DayHeading(item, behind = if (returned.isEmpty()) ground else colors.tertiaryContainer, Modifier.rowMotion(this))
                         null -> Unit
                     }
                 }
@@ -573,9 +577,9 @@ private fun DayHeading(heading: ListItem.Heading, behind: Color, modifier: Modif
 }
 
 @Composable
-private fun ReturnedHeading() {
+private fun ReturnedHeading(behind: Color) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.background(colors.background)) {
+    Box(Modifier.background(behind)) {
         Row(
             Modifier.fillMaxWidth().background(colors.tertiaryContainer, SheetTop).padding(start = 20.dp, top = 13.dp, end = 20.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -632,6 +636,7 @@ private fun stateLine(state: ListState, status: SyncStatus): String = when {
         val stand = state.syncedAt?.let { ", ${standOf(it)}" }.orEmpty()
         "Offline$stand" + if (status.waiting > 0) " · ${status.waiting} im Postausgang" else ""
     }
+    status.failed > 0 -> failedLine(status.failed)
     state.firstLoad && !status.expired && !status.unsupported -> "Erste Mails kommen gerade an"
     status.waiting > 0 -> "${status.waiting} im Postausgang"
     state.unread > 0 -> "${state.unread} ungelesen"

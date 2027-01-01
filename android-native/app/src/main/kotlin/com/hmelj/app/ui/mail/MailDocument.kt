@@ -104,13 +104,31 @@ object MailDocument {
         }
     }
 
-    /** Ohne Adresse zeigt die Webansicht kein Zeichen für ein kaputtes Bild. Ein Alternativtext bleibt lesbar. */
+    /**
+     * Statt eines gesperrten Bildes steht sein Alternativtext da. Das Bild selbst zeigte davor
+     * das Zeichen für ein kaputtes. Ohne Adresse und Text bleibt es unsichtbar.
+     */
     private fun hideBlocked(mail: Document) {
         for (image in mail.select("img[src^=$REMOTE]")) {
-            image.removeAttr("src").removeAttr("srcset")
-            if (!image.hasAttr("alt")) image.attr("alt", "")
+            val text = image.attr("alt").trim()
+            if (text.isEmpty() || unseen(image)) {
+                image.removeAttr("src").removeAttr("srcset").attr("alt", "")
+            } else {
+                // Die Klassen der Mail bleiben: Mit ihnen blendet sie manches nur auf dem Handy aus.
+                image.replaceWith(Element("span").attr("class", "${image.className()} $ALT".trim()).text(text))
+            }
         }
     }
+
+    /** Zählbilder und Verstecktes hat der Absender nicht zum Lesen gedacht. */
+    private fun unseen(image: Element): Boolean {
+        val style = rules(image)
+        return image.hasAttr("hidden") || style["display"] == "none" || style["visibility"] == "hidden" ||
+            listOf("width", "height").any { name -> pixels(style[name] ?: image.attr(name))?.let { it.toDouble() <= 2 } == true }
+    }
+
+    private fun rules(element: Element): Map<String, String> =
+        element.attr("style").split(';').filter { ':' in it }.associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').substringBefore('!').trim().lowercase() }
 
     /**
      * Die Maße, die der Absender nennt, gelten auch dann, wenn das Bild schmaler gezeigt wird.
@@ -118,8 +136,7 @@ object MailDocument {
      */
     private fun keepProportions(mail: Document) {
         for (image in mail.select("img")) {
-            val style = HashMap<String, String>()
-            for (rule in image.attr("style").split(';')) if (':' in rule) style[rule.substringBefore(':').trim().lowercase()] = rule.substringAfter(':').substringBefore('!').trim().lowercase()
+            val style = rules(image)
             val height = pixels(style["height"] ?: image.attr("height")) ?: continue
             val width = pixels(style["width"] ?: image.attr("width"))
             val extra = if (width != null && width.toDouble() > 0 && height.toDouble() > 0) "aspect-ratio:$width/$height!important" else "height:${height}px!important;object-fit:contain"
@@ -190,6 +207,8 @@ object MailDocument {
             "background:${style.chip};color:${style.text};font:500 14px/28px system-ui,sans-serif}" +
             ".hmelj-quote>svg{vertical-align:middle;margin-right:8px;color:${style.dim}}.hmelj-quote>input{position:absolute;opacity:0;width:1px;height:1px;margin:0}.hmelj-quote:focus-within{outline:2px solid ${style.link}}" +
             ".hmelj-quote>input:not(:checked)~span+span,.hmelj-quote>input:checked~svg+span{display:none}" +
+            // Um Bilder herum setzen Mails Schrift und Zeile gern auf null.
+            ".$ALT{color:${style.dim}!important;font:14px/20px system-ui,sans-serif!important}" +
             // Kennt die Webansicht :has nicht, bleiben Zitate offen.
             "body:has(#hmelj-quotes:not(:checked)) .$QUOTED{display:none!important}"
 
@@ -204,6 +223,7 @@ object MailDocument {
     private const val BEGINNING = 60_000
     private const val QUOTED = "hmelj-quoted"
     private const val TOGGLE = "hmelj-quote-toggle"
+    private const val ALT = "hmelj-alt"
     private val PIXELS = Regex("(\\d{1,5}(?:\\.\\d+)?)(?:px)?")
     private val ADDRESS = Regex(REMOTE + "https?://([^/?#\\\\\"'<>()&\\s]+)[^\"'<>()\\s]*")
     private val LINKS = setOf("href", "src", "action", "formaction", "xlink:href", "background", "poster")

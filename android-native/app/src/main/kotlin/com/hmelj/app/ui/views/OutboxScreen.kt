@@ -71,7 +71,7 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
             "Postausgang", onBack,
             when {
                 waiting.isNotEmpty() -> (if (waiting.size == 1) "1 Aktion wartet" else "${waiting.size} Aktionen warten") + if (offline != null) " auf den Server" else ""
-                failed.isNotEmpty() -> if (failed.size == 1) "1 Aktion hat nicht geklappt" else "${failed.size} Aktionen haben nicht geklappt"
+                failed.isNotEmpty() -> failedLine(failed.size)
                 else -> null
             },
         )
@@ -83,10 +83,8 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
                         entry, onUnderstood = { app.scope.launch { app.actions.acknowledge(entry.batch) } },
                         onWayOut = {
                             when (entry.error) {
-                                OutboxError.FOLDER_GONE -> {
-                                    app.sorter.chooseFolder(entry.mailIds, SortView())
-                                    app.scope.launch { app.actions.acknowledge(entry.batch) }
-                                }
+                                // Der Eintrag geht erst, wenn ein Ordner gewählt ist.
+                                OutboxError.FOLDER_GONE -> app.sorter.chooseFolder(entry.mailIds, SortView(), replaces = entry.batch)
                                 OutboxError.NO_FOLDER -> openServer(context, app)
                                 else -> app.scope.launch { app.actions.again(entry.batch) }
                             }
@@ -149,6 +147,8 @@ private fun FailedLine(entry: OutboxEntry, onUnderstood: () -> Unit, onWayOut: (
     }
     HorizontalDivider(Modifier.padding(start = 58.dp), color = colors.outlineVariant)
 }
+
+fun failedLine(count: Int) = if (count == 1) "1 Aktion hat nicht geklappt" else "$count Aktionen haben nicht geklappt"
 
 fun failedTitle(entry: OutboxEntry): String {
     val name = entry.doing?.let(::nameOf) ?: "Eine Aktion"
