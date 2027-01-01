@@ -27,10 +27,14 @@ class Messages(private val scope: CoroutineScope, private val accessibility: Acc
     val current: StateFlow<Message?> = shown
     private var timer: Job? = null
 
+    /** Was sich noch antippen lässt: auch die Leiste, deren Zeit um ist, solange sie verblasst. */
+    private var usable: Message? = null
+
     /** Wer mehr Zeit braucht, hat das in Android eingestellt. */
     @Synchronized
     fun show(message: Message) {
         timer?.cancel()
+        usable = message
         shown.value = message
         val (wanted, flags) = if (message.button == null) SHORT_MS to AccessibilityManager.FLAG_CONTENT_TEXT
         else LONG_MS to (AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)
@@ -45,7 +49,12 @@ class Messages(private val scope: CoroutineScope, private val accessibility: Acc
 
     /** Der Knopf wurde angetippt. Ein zweites Antippen trifft nichts mehr. */
     fun press(message: Message) {
-        if (shown.compareAndSet(message, null)) message.onButton()
+        synchronized(this) {
+            if (usable !== message) return
+            usable = null
+            shown.compareAndSet(message, null)
+        }
+        message.onButton()
     }
 
     fun dismiss(message: Message) {
