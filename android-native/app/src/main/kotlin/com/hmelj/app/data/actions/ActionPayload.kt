@@ -2,6 +2,7 @@ package com.hmelj.app.data.actions
 
 import com.hmelj.app.data.net.ServerJson
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** Werte von OutboxEntity.kind. Alle außer [JOB] und [JOB_UNDO] heißen wie in `POST /api/actions`. */
 object ActionKind {
@@ -62,11 +63,14 @@ data class ActionPayload(
     val total: Int = 0,
     /** So oft hintereinander kam auf sie keine brauchbare Antwort, obwohl der Server sonst antwortet. */
     val stumbles: Int = 0,
+    /** Was sie tun sollte, ist auf dem Handy beschädigt. So geht sie nicht hinaus. */
+    @Transient val unreadable: Boolean = false,
 ) {
-    fun encode(): String = ServerJson.encodeToString(serializer(), this)
+    /** Unlesbares bleibt es: Ein leerer Inhalt sähe sonst beim nächsten Mal gültig aus. */
+    fun encode(): String = if (unreadable) "" else ServerJson.encodeToString(serializer(), this)
 
     companion object {
-        fun of(json: String): ActionPayload = ServerJson.decodeFromString(serializer(), json)
+        fun of(json: String): ActionPayload = readOr(ActionPayload(unreadable = true)) { ServerJson.decodeFromString(serializer(), json) }
     }
 }
 
@@ -79,6 +83,14 @@ data class MailBefore(val folders: List<Long> = emptyList(), val seen: Boolean =
     fun encode(): String = ServerJson.encodeToString(serializer(), this)
 
     companion object {
-        fun of(json: String): MailBefore = ServerJson.decodeFromString(serializer(), json)
+        /** Ist es beschädigt, steht kein Ordner darin, und damit ist auch kein Löschen bestätigt. */
+        fun of(json: String): MailBefore = readOr(MailBefore()) { ServerJson.decodeFromString(serializer(), json) }
     }
+}
+
+/** Beschädigtes darf weder den Ausgang noch eine Seite zum Absturz bringen, sonst endete die App bei jedem Start. */
+private inline fun <T> readOr(damaged: T, read: () -> T): T = try {
+    read()
+} catch (_: IllegalArgumentException) {
+    damaged
 }

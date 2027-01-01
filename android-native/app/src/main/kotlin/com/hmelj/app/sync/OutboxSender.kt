@@ -24,6 +24,7 @@ import com.hmelj.app.data.net.WireJob
 import com.hmelj.app.data.net.encodePath
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -112,7 +113,21 @@ class OutboxSender(
         val synced = HashSet<Long>()
         while (pauses.of(accountId) == null) {
             val action = db.outbox().nextReady(now(), accountId) ?: break
-            when (if (action.kind == ActionKind.JOB || action.kind == ActionKind.JOB_UNDO) job(action) else gate.hold(accountId) { send(action) }) {
+            val step = try {
+                when {
+                    ActionPayload.of(action.payload).unreadable -> Step.DONE.also { db.outbox().setState(action.id, OutboxState.FAILED, error = OutboxError.UNREADABLE) }
+                    action.kind == ActionKind.JOB || action.kind == ActionKind.JOB_UNDO -> job(action)
+                    else -> gate.hold(accountId) { send(action) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Gleich was es ist: Es gehört zu dieser Aktion und hält die anderen nicht auf.
+                if (fell(action.id, e)) continue else return@withLock result(Drained.OFFLINE)
+            } catch (e: VirtualMachineError) {
+                if (fell(action.id, e)) continue else return@withLock result(Drained.OFFLINE)
+            }
+            when (step) {
                 Step.DONE -> touched = true
                 Step.LATER -> Unit
                 // Liegt es nur an dieser Aktion, hält sie die anderen nicht auf.
@@ -136,6 +151,17 @@ class OutboxSender(
     private suspend fun setAside(id: Long) {
         val payload = ActionPayload.of(db.outbox().byId(id)?.payload ?: return)
         db.outbox().setAside(id, payload.copy(stumbles = payload.stumbles + 1).encode(), now() + pause(payload.stumbles))
+    }
+
+    /** Auf dem Handy ging etwas schief. @return Falsch, wenn sich nicht einmal das festhalten ließ. Dann versucht es der Ausgang in wachsenden Abständen. */
+    private suspend fun fell(id: Long, cause: Throwable): Boolean = try {
+        db.outbox().postpone(id, if (Trouble.of(cause).urgent) OutboxError.PHONE_FULL else OutboxError.PHONE, 0)
+        setAside(id)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     private suspend fun send(action: OutboxEntity): Step {
@@ -330,7 +356,8 @@ class OutboxSender(
             is ServerResult.Rejected if result.status == 409 -> {
                 // Neu nummeriert. Nach dem Abgleich stimmen die Nummern wieder.
                 sync(action.accountId)
-                db.outbox().postpone(action.id, null, now() + FIRST_PAUSE_MS)
+                db.outbox().postpone(action.id, null, 0)
+                setAside(action.id)
                 Step.LATER
             }
             is ServerResult.Failure -> failed(action, result)
@@ -414,7 +441,9 @@ class OutboxSender(
 
     /** Was aus den einzelnen Mails wurde, sagt nur der Abgleich. Bis er durch ist, bleibt die Überlagerung liegen. */
     private suspend fun finished(action: OutboxEntity, payload: ActionPayload, job: WireJob?): Step {
-        if (sync(action.accountId) != SyncOutcome.DONE) return Step.LATER.also { db.outbox().postpone(action.id, null, now() + FIRST_PAUSE_MS) }
+        val synced = sync(action.accountId)
+        // Liegt es nicht an der Verbindung, wächst die Pause wie bei jeder anderen Aktion.
+        if (synced != SyncOutcome.DONE) return (if (synced == SyncOutcome.SIGNED_OUT) Step.SIGNED_OUT else Step.OFFLINE).also { db.outbox().postpone(action.id, null, 0) }
         if (payload.aside || (job != null && job.failed == 0 && job.status != "failed" && job.status != "interrupted")) return Step.DONE.also { db.outbox().remove(action.id) }
         val targets = db.outbox().targets(action.id)
         // Eine Rücknahme gelingt oder scheitert im Ganzen.

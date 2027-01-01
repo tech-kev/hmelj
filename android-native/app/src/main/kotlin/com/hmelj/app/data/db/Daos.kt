@@ -417,9 +417,9 @@ abstract class OutboxDao {
             JOIN outbox e ON e.id = earlier.outboxId AND e.state IN ('waiting', 'running')
             WHERE t.outboxId = o.id
           )
-          AND (COALESCE(json_extract(o.payload, '$.ofKind'), o.kind) NOT IN ('snooze', 'resnooze', 'wake', 'returned-done') OR o.kind = 'snooze' OR NOT EXISTS (
+          AND (COALESCE(CASE WHEN json_valid(o.payload) THEN json_extract(o.payload, '$.ofKind') END, o.kind) NOT IN ('snooze', 'resnooze', 'wake', 'returned-done') OR o.kind = 'snooze' OR NOT EXISTS (
             SELECT 1 FROM outbox e WHERE e.accountId = o.accountId AND e.id < o.id AND e.state IN ('waiting', 'running')
-              AND COALESCE(json_extract(e.payload, '$.ofKind'), e.kind) IN ('snooze', 'resnooze', 'wake', 'returned-done')
+              AND COALESCE(CASE WHEN json_valid(e.payload) THEN json_extract(e.payload, '$.ofKind') END, e.kind) IN ('snooze', 'resnooze', 'wake', 'returned-done')
           ))
         ORDER BY o.id LIMIT 1
         """,
@@ -450,7 +450,7 @@ abstract class OutboxDao {
     abstract suspend fun undoOf(accountId: String): List<OutboxEntity>
 
     /** Ob die Rücknahme von [operationId] schon wartet. */
-    @Query("SELECT EXISTS (SELECT 1 FROM outbox WHERE state = 'waiting' AND json_extract(payload, '$.of') = :operationId)")
+    @Query("SELECT EXISTS (SELECT 1 FROM outbox WHERE state = 'waiting' AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.of') END = :operationId)")
     abstract suspend fun takenBack(operationId: String): Boolean
 
     @Query("SELECT * FROM outbox WHERE batch = :batch ORDER BY id")

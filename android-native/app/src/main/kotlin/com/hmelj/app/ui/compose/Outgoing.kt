@@ -78,6 +78,12 @@ class Outgoing(private val app: HmeljApplication) {
     val toOpen: StateFlow<Long?> = wanted
     val asking: StateFlow<ComposeAsk?> = question
 
+    /** Welches Zurückholen gerade jemand abwartet. Alles andere meldet sich, wenn es fertig ist. */
+    private val awaited = ConcurrentHashMap.newKeySet<String>()
+
+    /** Wessen Ende schon gemeldet ist. Der Wartende und [announceLate] hören es gleichzeitig, sagen soll es nur einer. */
+    private val told = ConcurrentHashMap.newKeySet<String>()
+
     init {
         app.scope.launch { announceLate() }
         app.scope.launch {
@@ -356,12 +362,6 @@ class Outgoing(private val app: HmeljApplication) {
             messages.say("Wird gesendet")
         }
     }
-
-    /** Welches Zurückholen gerade jemand abwartet. Alles andere meldet sich, wenn es fertig ist. */
-    private val awaited = ConcurrentHashMap.newKeySet<String>()
-
-    /** Wessen Ende schon gemeldet ist. Der Wartende und [announceLate] hören es gleichzeitig, sagen soll es nur einer. */
-    private val told = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Eine geplante Mail, die woanders geschrieben wurde, aufs Handy holen. Kommt die Antwort

@@ -18,7 +18,7 @@ data class Trouble(/** Siehe [DraftError]. */ val error: String, val text: Strin
 
         /** Was auf dem Handy schiefging. Mit der Verbindung hat es nichts zu tun. */
         fun of(cause: Throwable): Trouble {
-            Log.w("hmelj", "Eine Mail wartet: ${cause.javaClass.name}")
+            Log.w("hmelj", "Etwas im Ausgang wartet: ${cause.javaClass.name}")
             val full = generateSequence(cause) { it.cause }.take(8).any { e -> FULL.any { it in e.message.orEmpty() } }
             return Trouble(if (full) DraftError.PHONE_FULL else DraftError.PHONE)
         }

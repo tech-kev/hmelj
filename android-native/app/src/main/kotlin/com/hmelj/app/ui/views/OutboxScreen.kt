@@ -140,6 +140,8 @@ private fun WaitingLine(entry: OutboxEntry, paused: Boolean, onCancel: () -> Uni
             }
             val reason = when {
                 paused -> "Der Mailserver lehnt die Anmeldung ab. Es geht weiter, sobald sie wieder gelingt."
+                entry.error == OutboxError.PHONE_FULL -> "Das Handy ist voll. Schaffe Platz."
+                entry.error == OutboxError.PHONE -> "Auf dem Handy ging dabei etwas schief. Die App versucht es weiter."
                 entry.stuck -> "Der Server kommt damit nicht zurecht. Die App versucht es weiter."
                 else -> null
             }
@@ -202,12 +204,13 @@ private fun reasonOf(entry: OutboxEntry) = when (entry.error) {
     OutboxError.DELETED_FOR_GOOD -> "Die Mail wurde inzwischen endgültig gelöscht."
     OutboxError.ACCOUNT_GONE -> "Das Konto gibt es nicht mehr."
     OutboxError.EXPIRED -> "Die Aktion hat länger als 30 Tage gewartet."
+    OutboxError.UNREADABLE -> "Auf dem Handy ist nicht mehr zu lesen, was sie tun sollte."
     else -> "Der Mailserver hat sie abgelehnt."
 }
 
 fun nowOf(entry: OutboxEntry): String = when {
     entry.undo -> "Es bleibt bei dem, was du vorher getan hast."
-    entry.error == OutboxError.DELETED_FOR_GOOD || entry.error == OutboxError.ACCOUNT_GONE -> affected(entry)
+    entry.error == OutboxError.DELETED_FOR_GOOD || entry.error == OutboxError.ACCOUNT_GONE || entry.error == OutboxError.UNREADABLE -> affected(entry)
     entry.doing == Doing.DELETE_FOR_GOOD -> if (entry.count > 1) "${number(entry.count)} Mails sind noch da." else "„${entry.subject.ifBlank { "Kein Betreff" }}“ ist noch da."
     entry.succeeded > 0 -> "${number(entry.count)} von ${number(entry.count + entry.succeeded)} Mails ${if (entry.count == 1) "ist" else "sind"} wieder wie vorher, die übrigen sind erledigt."
     entry.count > 1 -> "${number(entry.count)} Mails sind wieder wie vorher."
@@ -219,7 +222,7 @@ fun nowOf(entry: OutboxEntry): String = when {
 private fun wayOut(entry: OutboxEntry): String? = when (entry.error) {
     OutboxError.FOLDER_GONE -> if (entry.mailIds.isEmpty()) null else "Ordner wählen"
     OutboxError.NO_FOLDER -> "Im Browser öffnen"
-    OutboxError.DELETED_FOR_GOOD, OutboxError.ACCOUNT_GONE, OutboxError.EXPIRED -> null
+    OutboxError.DELETED_FOR_GOOD, OutboxError.ACCOUNT_GONE, OutboxError.EXPIRED, OutboxError.UNREADABLE -> null
     // Bestätigt war das Löschen an einem anderen Ort.
     OutboxError.MOVED if entry.doing == Doing.DELETE_FOR_GOOD -> null
     else -> if (entry.undo) null else "Noch einmal"

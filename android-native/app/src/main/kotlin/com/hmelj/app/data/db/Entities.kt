@@ -340,6 +340,13 @@ object OutboxError {
 
     /** Lag länger als 30 Tage im Ausgang. */
     const val EXPIRED = "action-expired"
+
+    /** Was sie tun sollte, ist auf dem Handy nicht mehr zu lesen. */
+    const val UNREADABLE = "unreadable"
+
+    /** Sie wartet noch, aber auf dem Handy ging mehrmals etwas schief. */
+    const val PHONE = "phone"
+    const val PHONE_FULL = "phone-full"
 }
 
 @Entity(
