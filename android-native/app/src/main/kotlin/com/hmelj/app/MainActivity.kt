@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val COLD_START_MS = 5_000L
 
-        /** Länger als jeder gewöhnliche Start. Danach ist eine leere Liste ehrlicher. */
-        const val SPLASH_MS = 3_000L
+        /** Länger als jeder gewöhnliche Start. Hängt etwas, soll die App trotzdem zu sehen sein. */
+        const val SPLASH_MS = 5_000L
     }
 }

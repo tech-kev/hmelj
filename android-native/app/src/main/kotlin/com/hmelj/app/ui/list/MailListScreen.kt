@@ -2,7 +2,6 @@ package com.hmelj.app.ui.list
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -141,9 +140,8 @@ fun MailListScreen(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
 
-    // Gemessen wird der Start bis zu diesem Augenblick: Die Liste steht auf dem Bildschirm.
-    ReportDrawnWhen { items.itemCount > 0 }
-    val full = items.itemCount > 0
+    // Die Mails können vor der Seite da sein. Ohne sie bliebe der Bildschirm noch leer.
+    val full = state != null && items.itemCount > 0
     val answered = full || (state != null && items.loadState.refresh is LoadState.NotLoading)
     LaunchedEffect(full, answered) { if (answered) onVisible(full) }
 

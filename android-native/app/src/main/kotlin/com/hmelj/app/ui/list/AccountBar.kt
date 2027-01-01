@@ -114,7 +114,8 @@ private fun AccountEntry(
         if (unread > 0) {
             Text(
                 if (unread > 99) "99+" else "$unread",
-                Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-4).dp)
+                // Mehr Ziffern wachsen nach außen, sonst läge der Zähler auf dem Buchstaben.
+                Modifier.align(Alignment.TopEnd).offset(x = if (unread > 99) 9.dp else if (unread > 9) 6.dp else 2.dp, y = (-4).dp)
                     .background(colors.background, RoundedCornerShape(12.dp)).padding(2.dp)
                     .background(colors.onSurface, RoundedCornerShape(10.dp)).defaultMinSize(minWidth = 20.dp)
                     .padding(horizontal = if (unread > 99) 4.dp else 5.dp, vertical = 2.dp).clearAndSetSemantics {},

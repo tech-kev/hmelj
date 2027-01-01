@@ -193,7 +193,7 @@ class Sorter(private val app: HmeljApplication) {
     private suspend fun ticked(mailId: Long): String {
         val date = app.database.mails().byId(mailId)?.date ?: return "Abgehakt"
         val day = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()).toLocalDate()
-        return if (day == LocalDate.now()) "Abgehakt, steht jetzt bei heute" else "Abgehakt, steht jetzt beim ${DAY.format(day)}"
+        return if (day == LocalDate.now()) "Abgehakt, steht jetzt bei „Heute“" else "Abgehakt, steht jetzt beim ${DAY.format(day)}"
     }
 
     fun undo(receipts: List<Receipt>) = inOrder { for (receipt in receipts.asReversed()) actions.undo(receipt) }
