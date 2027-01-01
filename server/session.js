@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { config } from './config.js';
 import { deleteUserKey } from './cache.js';
+import * as recalled from './recalled.js';
 // Circular with accounts.js (it imports currentUser from here) — safe for
 // the same reason the existing ewsClient.js/accounts.js circular pair
 // already documented is: both sides only touch the other's export from
@@ -525,6 +526,7 @@ export function retireUserDir(uKey) {
   fs.mkdirSync(graveyard, { recursive: true, mode: 0o700 });
   const dest = path.join(graveyard, `${uKey}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   fs.renameSync(dir, dest);
+  recalled.purge(dest); // only waiting for a phone that can no longer ask
   return dest;
 }
 
