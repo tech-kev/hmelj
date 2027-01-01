@@ -25,11 +25,11 @@ import com.hmelj.app.push.NoticeKind
 import com.hmelj.app.push.NoticeMail
 import com.hmelj.app.push.Notices
 import com.hmelj.app.push.Notifier
-import com.hmelj.app.push.press
 import com.hmelj.app.push.OpenRequest
 import com.hmelj.app.push.PushEvents
 import com.hmelj.app.push.PushPayload
 import com.hmelj.app.push.PushPrefs
+import com.hmelj.app.push.press
 import com.hmelj.app.sync.AccountSync
 import com.hmelj.app.ui.settings.mutedFolders
 import kotlinx.coroutines.runBlocking
@@ -150,17 +150,21 @@ class PushTest {
     }
 
     @Test
-    fun `Nur die Zahl, stumme Konten und schon Gelesenes zeigen nichts`() = runBlocking {
+    fun `Nur die Zahl, stumme Konten und schon Gelesenes oder Angefasstes zeigen nichts`() = runBlocking {
         events.handle("notify", 1, json("""{"badgeOnly":true,"unreadTotal":4}"""))
         prefs.setSilent("L", true)
         events.handle("notify", 2, mail(1, ""","unreadTotal":5""", account = "L"))
         found = NoticeMail(1, "Nora", "Hallo", "", seen = true)
         events.handle("notify", 3, mail(7))
+        // Nachgereicht, obwohl der Nutzer sie hier schon archiviert hat.
+        found = NoticeMail(1, "Nora", "Hallo", "", seen = false, known = true)
+        events.handle("notify", 4, mail(8))
         assertTrue(recorder.shown.isEmpty())
         assertEquals(listOf(4, 5), recorder.counts)
-        assertEquals(3L, events.since)
+        assertEquals(4L, events.since)
         // Eine zurückgekehrte darf gelesen sein.
-        events.handle("notify", 4, json("""{"title":"Betreff","tag":"s","data":{"accountId":"K","folder":"INBOX","uid":7,"kind":"snooze"}}"""))
+        found = NoticeMail(1, "Nora", "Hallo", "", seen = true)
+        events.handle("notify", 5, json("""{"title":"Betreff","tag":"s","data":{"accountId":"K","folder":"INBOX","uid":7,"kind":"snooze"}}"""))
         assertEquals(NoticeKind.RETURNED, recorder.shown.single().first.kind)
     }
 

@@ -150,4 +150,19 @@ class SorterTest {
         app.sorter.perform(Wish(Doing.DELETE, listOf(mail(5)), SortView(listOf(folder("INBOX").id))))
         waitFor("Das Verschwinden") { Unit.takeIf { manager.activeNotifications.none { it.tag == "t5" } } }
     }
+
+    @Test
+    fun `Was der Server nach einer Lücke nachreicht, meldet das Handy nicht, wenn der Nutzer es schon verschoben hat`() = runBlocking<Unit> {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun notice(path: String, uid: Int, id: Int) = ServerJson.parseToJsonElement(
+            """{"title":"Nora","body":"Hallo","tag":"n$id","data":{"accountId":"K","folder":"$path","uid":$uid,"messageId":"<m$id>"},"catchUp":true}""",
+        ).jsonObject
+        app.actions.perform(Doing.MOVE, listOf(mail(5)), listOf(folder("INBOX").id), target = folder("Spam").id)
+        // Erledigt und abgeglichen. Der Server nennt in der Meldung schon den neuen Ordner.
+        db.outbox().observeOpen().first().forEach { db.outbox().remove(it.id) }
+        moved("INBOX", 5, "Spam", 15)
+        app.push.events.handle("notify", 1, notice("Spam", 15, 5))
+        app.push.events.handle("notify", 2, notice("Spam", 1, 1))
+        assertEquals(listOf("n1"), manager.activeNotifications.mapNotNull { it.tag }.filter { it.startsWith("n") })
+    }
 }

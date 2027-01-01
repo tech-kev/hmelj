@@ -4,13 +4,11 @@ import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.hmelj.app.HmeljApplication
-import com.hmelj.app.data.db.MailEntity
 import com.hmelj.app.data.net.ServerResult
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.async
@@ -103,10 +101,8 @@ class Push(private val app: HmeljApplication) {
             app.database.mails().byId(id)
         }
         val mail = withTimeoutOrNull(FETCH_MS) { found.await() } ?: find(account, payload.folder, payload.uid, payload.messageId)?.let { app.database.mails().byId(it) }
-        return mail?.let(::noticeOf)
+        return mail?.let { NoticeMail(it.id, it.fromName.ifBlank { it.fromAddress }, it.subject, it.preview, it.seen, known = app.actions.knows(it)) }
     }
-
-    private fun noticeOf(mail: MailEntity) = NoticeMail(mail.id, mail.fromName.ifBlank { mail.fromAddress }, mail.subject, mail.preview, mail.seen)
 
     private suspend fun find(accountId: String, folder: String?, uid: String?, messageId: String?): Long? =
         (if (folder != null && uid != null) app.database.mails().idAt(accountId, folder, uid) else null)

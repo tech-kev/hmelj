@@ -20,6 +20,7 @@ import com.hmelj.app.data.db.SnoozedEntity
 import com.hmelj.app.data.db.SqlQuery
 import com.hmelj.app.data.net.ServerSettings
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Beleg über etwas, das der Nutzer gerade getan hat. Damit lässt es sich zurücknehmen. */
 data class Receipt(
@@ -52,6 +53,10 @@ class MailActions(
     private val jobFrom: Int = JOB_FROM,
     private val onQueued: () -> Unit = {},
 ) {
+    private val touched: MutableSet<Pair<String, String?>> = ConcurrentHashMap.newKeySet()
+
+    /** Ob der Nutzer diese Mail auf diesem Handy schon angefasst hat: seit dem Start der App, oder es steht noch aus. */
+    suspend fun knows(mail: MailEntity): Boolean = mail.messageId != null && mail.accountId to mail.messageId in touched || db.outbox().lastTarget(mail.id) != null
 
     /** Die Zeilen der Liste, für „Alle auswählen“. */
     suspend fun rowsOf(spec: MailListSpec): List<Long> = ids(MailListQuery.rowIds(spec))
@@ -414,6 +419,7 @@ class MailActions(
     private suspend fun enqueue(accountId: String, batch: String, kind: String, payload: ActionPayload, targets: List<OutboxTargetEntity>): Receipt.Entry {
         val action = OutboxEntity(operationId = UUID.randomUUID().toString(), accountId = accountId, kind = kind, payload = payload.encode(), batch = batch, createdAt = now())
         val numbered = if (kind == ActionKind.UNDO) targets else targets.mapIndexed { i, target -> target.copy(position = i) }
+        targets.forEach { touched += accountId to it.messageId }
         return Receipt.Entry(action.copy(id = db.outbox().enqueue(action, numbered)), numbered)
     }
 

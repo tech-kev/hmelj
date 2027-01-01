@@ -11,7 +11,11 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
 /** Eine Mail, wie sie auf dem Handy liegt, soweit eine Benachrichtigung sie braucht. */
-data class NoticeMail(val id: Long, val sender: String, val subject: String, val preview: String, val seen: Boolean)
+data class NoticeMail(
+    val id: Long, val sender: String, val subject: String, val preview: String, val seen: Boolean,
+    /** Der Nutzer hat sie auf diesem Handy schon verschoben, markiert oder sonst angefasst. */
+    val known: Boolean = false,
+)
 
 /** Was die Benachrichtigungsleiste zeigen soll. */
 interface Notices {
@@ -81,8 +85,8 @@ class PushEvents(
 
     private suspend fun show(payload: PushPayload) {
         val mail = if (payload.kind == NoticeKind.MAIL || payload.kind == NoticeKind.RETURNED) fetch(payload) else null
-        // Am Schreibtisch schon gelesen, bevor sie hier ankam.
-        if (mail?.seen == true && payload.kind == NoticeKind.MAIL) return
+        // Schon gelesen, oder der Nutzer kennt sie längst: Nach einer Lücke reicht der Server sie trotzdem nach, mit ihrem neuen Ordner.
+        if (mail != null && (mail.seen || mail.known) && payload.kind == NoticeKind.MAIL) return
         // Nach einer Pause kommen mehrere auf einmal. Es klingelt nur einmal.
         val quiet = payload.late && now() - lastRing < RING_PAUSE_MS
         if (!notices.show(payload, mail, quiet)) return
