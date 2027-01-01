@@ -9,6 +9,8 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+### An app that takes back a scheduled message, or one it has just sent, no longer loses the attachments when the answer does not arrive: it asks again and gets the same message, also when Hmelj was restarted in between. The message is never sent after that. The server keeps it until the app confirms, for a week at the most
+
 ## 1.19.0 — 2027-01-01
 
 ### An app that loads messages is told whether one could not be read because of the mail server or because of the message, and a file of a message is refused instead of that of another one when the mail server has renumbered the folder. When only the mail server is out of reach, a file is answered with "try again" instead of a plain failure
