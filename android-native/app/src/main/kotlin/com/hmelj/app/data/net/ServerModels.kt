@@ -225,8 +225,10 @@ data class BodiesAnswer(
     val messages: List<JsonObject> = emptyList(),
     val gone: List<JsonPrimitive> = emptyList(),
     val failed: List<JsonElement> = emptyList(),
-    /** Zu jeder aus [failed]: `later` oder `unreadable`. Fehlt bei Servern bis 1.18.0. */
+    /** Zu jeder aus [failed]: `later`, `unreadable` oder `login-rejected`. Fehlt bei Servern bis 1.18.0. */
     val reasons: Map<String, String> = emptyMap(),
+    /** Sekunden, wenn der Mailserver mitten in der Anfrage die Anmeldung ablehnte. */
+    val retryAfter: Long? = null,
 )
 
 @Serializable

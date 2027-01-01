@@ -405,8 +405,8 @@ abstract class OutboxDao {
     abstract suspend fun nextReady(now: Long, accountId: String? = null): OutboxEntity?
 
     /** Wann die nächste Wartezeit endet. */
-    @Query("SELECT MIN(notBefore) FROM outbox WHERE state = 'waiting' AND notBefore > :now")
-    abstract suspend fun nextDue(now: Long): Long?
+    @Query("SELECT MIN(notBefore) FROM outbox WHERE state = 'waiting' AND notBefore > :now AND accountId = :accountId")
+    abstract suspend fun nextDue(now: Long, accountId: String): Long?
 
     @Query("SELECT DISTINCT accountId FROM outbox WHERE state IN ('waiting', 'running')")
     abstract suspend fun accountsWaiting(): List<String>

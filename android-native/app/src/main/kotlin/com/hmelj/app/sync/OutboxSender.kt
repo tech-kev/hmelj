@@ -65,6 +65,9 @@ class OutboxSender(
     /** Kennung der Serveraufgabe zu einer Aktion, auch nachdem sie erledigt ist: Zum Zurücknehmen wird sie gebraucht. */
     val jobs = ConcurrentHashMap<String, String>()
 
+    /** In wie vielen Millisekunden wieder etwas an der Reihe ist. Null, wenn keine Wartezeit läuft. */
+    suspend fun nextIn(): Long? = db.outbox().accountsWaiting().mapNotNull { pauses.of(it) ?: db.outbox().nextDue(now(), it) }.minOrNull()?.let { it - now() }
+
     suspend fun drain(): DrainResult = running.withLock {
         // Beim letzten Mal mittendrin beendet. Der Server erkennt die Kennung wieder.
         db.outbox().requeueInterrupted()

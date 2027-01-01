@@ -21,14 +21,17 @@ class LoginPauses(private val now: () -> Long = System::currentTimeMillis) {
     /** Wann es für dieses Konto weitergeht, null wenn nichts dagegen spricht. */
     fun of(accountId: String): Long? = until.value[accountId]?.takeIf { it > now() }
 
-    fun clear(accountId: String) = until.update { it - accountId }
+    /** Der Nutzer will es sofort noch einmal versuchen, etwa nach geändertem Passwort. Solange hmelj selbst wartet, kostet das keine Anmeldung. */
+    fun clear() = until.update { emptyMap() }
 
     /** Wahr, wenn [result] diese Ablehnung war. */
     fun note(accountId: String, result: ServerResult<*>): Boolean {
         if (result !is ServerResult.Rejected || result.code != CODE) return false
-        until.update { it + (accountId to now() + (result.retryAfter ?: DEFAULT_SECONDS).coerceIn(1, LONGEST_SECONDS) * 1000) }
+        pause(accountId, result.retryAfter)
         return true
     }
+
+    fun pause(accountId: String, seconds: Long?) = until.update { it + (accountId to now() + (seconds ?: DEFAULT_SECONDS).coerceIn(1, LONGEST_SECONDS) * 1000) }
 
     /** Alle Konten, für die das gerade gilt. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -40,9 +43,10 @@ class LoginPauses(private val now: () -> Long = System::currentTimeMillis) {
         }
     }.distinctUntilChanged()
 
-    private companion object {
+    companion object {
+        /** Als `code` und als Grund bei einer einzelnen Mail. */
         const val CODE = "login-rejected"
-        const val DEFAULT_SECONDS = 600L
-        const val LONGEST_SECONDS = 86_400L
+        private const val DEFAULT_SECONDS = 600L
+        private const val LONGEST_SECONDS = 86_400L
     }
 }

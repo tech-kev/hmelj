@@ -24,6 +24,9 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
 import mockwebserver3.MockResponse
@@ -231,6 +234,36 @@ class ContentLoaderTest {
         clock += 2.minutes.inWholeMilliseconds
         assertEquals(LoadOutcome.DONE, loader.loadAll())
         assertEquals(7L, stored("L"))
+    }
+
+    @Test
+    fun `Mitten in der Antwort abgelehnt, gilt die Pause und zählt bei keiner Mail`() = runBlocking {
+        server.modern = true
+        server.rejectsAfter = 1
+        val loader = loader()
+        assertEquals(LoadOutcome.OFFLINE, loader.loadAll())
+        assertTrue("Was ankam, ist gespeichert", status().stored in 1..3)
+        val before = server.requests.size
+        clock += 1.minutes.inWholeMilliseconds
+        assertEquals(LoadOutcome.OFFLINE, loader.loadAll())
+        assertEquals("Vorher wird nicht gefragt", before, server.requests.size)
+        server.rejectsAfter = null
+        clock += 2.minutes.inWholeMilliseconds
+        assertEquals(LoadOutcome.DONE, loader.loadAll())
+        assertEquals("Keine Mail musste ihretwegen länger warten", 7, status().stored)
+    }
+
+    @Test
+    fun `Viele Bilder einer Mail kosten bei falschem Passwort höchstens drei Anmeldungen`() = runBlocking {
+        attach("Archiv", 1, (0 until 12).joinToString(",", "[", "]") { """{"index":$it,"filename":"$it.png","contentType":"image/png","size":12}""" })
+        val loader = loader()
+        loader.loadNow(idOf("a1"))
+        server.fileMs = 100
+        server.loginRejected["K"] = 900
+        val before = server.requests.size
+        val outcomes = (0 until 12).map { async(Dispatchers.IO) { loader.loadAttachment(idOf("a1"), it) } }.awaitAll()
+        assertEquals(setOf(LoadOutcome.OFFLINE), outcomes.toSet())
+        assertEquals(3, server.requests.size - before)
     }
 
     @Test

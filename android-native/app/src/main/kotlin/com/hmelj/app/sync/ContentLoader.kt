@@ -110,6 +110,9 @@ class ContentLoader(
     private val recent = Mutex()
     private val all = Mutex()
     private val locks = ConcurrentHashMap<Pair<Long, Int>, Mutex>()
+
+    /** Nur wenige Dateien eines Kontos zugleich: Bei falschem Passwort wäre sonst jede offene Anfrage eine falsche Anmeldung, bevor die Pause greift. */
+    private val lanes = ConcurrentHashMap<String, Semaphore>()
     private val speed = MutableStateFlow<Double?>(null)
 
     /** Texte je Sekunde, solange [loadAll] läuft. Null: Es läuft nicht oder ist noch nicht bekannt. */
@@ -255,7 +258,10 @@ class ContentLoader(
         val request = BodiesRequest(group.map { uidForServer(it.uid, kind) }, whole = whole, uidv = first.uidv)
         val path = "api/messages/${encodePath(first.folder)}/bodies?account=${encodePath(first.accountId)}"
         return when (val result = client.post(path, request, BodiesRequest.serializer(), BodiesAnswer.serializer())) {
-            is ServerResult.Success -> LoadOutcome.DONE to result.value
+            is ServerResult.Success -> {
+                if (LoginPauses.CODE in result.value.reasons.values) pauses.pause(first.accountId, result.value.retryAfter)
+                LoadOutcome.DONE to result.value
+            }
             ServerResult.SignedOut -> LoadOutcome.SIGNED_OUT to null
             is ServerResult.Rejected if result.status == RENUMBERED -> LoadOutcome.STALE to null
             // Keine andere Ablehnung sagt etwas über eine einzelne Mail.
@@ -280,7 +286,9 @@ class ContentLoader(
             lastGood = maxOf(lastGood, place)
             if (isTheSame(group[place], message)) store(group[place], message) else strange += group[place].id
         }
-        val failed = answer.failed.mapNotNull { places[(it as? JsonPrimitive)?.content] }
+        // Eine abgelehnte Anmeldung sagt nichts über die Mail.
+        val refused = LoginPauses.CODE in answer.reasons.values
+        val failed = answer.failed.mapNotNull { places[(it as? JsonPrimitive)?.content] }.filter { answer.reasons[group[it].uid] != LoginPauses.CODE }
         // Ältere Server nennen keinen Grund. Sie fragen der Reihe nach: Kam danach noch eine an, lag es an der Mail selbst.
         val sure = failed.filter { place ->
             when (answer.reasons[group[place].uid]) {
@@ -297,6 +305,7 @@ class ContentLoader(
         if (strange.isNotEmpty()) db.mails().postponeBodies(strange, now() + STALE_PAUSE_MS)
         return when {
             strange.isNotEmpty() -> LoadOutcome.STALE
+            refused -> LoadOutcome.OFFLINE
             failed.size > sure.size + later.size && answer.messages.isEmpty() -> LoadOutcome.OFFLINE
             else -> LoadOutcome.DONE
         }
@@ -398,7 +407,7 @@ class ContentLoader(
 
     /** Ein Antippen und das Laden im Hintergrund können dieselbe Datei wollen. Der Zweite findet sie dann vor. */
     private suspend fun load(file: WantedFile): LoadOutcome = locks.getOrPut(file.mailId to file.position) { Mutex() }.withLock {
-        if (wantedFiles("t.mailId = ${file.mailId} AND t.position = ${file.position}", 1).isEmpty()) LoadOutcome.DONE else download(file)
+        if (wantedFiles("t.mailId = ${file.mailId} AND t.position = ${file.position}", 1).isEmpty()) LoadOutcome.DONE else lanes.getOrPut(file.accountId) { Semaphore(LANES) }.withPermit { download(file) }
     }.also { locks.remove(file.mailId to file.position) }
 
     private suspend fun download(file: WantedFile): LoadOutcome {
@@ -411,7 +420,7 @@ class ContentLoader(
         val which = if (file.contentId != null) "cid/${encodePath(file.contentId)}?" else "attachment/${file.position}?download=1&"
         val result = try {
             active.update { it + (key to 0f) }
-            client.download("$message/${which}account=${encodePath(file.accountId)}${file.uidv?.let { "&uidv=${encodePath(it)}" }.orEmpty()}", part) { bytes ->
+            client.download("$message/${which}app=1&account=${encodePath(file.accountId)}${file.uidv?.let { "&uidv=${encodePath(it)}" }.orEmpty()}", part) { bytes ->
                 val now = (bytes.toFloat() / size).coerceAtMost(1f)
                 // Nicht jedes Stück einer großen Datei ist eine neue Zeichnung wert.
                 active.update { if (now - (it[key] ?: 0f) >= .02f) it + (key to now) else it }
@@ -468,6 +477,7 @@ class ContentLoader(
         private const val CHUNK = 100
         private const val PER_REQUEST = 25
         private const val PARALLEL = 3
+        private const val LANES = 3
         private const val FILE_CHUNK = 20
         private const val MAX_EMPTY = 4
         private const val EMPTY_PAUSE_MS = 2_000L

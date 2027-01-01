@@ -146,9 +146,9 @@ class MailSync(
     private suspend fun storeMutes(mutes: Map<String, JsonObject>) =
         db.accounts().putDocument(ServerDocumentEntity(FOLDER_MUTES, JsonObject(mutes.filterValues { it.isNotEmpty() }).toString(), System.currentTimeMillis()))
 
-    /** Dieser Ordner soll wieder melden. Wahr, wenn der Server es übernommen hat. */
-    suspend fun unmute(accountId: String, folder: String): Boolean {
-        val change = JsonObject(mapOf("folder" to JsonPrimitive(folder), "until" to JsonNull))
+    /** Dieser Ordner meldet bis [until] nichts, bei null ab sofort wieder. Wahr, wenn der Server es übernommen hat. */
+    suspend fun mute(accountId: String, folder: String, until: Long?): Boolean {
+        val change = JsonObject(mapOf("folder" to JsonPrimitive(folder), "until" to (until?.let { JsonPrimitive(it) } ?: JsonNull)))
         val result = client()?.post("api/accounts/${encodePath(accountId)}/folder-mute", change, JsonObject.serializer(), JsonObject.serializer())
         val left = (result as? ServerResult.Success)?.value?.get("folderMutes") as? JsonObject ?: return false
         val all = db.accounts().document(FOLDER_MUTES)?.let { ServerJson.parseToJsonElement(it.json) as? JsonObject }.orEmpty()

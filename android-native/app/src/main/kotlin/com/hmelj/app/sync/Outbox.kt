@@ -57,7 +57,7 @@ class Outbox(
             pause = when (result.state) {
                 // Ohne Sitzung hilft Warten nicht, nach der Anmeldung kommt ein Zeichen.
                 Drained.EMPTY, Drained.SIGNED_OUT -> null
-                Drained.LATER -> db.outbox().nextDue(0)?.let { (it - System.currentTimeMillis()).coerceIn(200, LONGEST_PAUSE_MS) } ?: FIRST_PAUSE_MS
+                Drained.LATER -> sender.nextIn()?.coerceIn(200, LONGEST_PAUSE_MS) ?: FIRST_PAUSE_MS
                 Drained.OFFLINE -> (FIRST_PAUSE_MS shl failures.coerceAtMost(5)).coerceAtMost(LONGEST_PAUSE_MS)
             }
         }
