@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ApplicationProvider
 import com.hmelj.app.data.db.AccountEntity
@@ -15,6 +16,9 @@ import com.hmelj.app.data.db.OutboxEntity
 import com.hmelj.app.data.db.OutboxTargetEntity
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
+import com.hmelj.app.data.session.DevicePrefs
+import com.hmelj.app.data.storage.LocalData
+import com.hmelj.app.push.Awake
 import com.hmelj.app.push.NoticeKind
 import com.hmelj.app.push.NoticeMail
 import com.hmelj.app.push.Notices
@@ -65,7 +69,9 @@ class PushTest {
     private var clock = 1_000_000L
     private var found: NoticeMail? = null
     private val answers = ArrayList<String?>()
-    private val events = PushEvents(prefs, recorder, { found }, { answers += it }, {}, { clock })
+    private val wakeLock = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "test:push")
+    private val awake = Awake(wakeLock)
+    private val events = PushEvents(prefs, recorder, { found }, { answers += it }, awake, { clock })
 
     @Before
     fun setUp() = runBlocking {
@@ -109,7 +115,7 @@ class PushTest {
         events.handle("notify", 5, mail(7))
         events.handle("notify", 5, mail(7))
         assertEquals(1, recorder.shown.size)
-        val again = PushEvents(PushPrefs(context), recorder, { null }, {}, {}, { clock })
+        val again = PushEvents(PushPrefs(context), recorder, { null }, {}, awake, { clock })
         assertEquals(5L, again.since)
         again.take(json("""{"cursor":6,"unreadTotal":2,"events":[{"seq":5,"payload":${mail(7)}},{"seq":6,"payload":${mail(8)}}]}"""))
         assertEquals(listOf("7", "8"), recorder.shown.map { it.first.uid })
@@ -153,6 +159,74 @@ class PushTest {
         // Eine zurückgekehrte darf gelesen sein.
         events.handle("notify", 4, json("""{"title":"Betreff","tag":"s","data":{"accountId":"K","folder":"INBOX","uid":7,"kind":"snooze"}}"""))
         assertEquals(NoticeKind.RETURNED, recorder.shown.single().first.kind)
+    }
+
+    @Test
+    fun `Nicht gesendet wird gemeldet, auch wenn der Entwurf als gelesen gilt und das Konto stumm ist`() = runBlocking {
+        found = NoticeMail(1, "Ich", "Angebot", "", seen = true)
+        prefs.setSilent("K", true)
+        // So kennt es der Server bis 1.18.0, danach nennt er die Art.
+        events.handle("notify", 1, json("""{"title":"Nicht gesendet","body":"Angebot — x","tag":"hmelj-send-fail-1","data":{"accountId":"K","folder":"Drafts","uid":7}}"""))
+        events.handle("notify", 2, json("""{"title":"Nicht gesendet","body":"Angebot — x","tag":"s","notice":"send-failed","data":{"accountId":"K","folder":"Drafts","uid":7}}"""))
+        events.handle("notify", 3, json("""{"title":"Neuigkeit","body":"Text","tag":"n","notice":"gibt-es-noch-nicht","data":{"accountId":"K","folder":"INBOX","uid":7}}"""))
+        assertEquals(listOf(NoticeKind.SEND_FAILED, NoticeKind.SEND_FAILED, NoticeKind.OTHER), recorder.shown.map { it.first.kind })
+        // In der Leiste steht der Text des Servers, und der Abgleich nimmt sie nicht weg.
+        notifier.show(recorder.shown[1].first, null, false)
+        notifier.removeDone()
+        assertEquals("Nicht gesendet", mails().single().text(Notification.EXTRA_TITLE))
+        assertNull(summary())
+    }
+
+    @Test
+    fun `Die Art aus dem Vertrag zählt vor allem anderen`() {
+        val expected = mapOf(
+            "mail" to NoticeKind.MAIL, "more" to NoticeKind.MORE, "returned" to NoticeKind.RETURNED, "return-failed" to NoticeKind.SNOOZE_FAILED,
+            "send-failed" to NoticeKind.SEND_FAILED, "scheduled-failed" to NoticeKind.SCHEDULED, "calendar" to NoticeKind.CALENDAR,
+            "followup" to NoticeKind.FOLLOW_UP, "test" to NoticeKind.TEST, "neu" to NoticeKind.OTHER,
+        )
+        for ((notice, kind) in expected) {
+            assertEquals(notice, kind, PushPayload.parse(json("""{"notice":"$notice","tag":"hmelj-x","data":{"accountId":"K","folder":"INBOX","uid":7}}""")).kind)
+        }
+    }
+
+    @Test
+    fun `Nach einer Pause kommt auch an, was älter ist als die Zusammenfassung`() = runBlocking {
+        prefs.cursor = 1
+        val more = """{"title":"Hmelj","body":"3 weitere neue Mails","tag":"hmelj-catchup","catchUp":true,"data":{}}"""
+        val failed = """{"title":"Geplante Nachricht fehlgeschlagen","body":"x","tag":"hmelj-sched-fail-1","catchUp":true,"data":{}}"""
+        // Die Reihenfolge eines Servers bis 1.18.0: Die Zusammenfassung trägt die Nummer der letzten ausgelassenen Mail.
+        events.take(json("""{"cursor":9,"events":[{"seq":7,"payload":$more},{"seq":4,"payload":$failed},{"seq":8,"payload":${mail(8)}}]}"""))
+        assertEquals(listOf(NoticeKind.MORE, NoticeKind.SEND_FAILED, NoticeKind.MAIL), recorder.shown.map { it.first.kind })
+        assertEquals(9L, prefs.cursor)
+        recorder.shown.clear()
+        prefs.cursor = 1
+        for ((id, payload) in listOf(7L to more, 4L to failed)) events.handle("notify", id, json(payload))
+        assertEquals(2, recorder.shown.size)
+    }
+
+    @Test
+    fun `Nach der Verarbeitung darf das Handy sofort wieder schlafen`() {
+        events.stayAwake()
+        events.stayAwake()
+        events.mayRest()
+        assertTrue(wakeLock.isHeld)
+        events.mayRest()
+        assertFalse(wakeLock.isHeld)
+    }
+
+    @Test
+    fun `Meldet sich jemand anderes an, bleibt nichts vom vorigen`() {
+        val device = DevicePrefs(context)
+        device.addSearch("kündigung")
+        prefs.setSilent("K", true)
+        prefs.cursor = 40
+        device.forgetUser()
+        prefs.forgetUser()
+        for (again in listOf(prefs, PushPrefs(context))) {
+            assertTrue(again.silent.value.isEmpty())
+            assertNull(again.cursor)
+        }
+        assertTrue(device.recentSearches.value.isEmpty() && DevicePrefs(context).recentSearches.value.isEmpty())
     }
 
     @Test
@@ -203,6 +277,32 @@ class PushTest {
         val shown = mails().single()
         assertEquals("Neue Mail in Privat", shown.text(Notification.EXTRA_TITLE))
         assertFalse(listOf("Nora", "Hallo", "morgen").any { it in shown.notification.extras.toString() || it in shown.notification.toString() })
+    }
+
+    @Test
+    fun `Ohne Betreff und Vorschau verraten ihn auch Fehlermeldungen nicht`() = runBlocking {
+        prefs.setShowContent(false)
+        for (tag in listOf("hmelj-sched-fail-1", "hmelj-snooze-fail-1", "etwas-neues")) {
+            notifier.show(PushPayload.parse(json("""{"title":"Ging nicht","body":"Kündigung — x","tag":"$tag","data":{}}""")), null, false)
+        }
+        assertEquals(3, mails().size)
+        assertTrue(mails().none { "Kündigung" in it.notification.extras.toString() })
+        // Darin steht nichts aus einer Mail.
+        manager.cancelAll()
+        notifier.show(PushPayload.parse(json("""{"title":"hmelj","body":"Es klappt","testId":"x"}""")), null, false)
+        assertEquals("Es klappt", mails().single().text(Notification.EXTRA_TEXT))
+    }
+
+    @Test
+    fun `Eine zurückgekehrte Mail wird gemeldet, bis sie nicht mehr dort liegt`() = runBlocking {
+        val id = db.mails().idAt("K", "INBOX", "7")!!
+        notifier.show(PushPayload.parse(json("""{"title":"B","tag":"s","data":{"accountId":"K","folder":"INBOX","uid":7,"kind":"snooze"}}""")), NoticeMail(id, "Nora", "B", "", true), false)
+        notifier.removeDone()
+        assertEquals(1, mails().size)
+        server.remove("INBOX", 7)
+        AccountSync(db, { client }).sync("K")
+        notifier.removeDone()
+        assertTrue(mails().isEmpty())
     }
 
     @Test
@@ -286,7 +386,16 @@ class PushTest {
     fun `Abmelden räumt Leiste und Kontokanäle auf`() = runBlocking {
         show(7)
         notifier.count(3)
-        notifier.forgetEverything()
+        Notifier.forgetEverything(context)
+        assertTrue(visible().isEmpty())
+        assertTrue(manager.notificationChannels.none { it.id.startsWith("konto/") })
+    }
+
+    @Test
+    fun `Eine Meldung, die beim Abmelden noch ankam, räumt der nächste Start weg`() = runBlocking {
+        LocalData.requestDeletion(context)
+        show(7)
+        LocalData.finishDeletion(context)
         assertTrue(visible().isEmpty())
         assertTrue(manager.notificationChannels.none { it.id.startsWith("konto/") })
     }

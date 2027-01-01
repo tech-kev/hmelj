@@ -15,8 +15,10 @@ import com.hmelj.app.data.session.SessionStore
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -51,8 +53,10 @@ interface DeviceEvents {
     /** Ab welcher Benachrichtigung der Server nachreichen soll. Null: Ältere will niemand mehr. */
     val since: Long?
 
-    /** Etwas kam an. Der Prozessor darf nicht einschlafen, bevor es verarbeitet ist. */
+    /** Etwas kam an. Der Prozessor darf nicht einschlafen, bevor es verarbeitet ist und ebenso oft [mayRest] kam. */
     fun stayAwake()
+
+    fun mayRest()
 
     suspend fun handle(event: String, id: Long, data: JsonObject)
 }
@@ -113,11 +117,12 @@ class LiveConnection(
     /** „Jetzt abgleichen“: sofort neu versuchen, statt die Pause abzuwarten. */
     fun retry() = kicks.update { it + 1 }
 
-    /** Prüft, ob die Verbindung noch lebt. Im Schlaf des Handys läuft ihre eigene Zeitgrenze nicht weiter. */
-    fun check() {
-        if (established.value && SystemClock.elapsedRealtime() - lastHeard < ALIVE_MS) return
+    /** Prüft, ob die Verbindung noch lebt, und baut sonst eine neue auf. Im Schlaf des Handys läuft ihre eigene Zeitgrenze nicht weiter. */
+    fun check(): Boolean {
+        if (established.value && SystemClock.elapsedRealtime() - lastHeard < ALIVE_MS) return true
         stream?.cancel()
         retry()
+        return false
     }
 
     /** Läuft, solange der Prozess lebt. */
@@ -196,21 +201,33 @@ class LiveConnection(
 
         fun sync(accountId: String, failures: Int = 0) {
             if (!waiting.add(accountId)) return
-            scope.launch {
-                val outcome = locks.getOrPut(accountId) { Mutex() }.withLock {
-                    waiting -= accountId
-                    // Ein Konto, das am Server gerade erst dazukam, bringt die Kontenliste mit.
-                    if (db.accounts().everyone().none { it.id == accountId }) sync.syncAll() else sync.syncAccount(accountId)
+            // UNDISPATCHED: Die Sperre des Ereignisses, das hierher führte, endet gleich.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                // Beim Warten auf den nächsten Versuch darf das Handy schlafen.
+                val outcome = awake {
+                    locks.getOrPut(accountId) { Mutex() }.withLock {
+                        waiting -= accountId
+                        // Ein Konto, das am Server gerade erst dazukam, bringt die Kontenliste mit.
+                        if (db.accounts().everyone().none { it.id == accountId }) sync.syncAll() else sync.syncAccount(accountId)
+                    }.also { if (it == SyncOutcome.DONE) load() }
                 }
                 when (outcome) {
-                    SyncOutcome.DONE -> load()
-                    SyncOutcome.SIGNED_OUT, SyncOutcome.UNSUPPORTED, SyncOutcome.GONE -> Unit
+                    SyncOutcome.DONE, SyncOutcome.SIGNED_OUT, SyncOutcome.UNSUPPORTED, SyncOutcome.GONE -> Unit
                     // Der Server sagt es nicht noch einmal. Ohne neuen Versuch käme die Mail erst mit dem nächsten Ereignis.
                     else -> {
                         delay(if (outcome == SyncOutcome.NOT_READY) NOT_READY_MS else (FIRST_PAUSE_MS shl failures.coerceAtMost(7)))
                         sync(accountId, failures + 1)
                     }
                 }
+            }
+        }
+
+        private suspend fun <T> awake(block: suspend () -> T): T {
+            events.stayAwake()
+            return try {
+                block()
+            } finally {
+                events.mayRest()
             }
         }
 
@@ -266,11 +283,23 @@ class LiveConnection(
                         }
                     }
                     val queue = Channel<Event>(Channel.UNLIMITED)
-                    val worker = launch { for (event in queue) handle(event.name, event.id, event.data) }
+                    val unfinished = AtomicInteger()
+                    val worker = launch {
+                        for (event in queue) {
+                            handle(event.name, event.id, event.data)
+                            if (main) {
+                                unfinished.decrementAndGet()
+                                events.mayRest()
+                            }
+                        }
+                    }
                     try {
                         runInterruptible(Dispatchers.IO) {
                             EventReader(response.body.source()) { if (main) lastHeard = SystemClock.elapsedRealtime() }.forEach { name, id, data ->
-                                if (main) events.stayAwake()
+                                if (main) {
+                                    unfinished.incrementAndGet()
+                                    events.stayAwake()
+                                }
                                 queue.trySend(Event(name, id, data))
                             }
                         }
@@ -279,7 +308,11 @@ class LiveConnection(
                         queue.close()
                     }
                     // Was noch ankam, wird fertig verarbeitet.
-                    worker.join()
+                    try {
+                        worker.join()
+                    } finally {
+                        repeat(unfinished.getAndSet(0)) { events.mayRest() }
+                    }
                 }
             }
         } catch (_: IOException) {

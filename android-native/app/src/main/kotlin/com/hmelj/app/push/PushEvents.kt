@@ -32,7 +32,7 @@ class PushEvents(
     private val fetch: suspend (PushPayload) -> NoticeMail?,
     /** Meldet dem Server, dass etwas zu sehen war. */
     private val acknowledge: (testId: String?) -> Unit,
-    private val awake: () -> Unit,
+    private val awake: Awake,
     private val now: () -> Long,
 ) : DeviceEvents {
     private val lock = Mutex()
@@ -41,7 +41,9 @@ class PushEvents(
 
     override val since: Long? get() = prefs.cursor
 
-    override fun stayAwake() = awake()
+    override fun stayAwake() = awake.begin()
+
+    override fun mayRest() = awake.end()
 
     override suspend fun handle(event: String, id: Long, data: JsonObject) = lock.withLock {
         when (event) {
@@ -58,10 +60,11 @@ class PushEvents(
 
     /** Die Antwort von `/api/device/pull`. */
     suspend fun take(answer: JsonObject) = lock.withLock {
-        for (entry in answer["events"] as? JsonArray ?: JsonArray(emptyList())) {
-            val event = entry as? JsonObject ?: continue
-            notify(event.long("seq") ?: continue, event["payload"] as? JsonObject ?: continue)
+        val events = (answer["events"] as? JsonArray).orEmpty().mapNotNull { entry ->
+            val event = entry as? JsonObject
+            (event?.long("seq") ?: return@mapNotNull null) to (event["payload"] as? JsonObject ?: return@mapNotNull null)
         }
+        for ((id, payload) in events) notify(id, payload)
         answer.long("cursor")?.let { prefs.cursor = it }
         count(answer)
     }
@@ -70,12 +73,13 @@ class PushEvents(
         if (id > 0 && id <= (prefs.cursor ?: 0)) return
         val payload = PushPayload.parse(data)
         payload.unreadTotal?.let(notices::count)
-        if (!payload.badgeOnly && payload.accountId !in prefs.silent.value) show(payload)
-        if (id > 0) prefs.cursor = id
+        if (!payload.badgeOnly && !(payload.kind.aboutMail && payload.accountId in prefs.silent.value)) show(payload)
+        // Nach einer Pause kommt „3 weitere neue Mails“ zuerst, aber mit der Nummer der letzten, die darin steckt.
+        // Ältere Meldungen folgen erst danach, sie dürfen nicht als schon bekannt gelten.
+        if (id > 0 && !(payload.late && payload.kind == NoticeKind.MORE)) prefs.cursor = id
     }
 
     private suspend fun show(payload: PushPayload) {
-        awake()
         val mail = if (payload.kind == NoticeKind.MAIL || payload.kind == NoticeKind.RETURNED) fetch(payload) else null
         // Am Schreibtisch schon gelesen, bevor sie hier ankam.
         if (mail?.seen == true && payload.kind == NoticeKind.MAIL) return

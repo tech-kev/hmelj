@@ -37,14 +37,14 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         val account = accounts.firstOrNull { it.id == payload.accountId }
         val channel = channelFor(payload.kind, account, accounts)
         manager.notify(payload.tag, MAIL_ID, build(payload, mail, account, channel, quiet))
-        if (account != null) summarize(account, manager.activeNotifications.count { it.isOf(account.id) }.coerceAtLeast(1))
+        if (account != null && payload.kind.aboutMail) summarize(account, manager.activeNotifications.count { it.isOf(account.id) }.coerceAtLeast(1))
         val shown = manager.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
         if (shown) prefs.shownAt(System.currentTimeMillis())
         shown
     }
 
     private fun build(payload: PushPayload, mail: NoticeMail?, account: AccountEntity?, channel: String, quiet: Boolean): Notification {
-        val hidden = !prefs.showContent.value && payload.kind != NoticeKind.OTHER
+        val hidden = !prefs.showContent.value && payload.kind != NoticeKind.TEST && payload.kind != NoticeKind.MORE
         val text = textOf(payload, mail, account?.name, hidden)
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
@@ -59,6 +59,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
                 when (payload.kind) {
                     NoticeKind.CALENDAR -> NotificationCompat.CATEGORY_EVENT
                     NoticeKind.FOLLOW_UP, NoticeKind.SCHEDULED, NoticeKind.RETURNED -> NotificationCompat.CATEGORY_REMINDER
+                    NoticeKind.SEND_FAILED, NoticeKind.SNOOZE_FAILED -> NotificationCompat.CATEGORY_ERROR
                     else -> NotificationCompat.CATEGORY_EMAIL
                 },
             )
@@ -66,13 +67,15 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         // Kommt sie spät, steht da, wann die Mail kam.
         payload.sentAt?.let { builder.setWhen(it).setShowWhen(true) }
         if (account != null) {
-            builder.setGroup(groupOf(account.id)).setSubText(account.name)
+            builder.setSubText(account.name)
             // Auf dem Sperrbildschirm zeigt Android die kurze Fassung, wenn der Nutzer das dort so eingestellt hat.
             if (!hidden) builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(
                 NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(textOf(payload, mail, account.name, hidden = true).title).build(),
             )
-            builder.extras.apply {
+        }
+        if (account != null && payload.kind.aboutMail) {
+            builder.setGroup(groupOf(account.id)).extras.apply {
                 putString(ACCOUNT, account.id)
                 putString(FOLDER, payload.folder)
                 putString(UID, payload.uid)
@@ -162,8 +165,8 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         if (kind == NoticeKind.MORE) return db.folders().unreadIn(account, folder) == 0
         val id = extras.getLong(MAIL, -1).takeIf { it >= 0 } ?: db.mails().idAt(account, folder, extras.getString(UID) ?: return false) ?: return false
         val state = db.mails().noticeState(id, folder) ?: return true
-        // Eine zurückgekehrte war oft schon gelesen. Ihre Meldung gilt, bis sie abgehakt ist.
-        return !state.present || if (kind == NoticeKind.RETURNED) !state.returned else state.seen
+        // Eine zurückgekehrte war oft schon gelesen. Solange die App „Wieder da“ nicht abgleicht, gilt ihre Meldung, bis die Mail weg ist.
+        return !state.present || (kind != NoticeKind.RETURNED && state.seen)
     }
 
     @Volatile
@@ -225,16 +228,11 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
 
     fun showConnection(connected: Boolean) = manager.notify(SERVICE_ID, connection(connected))
 
-    /** Beim Abmelden: Auch die Namen der Kanäle verraten Konten. */
-    fun forgetEverything() {
-        manager.cancelAll()
-        manager.notificationChannels.filter { it.id.startsWith(ACCOUNT_CHANNEL) }.forEach { manager.deleteNotificationChannel(it.id) }
-    }
-
     private fun channelFor(kind: NoticeKind, account: AccountEntity?, accounts: List<AccountEntity>): String {
         when (kind) {
             NoticeKind.CALENDAR -> return plain(CALENDAR, "Kalender", "Erinnerungen an Termine")
-            NoticeKind.FOLLOW_UP, NoticeKind.SCHEDULED -> return plain(REMINDERS, "Nachfassen und Geplantes", "Keine Antwort bekommen, oder eine geplante Mail ging nicht raus")
+            NoticeKind.FOLLOW_UP, NoticeKind.SCHEDULED, NoticeKind.SEND_FAILED, NoticeKind.SNOOZE_FAILED ->
+                return plain(REMINDERS, "Nachfassen und Geplantes", "Keine Antwort bekommen, oder eine Mail ging nicht raus")
             else -> Unit
         }
         if (account == null) return plain(OTHER, "Sonstiges", "Zum Beispiel die Testbenachrichtigung")
@@ -288,6 +286,13 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         private const val UID = "com.hmelj.app.nummer"
         private const val KIND = "com.hmelj.app.art"
 
+        /** Beim Abmelden: Auch die Namen der Kanäle verraten Konten. */
+        fun forgetEverything(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.cancelAll()
+            manager.notificationChannels.filter { it.id.startsWith(ACCOUNT_CHANNEL) }.forEach { manager.deleteNotificationChannel(it.id) }
+        }
+
         private fun channelOf(accountId: String) = ACCOUNT_CHANNEL + accountId
 
         private fun groupOf(accountId: String) = "gruppe/$accountId"
@@ -308,7 +313,9 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
                     NoticeKind.FOLLOW_UP -> "Noch keine Antwort"
                     NoticeKind.SCHEDULED -> "Eine geplante Mail braucht dich"
                     NoticeKind.RETURNED -> "Wieder da" + accountName?.let { " in $it" }.orEmpty()
-                    NoticeKind.MORE -> "Neue Mails" + accountName?.let { " in $it" }.orEmpty()
+                    NoticeKind.SEND_FAILED -> "Eine Mail wurde nicht gesendet"
+                    NoticeKind.SNOOZE_FAILED -> "Eine zurückgestellte Mail kam nicht zurück"
+                    NoticeKind.OTHER -> "Hinweis von hmelj"
                     else -> "Neue Mail" + accountName?.let { " in $it" }.orEmpty()
                 }
                 return Text(title, "", "")

@@ -1,6 +1,7 @@
 package com.hmelj.app.data.storage
 
 import android.content.Context
+import com.hmelj.app.push.Notifier
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -23,6 +24,8 @@ object LocalData {
                 if (!file.renameTo(File(context.noBackupFilesDir, "$DISCARDED${file.name}-${System.nanoTime()}"))) file.deleteRecursively()
             }
             context.externalCacheDir?.deleteRecursively()
+            // Im alten Prozess kann nach dem Aufräumen noch eine Meldung angekommen sein.
+            Notifier.forgetEverything(context)
             marker(context).delete()
         }
         val discarded = context.noBackupFilesDir.listFiles { file -> file.name.startsWith(DISCARDED) }.orEmpty()

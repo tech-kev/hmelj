@@ -51,6 +51,12 @@ class DevicePrefs(context: Context) {
         searches.value = now
     }
 
+    /** Meldet sich jemand anderes an: Was hier gesucht wurde, geht ihn nichts an. */
+    fun forgetUser() {
+        prefs.edit { remove(SEARCHES) }
+        searches.value = emptyList()
+    }
+
     fun setDownload(value: DownloadChoice) {
         prefs.edit(commit = true) { putString(DOWNLOAD, value.name) }
         choice.value = value

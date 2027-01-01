@@ -14,6 +14,7 @@ import com.hmelj.app.data.db.MailEntity
 import com.hmelj.app.data.net.ServerResult
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -25,12 +26,10 @@ import kotlinx.serialization.json.JsonPrimitive
 class Push(private val app: HmeljApplication) {
     val prefs = PushPrefs(app)
     val notifier by lazy { Notifier(app, app.database, prefs) { app.sessions.session.value?.server } }
-    val events by lazy { PushEvents(prefs, notifier, ::fetch, ::acknowledge, ::stayAwake, SystemClock::elapsedRealtime) }
+    val events by lazy { PushEvents(prefs, notifier, ::fetch, ::acknowledge, awake, SystemClock::elapsedRealtime) }
 
     private val manager get() = app.getSystemService(NotificationManager::class.java)
-    private val wake by lazy {
-        app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hmelj:push").apply { setReferenceCounted(false) }
-    }
+    val awake by lazy { Awake(app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hmelj:push")) }
 
     /** Android zeigt Benachrichtigungen dieser App. */
     fun allowed(): Boolean = manager.areNotificationsEnabled()
@@ -63,7 +62,7 @@ class Push(private val app: HmeljApplication) {
     fun stop() {
         app.stopService(Intent(app, PushService::class.java))
         alarms.cancel(check())
-        notifier.forgetEverything()
+        Notifier.forgetEverything(app)
     }
 
     private val alarms get() = app.getSystemService(AlarmManager::class.java)
@@ -76,8 +75,11 @@ class Push(private val app: HmeljApplication) {
     private fun scheduleCheck() =
         alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + CHECK_EVERY.inWholeMilliseconds, check())
 
-    /** Immer mit Frist: Eine vergessene Sperre leert den Akku. */
-    fun stayAwake() = wake.acquire(AWAKE_MS)
+    /** Lebt die Verbindung nicht mehr, bleibt Zeit für eine neue und was sie nachreicht. */
+    fun checkConnection() {
+        if (app.live.check()) return
+        app.scope.launch { awake.during { delay(RECONNECT_MS) } }
+    }
 
     /** Ohne stehende Verbindung: abholen, was es inzwischen gibt. Falsch, wenn der Server nicht antwortet. */
     suspend fun pull(): Boolean {
@@ -154,7 +156,7 @@ class Push(private val app: HmeljApplication) {
     companion object {
         private const val TAG = "HmeljPush"
         private val CHECK_EVERY = 15.minutes
-        private const val AWAKE_MS = 20_000L
+        private const val RECONNECT_MS = 20_000L
         private const val FETCH_MS = 10_000L
     }
 }

@@ -30,6 +30,7 @@ import com.hmelj.app.login.SignIn
 import com.hmelj.app.login.SignInError
 import com.hmelj.app.login.SignInResult
 import com.hmelj.app.login.SsoLogin
+import com.hmelj.app.push.Notifier
 import com.hmelj.app.push.Push
 import com.hmelj.app.sync.ChangeApplier
 import com.hmelj.app.sync.ContentLoader
@@ -139,7 +140,13 @@ class HmeljApplication : Application() {
     /** Die neue Sitzung gilt ab jetzt. Bei demselben Benutzer bleibt alles Gespeicherte, die Kontenliste prüft der Abgleich. */
     suspend fun signedIn(new: Session) {
         val old = sessions.session.value
-        if (old != null && old.username != new.username) database.accounts().everyone().forEach { ChangeApplier(database).deleteAccount(it.id) }
+        if (old != null && old.username != new.username) {
+            database.accounts().everyone().forEach { ChangeApplier(database).deleteAccount(it.id) }
+            database.accounts().deleteDocuments()
+            prefs.forgetUser()
+            push.prefs.forgetUser()
+            Notifier.forgetEverything(this)
+        }
         // Woran der alte Zugang gescheitert ist, sagt nichts über den neuen.
         database.mails().retryEverything()
         link.reset()

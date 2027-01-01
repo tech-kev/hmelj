@@ -85,9 +85,8 @@ class PushReceiver : BroadcastReceiver() {
         if (intent.action !in setOf(ACTION_CHECK, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
         val app = context.applicationContext as HmeljApplication
         if (app.sessions.session.value == null) return
-        app.push.stayAwake()
         app.push.update()
-        app.live.check()
+        app.push.checkConnection()
     }
 
     companion object {

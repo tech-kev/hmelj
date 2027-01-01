@@ -51,6 +51,9 @@ interface AccountDao {
     @Upsert
     suspend fun putDocument(document: ServerDocumentEntity)
 
+    @Query("DELETE FROM server_document")
+    suspend fun deleteDocuments()
+
     @Query("SELECT json FROM server_document WHERE `key` = :key")
     fun observeDocument(key: String): Flow<String?>
 

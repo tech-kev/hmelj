@@ -61,6 +61,17 @@ class PushPrefs(context: Context) {
         later.value = true
     }
 
+    /** Meldet sich jemand anderes an: Seine Konten und sein Verlauf am Server sind andere. */
+    fun forgetUser() {
+        prefs.edit(commit = true) {
+            remove(CURSOR)
+            remove(SILENT)
+            remove(LATEST)
+        }
+        silentAccounts.value = emptySet()
+        latest.value = null
+    }
+
     private companion object {
         const val CURSOR = "stand"
         const val SILENT = "stumm"

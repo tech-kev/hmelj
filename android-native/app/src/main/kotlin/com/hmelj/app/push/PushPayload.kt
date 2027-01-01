@@ -23,8 +23,19 @@ enum class NoticeKind {
     FOLLOW_UP,
     SCHEDULED,
 
-    /** Alles andere, zum Beispiel die Testbenachrichtigung. */
+    /** Eine Mail ging nicht raus und liegt jetzt in den Entwürfen. */
+    SEND_FAILED,
+
+    /** Eine zurückgestellte Mail ließ sich nicht zurückholen. */
+    SNOOZE_FAILED,
+    TEST,
+
+    /** Was diese Fassung der App noch nicht kennt. Gezeigt wird der Text des Servers. */
     OTHER,
+    ;
+
+    /** Gehört zu einer Mail oder einem Ordner in der Liste: gruppiert, stummschaltbar und weg, sobald es sich erledigt hat. */
+    val aboutMail get() = this == MAIL || this == MORE || this == RETURNED
 }
 
 /** Eine Meldung des Servers (server/push.js). Ein Feld, das fehlt oder anders ist als erwartet, gilt als nicht gesetzt. */
@@ -51,17 +62,27 @@ data class PushPayload(
             val data = json["data"] as? JsonObject ?: JsonObject(emptyMap())
             val account = data.text("accountId")
             val uid = data.text("uid")
-            val kind = when (json.text("kind") ?: data.text("kind")) {
+            val tag = json.text("tag") ?: "hmelj"
+            val testId = json.text("testId") ?: data.text("testId")
+            // Bis 1.18.0 gibt es `notice` nicht, und Gespeichertes von davor kommt noch zwei Tage lang ohne.
+            val kind = when (val named = json.text("notice") ?: json.text("kind") ?: data.text("kind") ?: kindOf(tag)) {
+                "mail" -> NoticeKind.MAIL
+                "test" -> NoticeKind.TEST
                 "calendar" -> NoticeKind.CALENDAR
                 "followup" -> NoticeKind.FOLLOW_UP
-                "scheduled" -> NoticeKind.SCHEDULED
-                "snooze" -> NoticeKind.RETURNED
-                else -> if (account == null) NoticeKind.OTHER else if (uid != null) NoticeKind.MAIL else NoticeKind.MORE
+                "scheduled", "scheduled-failed" -> NoticeKind.SCHEDULED
+                "snooze", "returned" -> NoticeKind.RETURNED
+                "send-failed" -> NoticeKind.SEND_FAILED
+                "more" -> NoticeKind.MORE
+                "return-failed" -> NoticeKind.SNOOZE_FAILED
+                else -> if (testId != null || json["test"].primitive()?.booleanOrNull == true) NoticeKind.TEST
+                // Nur ohne Art ist es eine neue Mail.
+                else if (named != null || account == null) NoticeKind.OTHER else if (uid != null) NoticeKind.MAIL else NoticeKind.MORE
             }
             return PushPayload(
                 title = json.text("title").orEmpty(),
                 body = json.text("body").orEmpty(),
-                tag = json.text("tag") ?: "hmelj",
+                tag = tag,
                 kind = kind,
                 accountId = account,
                 folder = data.text("folder"),
@@ -71,8 +92,16 @@ data class PushPayload(
                 sentAt = json["sentAt"].primitive()?.longOrNull?.takeIf { it > 0 },
                 late = json["catchUp"].primitive()?.booleanOrNull == true,
                 badgeOnly = json["badgeOnly"].primitive()?.booleanOrNull == true,
-                testId = json.text("testId") ?: data.text("testId"),
+                testId = testId,
             )
+        }
+
+        /** Server bis 1.18.0 nennen hier keine Art, nur diese Kennungen. */
+        private fun kindOf(tag: String) = when {
+            tag.startsWith("hmelj-send-fail-") || tag.startsWith("hmelj-sched-fail-") -> "send-failed"
+            tag.startsWith("hmelj-snooze-fail-") -> "return-failed"
+            tag == "hmelj-catchup" -> "more"
+            else -> null
         }
 
         private fun JsonElement?.primitive() = this as? JsonPrimitive
