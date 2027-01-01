@@ -11,7 +11,6 @@ import com.hmelj.app.data.db.DraftAttachmentEntity
 import com.hmelj.app.data.db.DraftEntity
 import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.RecallEntity
-import com.hmelj.app.data.db.RecallStage
 import com.hmelj.app.data.db.withDatabaseErrors
 import com.hmelj.app.data.net.ServerResult
 import com.hmelj.app.data.net.encodePath
@@ -96,8 +95,9 @@ class Outgoing(private val app: HmeljApplication) {
     private suspend fun announceLate() {
         app.mailSender.recalls.done.collect { end ->
             if (end.key in awaited || end.maybeSent) return@collect
-            val subject = subjectOf(dao.byId(end.draftId)?.subject ?: return@collect)
-            messages.say(if (end.withoutFiles) "„$subject“ ist zurück, aber ohne ihre Anhänge" else "„$subject“ ist zurück und bleibt als Entwurf", "Öffnen") { edit(end.draftId) }
+            val id = end.draftId ?: return@collect
+            val subject = subjectOf(dao.byId(id)?.subject ?: return@collect)
+            messages.say(if (end.withoutFiles) "„$subject“ ist zurück, aber ohne ihre Anhänge" else "„$subject“ ist zurück und bleibt als Entwurf", "Öffnen") { edit(id) }
         }
     }
 
@@ -380,28 +380,25 @@ class Outgoing(private val app: HmeljApplication) {
         awaited += key
         val end = coroutineScope {
             val back = async(start = CoroutineStart.UNDISPATCHED) { app.mailSender.recalls.done.first { it.key == key } }
-            // Hat der Server sie nicht mehr, sagt das die Seite selbst (AnnounceRecalls).
-            val ended = async(start = CoroutineStart.UNDISPATCHED) { dao.observeRecalls().first { all -> all.none { it.key == key && it.stage == RecallStage.ASKED } } }
             app.mailOutbox.queued()
-            val result = withTimeoutOrNull(RECALL_MS) {
-                ended.await()
-                withTimeoutOrNull(SETTLE_MS) { back.await() }
+            var result = withTimeoutOrNull(RECALL_MS) { back.await() }
+            awaited -= key
+            if (result == null) {
+                // Ab hier meldet es sich selbst. Ist es gerade eben fertig geworden, kommt die Meldung noch hier an.
+                if (dao.recallFor(item.id) != null) messages.say(NOT_YET_BACK) else result = withTimeoutOrNull(RECALL_MS) { back.await() }
             }
-            if (result == null && !ended.isCompleted) messages.say(NOT_YET_BACK)
             back.cancel()
-            ended.cancel()
             result
         }
-        awaited -= key
-        if (end == null) return@start null
+        val id = end?.draftId ?: return@start null
         app.scope.launch { app.documents.refresh(ComposeDocuments.MOVING) }
         if (end.withoutFiles) messages.say("Die Anhänge gingen verloren. Hänge sie bitte neu an.")
         if (end.maybeSent) return@start null
         if (open) {
-            if (plain) drafts.simplify(end.draftId)
-            return@start end.draftId
+            if (plain) drafts.simplify(id)
+            return@start id
         }
-        if (!end.withoutFiles) messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(end.draftId) }
+        if (!end.withoutFiles) messages.say("Wird nicht gesendet und bleibt als Entwurf", "Öffnen") { edit(id) }
         null
     }
 
@@ -445,7 +442,6 @@ class Outgoing(private val app: HmeljApplication) {
         private const val TOO_BIG = "Die Datei ist zu groß. In eine Mail passen höchstens 37 MB."
         private const val LOAD_MS = 4_000L
         private const val RECALL_MS = 6_000L
-        private const val SETTLE_MS = 500L
         private const val MARGIN_MS = 1_000
 
         /** Etwas länger als das Angebot steht, sonst wäre es beim letzten Antippen schon gelöscht. */

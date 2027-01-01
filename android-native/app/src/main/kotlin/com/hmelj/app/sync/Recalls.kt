@@ -19,9 +19,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
-/** Eine woanders geschriebene Mail liegt jetzt auf dem Handy. */
+/** Das Zurückholen einer woanders geschriebenen Mail ist zu Ende. Ohne [draftId] hat der Server sie nicht mehr hergegeben. */
 data class Recalled(
-    val key: String, val draftId: Long, val open: Boolean,
+    val key: String, val draftId: Long?, val open: Boolean,
     /** Sie war beim Zurückholen gerade unterwegs. */
     val maybeSent: Boolean = false,
     /** Ein Server ohne `key` gab sie nur einmal heraus, und die Antwort ging verloren. */
@@ -91,7 +91,11 @@ class Recalls(private val db: HmeljDatabase, private val drafts: Drafts, private
                     dao.recallDone(row.key)
                     events.emit(Recalled(row.key, id, row.open, late, lost))
                 }
-                else -> dao.recallStage(row.key, if (result.status == 404) RecallStage.GONE else RecallStage.REFUSED)
+                else -> {
+                    // Den Grund sagt die Seite selbst (AnnounceRecalls), auch wenn die App dazwischen endet.
+                    dao.recallStage(row.key, if (result.status == 404) RecallStage.GONE else RecallStage.REFUSED)
+                    events.emit(Recalled(row.key, null, row.open))
+                }
             }
             is ServerResult.Failure -> return result
         }

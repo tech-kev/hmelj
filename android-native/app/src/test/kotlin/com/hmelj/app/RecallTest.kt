@@ -99,9 +99,14 @@ class RecallTest : SendingFixture() {
 
     @Test
     fun `Schon gesendet oder woanders zurückgeholt, dann gibt es hier keinen Entwurf`() = runBlocking {
-        wish()
+        val row = wish()
         sending.sends.values.single().state = "sent"
+        val done = ArrayList<Recalled>()
+        val listening = launch(start = CoroutineStart.UNDISPATCHED) { sender.recalls.done.collect { done += it } }
         sender.drain()
+        yield()
+        listening.cancel()
+        assertEquals("Wer darauf wartet, erfährt das Ende", listOf(Recalled(row.key, null, open = true)), done)
         assertEquals("Bis es der Nutzer gelesen hat", RecallStage.GONE, dao.recalls().single().stage)
         assertTrue(dao.all().isEmpty())
         assertEquals("Danach wartet niemand mehr darauf", Drained.EMPTY, sender.drain().state)

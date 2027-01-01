@@ -8,6 +8,7 @@ import com.hmelj.app.data.compose.Prefill
 import com.hmelj.app.data.db.DraftAttachmentEntity
 import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.data.db.RecallEntity
 import com.hmelj.app.data.db.ServerDocumentEntity
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.net.ServerClient
@@ -22,8 +23,10 @@ import com.hmelj.app.sync.ComposeDocuments
 import com.hmelj.app.sync.ContentLoader
 import com.hmelj.app.sync.MailSender
 import com.hmelj.app.sync.MailSync
+import com.hmelj.app.sync.Recalls
 import com.hmelj.app.sync.SyncOutcome
 import com.hmelj.app.ui.editor.RichHtml
+import java.io.File
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -264,5 +267,48 @@ class RealSendingTest {
             delay(200)
         }
         error("Keine Erinnerung für $subject")
+    }
+
+    @Test
+    fun `Eine am Desktop geplante Mail kommt mit Anhang aufs Handy, auch wenn Antworten fehlen`() = runBlocking {
+        val probe = client.delete("api/scheduled/gibt-es-nicht?key=${UUID.randomUUID()}", JsonElement.serializer()) as ServerResult.Rejected
+        assumeTrue("Dieser Server kennt das wiederholbare Zurückholen nicht", probe.code == Recalls.GONE)
+        val identity = ServerJson.parseToJsonElement(db.accounts().document(Drafts.IDENTITIES)!!.json).jsonArray.first().jsonObject.text("id")
+        for (what in listOf("", "request", "response")) {
+            val subject = "$run Desktop $what"
+            val mail = ServerJson.parseToJsonElement(
+                """{"identityId":"$identity","to":"nora@test.example","subject":"$subject","html":"<div>Vom Desktop</div>","text":"Vom Desktop",
+                   "sendAt":${System.currentTimeMillis() + 86_400_000},"attachments":[{"filename":"Liste.txt","contentType":"text/plain","contentBase64":"SW5oYWx0"}]}""",
+            )
+            val planned = client.post("api/send", mail, JsonElement.serializer(), JsonElement.serializer())
+            assertTrue("$planned", planned is ServerResult.Success)
+            val listed = (client.get("api/scheduled", JsonElement.serializer()) as ServerResult.Success).value.jsonArray.map { it.jsonObject }
+            val serverId = listed.single { it.text("subject") == subject }.text("id")
+            val preview = (client.get("api/scheduled/$serverId", JsonObject.serializer()) as ServerResult.Success).value
+            dao.putRecall(RecallEntity(UUID.randomUUID().toString(), serverId, open = true, preview = preview.toString(), subject = subject, createdAt = System.currentTimeMillis()))
+            if (what.isNotEmpty()) steer("verliere?path=/api/scheduled/$serverId&what=$what&times=1")
+            sender.drain()
+            if (what.isNotEmpty()) {
+                assertTrue("Ohne Antwort gibt es noch keinen Entwurf", dao.all().none { it.subject == subject })
+                // Dazwischen enden App und Server.
+                restart()
+                steer("neu")
+                // Auch die Bestätigung geht einmal verloren.
+                steer("verliere?path=/api/scheduled/$serverId/recalled&what=response&times=1")
+            }
+            repeat(100) {
+                if (dao.recalls().isEmpty()) return@repeat
+                sender.drain()
+                delay(200)
+            }
+            assertEquals("Der Server hat seine Kopie gelöscht", 0, dao.recalls().size)
+            val draft = dao.all().single { it.subject == subject }
+            assertEquals("<div>Vom Desktop</div>", draft.bodyHtml)
+            assertEquals("Inhalt", File(dao.attachments(draft.id).single().storedPath!!).readText())
+            assertEquals(DraftState.EDITING, draft.state)
+            assertEquals(0, count(subject))
+        }
+        val left = (client.get("api/scheduled", JsonElement.serializer()) as ServerResult.Success).value.jsonArray
+        assertTrue("$left", left.none { "$run Desktop" in it.toString() })
     }
 }
