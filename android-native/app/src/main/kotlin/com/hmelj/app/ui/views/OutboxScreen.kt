@@ -40,6 +40,7 @@ import com.hmelj.app.data.actions.OutboxEntry
 import com.hmelj.app.data.actions.outboxEntries
 import com.hmelj.app.data.db.DraftState
 import com.hmelj.app.data.db.OutboxError
+import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.PageHeader
@@ -96,7 +97,7 @@ fun OutboxScreen(app: HmeljApplication, onBack: () -> Unit) {
                                     app.sorter.chooseFolder(entry.mailIds, SortView())
                                     app.scope.launch { app.actions.acknowledge(entry.batch) }
                                 }
-                                OutboxError.NO_FOLDER -> openServer(context, app)
+                                OutboxError.NO_FOLDER -> openServer(context, app, BrowserPage.FOLDERS)
                                 else -> app.scope.launch { app.actions.again(entry.batch) }
                             }
                         },

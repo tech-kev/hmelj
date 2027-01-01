@@ -48,6 +48,7 @@ import com.hmelj.app.data.compose.SendTimes
 import com.hmelj.app.data.compose.WireIdentity
 import com.hmelj.app.data.compose.WireSignature
 import com.hmelj.app.data.compose.WireTemplate
+import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.list.Chip
 import com.hmelj.app.ui.openServer
 import com.hmelj.app.ui.sort.DialogButton
@@ -74,7 +75,7 @@ fun ComposeOverlay(app: HmeljApplication) {
         )
         is ComposeAsk.LosesFormatting -> Ask(
             "Dieser Entwurf ist aufwendig gestaltet", "Tabellen, Farben oder Bilder im Text kann die App nicht bearbeiten. Hier bliebe nur einfacher Text übrig.",
-            listOf("Im Browser öffnen" to { openServer(context, app) }, "Als einfachen Text öffnen" to { outgoing.openDraft(ask.mailId, plain = true) }), outgoing::closeAsk,
+            listOf("Im Browser öffnen" to { openServer(context, app, BrowserPage.START) }, "Als einfachen Text öffnen" to { outgoing.openDraft(ask.mailId, plain = true) }), outgoing::closeAsk,
         )
         is ComposeAsk.NewTime -> LaterSheet(
             ask.subject.ifBlank { "Kein Betreff" }, "Geht bisher ${longMoment(ask.sendAt)} raus.", outgoing::closeAsk, current = ask.sendAt,
@@ -192,7 +193,7 @@ fun TemplateSheet(app: HmeljApplication, templates: List<WireTemplate>, onChoose
     Sheet(onClose) { leave ->
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             SheetTitle(if (templates.isEmpty()) "Noch keine Vorlagen" else "Vorlage einfügen", if (templates.isEmpty()) "Vorlagen legst du im Browser an, danach stehen sie auch hier." else "Sie kommt an die Schreibmarke.")
-            if (templates.isEmpty()) Line(R.drawable.ic_globe, "Im Browser anlegen") { leave { openServer(context, app) } }
+            if (templates.isEmpty()) Line(R.drawable.ic_globe, "Im Browser anlegen") { leave { openServer(context, app, BrowserPage.TEMPLATES) } }
             for (template in templates) Line(R.drawable.ic_layout, template.name.ifBlank { "Ohne Namen" }) { leave { onChoose(template) } }
         }
     }

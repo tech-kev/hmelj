@@ -88,6 +88,7 @@ import com.hmelj.app.data.mail.MailRow
 import com.hmelj.app.data.mail.SnoozedItem
 import com.hmelj.app.data.session.SwipeAction
 import com.hmelj.app.data.storage.OfflineStatus
+import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.NoticeBlock
 import com.hmelj.app.ui.components.TextAction
@@ -165,7 +166,7 @@ fun MailListScreen(
                         state, status, onFilter = viewModel::toggleFilterBar, onOutbox = onOutbox,
                         listMenu(app, state, onSelect = viewModel::startSelection, onSync = viewModel::refresh),
                     )
-                    Notices(state, status, onSignIn, onOffline, onBrowser = { openServer(context, app) })
+                    Notices(state, status, onSignIn, onOffline, onBrowser = { openServer(context, app, BrowserPage.ACCOUNTS) })
                     PushNotice(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), ready = !state.firstLoad && status.question == null && !status.expired)
                 }
                 MailList(

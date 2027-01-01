@@ -24,6 +24,7 @@ import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.db.SqlQuery
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,6 +70,22 @@ class MailRepository(private val db: HmeljDatabase) {
         query(MailListQuery.search(spec, limit, key, newer)) { it.toRow() }
 
     suspend fun searchCount(spec: SearchSpec, limit: Int): Int = query(MailListQuery.searchCount(spec, limit)) { it.getLong(0).toInt() }.first()
+
+    /** Diese Mails als Zeilen, ohne die, die [spec] selbst schon findet. Sie folgen jeder Änderung. */
+    fun besides(spec: SearchSpec, ids: List<Long>): Flow<List<MailRow>> {
+        if (ids.isEmpty()) return flowOf(emptyList())
+        return db.invalidationTracker.createFlow("mail", "mail_address", "overlay", "overlay_place").conflate().map {
+            val own = if (spec.isEmpty) emptySet() else query(MailListQuery.searchAmong(spec, ids)) { it.getLong(0) }.toSet()
+            (ids - own).let { rest -> if (rest.isEmpty()) emptyList() else query(MailListQuery.rows(rest)) { it.toRow() } }
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    }
+
+    /** Die Zahl der Treffer, immer wieder neu, mit Pausen dazwischen. */
+    fun countOf(specs: List<SearchSpec>, limit: Int): Flow<List<Int>> = db.invalidationTracker.createFlow("mail", "overlay", "overlay_place").conflate()
+        .transform {
+            emit(specs.map { searchCount(it, limit) })
+            delay(SEARCH_PAUSE_MS)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     private fun paged(pause: Long, load: suspend (key: ListKey?, size: Int, newer: Boolean) -> List<MailRow>): Flow<PagingData<MailRow>> {
         return channelFlow {

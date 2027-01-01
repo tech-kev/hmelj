@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- App-Sperre: Android fragt nach Finger, Gesicht oder der PIN des Handys (ui/lock/Locked). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Um für SSO ausdrücklich einen Browser zu wählen. -->
     <queries>

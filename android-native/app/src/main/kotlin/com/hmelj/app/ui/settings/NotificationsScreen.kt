@@ -59,6 +59,7 @@ import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.session.DownloadChoice
 import com.hmelj.app.sync.MailSync
+import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.ActionButton
 import com.hmelj.app.ui.components.NoticeBlock
@@ -166,7 +167,7 @@ fun NotificationsScreen(app: HmeljApplication, onBack: () -> Unit) {
         SettingsHeading("Anzeige")
         SwitchLine("Betreff und Vorschau zeigen", if (showContent) null else "Es steht nur da, in welchem Konto eine Mail ankam", showContent, app.push.prefs::setShowContent)
         SettingsLine(R.drawable.ic_bell, "Ton und Vibration", "In den Einstellungen von Android", leaves = true, onClick = { openNotificationSettings(context) })
-        SettingsLine(R.drawable.ic_snooze, "Ruhezeiten", "Im Browser, gelten auch am Desktop", leaves = true, onClick = { openServer(context, app) })
+        SettingsLine(R.drawable.ic_snooze, "Ruhezeiten", "Im Browser, gelten auch am Desktop", leaves = true, onClick = { openServer(context, app, BrowserPage.QUIET_HOURS) })
         SettingsLine(R.drawable.ic_send, "Testbenachrichtigung senden", null, onClick = {
             if (state == PushState.OFF) say("Benachrichtigungen sind in Android ausgeschaltet")
             else scope.launch { say(if (app.sync.sendTest()) "Sie kommt in wenigen Sekunden" else NEEDS_CONNECTION) }

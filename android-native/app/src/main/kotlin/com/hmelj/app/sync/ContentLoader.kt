@@ -6,6 +6,7 @@ import com.hmelj.app.data.db.AttachmentEntity
 import com.hmelj.app.data.db.BodyState
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.withDatabaseErrors
+import com.hmelj.app.data.mail.MailAnswers
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.mail.MailText
 import com.hmelj.app.data.mail.PlainText
@@ -346,7 +347,8 @@ class ContentLoader(
             )
             // Bilder, die der Server schon in den Text eingesetzt hat, werden nicht noch einmal gebraucht.
         }.filter { !it.inline || (it.contentId != null && "cid:" in shown) }
-        val details = JsonObject(message - NOT_KEPT)
+        val answered = (message["flags"] as? JsonArray).orEmpty().any { (it as? JsonPrimitive)?.contentOrNull == MailAnswers.RECEIPT_SENT }
+        val details = JsonObject(message - NOT_KEPT + ("receiptSent" to JsonPrimitive(answered)))
         mails.storeBody(
             mail.id, shown, if (html == null) text else MailText.of(html), attachments, now(), details.toString(),
             message["blockedRemote"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,

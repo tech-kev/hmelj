@@ -44,6 +44,8 @@ class NoticeReceiver : BroadcastReceiver() {
         val press = Notifier.pressOf(intent) ?: return
         val app = context.applicationContext as HmeljApplication
         if (app.sessions.session.value == null) return
+        // Mit App-Sperre löscht nur, wer sie öffnen kann. Der Knopf fehlt dann auch, hier zählt ein noch gezeigter.
+        if (press.button == NoticeButton.DELETE && app.lock.enabled.value) return
         val pending = goAsync()
         app.scope.launch {
             try {

@@ -6,12 +6,18 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import okhttp3.Call
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -101,6 +107,13 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
     suspend fun <T> postMail(path: String, body: RequestBody, type: KSerializer<T>): ServerResult<T> =
         call(request(path).post(body).build(), patient) { decode(it, type) }
 
+    /**
+     * Für Anfragen, die etwas verschicken und sich nicht gefahrlos wiederholen lassen. Auch ein Fehler 500
+     * ist hier eine Antwort, solange er vom Server selbst kommt: Er ist fertig und tut nichts mehr.
+     */
+    suspend fun <T> once(path: String, body: JsonObject, type: KSerializer<T>): ServerResult<T> =
+        exchange(patient.newCall(request(path).post(body.toString().toRequestBody(JSON_TYPE)).build()), ended = true) { decode(it, type) }.also(onResult)
+
     private val patient by lazy { http.newBuilder().readTimeout(5, TimeUnit.MINUTES).writeTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(false).build() }
 
     /** Lädt eine Datei nach [target]. Bricht es ab, bleibt höchstens ein Rest, der überschrieben wird. */
@@ -119,12 +132,44 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
         }
     }
 
+    /**
+     * Eine Antwort, die in Zeilen kommt: [onPart] bekommt jeden Zwischenstand, zurück kommt der letzte
+     * Stand. Endet die Coroutine, legt die App auf, und der Server hört auf zu arbeiten.
+     */
+    suspend fun stream(path: String, onPart: (JsonObject) -> Unit): ServerResult<JsonObject> = coroutineScope {
+        val call = http.newCall(request(path).build())
+        val work = async {
+            exchange(call) { response ->
+                var last: JsonObject? = null
+                val source = response.body.source()
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.isBlank()) continue
+                    val part = ServerJson.decodeFromString(JsonObject.serializer(), line)
+                    if ((part["partial"] as? JsonPrimitive)?.booleanOrNull == true) onPart(part) else last = part
+                }
+                last ?: throw IOException("Mittendrin abgerissen")
+            }
+        }
+        val result = try {
+            work.await()
+        } catch (e: CancellationException) {
+            call.cancel()
+            throw e
+        }
+        // Hat die Antwort schon begonnen, steht ein Fehler in ihrer letzten Zeile.
+        val last = (result as? ServerResult.Success)?.value
+        val status = (last?.get("status") as? JsonPrimitive)?.intOrNull
+        val told = if (status != null && status >= 400) ServerResult.Rejected(status, (last["code"] as? JsonPrimitive)?.content, null).also { it.details = last } else result
+        told.also(onResult)
+    }
+
     /** Mit dem Schlüssel des Geräts statt der Sitzung. Eine Ablehnung sagt deshalb nichts über die Sitzung. */
     suspend fun <T> getAsDevice(path: String, token: String, type: KSerializer<T>): ServerResult<T> =
-        exchange(request(path).header("Authorization", "Bearer $token").build()) { decode(it, type) }
+        exchange(http.newCall(request(path).header("Authorization", "Bearer $token").build())) { decode(it, type) }
 
     suspend fun postAsDevice(path: String, token: String, body: JsonObject): ServerResult<Unit> =
-        exchange(request(path).header("Authorization", "Bearer $token").post(body.toString().toRequestBody(JSON_TYPE)).build()) { }
+        exchange(http.newCall(request(path).header("Authorization", "Bearer $token").post(body.toString().toRequestBody(JSON_TYPE)).build())) { }
 
     /** Meldet das Gerät ab. Dafür gilt sein eigener Schlüssel, nicht die Sitzung. */
     suspend fun forgetDevice(token: String): ServerResult<Unit> =
@@ -134,11 +179,11 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
 
     private fun <T> decode(response: Response, type: KSerializer<T>): T = ServerJson.decodeFromString(type, response.body.string())
 
-    private suspend fun <T> call(request: Request, over: OkHttpClient = http, read: (Response) -> T): ServerResult<T> = exchange(request, over, read).also(onResult)
+    private suspend fun <T> call(request: Request, over: OkHttpClient = http, read: (Response) -> T): ServerResult<T> = exchange(over.newCall(request), read = read).also(onResult)
 
-    private suspend fun <T> exchange(request: Request, over: OkHttpClient = http, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
+    private suspend fun <T> exchange(call: Call, ended: Boolean = false, read: (Response) -> T): ServerResult<T> = withContext(Dispatchers.IO) {
         try {
-            over.newCall(request).executeAsync().use { response ->
+            call.executeAsync().use { response ->
                 when {
                     response.code == 401 -> ServerResult.SignedOut
                     // Die Anmeldeseite eines fremden WLANs oder eines Proxys. Über die Sitzung sagt sie nichts.
@@ -152,7 +197,7 @@ class ServerClient(val base: HttpUrl, cookies: CookieJar = CookieJar.NO_COOKIES,
                             if (response.code == 413) JsonObject(emptyMap()) else throw e
                         }
                         val error = ServerJson.decodeFromJsonElement(ErrorBody.serializer(), details)
-                        if (response.code >= 500 && error.code == null) ServerResult.Offline
+                        if (response.code >= 500 && error.code == null && !(ended && "error" in details)) ServerResult.Offline
                         else ServerResult.Rejected(response.code, error.code, error.reason, error.retryAfter).also { it.details = details }
                     }
                 }

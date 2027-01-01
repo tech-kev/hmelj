@@ -7,7 +7,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
@@ -17,6 +16,7 @@ import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.HmeljDatabase
+import com.hmelj.app.ui.BrowserPage
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -38,7 +38,12 @@ data class OpenRequest(
  * hängt an einer eigenen stillen Benachrichtigung: Android zählt sonst nur, was gerade in der
  * Leiste liegt, und nicht, was ungelesen ist.
  */
-class Notifier(private val context: Context, private val db: HmeljDatabase, private val prefs: PushPrefs, private val server: () -> String?) : Notices {
+class Notifier(
+    private val context: Context, private val db: HmeljDatabase, private val prefs: PushPrefs,
+    /** „Betreff und Vorschau zeigen“ ist aus, oder die App-Sperre ist an. */
+    private val hidesContent: () -> Boolean = { !prefs.showContent.value },
+    private val server: () -> String?,
+) : Notices {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val lock = Mutex()
 
@@ -55,7 +60,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
     }
 
     private suspend fun build(payload: PushPayload, mail: NoticeMail?, account: AccountEntity?, channel: String, quiet: Boolean): Notification {
-        val hidden = !prefs.showContent.value && payload.kind != NoticeKind.TEST && payload.kind != NoticeKind.MORE
+        val hidden = hidesContent() && payload.kind != NoticeKind.TEST && payload.kind != NoticeKind.MORE
         val text = textOf(payload, mail, account?.name, hidden)
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
@@ -93,7 +98,11 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
                 putString(KIND, payload.kind.name)
                 mail?.let { putLong(MAIL, it.id) }
             }
-            for (button in buttonsOf(payload, mail, account, hidden)) builder.addAction(0, button.label, press(payload, mail, button))
+            for (button in buttonsOf(payload, mail, account, hidden)) builder.addAction(
+                NotificationCompat.Action.Builder(0, button.label, press(payload, mail, button))
+                    // Auf dem Sperrbildschirm löscht niemand, ohne das Handy zu entsperren.
+                    .setAuthenticationRequired(button == NoticeButton.DELETE).build(),
+            )
         }
         return builder.build()
     }
@@ -122,6 +131,27 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    /** Ab jetzt soll kein Inhalt mehr dastehen: Auch was schon gezeigt wird, nennt nur noch das Konto. */
+    suspend fun hideShown() = lock.withLock {
+        val accounts = db.accounts().all().associateBy { it.id }
+        for (shown in manager.activeNotifications.filter { it.id == MAIL_ID }) {
+            val old = shown.notification
+            val kind = NoticeKind.entries.firstOrNull { it.name == old.extras.getString(KIND) }
+            if (kind == NoticeKind.MORE || old.channelId == OTHER) continue
+            // Ohne Art: Nachfassen, Kalender und anderes, das keine Knöpfe hat. Was es war, sagt sein Kanal nicht genau genug.
+            val account = accounts[shown.account]
+            if (account == null || kind == null) {
+                manager.cancel(shown.tag, MAIL_ID)
+                continue
+            }
+            val builder = Notification.Builder.recoverBuilder(context, old)
+                .setContentTitle(hiddenTitle(kind, account.name)).setContentText(null).setStyle(null).setPublicVersion(null).setOnlyAlertOnce(true)
+                .setActions(*old.actions.orEmpty().filter { it.title != NoticeButton.DELETE.label }.toTypedArray())
+            builder.extras.remove(Notification.EXTRA_BIG_TEXT)
+            manager.notify(shown.tag, MAIL_ID, builder.build())
+        }
+    }
+
     /** Der Nutzer hat an dieser Benachrichtigung einen Knopf gedrückt. */
     suspend fun handled(tag: String) = lock.withLock {
         val shown = manager.activeNotifications.filter { it.id == MAIL_ID && it.account != null }
@@ -131,11 +161,10 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
     }
 
     private fun targetOf(payload: PushPayload, mail: NoticeMail?): PendingIntent {
-        // Den Kalender gibt es vorerst nur im Browser.
-        val page = if (payload.kind == NoticeKind.CALENDAR) "calendar" else null
+        // Den Kalender gibt es nur im Browser.
         val base = server()
-        val intent = if (page != null && base != null) {
-            Intent(Intent.ACTION_VIEW, Uri.parse(base).buildUpon().appendQueryParameter("view", page).build()).addCategory(Intent.CATEGORY_BROWSABLE)
+        val intent = if (payload.kind == NoticeKind.CALENDAR && base != null) {
+            BrowserPage.CALENDAR.intent(base)
         } else {
             Intent(context, MainActivity::class.java).apply {
                 // Was eine unbekannte Art mit ihrer Mail meint, weiß diese Fassung nicht.
@@ -223,7 +252,7 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
 
     override fun count(unread: Int) {
         counted = unread
-        if (unread <= 0 || !manager.areNotificationsEnabled()) return manager.cancel(COUNTER_ID)
+        if (unread <= 0 || !prefs.showCounter.value || !manager.areNotificationsEnabled()) return manager.cancel(COUNTER_ID)
         manager.createNotificationChannel(
             NotificationChannel(COUNTER, "Zähler am App-Symbol", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Trägt die Zahl der ungelesenen Mails. Ohne sie steht am Symbol keine Zahl."
@@ -369,22 +398,23 @@ class Notifier(private val context: Context, private val db: HmeljDatabase, priv
             )
         }
 
+        private fun hiddenTitle(kind: NoticeKind, accountName: String?) = when (kind) {
+            NoticeKind.CALENDAR -> "Termin"
+            NoticeKind.FOLLOW_UP -> "Noch keine Antwort"
+            NoticeKind.SCHEDULED -> "Eine geplante Mail braucht dich"
+            NoticeKind.RETURNED -> "Wieder da" + accountName?.let { " in $it" }.orEmpty()
+            NoticeKind.SEND_FAILED -> "Eine Mail wurde nicht gesendet"
+            NoticeKind.SNOOZE_FAILED -> "Eine zurückgestellte Mail kam nicht zurück"
+            NoticeKind.OTHER -> "Hinweis von hmelj"
+            else -> "Neue Mail" + accountName?.let { " in $it" }.orEmpty()
+        }
+
         class Text(val title: String, val line: String, val long: String)
 
         /** [hidden]: „Betreff und Vorschau zeigen“ ist aus. */
         fun textOf(payload: PushPayload, mail: NoticeMail?, accountName: String?, hidden: Boolean): Text {
             if (hidden) {
-                val title = when (payload.kind) {
-                    NoticeKind.CALENDAR -> "Termin"
-                    NoticeKind.FOLLOW_UP -> "Noch keine Antwort"
-                    NoticeKind.SCHEDULED -> "Eine geplante Mail braucht dich"
-                    NoticeKind.RETURNED -> "Wieder da" + accountName?.let { " in $it" }.orEmpty()
-                    NoticeKind.SEND_FAILED -> "Eine Mail wurde nicht gesendet"
-                    NoticeKind.SNOOZE_FAILED -> "Eine zurückgestellte Mail kam nicht zurück"
-                    NoticeKind.OTHER -> "Hinweis von hmelj"
-                    else -> "Neue Mail" + accountName?.let { " in $it" }.orEmpty()
-                }
-                return Text(title, "", "")
+                return Text(hiddenTitle(payload.kind, accountName), "", "")
             }
             if (mail != null) {
                 val subject = mail.subject.ifBlank { "Kein Betreff" }.let { if (payload.kind == NoticeKind.RETURNED) "Wieder da: $it" else it }

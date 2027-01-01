@@ -36,6 +36,16 @@ class PushPrefs(context: Context) {
         content.value = show
     }
 
+    private val counter = MutableStateFlow(prefs.getBoolean(COUNTER, true))
+
+    /** „Zähler am App-Symbol“. */
+    val showCounter: StateFlow<Boolean> = counter
+
+    fun setShowCounter(show: Boolean) {
+        prefs.edit { putBoolean(COUNTER, show) }
+        counter.value = show
+    }
+
     private val latest = MutableStateFlow(prefs.getLong(LATEST, 0).takeIf { it > 0 })
 
     /** Wann zuletzt etwas gemeldet wurde. */
@@ -76,6 +86,7 @@ class PushPrefs(context: Context) {
         const val CURSOR = "stand"
         const val SILENT = "stumm"
         const val CONTENT = "inhalt"
+        const val COUNTER = "zaehler"
         const val LATEST = "zuletzt"
         const val ASKED = "gefragt"
         const val BATTERY_LATER = "akku-spaeter"

@@ -25,7 +25,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Neue Mails melden, auch wenn die App zu ist: hält den Dienst am Laufen und kennt den Weg von einer Meldung zur Mail. */
 class Push(private val app: HmeljApplication) {
     val prefs = PushPrefs(app)
-    val notifier by lazy { Notifier(app, app.database, prefs) { app.sessions.session.value?.server } }
+    val notifier by lazy { Notifier(app, app.database, prefs, hidesContent = { app.lock.enabled.value || !prefs.showContent.value }) { app.sessions.session.value?.server } }
     val events by lazy { PushEvents(prefs, notifier, ::fetch, ::acknowledge, awake, SystemClock::elapsedRealtime) }
 
     private val manager get() = app.getSystemService(NotificationManager::class.java)

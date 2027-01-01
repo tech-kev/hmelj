@@ -19,7 +19,11 @@ import com.hmelj.app.data.compose.Drafts
 import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.OfflineScope
 import com.hmelj.app.data.db.withDatabaseErrors
+import com.hmelj.app.data.mail.MailAnswers
 import com.hmelj.app.data.mail.MailRepository
+import com.hmelj.app.data.search.SavedSearches
+import com.hmelj.app.data.search.ServerSearch
+import com.hmelj.app.data.session.AppLock
 import com.hmelj.app.data.session.DevicePrefs
 import com.hmelj.app.data.session.DownloadChoice
 import com.hmelj.app.data.session.ServerLink
@@ -80,6 +84,7 @@ class HmeljApplication : Application() {
     val mails by lazy { MailRepository(database) }
     val sessions by lazy { SessionStore(this) }
     val prefs by lazy { DevicePrefs(this) }
+    val lock by lazy { AppLock(this) }
     val files by lazy { FileStore(this) }
     val sharedFiles by lazy { SharedFiles(this) }
     val remoteImages by lazy { RemoteImages(cacheDir) }
@@ -105,6 +110,9 @@ class HmeljApplication : Application() {
     /** Eigener Ausgang für Geschriebenes: Ein großer Anhang soll kein Archivieren aufhalten. */
     val mailOutbox by lazy { Outbox(database, mailSender, scope, push.awake, ::afterMail) { MailWorker.schedule(this) } }
     val documents by lazy { ComposeDocuments(database, link::client) }
+    val savedSearches by lazy { SavedSearches(database, link::client) }
+    val serverSearch by lazy { ServerSearch(database, link::client) { sync.syncAccount(it) } }
+    val answers by lazy { MailAnswers(database, link::client, { sync.syncAccount(it) }) }
     val outgoing by lazy { Outgoing(this) }
     val messages by lazy { Messages(scope, getSystemService(AccessibilityManager::class.java)) }
     val sorter by lazy { Sorter(this) }

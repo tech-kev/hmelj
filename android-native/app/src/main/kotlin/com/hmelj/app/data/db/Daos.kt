@@ -181,6 +181,9 @@ interface MailDao {
     )
     suspend fun folderNameOf(mailId: Long): String?
 
+    @Query("UPDATE mail_body SET details = :details WHERE mailId = :mailId")
+    suspend fun setDetails(mailId: Long, details: String)
+
     @Query("SELECT EXISTS(SELECT 1 FROM mail_address a JOIN folder f ON f.id = a.folderId WHERE a.mailId = :mailId AND f.role = 'drafts')")
     suspend fun isDraft(mailId: Long): Boolean
 

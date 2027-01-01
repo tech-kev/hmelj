@@ -258,6 +258,17 @@ object MailListQuery {
         return SqlQuery("SELECT COUNT(*) FROM (SELECT 1 FROM mail d WHERE ${where.joinToString(" AND ")} LIMIT ?)", args)
     }
 
+    /** Welche dieser Mails die Suche trifft. */
+    fun searchAmong(spec: SearchSpec, ids: List<Long>): SqlQuery {
+        val args = mutableListOf<Any>()
+        val where = matches(spec, args)
+        return SqlQuery("SELECT d.id FROM mail d WHERE d.id IN (${ids.joinToString()}) AND ${where.joinToString(" AND ")}", args)
+    }
+
+    /** Diese Mails als Zeilen, neueste zuerst. Ohne die, die gerade in keinem Ordner liegen. */
+    fun rows(ids: List<Long>): SqlQuery =
+        SqlQuery("SELECT $COLUMNS, 1 FROM mail m $OVERLAY WHERE m.id IN (${ids.joinToString()}) AND m.orphanedAt IS NULL ORDER BY m.date DESC, m.id DESC", emptyList())
+
     private fun matches(spec: SearchSpec, args: MutableList<Any>): MutableList<String> {
         // Mails, die gerade in keinem Ordner liegen, lassen sich nicht zeigen.
         val where = mutableListOf("d.id NOT IN (SELECT id FROM mail WHERE orphanedAt IS NOT NULL)")

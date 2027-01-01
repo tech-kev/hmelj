@@ -5,6 +5,7 @@ import com.hmelj.app.data.db.HmeljDatabase
 import com.hmelj.app.data.db.ServerDocumentEntity
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerResult
+import com.hmelj.app.data.search.SavedSearches
 import kotlinx.serialization.json.JsonElement
 
 /** Vorlagen, Gruppen, Geplantes, Nachfassen und angefangene Antworten: Listen, die der Server als Ganzes liefert. */
@@ -23,7 +24,7 @@ class ComposeDocuments(private val db: HmeljDatabase, private val client: () -> 
     }
 
     companion object {
-        val ALL = listOf(Drafts.DRAFT_STATE, Drafts.SCHEDULED, Drafts.FOLLOW_UPS, Drafts.TEMPLATES, Drafts.GROUPS)
+        val ALL = listOf(Drafts.DRAFT_STATE, Drafts.SCHEDULED, Drafts.FOLLOW_UPS, Drafts.TEMPLATES, Drafts.GROUPS, SavedSearches.KEY)
 
         /** Was sich durch Senden und Speichern ändert. */
         val MOVING = listOf(Drafts.DRAFT_STATE, Drafts.SCHEDULED, Drafts.FOLLOW_UPS)

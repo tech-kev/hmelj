@@ -78,7 +78,6 @@ class MailPage(
     val view: BodyView,
     val offline: Boolean,
     val say: Say,
-    val onNotYet: (String) -> Unit,
     val onLink: (Uri) -> Unit,
 )
 
@@ -133,6 +132,7 @@ fun OpenMail(
     var allImages by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var leaving by rememberSaveable { mutableStateOf(false) }
     val html = body?.value
     val known = details?.value ?: MailDetails()
     val checked = page.settings?.senderAuthBadge != false
@@ -142,13 +142,14 @@ fun OpenMail(
     val images = remember(page.settings, row.fromAddress, allImages) { if (allImages) ImagePermission.ALL else ImagePermission.of(page.settings, row.fromAddress) }
     val blocked by produceState(0, html, images) { value = if (html == null) 0 else withContext(Dispatchers.Default) { MailDocument.blocked(html, images) } }
 
+    KeepAnswersFresh(row.id, known, page)
     val outcome = loadMissing(app, row.id, missing = body != null && html == null)
 
     val hints = buildList {
         if (blocked > 0) add(Hint(R.drawable.ic_image, if (blocked == 1) "1 Bild nicht geladen" else "$blocked Bilder nicht geladen", "Anzeigen", "Bilder anzeigen") { allImages = true })
-        if (known.newsletter && page.settings?.unsubscribeButton != false) add(Hint(R.drawable.ic_mail, "Newsletter", "Abbestellen", "Newsletter abbestellen") { page.onNotYet("Abbestellen") })
+        if (known.newsletter && page.settings?.unsubscribeButton != false) add(Hint(R.drawable.ic_mail, "Newsletter", "Abbestellen", "Newsletter abbestellen") { if (page.offline) page.say(NEEDS_CONNECTION) else leaving = true })
         if (known.wantsReceipt && !page.people.isMe(row.fromAddress)) {
-            add(Hint(R.drawable.ic_receipt, "Der Absender möchte eine Lesebestätigung", "Senden", "Lesebestätigung senden") { page.onNotYet("Die Lesebestätigung") })
+            add(Hint(R.drawable.ic_receipt, "Der Absender möchte eine Lesebestätigung", "Senden", "Lesebestätigung senden") { sendReceipt(row.id, page) })
         }
     }
     // Bei einer verdächtigen Mail lädt die App nicht zum Antworten ein.
@@ -159,6 +160,9 @@ fun OpenMail(
     val canTrust = (blocked > 0 || allImages) && domain.isNotEmpty() && page.settings?.externalImages == "trusted"
     val extras = buildList {
         (hints - blocks.toSet()).forEach { add(MenuEntry(it.icon, it.menuLabel, onClick = it.onClick)) }
+        // Wer trotzdem weiter Post bekommt, will es noch einmal versuchen.
+        val left = known.left
+        if (left != null && known.wayOut != null) add(MenuEntry(R.drawable.ic_mail, "Noch einmal abbestellen", leftLine(left)) { if (page.offline) page.say(NEEDS_CONNECTION) else leaving = true })
         if (canTrust) {
             add(
                 MenuEntry(R.drawable.ic_image, "Bilder von $domain immer laden") {
@@ -238,6 +242,7 @@ fun OpenMail(
         }
         attachments?.value?.ifEmpty { null }?.let { Attachments(app, it, page.say, Modifier.padding(top = 14.dp)) }
         Column(Modifier.padding(horizontal = 20.dp)) {
+            known.invited?.let { InvitationCard(row.id, it, known.pending, page) }
             blocks.forEach { HintBlock(it) }
             Box(Modifier.padding(top = 18.dp)) {
                 when {
@@ -249,6 +254,7 @@ fun OpenMail(
             }
         }
     }
+    known.wayOut?.let { way -> if (leaving) LeaveDialog(row.id, way, page) { leaving = false } }
 }
 
 fun browserEntry(page: MailPage, onBrowser: () -> Unit) =
@@ -289,8 +295,8 @@ private fun People(row: MailRow, details: MailDetails, to: List<WirePerson>, pag
             Fact("Von", listOf(WirePerson(row.fromName, row.fromAddress)))
             if (details.replyTo.any { !it.address.equals(row.fromAddress, ignoreCase = true) }) Fact("Antwort an", details.replyTo)
             Fact("An", to)
-            Fact("Kopie", details.cc)
-            Fact("Blindkopie", details.bcc)
+            Fact("Cc", details.cc)
+            Fact("Bcc", details.bcc)
             if (checked) details.headers.auth?.let { Fact("Prüfung", spoken(it)) }
         }
     }

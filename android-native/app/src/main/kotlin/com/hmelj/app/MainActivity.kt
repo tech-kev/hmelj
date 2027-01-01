@@ -4,14 +4,18 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import com.hmelj.app.login.SsoRedirectActivity
 import com.hmelj.app.push.Notifier
 import com.hmelj.app.ui.HmeljApp
 import com.hmelj.app.ui.compose.Incoming
+import com.hmelj.app.ui.lock.Lockable
 import com.hmelj.app.ui.theme.HmeljTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as HmeljApplication
@@ -19,21 +23,41 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // In der App-Übersicht steht mit Sperre kein Bild des Inhalts. Bildschirmfotos bleiben möglich.
+        lifecycleScope.launch { app.lock.enabled.collect { setRecentsScreenshotEnabled(!it) } }
         if (savedInstanceState == null) handle(intent)
         // Nur ein echter Start in die Liste zählt, nicht das Zurückkommen in die laufende App und nicht die Anmeldung.
         val started = Process.getStartElapsedRealtime()
-        val cold = savedInstanceState == null && app.sessions.session.value != null && SystemClock.elapsedRealtime() - started < COLD_START_MS
+        val cold = savedInstanceState == null && app.sessions.session.value != null && !app.lock.locked.value && SystemClock.elapsedRealtime() - started < COLD_START_MS
         setContent {
             HmeljTheme {
-                HmeljApp(
-                    onListVisible = {
-                        reportFullyDrawn()
-                        if (cold) app.prefs.addStartTime((SystemClock.elapsedRealtime() - started).toInt())
-                    },
-                )
+                Lockable(app.lock) {
+                    HmeljApp(
+                        onListVisible = {
+                            reportFullyDrawn()
+                            if (cold) app.prefs.addStartTime((SystemClock.elapsedRealtime() - started).toInt())
+                        },
+                    )
+                }
             }
         }
     }
+
+    override fun onStart() {
+        app.lock.returned()
+        super.onStart()
+        // Sonst wäre vor der Sperrseite kurz zu sehen, was zuletzt offen war. Sie blendet selbst wieder ein.
+        if (!app.lock.locked.value) page.visibility = View.VISIBLE
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        if (app.lock.enabled.value && !app.lock.locked.value) page.visibility = View.INVISIBLE
+        app.lock.left()
+    }
+
+    private val page get() = findViewById<View>(android.R.id.content)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

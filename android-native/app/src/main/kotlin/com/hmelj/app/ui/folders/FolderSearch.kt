@@ -41,6 +41,7 @@ import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.net.ServerJson
 import com.hmelj.app.data.actions.MailActions
 import com.hmelj.app.sync.MailSync
+import com.hmelj.app.ui.BrowserPage
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.mail.MenuEntry
 import com.hmelj.app.ui.openServer
@@ -148,7 +149,7 @@ fun folderMenu(app: HmeljApplication, folder: FolderEntity, folders: List<Folder
         if (muted == null) MenuEntry(R.drawable.ic_bell_off, "Benachrichtigungen aus") { app.sorter.show(SortSheet.Mute(folder)) }
         else MenuEntry(R.drawable.ic_bell, "Benachrichtigungen an", "Stumm bis ${shortMoment(muted)}") { app.sorter.mute(folder, null) },
         MenuEntry(R.drawable.ic_trash, if (folder.role == FolderRole.TRASH || folder.role == FolderRole.SPAM) "Leeren" else "Alle Mails löschen") { app.sorter.empty(folder) },
-    ) + listOf(null, MenuEntry(R.drawable.ic_globe, "Ordner verwalten", "Im Browser") { openServer(context, app) })
+    ) + listOf(null, MenuEntry(R.drawable.ic_globe, "Ordner verwalten", "Im Browser") { openServer(context, app, BrowserPage.FOLDERS) })
 }
 
 private const val DEEPEST = 20
