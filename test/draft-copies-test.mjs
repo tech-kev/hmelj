@@ -79,12 +79,21 @@ try {
   const b = await save(one, 'Fassung 2', { previousUid: a.uid, previousAccountId: one.id });
   ok((await drafts(one)).filter((d) => d.subject.startsWith('Fassung')).map((d) => d.subject).join() === 'Fassung 2', 'one copy, the newest');
 
+  // The lists and the app read the search index, which has the Drafts folder too.
+  const listed = async (box) => (await call('POST', `/api/changes/rows?account=${box.id}`, { folders: ['Drafts'] })).rows.map((m) => m.subject).filter((s) => s.startsWith('Fassung')).join();
+  const settles = async (box, want) => { for (let i = 0; i < 100; i++) { if (await listed(box) === want) return true; await sleep(100); } return false; };
+  await call('POST', `/api/sync-now?account=${one.id}`);
+  ok(await settles(one, 'Fassung 2'), 'and one in the list', await listed(one));
+  const c = await save(one, 'Fassung 2b', { previousUid: b.uid, previousAccountId: one.id });
+  ok(await settles(one, 'Fassung 2b'), 'the next save replaces it there as well', await listed(one));
+
   console.log('\nsending from another account than the draft is in');
-  await call('POST', `/api/send?account=${two.id}`, msg(two, 'Fassung 3', { previousUid: b.uid, previousAccountId: one.id }));
+  await call('POST', `/api/send?account=${two.id}`, msg(two, 'Fassung 3', { previousUid: c.uid, previousAccountId: one.id }));
   for (let i = 0; i < 100 && !smtp.sent.some((m) => m.subject === 'Fassung 3'); i++) await sleep(100);
   for (let i = 0; i < 100 && (await drafts(one)).some((d) => d.subject.startsWith('Fassung')); i++) await sleep(100);
   ok(smtp.sent.some((m) => m.subject === 'Fassung 3'), 'it goes out');
   ok(!(await drafts(one)).some((d) => d.subject.startsWith('Fassung')), 'the draft is gone');
+  ok(await settles(one, ''), 'from the list as well', await listed(one));
   ok(before.every((s) => after.includes(s)) && (await drafts(two)).length === after.length, 'and nothing else is');
 
   console.log('\nwhat a draft remembers');

@@ -6580,6 +6580,7 @@ async function dropPreviousDraft(previous, { count = true } = {}) {
   const { uid, uidv, acc, ownerUser } = previous;
   await runAsAccount(ownerUser, acc.id, () => uidValidity.holdTo(acc.id, acc.draftsFolder, uidv, () => imap.hardDelete(acc.draftsFolder, [uid]))).catch(() => {});
   if (!count) return;
+  await runAsAccount(ownerUser, acc.id, () => mailIndex.soon(acc.id, acc.draftsFolder));
   noteDraftRemoved(userKey(ownerUser.username), acc);
   events.broadcastForAccount(userKey(ownerUser.username), acc.id);
 }
@@ -6666,6 +6667,9 @@ async function saveDraft(payload, acc, previousUid) {
   // The old copy goes only now that the new one is stored: a refused APPEND
   // (mailbox full) must not leave neither.
   await dropPreviousDraft(previous, { count: previous?.acc.id !== acc.id });
+  // The search index lists Drafts too, and would otherwise show the old copy
+  // beside the new one until its next round.
+  mailIndex.soon(acc.id, acc.draftsFolder);
   if (config.cacheEnabled && previous?.acc.id !== acc.id) {
     cache.adjustFolderCounts(currentUser().userKey, acc.id, acc.draftsFolder, { totalDelta: 1 });
   }
