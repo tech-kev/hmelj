@@ -9,7 +9,11 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
-### An app that loads messages is told whether one could not be read because of the mail server or because of the message, and a file of a message is refused instead of that of another one when the mail server has renumbered the folder
+### An app that loads messages is told whether one could not be read because of the mail server or because of the message, and a file of a message is refused instead of that of another one when the mail server has renumbered the folder. When only the mail server is out of reach, a file is answered with "try again" instead of a plain failure
+
+### Every notification says what it is (new mail, appointment, could not be sent, ...), so that an app does not take a failed message for a new one
+
+### Fixed: after a longer pause with more than five new messages, an app could skip appointments and failed messages among them, and a hundred newer notifications pushed them out altogether
 
 ### Fixed: when a mail server refused the password of an IMAP account for a while, what an app had asked for in the meantime counted as failed instead of being tried again
 

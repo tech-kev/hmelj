@@ -213,7 +213,7 @@ async function pass() {
         // `kind` twice, as calendarReminders.js#payloadFor does: the Android
         // shell reads it at the top level (to keep this off the mail channel and
         // out of the unread badge), sw.js and the tap handler read it in `data`.
-        push.sendPushToUser(viewerKey, { title, body, icon: '/icons/icon-192.png', tag: 'hmelj-followup', kind: 'followup', data: { kind: 'followup' } })
+        push.sendPushToUser(viewerKey, { notice: 'followup', title, body, icon: '/icons/icon-192.png', tag: 'hmelj-followup', kind: 'followup', data: { kind: 'followup' } })
           .catch((e) => flog.debug('Follow-up push failed:', e.message));
       }
     }

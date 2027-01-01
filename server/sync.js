@@ -349,6 +349,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
       slog.debug(`${account.label}/${folder.path}: couldn't fetch preview for uid ${m.uid}:`, e.message);
     }
     const payload = {
+      notice: 'mail',
       title: from ? `${from} — ${account.label}` : account.label,
       icon: '/icons/icon-192.png',
       // With the folder: uids are counted per folder, and a second message with
@@ -382,6 +383,7 @@ async function notifyNewMail(uKey, account, folder, freshMessages) {
   const rest = unreadMessages.filter((m) => !notifiable.includes(m));
   if (rest.length) {
     const summary = {
+      notice: 'more',
       title: account.label,
       icon: '/icons/icon-192.png',
       tag: `hmelj-${account.id}-${folder.path}-more`,

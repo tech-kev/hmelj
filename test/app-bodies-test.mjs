@@ -23,6 +23,14 @@ async function forget(t, mails, trouble) {
   await t.boot(); await t.login();
 }
 
+/** Eine Datei einer Mail: ihr Inhalt, sonst Status und `code`. */
+const file = (t) => async (uid, what, uidv) => {
+  const r = await fetch(`${t.app.base}/api/message/INBOX/${encodeURIComponent(uid)}/${what}${what.includes('?') ? '&' : '?'}${t.q}${uidv === undefined ? '' : `&uidv=${uidv}`}`, { headers: { cookie: t.call.cookie() } });
+  const text = await r.text();
+  return r.status === 200 ? text.trim() : [r.status, text ? JSON.parse(text).code : undefined];
+};
+const FILES = ['attachment/0', 'cid/bild', 'attachment/0/text', 'attachments.zip'];
+
 /** Der Mailserver ist weg oder nimmt die Anmeldung nicht an. */
 async function away(t) {
   const bodies = ask(t), a = await t.fresh('Erste'), b = await t.fresh('Zweite'), known = await t.fresh('Gelesen');
@@ -35,12 +43,15 @@ async function away(t) {
     same([r.status, uidsOf(r), r.failed, r.reasons, r.gone], [200, [String(known.uid)], [a.uid], { [a.uid]: 'later' }, []], '  was hmelj selbst hat, kommt trotzdem, die andere später');
     r = await bodies([a.uid, b.uid], { neutral: undefined });
     same([r.status, r.messages, r.gone, r.failed], [200, [], [], [a.uid, b.uid]], '  die Weboberfläche bekommt dieselbe Antwort wie bisher');
+    const got = []; for (const what of FILES) got.push(await file(t)(a.uid, what));
+    same(got, FILES.map(() => [503, 'try-again']), '  Anhänge und Bilder auch');
     const act = await t.raw({ id: uuid(), kind: 'flags', mails: [a], add: ['\\Seen'] });
     same([act.status, act.body.code], [503, 'try-again'], '  auch eine Aktion ist damit nicht gescheitert');
     t.offline = false;
     if (how === 401 && t.name === 'graph') return; // Microsoft verlangt dann eine neue Anmeldung
     r = await until(async () => { const x = await bodies([a.uid, b.uid]); return x.status === 200 && x.messages.length === 2 && x; });
     same([uidsOf(r), r?.failed, r?.reasons], [[String(a.uid), String(b.uid)], [], {}], '  und dann sind sie da');
+    same([(await file(t)(a.uid, 'attachment/7'))[1], await file(t)(a.uid, 'cid/fehlt')], [undefined, [404, undefined]], '  eine Datei, die es in der Mail nicht gibt, kommt auch später nicht');
   }
 }
 
@@ -57,6 +68,8 @@ async function broken(t) {
   });
   let r = await bodies([bad.uid, good.uid, 9999]);
   same([r.status, uidsOf(r), r.failed, r.reasons, r.gone], [200, [String(good.uid)], [bad.uid], { [bad.uid]: 'unreadable' }, [9999]], 'eine unlesbare, eine gute und eine, die es nicht gibt');
+  const got = []; for (const uid of [bad.uid, 9999]) for (const what of FILES) got.push((await file(t)(uid, what))[1]);
+  same(got, Array(8).fill(undefined), 'ihre Anhänge und die einer verschwundenen Mail: kein „später“');
   r = await bodies([bad.uid]);
   same([r.status, r.failed, r.reasons], [200, [bad.uid], { [bad.uid]: 'unreadable' }], 'nur die unlesbare: kein „später“');
   server.setCommandHandler('UID FETCH', real);
@@ -72,11 +85,7 @@ async function renumbered(t) {
   for (const name of ['eins', 'zwei']) server.appendMessage('INBOX', [], new Date(Date.now() - HOUR), mail(name));
   await t.call('POST', `/api/sync-now?${t.q}`);
   const one = await t.mailIn('Mit eins'), two = await t.mailIn('Mit zwei');
-  const get = async (uid, what, uidv) => {
-    const r = await fetch(`${t.app.base}/api/message/INBOX/${uid}/${what}${what.includes('?') ? '&' : '?'}${t.q}${uidv === undefined ? '' : `&uidv=${uidv}`}`, { headers: { cookie: t.call.cookie() } });
-    const text = await r.text();
-    return r.status === 200 ? text.trim() : [r.status, JSON.parse(text).code];
-  };
+  const get = file(t);
   const parts = [['attachment/1', 'Inhalt'], ['cid/bild', 'Bild']];
   for (const [what, text] of parts) same([await get(one.uid, what, one.uidv), await get(one.uid, what)], [`${text} eins`, `${text} eins`], `${what}: mit und ohne uidv`);
 

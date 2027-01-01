@@ -5120,7 +5120,7 @@ async function readMessage(folder, uid, { allowImages = false, keep = true, neut
     // can act on. Without this the reader got the protocol's own words:
     // "Exchange GetItem failed: ErrorItemNotFound — The specified object was
     // not found in the store."
-    if (!e?.notFound) throw Object.assign(e, { later: !e.unreadable && !appActions.refused(e) });
+    if (!e?.notFound) throw Object.assign(e, { later: appActions.passing(e) });
     if (config.cacheEnabled) {
       const uKey = currentUser().userKey, acctId = currentUserAccountId();
       cache.removeMessageContent(uKey, acctId, folder, uid);
@@ -5657,9 +5657,14 @@ uidValidity.onRenumbered((uKey, accountId, folder) => {
   });
 });
 
+/** What the mail server did not hand over for reasons of its own is a 503 that says
+ *  so: the app asks again then, and gives up on anything else. */
+const orLater = (reading) => reading.catch((e) => { throw appActions.passing(e) ? appActions.later(e) : e; });
+
 /** `produce()` only runs on a miss. Nothing is cached when the LRU is switched
  *  off (ATTACHMENT_CACHE_MB=0) or when a part somehow has no Buffer. */
-async function cachedAttachment(key, produce) {
+const cachedAttachment = (key, produce) => orLater(readAttachment(key, produce));
+async function readAttachment(key, produce) {
   if (!config.attachmentCacheBytes) return produce();
   const hit = attachBytes.get(key);
   if (hit) return hit;
@@ -5795,7 +5800,7 @@ app.get('/api/message/:folder/:uid/attachments.zip', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
   const uid = decodeURIComponent(req.params.uid);
   const { userKey: uKey, accountId } = currentUser();
-  const msg = await contentCache.getMessage(uKey, accountId, folder, uid);
+  const msg = await orLater(contentCache.getMessage(uKey, accountId, folder, uid));
   // EXACTLY the set the reading pane shows as chips, which is `inlineUsed` and
   // not `inline` — see messageParse.js for why those differ: some senders
   // (Gmail's own Sent copies among them) fail to mark an embedded image
@@ -7114,6 +7119,7 @@ async function handleSend(req, res, sendKey) {
     // Always to the person who actually clicked send, not the account owner.
     const senderLang = store.getSettingsFor(senderKey).language || 'en';
     await push.sendPushToUser(senderKey, {
+      notice: 'send-failed',
       title: pushI18n.t(senderLang, 'Message failed to send'),
       body: `${payload.subject || pushI18n.t(senderLang, '(no subject)')} — ${e.message}`,
       icon: '/icons/icon-192.png',

@@ -259,7 +259,7 @@ async function carryOut(rec, viewer) {
 }
 
 /** Nichts Endgültiges: Mailserver nicht erreichbar, überlastet, Anmeldung abgelaufen. */
-const later = (e) => Object.assign(fail(503, e.message, { code: 'try-again' }), { later: true, cause: e });
+export const later = (e) => Object.assign(fail(503, e.message, { code: 'try-again' }), { later: true, cause: e });
 
 const BUSY = /\b(UNAVAILABLE|INUSE|LIMIT|SERVERBUG|THROTTLED|CONTACTADMIN)\b/i;
 const EWS_BUSY = /Busy|Timeout|Transient|Unavailable|Concurrency|Exceeded/;
@@ -278,6 +278,9 @@ export function refused(e) {
   // verlorene Verbindung als TypeError, aber mit Ursache.
   return (e instanceof TypeError || e instanceof ReferenceError) && !e.cause;
 }
+
+/** Beim Lesen: Es lag am Mailserver, nicht an der Mail. */
+export const passing = (e) => !e?.notFound && !e?.unreadable && !e?.renumbered && !refused(e);
 
 function done(m, now, status = 'done') { m.status = status; if (now) m.now = now; delete m.stage; }
 function failed(m, reason, error, now = null) { Object.assign(m, { status: 'failed', reason, error }); if (now) m.now = now; delete m.stage; }

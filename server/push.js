@@ -719,6 +719,7 @@ export async function sendTest(userKey) {
   tests.set(testId, { userKey, at: now, seen: new Set() });
   const lang = store.getSettingsFor(userKey).language || 'en';
   const results = await sendPushToUser(userKey, {
+    notice: 'test',
     title: pushI18n.t(lang, 'Hmelj test notification'),
     body: pushI18n.t(lang, 'Notifications work on this device.'),
     icon: '/icons/icon-192.png',

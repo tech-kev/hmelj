@@ -27,9 +27,9 @@ import { readAuthResults } from './authResults.js';
  * right whenever Hmelj reads a mailbox on the server that did the checking.
  */
 /** An error from in here is the message's own fault: `unreadable`, trying again is no use. */
-export async function parseMessage(...args) {
-  try { return await parse(...args); } catch (e) { throw Object.assign(e, { unreadable: true }); }
-}
+const ownFault = (e) => { throw Object.assign(e, { unreadable: true }); };
+
+export const parseMessage = (...args) => parse(...args).catch(ownFault);
 
 async function parse(source, flags, { authservId = '' } = {}) {
   const parsed = await simpleParser(source);
@@ -167,8 +167,8 @@ export function parseHeadersBlock(source) {
 
 /** One attachment's content, by its index into parseMessage()'s `attachments` array. */
 export async function parseAttachment(source, index) {
-  const parsed = await simpleParser(source);
+  const parsed = await simpleParser(source).catch(ownFault);
   const a = (parsed.attachments || [])[index];
-  if (!a) throw new Error('Attachment not found');
+  if (!a) ownFault(new Error('Attachment not found'));
   return { filename: a.filename || `attachment-${index}`, contentType: a.contentType, content: a.content };
 }
