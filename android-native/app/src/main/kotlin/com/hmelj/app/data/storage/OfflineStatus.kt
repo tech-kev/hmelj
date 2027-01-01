@@ -40,6 +40,11 @@ suspend fun HmeljDatabase.offlineSince(account: AccountEntity, now: Long): Long 
 /** Was auf dem Handy liegt und was noch fehlt, immer aus der Datenbank gezählt. */
 class OfflineStatusReader(private val db: HmeljDatabase, private val files: FileStore, private val now: () -> Long = System::currentTimeMillis) {
 
+    /** Der letzte bekannte Stand. Neu zu zählen dauert bei sehr vielen Mails Sekunden. */
+    @Volatile
+    var last: OfflineStatus? = null
+        private set
+
     fun observe(): Flow<OfflineStatus> = db.invalidationTracker.createFlow("mail", "account", "attachment").conflate()
         .map { read() }
         .distinctUntilChanged()
@@ -82,7 +87,7 @@ class OfflineStatusReader(private val db: HmeljDatabase, private val files: File
                 listOf(recent),
             )
         }
-        return OfflineStatus(progress, missing, database[0] * database[1] + files[0], needed + files[1], this.files.freeBytes())
+        return OfflineStatus(progress, missing, database[0] * database[1] + files[0], needed + files[1], this.files.freeBytes()).also { last = it }
     }
 
     private suspend fun Transactor.numbers(sql: String, args: List<Any>): List<Long> = usePrepared(sql) { statement ->

@@ -28,8 +28,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,9 +56,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +70,7 @@ import com.hmelj.app.R
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.mail.MailRow
 import com.hmelj.app.ui.components.IconAction
+import com.hmelj.app.ui.folders.wayTo
 import com.hmelj.app.ui.list.Chip
 import com.hmelj.app.ui.list.ChoiceChip
 import com.hmelj.app.ui.list.MailDates
@@ -88,7 +87,7 @@ import java.time.ZoneId
 @Composable
 fun SearchScreen(viewModel: SearchViewModel, app: HmeljApplication, onBack: () -> Unit, onOpenMail: (Long) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val text by viewModel.text.collectAsStateWithLifecycle()
+    val text = viewModel.typed
     val scope by viewModel.scope.collectAsStateWithLifecycle()
     val recent by viewModel.recent.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
@@ -117,9 +116,6 @@ private fun SearchField(text: String, scope: SearchScope, viewModel: SearchViewM
         if (!asked) focus.requestFocus()
         asked = true
     }
-    // Das Feld behält seine Schreibmarke, auch wenn der Text von „Zuletzt gesucht“ kommt.
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
-    if (value.text != text) value = TextFieldValue(text, TextRange(text.length))
     val hint = scope.account?.let { "In ${it.name} suchen" } ?: "In allen Konten suchen"
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 52.dp).background(colors.surfaceContainerLow, MaterialTheme.shapes.medium)
@@ -128,17 +124,12 @@ private fun SearchField(text: String, scope: SearchScope, viewModel: SearchViewM
     ) {
         IconAction(R.drawable.ic_arrow_left, "Zurück", onBack)
         Box(Modifier.weight(1f)) {
-            if (value.text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value,
-                {
-                    value = it
-                    viewModel.type(it.text)
-                },
-                Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint }, singleLine = true,
+                viewModel.input, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint }, lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions {
+                onKeyboardAction = {
                     viewModel.remember()
                     focusManager.clearFocus()
                 },
@@ -167,9 +158,9 @@ private fun Filters(scope: SearchScope, viewModel: SearchViewModel, onNotYet: (S
                 HmeljMenu(
                     foldersOpen, { foldersOpen = false },
                     listOf(MenuEntry(R.drawable.ic_all_inboxes, "Alle Ordner") { viewModel.chooseFolder(null) }) +
-                        scope.folders.map { folder ->
+                        scope.folders.associateBy { it.path }.let { byPath ->
                             // Gleichnamige Ordner unterscheidet nur ihr Weg.
-                            MenuEntry(R.drawable.ic_folder, folder.name, folder.parentPath?.takeIf { it.isNotEmpty() }) { viewModel.chooseFolder(folder.id) }
+                            scope.folders.map { folder -> MenuEntry(R.drawable.ic_folder, folder.name, wayTo(folder, byPath)?.let { "In $it" }) { viewModel.chooseFolder(folder.id) } }
                         },
                 )
             }

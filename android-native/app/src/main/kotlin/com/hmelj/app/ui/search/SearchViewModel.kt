@@ -1,6 +1,9 @@
 package com.hmelj.app.ui.search
 
 import android.util.LruCache
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -32,6 +35,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 
 /** Wo und wonach außer den Wörtern gesucht wird. */
@@ -57,7 +61,10 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
         if (!saved.contains(ACCOUNT)) saved[ACCOUNT] = saved.toRoute<SearchRoute>().accountId
     }
 
-    val text: StateFlow<String> = saved.getStateFlow(TEXT, "")
+    /** Das Feld hält seinen Text selbst. Bekommt es ihn von außen zurück, gehen bei schnellem Tippen Zeichen verloren. */
+    val input = TextFieldState(saved[TEXT] ?: "")
+    val typed: String get() = input.text.toString()
+    private val text: StateFlow<String> = snapshotFlow { typed }.onEach { saved[TEXT] = it }.stateIn(viewModelScope, SharingStarted.Eagerly, typed)
     val recent: StateFlow<List<String>> = app.prefs.recentSearches
 
     val scope: StateFlow<SearchScope> = combine(
@@ -84,9 +91,7 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
         .flatMapLatest { searching -> if (searching) app.offline.observe().map { it.missing } else flowOf(0) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    fun type(value: String) {
-        saved[TEXT] = value
-    }
+    fun type(value: String) = input.setTextAndPlaceCursorAtEnd(value)
 
     fun chooseAccount(id: String?) {
         saved[ACCOUNT] = id
@@ -112,7 +117,7 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
     }
 
     /** Die Suche hat etwas gebracht: Sie steht beim nächsten Mal unter „Zuletzt gesucht“. */
-    fun remember() = app.prefs.addSearch(text.value)
+    fun remember() = app.prefs.addSearch(typed)
 
     // Beim Tippen fragt jede sichtbare Zeile nach jedem Buchstaben neu.
     private val texts = object : LruCache<Long, String>(MOST_TEXT) {

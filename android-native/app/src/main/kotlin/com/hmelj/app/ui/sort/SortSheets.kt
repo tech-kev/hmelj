@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -230,13 +231,14 @@ private fun MoveSheet(app: HmeljApplication, sheet: SortSheet.Move, onClose: () 
     val colors = MaterialTheme.colorScheme
     val all by remember { app.mails.folders() }.collectAsStateWithLifecycle(emptyList())
     val recent by app.prefs.recentTargets.collectAsStateWithLifecycle()
-    var search by rememberSaveable { mutableStateOf("") }
+    val field = rememberTextFieldState()
+    val search = field.text.toString()
     val folders = remember(all, sheet) { all.filter { it.accountId == sheet.accountId && !it.system && canReceive(it) && it.id !in sheet.view.folders } }
     val byPath = remember(all, sheet) { all.filter { it.accountId == sheet.accountId }.associateBy { it.path } }
     Sheet(onClose) { leave ->
         Column(Modifier.fillMaxHeight().imePadding().navigationBarsPadding()) {
             SheetTitle(if (sheet.rows.size == 1) "Verschieben nach" else "${sheet.rows.size} Mails verschieben nach", null)
-            FolderSearchField(search, { search = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            FolderSearchField(field, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             val choose: (FolderEntity) -> Unit = { folder -> leave { app.sorter.perform(Wish(Doing.MOVE, sheet.rows, sheet.view, target = folder.id)) } }
             LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
                 if (search.isBlank()) {

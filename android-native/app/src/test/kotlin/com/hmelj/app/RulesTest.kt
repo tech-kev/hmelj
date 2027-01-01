@@ -6,6 +6,8 @@ import com.hmelj.app.data.db.BodyCodec
 import com.hmelj.app.data.db.FolderEntity
 import com.hmelj.app.data.db.threadKeyOf
 import com.hmelj.app.data.mail.MailText
+import com.hmelj.app.data.net.WireRow
+import com.hmelj.app.sync.toMail
 import com.hmelj.app.ui.components.initialsOf
 import com.hmelj.app.ui.components.personColorIndex
 import com.hmelj.app.ui.components.readableAccountColor
@@ -15,6 +17,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -37,6 +40,12 @@ class RulesTest {
         assertEquals("Letzte Woche", dates.heading(at("2026-12-27T08:00")))
         assertEquals("Dezember", dates.heading(at("2026-12-20T08:00")))
         assertEquals("März 2021", dates.heading(at("2021-03-04T08:00")))
+    }
+
+    @Test
+    fun `Den Platzhalter des Servers für einen fehlenden Betreff zeigt die App nicht`() {
+        fun subject(text: String?) = WireRow("INBOX", JsonPrimitive(1), subject = text).toMail().subject
+        assertEquals(listOf("", "", "Re: (no subject)"), listOf(subject(null), subject("(no subject)"), subject("Re: (no subject)")))
     }
 
     @Test

@@ -24,6 +24,9 @@ private val BOXES = MapSerializer(String.serializer(), String.serializer())
 /** Mails ohne Datum. Sie stehen ganz unten in der Liste. */
 const val NO_DATE = 0L
 
+/** So füllt der Server einen fehlenden Betreff, in jeder Sprache. Die App sagt es auf Deutsch. */
+private const val NO_SUBJECT = "(no subject)"
+
 fun WireAccount.toEntity(position: Int, old: AccountEntity?) = AccountEntity(
     id = id,
     name = label.ifBlank { email },
@@ -65,7 +68,7 @@ fun WireRow.toMail() = RemoteMail(
     uid = uid.content,
     messageId = messageId,
     threadId = threadId,
-    subject = subject.orEmpty(),
+    subject = subject?.takeIf { it != NO_SUBJECT }.orEmpty(),
     subjectOriginal = subjectOriginal,
     fromName = from?.name.orEmpty(),
     fromAddress = from?.address.orEmpty(),

@@ -1,9 +1,8 @@
 package com.hmelj.app.ui.login
 
 import android.app.Activity
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -45,36 +44,34 @@ data class LoginState(
 )
 
 class LoginViewModel(private val app: HmeljApplication, private val saved: SavedStateHandle) : ViewModel() {
-    private val local = MutableStateFlow(LoginState())
-    private var attempt: CodeAttempt? = null
+    private val local = MutableStateFlow(LoginState(codeNeeded = saved.contains(ATTEMPT) && saved.get<ArrayList<String>>(ATTEMPT) != null))
+    private var attempt: CodeAttempt? = saved.get<ArrayList<String>>(ATTEMPT)?.let(CodeAttempt::restored)
+        set(value) {
+            field = value
+            saved[ATTEMPT] = value?.saved()
+        }
 
+    // Den Text hält das Feld selbst. Bekommt es ihn von außen zurück, gehen bei schnellem Tippen Zeichen verloren.
     /** Beim erneuten Anmelden stehen Adresse und Name schon da. */
-    var address by mutableStateOf(saved[ADDRESS] ?: app.sessions.session.value?.server?.trimEnd('/').orEmpty())
-        private set
-    var username by mutableStateOf(saved[USERNAME] ?: app.sessions.session.value?.username.orEmpty())
-        private set
-
-    // Eingaben stehen im Zustand der Oberfläche selbst: Über einen Flow gehen bei schnellem Tippen Zeichen verloren.
-    var password by mutableStateOf("")
-    var code by mutableStateOf("")
-        private set
+    val address = TextFieldState(saved[ADDRESS] ?: app.sessions.session.value?.server?.trimEnd('/').orEmpty())
+    val username = TextFieldState(saved[USERNAME] ?: app.sessions.session.value?.username.orEmpty())
+    val password = TextFieldState()
+    val code = TextFieldState()
 
     val state: StateFlow<LoginState> = combine(local, app.ssoState) { state, sso ->
         state.copy(ssoBusy = sso == SsoState.Working, error = (sso as? SsoState.Failed)?.reason ?: state.error)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LoginState())
 
     init {
-        viewModelScope.launch { snapshotFlow { address }.collectLatest(::search) }
-    }
-
-    fun enterAddress(value: String) {
-        address = value
-        saved[ADDRESS] = value
-    }
-
-    fun enterUsername(value: String) {
-        username = value
-        saved[USERNAME] = value
+        viewModelScope.launch {
+            snapshotFlow { address.text.toString() }.collectLatest {
+                saved[ADDRESS] = it
+                search(it)
+            }
+        }
+        viewModelScope.launch { snapshotFlow { username.text.toString() }.collect { saved[USERNAME] = it } }
+        // Sechs Ziffern sind vollständig. Ein Wiederherstellungscode ist länger und braucht den Knopf.
+        viewModelScope.launch { snapshotFlow { code.text.toString() }.collect { if (it.length == 6 && it.all(Char::isDigit)) sendCode() } }
     }
 
     /** Sucht den Server, sobald kurz nicht getippt wurde. */
@@ -97,13 +94,13 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
     }
 
     fun searchAgain() {
-        if (local.value.notFound) viewModelScope.launch { search(address) }
+        if (local.value.notFound) viewModelScope.launch { search(address.text.toString()) }
     }
 
     fun signIn() {
         val server = local.value.server ?: return
-        if (username.isBlank() || password.isEmpty()) return
-        run { app.signIn.withPassword(server.base, username.trim(), password) }
+        if (username.text.isBlank() || password.text.isEmpty()) return
+        run { app.signIn.withPassword(server.base, username.text.trim().toString(), password.text.toString()) }
     }
 
     fun signInWithSso(activity: Activity) {
@@ -112,26 +109,21 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
         local.update { it.copy(error = if (app.sso.start(activity, server.base)) null else SignInError.NO_BROWSER) }
     }
 
-    fun enterCode(value: String) {
-        code = value
-        // Sechs Ziffern sind vollständig. Ein Wiederherstellungscode ist länger und braucht den Knopf.
-        if (value.length == 6 && value.all(Char::isDigit)) sendCode()
-    }
-
     fun sendCode() {
         val current = attempt ?: return
-        if (code.isBlank()) return
+        if (code.text.isBlank()) return
         run {
-            val (result, next) = app.signIn.withCode(current, code.trim())
-            attempt = next
-            if (result is SignInResult.Failed) code = ""
+            val (result, next) = app.signIn.withCode(current, code.text.trim().toString())
+            attempt = next.takeIf { result !is SignInResult.Done }
+            if (result is SignInResult.Failed) code.clearText()
+            if (result == SignInResult.Failed(SignInError.START_OVER)) leaveCode()
             result
         }
     }
 
     fun leaveCode() {
         attempt = null
-        code = ""
+        code.clearText()
         local.update { it.copy(codeNeeded = false, error = null) }
     }
 
@@ -156,6 +148,7 @@ class LoginViewModel(private val app: HmeljApplication, private val saved: Saved
         private const val ADDRESS = "address"
         private const val USERNAME = "username"
         private const val AGREED = "agreed"
+        private const val ATTEMPT = "attempt"
         private const val TYPING_PAUSE_MS = 600L
 
         val Factory = viewModelFactory {

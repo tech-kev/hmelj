@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -23,10 +24,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,8 +51,11 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.R
 import com.hmelj.app.data.actions.Doing
+import com.hmelj.app.data.db.FolderRole
 import com.hmelj.app.data.db.MailListSpec
 import com.hmelj.app.data.db.MailPlace
 import com.hmelj.app.data.mail.Conversation
@@ -79,6 +86,7 @@ import com.hmelj.app.ui.theme.HmeljTheme
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -207,8 +215,15 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
     }
 
     val sorter = app.sorter
-    val place by produceState(Situation(), mailId, view) { value = sorter.situation(listOf(mailId), view) }
-    val act: (Doing) -> Unit = { sorter.perform(Wish(it, listOf(mailId), view)) }
+    // Ist die geöffnete Mail einer Unterhaltung schon weg, steht die neueste übrige für alle.
+    val anchor = if (rows.any { it.id == mailId }) mailId else newest.id
+    val lying by produceState<Set<Long>?>(null, anchor) {
+        app.database.invalidationTracker.createFlow("mail_address", "overlay", "overlay_place").conflate().collect { value = app.actions.foldersOf(listOf(anchor)) }
+    }
+    val place by produceState(Situation(), anchor, view, lying) { value = sorter.situation(listOf(anchor), view) }
+    val moved = movedElsewhere(app, mailId, lying.takeIf { anchor == mailId })
+    val gone = moved == Moved.GONE
+    val act: (Doing) -> Unit = { sorter.perform(Wish(it, listOf(anchor), view)) }
 
     // Öffnen markiert als gelesen, so wie es am Server eingestellt ist. Wer vorher geht, hat sie nicht gelesen.
     val opened = rows.filter { !it.seen && isOpen(it.id) }.map { it.id }
@@ -225,7 +240,7 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
             if (flagged) R.drawable.ic_star_filled else R.drawable.ic_star, if (flagged) "Markierung entfernen" else "Markieren",
             {
                 if (flagged) sorter.perform(Wish(Doing.UNSTAR, rows.filter { it.flagged }.map { it.id }, view, quiet = true, exact = true))
-                else sorter.perform(Wish(Doing.STAR, listOf(mailId), view, quiet = true))
+                else sorter.perform(Wish(Doing.STAR, listOf(anchor), view, quiet = true))
             },
             tint = if (flagged) HmeljTheme.colors.star else colors.onSurface,
         )
@@ -234,9 +249,10 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
             HmeljMenu(
                 menu, { menu = false },
                 listOfNotNull(
-                    MenuEntry(R.drawable.ic_move, "Verschieben") { sorter.chooseFolder(listOf(mailId), view) },
-                    MenuEntry(R.drawable.ic_unread, "Als ungelesen markieren") { sorter.perform(Wish(Doing.UNREAD, listOf(mailId), view, quiet = true)) },
+                    MenuEntry(R.drawable.ic_move, "Verschieben") { sorter.chooseFolder(listOf(anchor), view) }.takeUnless { gone },
+                    MenuEntry(R.drawable.ic_unread, "Als ungelesen markieren") { sorter.perform(Wish(Doing.UNREAD, listOf(anchor), view, quiet = true)) }.takeUnless { gone },
                     when {
+                        gone -> null
                         place.spam -> MenuEntry(R.drawable.ic_inbox, "Kein Spam") { act(Doing.NOT_SPAM) }
                         place.drafts || place.sent -> null
                         else -> MenuEntry(R.drawable.ic_spam, "Als Spam melden") { act(Doing.SPAM) }
@@ -253,6 +269,7 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
         var focusY by remember { mutableIntStateOf(0) }
         if (conversation) KeepInView(scroll) { focusY } else KeepInView(scroll) { 0 }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 4.dp)) {
+            moved?.let { MovedNotice(it) }
             Subject(rows.last().subject.ifBlank { rows.first().subject })
             if (conversation) {
                 Text(
@@ -299,13 +316,14 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
         toAll, onReply = { page.onNotYet(if (toAll) "Allen antworten" else "Antworten") }, onOther = { replying = true },
         listOfNotNull(
             when {
+                gone -> null
                 place.archive -> BarAction(R.drawable.ic_inbox, "Zurück in den Posteingang") { act(Doing.UNARCHIVE) }
                 place.spam -> BarAction(R.drawable.ic_inbox, "Kein Spam") { act(Doing.NOT_SPAM) }
                 place.drafts -> null
                 else -> BarAction(R.drawable.ic_archive, "Archivieren") { act(Doing.ARCHIVE) }
             },
-            BarAction(R.drawable.ic_snooze, "Zurückstellen") { sorter.show(SortSheet.Snooze(listOf(mailId), view)) }.takeUnless { place.drafts || place.trash || place.spam || peeking },
-            BarAction(R.drawable.ic_trash, if (place.trash) "Endgültig löschen" else "Löschen") { act(Doing.DELETE) },
+            BarAction(R.drawable.ic_snooze, "Zurückstellen") { sorter.show(SortSheet.Snooze(listOf(anchor), view)) }.takeUnless { gone || place.drafts || place.trash || place.spam || peeking },
+            BarAction(R.drawable.ic_trash, if (place.trash) "Endgültig löschen" else "Löschen") { act(Doing.DELETE) }.takeUnless { gone },
         ),
         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     )
@@ -319,6 +337,49 @@ private fun ColumnScope.Mails(mailId: Long, rows: List<MailRow>, page: MailPage,
                 MenuEntry(R.drawable.ic_forward, "Weiterleiten") { page.onNotYet("Weiterleiten") },
             ),
         )
+    }
+}
+
+/** Wohin eine offene Mail ohne Zutun des Nutzers geraten ist. */
+private class Moved(val title: String, val text: String) {
+    companion object {
+        val GONE = Moved("Inzwischen gelöscht", "Diese Mail gibt es am Server nicht mehr. Hier siehst du, was noch auf dem Handy liegt.")
+    }
+}
+
+/** Was mit der offenen Mail auf einem anderen Gerät geschehen ist. Null: nichts. [lying] sind ihre Ordner. */
+@Composable
+private fun movedElsewhere(app: HmeljApplication, mailId: Long, lying: Set<Long>?): Moved? {
+    var first by rememberSaveable(mailId) { mutableStateOf<LongArray?>(null) }
+    return produceState<Moved?>(null, mailId, lying) {
+        val now = lying ?: return@produceState
+        val before = first ?: now.toLongArray().also { first = it }
+        value = if (before.isEmpty() || now.any { it in before }) null else {
+            // Ein Umzug kommt manchmal in zwei Schritten an. Und nach eigenem Wegräumen schließt sich die Seite gerade.
+            delay(MOVED_AFTER_MS)
+            val folder = app.database.folders().observeAll().first().firstOrNull { it.id in now }
+            when {
+                folder == null -> Moved.GONE
+                folder.role == FolderRole.TRASH -> Moved("Inzwischen gelöscht", "Diese Mail liegt jetzt im Papierkorb.")
+                else -> Moved("Inzwischen verschoben", "Diese Mail liegt jetzt in „${folder.name}“.")
+            }
+        }
+    }.value
+}
+
+@Composable
+private fun MovedNotice(moved: Moved) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp).fillMaxWidth().background(colors.surfaceContainerHighest, MaterialTheme.shapes.small).padding(14.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_move), contentDescription = null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(moved.title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+            Text(moved.text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+        }
     }
 }
 
@@ -374,3 +435,4 @@ private fun openInBrowser(context: Context, app: HmeljApplication, place: MailPl
 }
 
 private const val SUBJECT_LINES = 4
+private const val MOVED_AFTER_MS = 1_500L

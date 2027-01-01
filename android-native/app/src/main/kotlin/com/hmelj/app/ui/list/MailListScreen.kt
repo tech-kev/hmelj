@@ -1,5 +1,6 @@
 package com.hmelj.app.ui.list
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
@@ -11,6 +12,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +63,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -88,17 +94,17 @@ import com.hmelj.app.data.mail.SnoozedItem
 import com.hmelj.app.data.session.SwipeAction
 import com.hmelj.app.data.storage.OfflineStatus
 import com.hmelj.app.ui.components.ActionButton
+import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.components.NoticeBlock
 import com.hmelj.app.ui.components.TextAction
-import com.hmelj.app.ui.settings.PushNotice
-import com.hmelj.app.ui.settings.bytes
-import com.hmelj.app.ui.settings.number
-import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.folders.FolderSheet
 import com.hmelj.app.ui.folders.mutedUntil
 import com.hmelj.app.ui.mail.HmeljMenu
-import com.hmelj.app.ui.openServer
 import com.hmelj.app.ui.mail.MenuEntry
+import com.hmelj.app.ui.openServer
+import com.hmelj.app.ui.settings.PushNotice
+import com.hmelj.app.ui.settings.bytes
+import com.hmelj.app.ui.settings.number
 import com.hmelj.app.ui.sort.MessageBar
 import com.hmelj.app.ui.sort.SortSheet
 import com.hmelj.app.ui.sort.SortView
@@ -116,7 +122,9 @@ fun MailListScreen(
     viewModel: MailListViewModel, app: HmeljApplication, onOpenMail: (Long, MailListSpec) -> Unit, onSettings: () -> Unit, onOffline: () -> Unit, onSignIn: () -> Unit,
     onSnoozed: () -> Unit, onOutbox: () -> Unit,
     /** Mit dem gezeigten Konto, null bei „Alle“. */
-    onSearch: (String?) -> Unit, onVisible: () -> Unit,
+    onSearch: (String?) -> Unit,
+    /** Die Seite ist vollständig. Mit Wahr, wenn sie Mails zeigt. */
+    onVisible: (list: Boolean) -> Unit,
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -135,7 +143,9 @@ fun MailListScreen(
 
     // Gemessen wird der Start bis zu diesem Augenblick: Die Liste steht auf dem Bildschirm.
     ReportDrawnWhen { items.itemCount > 0 }
-    LaunchedEffect(items.itemCount > 0) { if (items.itemCount > 0) onVisible() }
+    val full = items.itemCount > 0
+    val answered = full || (state != null && items.loadState.refresh is LoadState.NotLoading)
+    LaunchedEffect(full, answered) { if (answered) onVisible(full) }
 
     // Solange die Datenbank noch nicht geantwortet hat, bleibt der leere Hintergrund stehen.
     if (state == null) return Box(Modifier.fillMaxSize().background(colors.background))
@@ -191,7 +201,7 @@ fun MailListScreen(
                     contentColor = colors.onPrimary,
                     elevation = FloatingActionButtonDefaults.elevation(3.dp, 3.dp, 3.dp, 3.dp),
                 ) { Icon(painterResource(R.drawable.ic_compose), contentDescription = "Schreiben", Modifier.size(27.dp)) }
-                MessageBar(app.messages, Modifier.fillMaxWidth())
+                if (!foldersOpen) MessageBar(app.messages, Modifier.fillMaxWidth())
             }
             if (selected == null) status.question?.let { DownloadQuestion(it, onLoad = downloads::start, onLater = downloads::later, Modifier.align(Alignment.BottomCenter)) }
             ScrimAndSheet(
@@ -215,6 +225,8 @@ fun MailListScreen(
                     app = app,
                 )
             }
+            // Über dem Blatt, sonst sähe man die Antwort auf einen Tipp darin erst nach dem Schließen.
+            if (foldersOpen) MessageBar(app.messages, Modifier.align(Alignment.BottomCenter))
         }
         if (selected != null) SelectionBar(selectionActions(state, selected, act, onSnooze = { sorter.show(SortSheet.Snooze(it, view)) }, onMove = { sorter.chooseFolder(it, view) }), enabled = selected.rows.isNotEmpty())
         else AccountBar(
@@ -235,7 +247,7 @@ private fun ScrimAndSheet(open: Boolean, onClose: () -> Unit, sheet: @Composable
         )
     }
     AnimatedVisibility(open, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top = 48.dp)) { sheet() }
+        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 0.dp else 48.dp)) { sheet() }
     }
 }
 
@@ -291,10 +303,11 @@ private fun MailList(
     val accounts = remember(state.accounts) { state.accounts.associateBy { it.id } }
     val swipeLeft by app.prefs.swipeLeft.collectAsStateWithLifecycle()
     val swipeRight by app.prefs.swipeRight.collectAsStateWithLifecycle()
+    val tap = remember { TapGuard() }
     val row: @Composable (MailRow, Color, (() -> Unit)?, Modifier) -> Unit = { row, ground, onTick, modifier ->
         SortableRow(
             row, dates, accounts[row.accountId].takeIf { state.account == null }, state, app, if (selection == null) swipeLeft else SwipeAction.NONE, if (selection == null) swipeRight else SwipeAction.NONE,
-            selection, onSelect, { onOpenMail(row.id) }, onTick, ground, modifier,
+            selection, onSelect, { if (!tap.blocked) onOpenMail(row.id) }, onTick, ground, modifier,
         )
     }
     val loaded = items.loadState.refresh is LoadState.NotLoading || state.accounts.isEmpty()
@@ -305,7 +318,7 @@ private fun MailList(
         val shownReturned = if (allReturned || returned.size <= RETURNED_FOLDED) returned else returned.take(RETURNED_FOLDED)
         LaunchedEffect(toTop) { if (toTop > 0) list.animateScrollToItem(0) }
         PullToRefreshBox(refreshing, onRefresh, Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste"), state = list) {
+            LazyColumn(Modifier.fillMaxSize().background(colors.surfaceContainerLow).testTag("mailliste").onlyRealTaps(tap, list), state = list) {
                 item(key = "suche", contentType = "suche") {
                     Column(Modifier.fillMaxWidth().background(colors.background)) {
                         SearchField(state, onSearch)
@@ -348,6 +361,33 @@ private fun MailList(
                 item(key = "ende") { Spacer(Modifier.size(88.dp)) }
             }
         }
+    }
+}
+
+/** Ob der Finger gerade wirklich eine Zeile antippt, oder nur die rollende Liste anhält oder anstößt. */
+private class TapGuard {
+    var blocked = false
+}
+
+/** Auch ein Wischen, von dem bei langsamen Bildern nur Anfang und Ende ankommen, ist kein Antippen. */
+private fun Modifier.onlyRealTaps(guard: TapGuard, list: LazyListState) = pointerInput(guard, list) {
+    var swiped = 0L
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+        guard.blocked = list.isScrollInProgress || down.uptimeMillis - swiped < FLING_MS
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                guard.blocked = true
+                swiped = change.uptimeMillis
+            }
+            if (change.pressed) continue
+            // Das Antippen selbst kommt zwischen diesen beiden Durchgängen an.
+            awaitPointerEvent(PointerEventPass.Final)
+            break
+        }
+        // TalkBack öffnet ohne Finger.
+        guard.blocked = false
     }
 }
 
@@ -610,6 +650,9 @@ private val STAND = DateTimeFormatter.ofPattern("HH:mm")
 private val STAND_DAY = DateTimeFormatter.ofPattern("dd.MM., HH:mm")
 private const val PLACEHOLDERS = 8
 private const val ROW_MS = 200
+
+/** So lange nach einem Wischen rollt die Liste vielleicht noch nicht, obwohl sie gleich losläuft. */
+private const val FLING_MS = 150L
 
 /** So viele Texte schafft der Server in einer Stunde etwa. */
 private const val MANY = 20_000

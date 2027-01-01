@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.hmelj.app.data.net.EventReader
+import com.hmelj.app.login.CodeAttempt
 import com.hmelj.app.login.SignIn
 import com.hmelj.app.login.SignInError
 import com.hmelj.app.login.SignInResult
@@ -18,6 +19,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,6 +62,24 @@ class SignInTest {
         // Bei diesem Server ging es schon einmal mit https.
         answer(200, loggedIn)
         assertNull(signIn.find(address, known = "https://127.0.0.1/".toHttpUrl()))
+    }
+
+    @Test
+    fun `Der Code gilt auch, wenn Android die App dazwischen beendet`() = runBlocking {
+        answer(200, """{"totpRequired":true,"ticket":"eins"}""", "Set-Cookie", "zwischen=1; Path=/")
+        val saved = (signIn.withPassword(web.url("/"), "demo", "geheim") as SignInResult.CodeNeeded).attempt.saved()
+        assertFalse(saved.any { "geheim" in it })
+        answer(200, """{"ok":true}""", "Set-Cookie", "hmelj_session=abc; Path=/; HttpOnly")
+        answer(200, loggedIn)
+        assertEquals("demo", (signIn.withCode(CodeAttempt.restored(saved)!!, "123456").first as SignInResult.Done).session.username)
+        web.takeRequest()
+        val request = web.takeRequest()
+        assertTrue("\"eins\"" in request.body!!.utf8())
+        assertEquals("zwischen=1", request.headers["Cookie"])
+        // Ohne Passwort gibt es nach einem falschen Code keinen zweiten Versuch.
+        answer(401, """{"error":"x"}""")
+        assertEquals(SignInResult.Failed(SignInError.START_OVER), signIn.withCode(CodeAttempt.restored(saved)!!, "000000").first)
+        assertNull(CodeAttempt.restored(listOf("x")))
     }
 
     @Test

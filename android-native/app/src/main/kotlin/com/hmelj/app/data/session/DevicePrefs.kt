@@ -133,7 +133,7 @@ class DevicePrefs(context: Context) {
         private const val TARGETS_KEPT = 20
         private const val ANNOUNCED = "angesagt"
         private const val DOWNLOAD = "laden"
-        private const val STARTS = "starts"
+        private const val STARTS = "kaltstarts"
         private const val STARTS_KEPT = 10
     }
 }

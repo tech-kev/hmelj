@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,7 @@ import com.hmelj.app.R
 import com.hmelj.app.ui.components.AccountMark
 import com.hmelj.app.ui.components.AllAccountsMark
 import com.hmelj.app.ui.theme.HmeljTheme
+import com.hmelj.app.ui.theme.limited
 
 /** Die Konten am Daumen. Passen sie nicht mit je 60 dp nebeneinander, rollen sie seitlich.
  *  „Ordner“ bleibt immer rechts stehen. Im Querformat fehlen die Namen. */
@@ -116,7 +118,7 @@ private fun AccountEntry(
                     .background(colors.background, RoundedCornerShape(12.dp)).padding(2.dp)
                     .background(colors.onSurface, RoundedCornerShape(10.dp)).defaultMinSize(minWidth = 20.dp)
                     .padding(horizontal = if (unread > 99) 4.dp else 5.dp, vertical = 2.dp).clearAndSetSemantics {},
-                style = HmeljTheme.badge, color = colors.surfaceContainerLow, textAlign = TextAlign.Center,
+                style = HmeljTheme.badge.limited(1.17f), color = colors.surfaceContainerLow, textAlign = TextAlign.Center,
             )
         }
     }
@@ -133,10 +135,10 @@ private fun Entry(label: String, selected: Boolean, compact: Boolean, modifier: 
             contentAlignment = Alignment.Center, content = mark,
         )
         if (!compact) {
-            // Der Name wächst nur bis 16 sp mit, sonst bleibt von ihm nichts übrig.
+            // Der Name wächst nur bis 16 sp mit, und ein langer weniger, sonst bleibt von ihm nichts übrig.
             val size = minOf(13f, 16f / LocalDensity.current.fontScale).sp
             Text(
-                label, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, fontSize = size,
+                label, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, autoSize = TextAutoSize.StepBased(minFontSize = minOf(11f, 12f / LocalDensity.current.fontScale).sp, maxFontSize = size, stepSize = .5f.sp),
                 fontWeight = if (selected) FontWeight.Bold else null, color = if (selected) colors.onSurface else colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             )

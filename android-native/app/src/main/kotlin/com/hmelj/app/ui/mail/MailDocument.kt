@@ -30,6 +30,7 @@ object MailDocument {
         val mail = Jsoup.parse(release(html, images))
         clean(mail)
         hideBlocked(mail)
+        keepProportions(mail)
         linkBareAddresses(mail.body())
         foldQuotes(mail.body(), openQuotes)
         val styles = mail.select("style").joinToString("") { it.outerHtml() }
@@ -111,6 +112,24 @@ object MailDocument {
         }
     }
 
+    /**
+     * Die Maße, die der Absender nennt, gelten auch dann, wenn das Bild schmaler gezeigt wird.
+     * Ein gestrecktes Abstandsbild würde sonst so hoch, wie es breit ist.
+     */
+    private fun keepProportions(mail: Document) {
+        for (image in mail.select("img")) {
+            val style = HashMap<String, String>()
+            for (rule in image.attr("style").split(';')) if (':' in rule) style[rule.substringBefore(':').trim().lowercase()] = rule.substringAfter(':').substringBefore('!').trim().lowercase()
+            val height = pixels(style["height"] ?: image.attr("height")) ?: continue
+            val width = pixels(style["width"] ?: image.attr("width"))
+            val extra = if (width != null && width.toDouble() > 0 && height.toDouble() > 0) "aspect-ratio:$width/$height!important" else "height:${height}px!important;object-fit:contain"
+            image.attr("style", listOf(image.attr("style").trim().trimEnd(';'), extra).filter { it.isNotEmpty() }.joinToString(";"))
+        }
+    }
+
+    /** „300“ oder „300px“. Alles andere (Prozent, auto) ist kein festes Maß. */
+    private fun pixels(value: String): String? = PIXELS.matchEntire(value.trim())?.groupValues?.get(1)
+
     /** Eine Webadresse, die nur als Text dasteht, wird zum Link. */
     private fun linkBareAddresses(body: Element) {
         val parents = LinkedHashSet<Element>()
@@ -185,6 +204,7 @@ object MailDocument {
     private const val BEGINNING = 60_000
     private const val QUOTED = "hmelj-quoted"
     private const val TOGGLE = "hmelj-quote-toggle"
+    private val PIXELS = Regex("(\\d{1,5}(?:\\.\\d+)?)(?:px)?")
     private val ADDRESS = Regex(REMOTE + "https?://([^/?#\\\\\"'<>()&\\s]+)[^\"'<>()\\s]*")
     private val LINKS = setOf("href", "src", "action", "formaction", "xlink:href", "background", "poster")
     private val NOT_LINKED = setOf("a", "style", "textarea", "button", "title")

@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -96,6 +97,13 @@ private fun TextStyle.own() = copy(fontFamily = InstrumentSans, letterSpacing = 
 
 /** Gleich breite Ziffern, für Uhrzeiten und Zähler. */
 fun TextStyle.tabular() = copy(fontFeatureSettings = "tnum")
+
+/** Schrift in einem Zeichen fester Größe: Sie wächst höchstens bis zum [most]-fachen mit. */
+@Composable
+fun TextStyle.limited(most: Float): TextStyle {
+    val scale = LocalDensity.current.fontScale
+    return if (scale <= most) this else copy(fontSize = fontSize * (most / scale), lineHeight = lineHeight * (most / scale))
+}
 
 private val HmeljTypography = Typography().run {
     Typography(

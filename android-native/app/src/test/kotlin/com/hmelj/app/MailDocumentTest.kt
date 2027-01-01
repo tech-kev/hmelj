@@ -130,4 +130,16 @@ class MailDocumentTest {
         assertEquals("kurz", MailDocument.beginning("kurz"))
         assertEquals("a", MailDocument.beginning("a<style>nie zu"))
     }
+
+    @Test
+    fun `Bilder behalten die Form, die der Absender nennt`() {
+        fun image(attributes: String) = Regex("<img[^>]*>").find(build("<img $attributes>").substringAfter("<body>"))!!.value
+        // Ein gestrecktes Abstandsbild, auch wenn das Bild selbst quadratisch ist.
+        assertTrue("aspect-ratio:600/4!important" in image("width=600 height=4"))
+        assertTrue("HEIGHT:20.5px;aspect-ratio:300/20.5!important" in image("style=\"color:red; width: 300px; HEIGHT:20.5px;\""))
+        // Nur die Höhe: Sie gilt, und das Bild wird darin nicht gezerrt.
+        assertTrue("height:20px!important;object-fit:contain" in image("height=20"))
+        assertTrue("height:4px!important" in image("width=100% height=4"))
+        for (free in listOf("width=600", "width=600 height=400 style=\"width:100%;height:auto\"", "height=50%", "width=0 height=auto")) assertFalse(free, "!important" in image(free))
+    }
 }

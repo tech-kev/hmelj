@@ -1,5 +1,8 @@
 package com.hmelj.app.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -10,14 +13,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.hmelj.app.HmeljApplication
@@ -99,17 +105,31 @@ private fun AnnounceFailures(app: HmeljApplication, onShow: () -> Unit) {
 }
 
 @Composable
-fun HmeljApp(onListVisible: () -> Unit) {
+fun HmeljApp(
+    /** Es gibt etwas zu sehen. Mit Wahr, wenn das die Liste mit ihren Mails ist. */
+    onVisible: (list: Boolean) -> Unit,
+) {
     val app = LocalContext.current.applicationContext as HmeljApplication
     val session by app.sessions.session.collectAsStateWithLifecycle()
-    if (session == null) return LoginScreen(viewModel(factory = LoginViewModel.Factory))
+    if (session == null) {
+        LaunchedEffect(Unit) { onVisible(false) }
+        return LoginScreen(viewModel(factory = LoginViewModel.Factory))
+    }
     val navigation = rememberNavController()
+    val page by navigation.currentBackStackEntryAsState()
+    // Nach einem Neustart durch Android steht die App gleich wieder auf einer anderen Seite.
+    LaunchedEffect(page) { if (page?.destination?.hasRoute<ListRoute>() == false) onVisible(false) }
     val request by app.push.requested.collectAsStateWithLifecycle()
     // Nur die Seite, die gerade zu sehen ist, geht zurück. Zweimal schnell getippt verschwände sonst auch die Liste.
     fun leave(entry: NavBackStackEntry) {
         if (navigation.currentBackStackEntry == entry) navigation.popBackStack()
     }
-    NavHost(navigation, startDestination = ListRoute, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    NavHost(
+        navigation, startDestination = ListRoute, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        // Seitlich und ohne Durchblenden: Dafür zeichnete Android die ganze Seite in ein Zwischenbild, und daran stürzte die Webansicht einer langen Mail ab.
+        enterTransition = { slideInHorizontally(PAGE) { it } }, exitTransition = { slideOutHorizontally(PAGE) { -it / 4 } },
+        popEnterTransition = { slideInHorizontally(PAGE) { -it / 4 } }, popExitTransition = { slideOutHorizontally(PAGE) { it } },
+    ) {
         composable<ListRoute> {
             MailListScreen(
                 viewModel = viewModel(factory = MailListViewModel.Factory),
@@ -121,7 +141,7 @@ fun HmeljApp(onListVisible: () -> Unit) {
                 onSnoozed = { navigation.navigate(SnoozedRoute) { launchSingleTop = true } },
                 onOutbox = { navigation.navigate(OutboxRoute) { launchSingleTop = true } },
                 onSearch = { navigation.navigate(SearchRoute(it)) { launchSingleTop = true } },
-                onVisible = onListVisible,
+                onVisible = onVisible,
             )
         }
         composable<SearchRoute> { entry ->
@@ -165,3 +185,6 @@ fun HmeljApp(onListVisible: () -> Unit) {
         app.push.opened(wanted)
     }
 }
+
+/** Seitenwechsel, siehe DESIGN.md, Abschnitt 10. */
+private val PAGE = tween<IntOffset>(250)
