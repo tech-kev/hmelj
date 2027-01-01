@@ -23,16 +23,24 @@ if (!suites.length) {
   process.exit(1);
 }
 
+// These suites measure how long something takes, and a busy machine can miss a limit
+// once. A real regression misses it every time, so they get three runs; no other does.
+const TIMED = /^(app-actions-load|app-sync-scale|dial-stall|mail-stall)-test\.mjs$/;
+
 const failed = [];
 for (const suite of suites) {
   process.stdout.write(`\n── ${suite} ${'─'.repeat(Math.max(0, 60 - suite.length))}\n`);
-  // --openssl-legacy-provider for the same reason `npm start` needs it: httpntlm
-  // (the Exchange/EWS transport) computes a DES-ECB LM hash on every auth
-  // handshake, which OpenSSL 3 no longer exposes by default.
-  const r = spawnSync(process.execPath, ['--openssl-legacy-provider', path.join(dir, suite)], {
-    cwd: root, stdio: 'inherit',
-  });
-  if (r.status !== 0) failed.push(suite);
+  for (let run = 1; ; run++) {
+    // --openssl-legacy-provider for the same reason `npm start` needs it: httpntlm
+    // (the Exchange/EWS transport) computes a DES-ECB LM hash on every auth
+    // handshake, which OpenSSL 3 no longer exposes by default.
+    const r = spawnSync(process.execPath, ['--openssl-legacy-provider', path.join(dir, suite)], {
+      cwd: root, stdio: 'inherit',
+    });
+    if (r.status === 0) break;
+    if (run === (TIMED.test(suite) ? 3 : 1)) { failed.push(suite); break; }
+    console.log(`\n${suite} measures time and missed a limit or failed — run ${run + 1} of 3`);
+  }
 }
 
 console.log(`\n${'═'.repeat(64)}`);

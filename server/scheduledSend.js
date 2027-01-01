@@ -35,6 +35,10 @@
 //   <id>.handed, no result            it may have arrived: a person decides, and
 //                                     meanwhile Sent is searched for a copy
 //   a result                          it is out: only the tidying up is left
+//
+// Taken back with a key (recallWithKey), the record stays beside the queue under
+// another name, out of the runner's sight, and is handed out again until the app
+// says that it has it (server/recalled.js).
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -42,7 +46,8 @@ import { config } from './config.js';
 import { log } from './log.js';
 import { listUsers, runAsUser, userKey } from './session.js';
 import { sendMail, isInSent, allRecipients, resolveIdentityAndAccount } from './smtpClient.js';
-import { idFrom, ledger, writeDurably } from './ledger.js';
+import { idFrom, isId, ledger, writeDurably } from './ledger.js';
+import * as recalled from './recalled.js';
 import { learnRecipients } from './contacts.js';
 import * as followUps from './followUps.js';
 import * as draftFates from './draftFates.js';
@@ -286,7 +291,8 @@ export async function statusOf(uKey, sendKey) {
     const { ownerKey, accountId, ...told } = result;
     return { sendKey, ...told };
   }
-  if (!waiting) return null;
+  // Taken back, and the process ended before that could be noted.
+  if (!waiting) return recalled.find(uKey, id) ? { sendKey, state: 'cancelled' } : null;
   const { state, sendAt, attempts, lastError, messageId, undo } = waiting;
   const about = { sendKey, id, messageId, scheduled: !undo };
   // On its way to Drafts (giveUp): where it ends up is not known yet.
@@ -373,6 +379,90 @@ export async function recall(uKey, id) {
   return cancel(uKey, id);
 }
 
+/**
+ * recall() that can be repeated. The same key gets the same message again, also
+ * after a restart, until confirmRecall() or for a week. Another key, like a request
+ * without one, finds nothing any more: two devices must not both go on with it.
+ * `unclear` says that it may have gone out all the same (see unclear() below).
+ */
+export async function recallWithKey(uKey, id, key) {
+  assertId(id);
+  assertKey(key);
+  await ready; // the last process may have sent it already
+  let kept = recalled.find(uKey, id, key), rec;
+  if (!kept) {
+    // Nothing is awaited between looking and taking, or the runner could start in between.
+    rec = takeable(uKey, id);
+    kept = recalled.take(uKey, fileFor(uKey, id), { id, key, accountId: accountOf(uKey, rec) });
+    forgetHanded(uKey, id);
+    briefs.delete(`${uKey}/${id}`);
+    sslog.info(`Recalled scheduled message ${id}`);
+  }
+  try { await settleRecall(uKey, kept); }
+  catch (e) { throw e.code === 'ENOENT' ? gone() : e; } // confirmed meanwhile
+  rec ??= await recalled.read(kept);
+  if (!rec) throw gone();
+  sweepRecalled(uKey).catch((e) => sslog.warn('Could not tidy up recalled messages:', e.message));
+  return { payload: rec.payload, ...(rec.unresolved ? { unclear: true } : {}) };
+}
+
+/** The app has it. Also right when there is nothing (any more). */
+export async function confirmRecall(uKey, id, key) {
+  assertId(id);
+  assertKey(key);
+  const kept = recalled.find(uKey, id, key);
+  if (kept) await discardRecalled(uKey, kept);
+}
+
+function assertKey(key) {
+  if (!isId(key)) throw Object.assign(new Error('Bad key'), { status: 400 });
+}
+const gone = () => Object.assign(new Error('That scheduled message is no longer there'), { status: 404, answer: { code: 'scheduled-gone' } });
+
+function takeable(uKey, id) {
+  const rec = readRecord(uKey, id);
+  if (!rec || rec.state === 'cancelled') throw gone(); // being taken back by a request without a key
+  if ((rec.state === 'sending' && !rec.unresolved) || leaving.has(id)) {
+    throw Object.assign(new Error('That message is being sent right now'), { status: 409, answer: { code: 'sending' } });
+  }
+  return rec;
+}
+
+/** Whose mailbox it was to go out through: it goes when that account is removed. */
+function accountOf(uKey, rec) {
+  try { return runAsUser(queues().find((q) => q.uKey === uKey).user, () => resolveIdentityAndAccount(rec.payload, { anyIdentity: true })).acc.id; }
+  catch { return null; } // removed already
+}
+
+const settling = new Map(); // file → the work on it, shared by requests that arrive together
+
+/** On disk for good, and noted for whoever asks by sendKey. Before the message is
+ *  handed out, and before its file may go: that note is then all there is. */
+function settleRecall(uKey, kept) {
+  if (!settling.has(kept.file)) {
+    settling.set(kept.file, (async () => {
+      await recalled.secure(kept);
+      if (!await results.read(uKey, kept.id)) await results.writeDone(uKey, kept.id, { state: 'cancelled', at: kept.at });
+    })().finally(() => settling.delete(kept.file)));
+  }
+  return settling.get(kept.file);
+}
+
+async function discardRecalled(uKey, kept) {
+  await settleRecall(uKey, kept).catch((e) => { if (e.code !== 'ENOENT') throw e; }); // confirmed twice at once
+  await recalled.drop(kept);
+}
+async function sweepRecalled(uKey) {
+  for (const kept of await recalled.outdated(uKey)) await discardRecalled(uKey, kept);
+}
+/** For sweepLoop (server/ledger.js), which goes by shards: here it is one short list. */
+export const recalledMail = { sweep: sweepRecalled };
+
+/** A mail account was removed. Somebody it was shared with may have written the message. */
+export async function forgetAccount(accountId) {
+  for (const { uKey } of queues()) for (const kept of recalled.ofAccount(uKey, accountId)) await discardRecalled(uKey, kept);
+}
+
 function cancellable(uKey, id) {
   assertId(id); // before readRecord, whose catch would mask it as a 404
   const rec = readRecord(uKey, id);
@@ -435,6 +525,7 @@ export function setHooks(h) { hooks = { ...hooks, ...h }; }
 let started = false;
 let timer = null;
 let resolving = false; // finding out what the last process left behind
+let ready = Promise.resolve(); // until that is done
 const busy = new Set(); // users whose queue is being worked through: one send at a time each
 
 /** Users whose queue might have something in it. Driven off the auth list, not
@@ -703,6 +794,9 @@ async function lookIntoSent(uKey, user, id) {
 async function resolveInterrupted(claims) {
   const holding = new Set(); // the claims of drafts that are in the queue
   for (const { user, uKey } of queues()) {
+    for (const kept of recalled.list(uKey)) {
+      await settleRecall(uKey, kept).catch((e) => sslog.error(`Could not note that ${kept.id} was taken back:`, e.message));
+    }
     for (const rec of allRecords(uKey)) {
       if (rec.payload?.draftClaim?.token) holding.add(rec.payload.draftClaim.token);
       try { await resolveOne(uKey, user, rec); }
@@ -811,7 +905,7 @@ export function start() {
   if (started) return;
   started = true;
   resolving = true; // the runner waits for it
-  resolveInterrupted(draftFates.unfinished()).finally(() => { resolving = false; if (started) loop(); });
+  ready = resolveInterrupted(draftFates.unfinished()).finally(() => { resolving = false; if (started) loop(); });
   sslog.info('Scheduled sending started');
 }
 
