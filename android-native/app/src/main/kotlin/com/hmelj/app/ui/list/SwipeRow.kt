@@ -115,13 +115,18 @@ fun SwipeRow(left: SwipeAction, right: SwipeAction, seen: Boolean, role: String?
                     motion = scope.launch { offset.snapTo(shown) }
                 }
                 follow(first)
+                var lifted = false
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) break
+                    if (!change.pressed) {
+                        // Bricht Android die Geste ab (Drehen, Zurück-Geste, Anruf), kommt das Loslassen schon verbraucht an.
+                        lifted = !change.isConsumed
+                        break
+                    }
                     follow(change)
                 }
                 val action = if (finger < 0) toLeft else toRight
-                val fires = armed
+                val fires = armed && lifted
                 motion = scope.launch {
                     if (fires && leaving(action)) offset.animateTo(sign(finger) * width, tween(OUT_MS)) else offset.animateTo(0f, tween(BACK_MS))
                     armed = false

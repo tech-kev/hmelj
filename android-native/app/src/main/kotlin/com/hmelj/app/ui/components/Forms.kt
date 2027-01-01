@@ -34,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hmelj.app.R
@@ -56,7 +57,7 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
         ),
     ) {
         if (busy) CircularProgressIndicator(Modifier.padding(end = 12.dp).size(18.dp), color = colors.onSurfaceVariant, strokeWidth = 2.dp)
-        Text(label, style = MaterialTheme.typography.labelLarge)
+        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
 

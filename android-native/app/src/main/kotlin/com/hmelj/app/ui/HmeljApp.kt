@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -104,6 +105,10 @@ fun HmeljApp(onListVisible: () -> Unit) {
     if (session == null) return LoginScreen(viewModel(factory = LoginViewModel.Factory))
     val navigation = rememberNavController()
     val request by app.push.requested.collectAsStateWithLifecycle()
+    // Nur die Seite, die gerade zu sehen ist, geht zurück. Zweimal schnell getippt verschwände sonst auch die Liste.
+    fun leave(entry: NavBackStackEntry) {
+        if (navigation.currentBackStackEntry == entry) navigation.popBackStack()
+    }
     NavHost(navigation, startDestination = ListRoute, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         composable<ListRoute> {
             MailListScreen(
@@ -119,9 +124,9 @@ fun HmeljApp(onListVisible: () -> Unit) {
                 onVisible = onListVisible,
             )
         }
-        composable<SearchRoute> {
+        composable<SearchRoute> { entry ->
             SearchScreen(
-                viewModel(factory = SearchViewModel.Factory), app, onBack = { navigation.popBackStack() },
+                viewModel(factory = SearchViewModel.Factory), app, onBack = { leave(entry) },
                 onOpenMail = { navigation.navigate(MailRoute(it)) { launchSingleTop = true } },
             )
         }
@@ -129,26 +134,26 @@ fun HmeljApp(onListVisible: () -> Unit) {
             val route = remember(entry) { entry.toRoute<MailRoute>() }
             val list = remember(route) { route.list?.let { ServerJson.decodeFromString(MailListSpec.serializer(), it) } }
             MailScreen(
-                route.mailId, list, app, onBack = { navigation.popBackStack() },
-                onNext = { next -> navigation.navigate(MailRoute(next, route.list)) { popUpTo<MailRoute> { inclusive = true } } }, peeking = route.peeking,
+                route.mailId, list, app, onBack = { leave(entry) },
+                onNext = { next -> if (navigation.currentBackStackEntry == entry) navigation.navigate(MailRoute(next, route.list)) { popUpTo<MailRoute> { inclusive = true } } }, peeking = route.peeking,
             )
         }
-        composable<SnoozedRoute> { SnoozedScreen(app, onBack = { navigation.popBackStack() }, onOpenMail = { navigation.navigate(MailRoute(it, peeking = true)) { launchSingleTop = true } }) }
-        composable<OutboxRoute> { OutboxScreen(app, onBack = { navigation.popBackStack() }) }
-        composable<SettingsRoute> {
+        composable<SnoozedRoute> { entry -> SnoozedScreen(app, onBack = { leave(entry) }, onOpenMail = { navigation.navigate(MailRoute(it, peeking = true)) { launchSingleTop = true } }) }
+        composable<OutboxRoute> { entry -> OutboxScreen(app, onBack = { leave(entry) }) }
+        composable<SettingsRoute> { entry ->
             SettingsScreen(
-                app, onBack = { navigation.popBackStack() }, onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
+                app, onBack = { leave(entry) }, onOffline = { navigation.navigate(OfflineRoute) { launchSingleTop = true } },
                 onNotifications = { navigation.navigate(NotificationsRoute) { launchSingleTop = true } },
                 onSwipes = { navigation.navigate(SwipesRoute) { launchSingleTop = true } }, onReading = { navigation.navigate(ReadingRoute) { launchSingleTop = true } },
             )
         }
-        composable<SwipesRoute> { SwipesScreen(app, onBack = { navigation.popBackStack() }) }
-        composable<ReadingRoute> { ReadingScreen(app, onBack = { navigation.popBackStack() }) }
-        composable<NotificationsRoute> { NotificationsScreen(app, onBack = { navigation.popBackStack() }) }
-        composable<OfflineRoute> { OfflineScreen(app, onBack = { navigation.popBackStack() }) }
-        composable<SignInRoute> {
+        composable<SwipesRoute> { entry -> SwipesScreen(app, onBack = { leave(entry) }) }
+        composable<ReadingRoute> { entry -> ReadingScreen(app, onBack = { leave(entry) }) }
+        composable<NotificationsRoute> { entry -> NotificationsScreen(app, onBack = { leave(entry) }) }
+        composable<OfflineRoute> { entry -> OfflineScreen(app, onBack = { leave(entry) }) }
+        composable<SignInRoute> { entry ->
             LaunchedEffect(session?.expired) { if (session?.expired == false) navigation.popBackStack(ListRoute, inclusive = false) }
-            LoginScreen(viewModel(factory = LoginViewModel.Factory), onBack = { navigation.popBackStack() })
+            LoginScreen(viewModel(factory = LoginViewModel.Factory), onBack = { leave(entry) })
         }
     }
     SortOverlay(app)

@@ -243,15 +243,15 @@ private fun ScrimAndSheet(open: Boolean, onClose: () -> Unit, sheet: @Composable
 private fun Header(state: ListState, status: SyncStatus, onFilter: () -> Unit, onOutbox: () -> Unit, menu: List<MenuEntry?>) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(Modifier.padding(start = 20.dp, top = 4.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        // Der ganze Titel ist der Knopf: So wird die Zeile darunter nicht höher und die Liste springt nicht.
+        val outbox = if (status.offline || status.waiting > 0) Modifier.clickable(role = Role.Button, onClickLabel = "Postausgang öffnen", onClick = onOutbox) else Modifier
+        Column(Modifier.weight(1f).then(outbox)) {
             Text(
                 state.title, Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Row(
-                // Nur wenn es dort etwas zu sehen gibt.
-                if (status.offline || status.waiting > 0) Modifier.clickable(role = Role.Button, onClickLabel = "Postausgang öffnen", onClick = onOutbox).heightIn(min = 32.dp) else Modifier,
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (status.offline) Icon(painterResource(R.drawable.ic_wifi_off), contentDescription = null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -341,7 +341,7 @@ private fun MailList(
                     when (val item = items[index]) {
                         is ListItem.Mail -> row(item.row, colors.surfaceContainerLow, null, Modifier.rowMotion(this))
                         is ListItem.Heading ->
-                            DayHeading(item, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer)
+                            DayHeading(item, behind = if (returned.isEmpty()) colors.background else colors.tertiaryContainer, Modifier.rowMotion(this))
                         null -> Unit
                     }
                 }
@@ -519,9 +519,9 @@ private fun FilterChips(state: ListState, onFilter: (ListFilter) -> Unit, onSubf
 }
 
 @Composable
-private fun DayHeading(heading: ListItem.Heading, behind: Color) {
+private fun DayHeading(heading: ListItem.Heading, behind: Color, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Box(if (heading.first) Modifier.background(behind) else Modifier) {
+    Box(if (heading.first) modifier.background(behind) else modifier) {
         Text(
             heading.text,
             Modifier.fillMaxWidth()

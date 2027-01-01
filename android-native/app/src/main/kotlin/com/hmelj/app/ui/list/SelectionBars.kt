@@ -57,7 +57,7 @@ fun SelectionHeader(selection: Selection, menu: List<MenuEntry>, onAll: () -> Un
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().background(colors.primaryContainer).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-            .padding(horizontal = 6.dp).heightIn(min = 64.dp),
+            .padding(horizontal = 6.dp).heightIn(min = 61.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconAction(R.drawable.ic_close, "Auswahl beenden", onEnd, tint = colors.onPrimaryContainer)
