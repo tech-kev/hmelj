@@ -40,6 +40,9 @@ class AnswersTest : ScreenFixture() {
     /** Wie es der Anfrage ergeht: true, wenn ihre Antwort verloren geht. */
     private var lose = false
     private var carriesOut = true
+
+    /** Auch das Nachsehen klappt nicht. */
+    private var blind = false
     private var refuse: MockResponse? = null
 
     override fun fill() {
@@ -49,6 +52,7 @@ class AnswersTest : ScreenFixture() {
             val parts = request.url.pathSegments
             when {
                 parts.getOrNull(1) != "message" -> null
+                request.method == "GET" && blind -> FakeServer.HANG_UP
                 request.method == "GET" -> FakeServer.json(JsonObject(mapOf<String, JsonElement>("uid" to JsonPrimitive(1), "flags" to JsonArray(emptyList())) + state))
                 else -> {
                     val what = parts.drop(4).joinToString("/")
@@ -143,6 +147,46 @@ class AnswersTest : ScreenFixture() {
         app.sessions.update { it.copy(expired = true) }
         assertEquals(Outcome.NEEDS_CONNECTION, app.answers.unsubscribe(id).outcome)
         assertEquals(1, posted.size)
+    }
+
+    @Test
+    fun `Kam das Abbestellen trotz Abriss an, geht es auch viel später kein zweites Mal hinaus`() = runBlocking {
+        val id = mail("""{"headers":{"listUnsubscribe":{"method":"post","label":"chor.example","http":"https://chor.example/weg"}}}""")
+        var passed = 0L
+        val answers = MailAnswers(app.database, app.link::client, { }, now = { System.currentTimeMillis() + passed })
+        lose = true
+        blind = true
+        assertEquals(Outcome.UNCLEAR, answers.unsubscribe(id).outcome)
+        passed = 45_000
+        assertEquals("Ohne nachzusehen kein zweiter Versuch", Outcome.UNCLEAR, answers.unsubscribe(id).outcome)
+        blind = false
+        lose = false
+        assertEquals(Outcome.DONE, answers.unsubscribe(id).outcome)
+        // Der Dialog stand noch offen, während die App schon nachgesehen hatte.
+        passed = 3_600_000
+        assertEquals(Outcome.DONE, answers.unsubscribe(id).outcome)
+        assertEquals(1, posted.size)
+        // Nur wer es ausdrücklich will.
+        assertEquals(Outcome.DONE, answers.unsubscribe(id, again = true).outcome)
+        assertEquals(2, posted.size)
+    }
+
+    @Test
+    fun `Auch eine Zusage, die trotz Abriss ankam, geht kein zweites Mal hinaus`() = runBlocking {
+        val id = mail("""{"invitation":$invitation}""")
+        var passed = 0L
+        val answers = MailAnswers(app.database, app.link::client, { }, now = { System.currentTimeMillis() + passed })
+        lose = true
+        blind = true
+        assertEquals(Outcome.UNCLEAR, answers.invitation(id, InviteAnswer.ACCEPT).outcome)
+        passed = 45_000
+        blind = false
+        lose = false
+        assertEquals(Outcome.DONE, answers.invitation(id, InviteAnswer.ACCEPT).outcome)
+        assertEquals(1, posted.size)
+        // Umentscheiden geht hinaus.
+        assertEquals(Outcome.DONE, answers.invitation(id, InviteAnswer.DECLINE).outcome)
+        assertEquals(2, posted.size)
     }
 
     // Auf dem Bildschirm

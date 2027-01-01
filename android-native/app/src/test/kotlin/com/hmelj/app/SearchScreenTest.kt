@@ -6,8 +6,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.room.useWriterConnection
 import com.hmelj.app.data.net.ServerJson
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -57,6 +59,42 @@ class SearchScreenTest : ScreenFixture() {
     private fun type(text: String) {
         compose.onNodeWithContentDescription("In K suchen").performTextReplacement(text)
         later()
+    }
+
+    @Test
+    fun `Ein eingefügtes Buch und kaputte Zeichen beenden die App nicht`() {
+        openSearch()
+        for (text in listOf((1..1_100).joinToString(" ") { "wort$it" }, (1..60).joinToString(" ") { "w$it" }, "in:x ".repeat(190), "-from:a ".repeat(120), "a".repeat(500_000))) {
+            type(text)
+            awaitText("Die Suche ist zu lang")
+            awaitText("Höchstens 50 Begriffe und 1.000 Zeichen.")
+            assertFalse(isShown("Merken"))
+        }
+        picture("suche-zu-lang")
+        type("miete")
+        awaitText("2 Treffer auf dem Handy")
+        // Gerade noch erlaubt, auch ausgeschlossen und mit Feldern.
+        for (text in listOf((1..50).joinToString(" ") { "subject:w$it" }, (1..50).joinToString(" ") { "-from:w$it" }, "a".repeat(1_000), "\"" + "b ".repeat(499) + "\"")) {
+            type(text)
+            await { !isShown("Sucht …") && (isShown("Nichts gefunden") || isShown("Treffer auf dem Handy")) }
+        }
+        // Ein halbes Emoji, wie es beim Löschen entstehen kann.
+        type("miete \uD83D")
+        await { !isShown("Sucht …") && !isShown("2 Treffer auf dem Handy") }
+        later()
+        type("miete")
+        awaitText("2 Treffer auf dem Handy")
+    }
+
+    @Test
+    fun `Scheitert die Datenbank an einer Suche, steht das da, und danach geht es weiter`() {
+        openSearch()
+        runBlocking { app.database.useWriterConnection { it.usePrepared("ALTER TABLE mail_head_fts RENAME TO weg") { row -> row.step() } } }
+        type("miete")
+        awaitText("Die Suche hat nicht geklappt")
+        runBlocking { app.database.useWriterConnection { it.usePrepared("ALTER TABLE weg RENAME TO mail_head_fts") { row -> row.step() } } }
+        repeat(120) { later() }
+        awaitText("2 Treffer auf dem Handy")
     }
 
     @Test

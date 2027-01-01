@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.hmelj.app.data.mail.Left
 import com.hmelj.app.data.mail.MailAnswers
 import com.hmelj.app.data.mail.MailDetails
@@ -34,7 +35,9 @@ internal fun sendReceipt(mailId: Long, page: MailPage) {
 
 /** Abbestellen verrät dem Absender, dass hier jemand liest. Deshalb sagt die App vorher, wohin es geht. */
 @Composable
-internal fun LeaveDialog(mailId: Long, way: WayOut, page: MailPage, onClose: () -> Unit) {
+internal fun LeaveDialog(mailId: Long, way: WayOut, left: Left?, page: MailPage, onClose: () -> Unit) {
+    // Was beim Öffnen dastand. Kommt der Stand vom Server erst dazu, ist es kein „noch einmal“.
+    val again = rememberSaveable { left != null }
     val colors = MaterialTheme.colorScheme
     val where = way.label.ifBlank { "beim Absender" }
     AlertDialog(
@@ -57,7 +60,7 @@ internal fun LeaveDialog(mailId: Long, way: WayOut, page: MailPage, onClose: () 
                 val web = way.http?.let(Uri::parse)?.takeIf { it.scheme == "https" || it.scheme == "http" }
                 if (way.method == "open" && web != null) page.onLink(web)
                 page.app.scope.launch {
-                    val result = page.app.answers.unsubscribe(mailId)
+                    val result = page.app.answers.unsubscribe(mailId, again)
                     when {
                         // Ob auf der Seite etwas daraus wurde, weiß niemand.
                         way.method == "open" -> if (web == null) page.say("Der Absender nennt keinen Weg, der funktioniert")

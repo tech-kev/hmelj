@@ -26,11 +26,18 @@ data class SearchPlan(
     val unknown: List<String>,
     /** Papierkorb und Spam sind nicht dabei, weil niemand sie genannt hat. */
     val sparesBins: Boolean,
+    /** Mehr, als die Datenbank auf einmal prüfen kann. Gesucht wird dann gar nicht. */
+    val tooLong: Boolean = false,
 )
 
 object SearchPlanner {
+    /** So viele Zeichen und Begriffe darf eine Suche haben. SQLite gibt bei rund 1.000 Begriffen auf. */
+    const val LONGEST = 1_000
+    const val MOST_TERMS = 50
+
     /** Null, solange zu wenig dasteht: Ein einzelnes Zeichen träfe fast alles. */
     fun plan(wish: SearchWish, accounts: List<AccountEntity>, folders: List<FolderEntity>): SearchPlan? {
+        if (wish.text.length > LONGEST || SearchSyntax.tokens(wish.text).size > MOST_TERMS) return SearchPlan(SearchSpec(emptyList()), emptyList(), emptyList(), sparesBins = false, tooLong = true)
         val (named, rest) = SearchSyntax.splitFolders(SearchText.finished(wish.text))
         val words = SearchSyntax.parse(rest)
         val all = words.required + words.excluded

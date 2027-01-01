@@ -59,7 +59,8 @@ class MailAnswers(private val db: HmeljDatabase, private val client: () -> Serve
 
     suspend fun receipt(mailId: Long): Result = act(mailId, RECEIPT, "receipt", isDone = { details, _ -> details.receiptSent }) { mapOf("receiptSent" to JsonPrimitive(true)) }
 
-    suspend fun unsubscribe(mailId: Long): Result = act(mailId, NEWSLETTER, "unsubscribe", isDone = { details, since -> details.left?.let { it.at >= since - CLOCKS_MS } == true }) { mapOf("unsubscribed" to JsonObject(it - "ok")) }
+    /** @param again Der Nutzer weiß, dass er schon abbestellt hat, und will es noch einmal versuchen. Ohne das gilt ein Newsletter, der schon abbestellt ist, als erledigt. */
+    suspend fun unsubscribe(mailId: Long, again: Boolean = false): Result = act(mailId, NEWSLETTER, "unsubscribe", isDone = { details, since -> details.left?.let { !again || it.at >= since - CLOCKS_MS } == true }) { mapOf("unsubscribed" to JsonObject(it - "ok")) }
 
     private suspend fun act(
         mailId: Long, kind: String, path: String, body: JsonObject = JsonObject(emptyMap()), isDone: (MailDetails, since: Long) -> Boolean, changes: (JsonObject) -> Map<String, JsonElement>,
@@ -67,13 +68,15 @@ class MailAnswers(private val db: HmeljDatabase, private val client: () -> Serve
         val client = client() ?: return Result(Outcome.NEEDS_CONNECTION)
         val address = address(mailId) ?: return Result(Outcome.GONE)
         // Ein Versuch riss ab: erst nachsehen. Solange der Server noch daran arbeiten kann, gibt es keinen zweiten.
-        if (details(mailId).pending != null) {
+        val earlier = details(mailId).pending
+        if (earlier != null) {
             look(mailId, ended = false)
             if (details(mailId).pending != null) return Result(Outcome.UNCLEAR)
         }
         val since = now()
-        // Die Antwort von eben ist schon da, das zweite Antippen meinte dieselbe.
-        if (body["comment"].let { it == null || it == JsonPrimitive("") } && body["sendResponse"] != JsonPrimitive(false) && isDone(details(mailId), since)) return Result(Outcome.DONE)
+        // Die Antwort von eben ist schon da, oder der abgerissene Versuch kam doch an. Das zweite Antippen meinte dieselbe.
+        val asked = earlier?.takeIf { it.kind == kind }?.at ?: since
+        if (body["comment"].let { it == null || it == JsonPrimitive("") } && body["sendResponse"] != JsonPrimitive(false) && isDone(details(mailId), asked)) return Result(Outcome.DONE)
         change(mailId) { it + ("pending" to ServerJson.encodeToJsonElement(PendingAnswer.serializer(), PendingAnswer(kind, since))) }
         // Ab hier zu Ende, auch wenn der Nutzer die Mail schließt: Die Antwort gehört an die Mail.
         withContext(NonCancellable) {

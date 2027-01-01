@@ -63,6 +63,7 @@ import com.hmelj.app.R
 import com.hmelj.app.data.db.AccountEntity
 import com.hmelj.app.data.mail.MailRow
 import com.hmelj.app.data.search.SearchPlan
+import com.hmelj.app.data.search.SearchPlanner
 import com.hmelj.app.ui.components.IconAction
 import com.hmelj.app.ui.list.MailDates
 import com.hmelj.app.ui.list.MailRowView
@@ -114,7 +115,7 @@ private fun SearchField(text: String, scope: SearchScope, viewModel: SearchViewM
         Box(Modifier.weight(1f)) {
             if (text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                viewModel.input, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint }, lineLimits = TextFieldLineLimits.SingleLine,
+                viewModel.input, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint }, lineLimits = TextFieldLineLimits.SingleLine, inputTransformation = viewModel.enteringText,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 onKeyboardAction = {
@@ -141,6 +142,7 @@ private fun Hits(scope: SearchScope, viewModel: SearchViewModel, onOpen: (Long) 
     // Zahl und Hervorhebung gehören zu der Suche, für die schon Treffer da sind.
     val counted = count
     val marks = counted?.plan?.marks.orEmpty()
+    val tooLong = counted?.plan?.tooLong == true
     val none = counted?.hits == 0 && hits.loadState.refresh is LoadState.NotLoading && hits.itemCount == 0
     val list = rememberLazyListState()
     LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
@@ -149,22 +151,24 @@ private fun Hits(scope: SearchScope, viewModel: SearchViewModel, onOpen: (Long) 
                 Text(
                     when {
                         counted == null -> "Sucht …"
-                        none -> ""
+                        none || tooLong || counted.failed -> ""
                         counted.hits > SearchViewModel.MOST_COUNTED -> "Über ${number(SearchViewModel.MOST_COUNTED + 1)} Treffer auf dem Handy"
                         else -> "${number(counted.hits)} Treffer auf dem Handy"
                     },
                     Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelMedium.tabular(), color = colors.onSurfaceVariant,
                 )
-                TextButton(onClick = { keeping = true }, Modifier.heightIn(min = 48.dp)) {
+                if (!tooLong) TextButton(onClick = { keeping = true }, Modifier.heightIn(min = 48.dp)) {
                     Icon(painterResource(R.drawable.ic_bookmark), contentDescription = null, Modifier.padding(end = 8.dp).size(20.dp), tint = colors.onPrimaryContainer)
                     Text("Merken", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
                 }
             }
         }
-        if (none) item(key = "nichts") { Nothing(counted.plan, scope, viewModel) }
+        if (tooLong) item(key = "zulang") { Instead("Die Suche ist zu lang", "Höchstens ${number(SearchPlanner.MOST_TERMS)} Begriffe und ${number(SearchPlanner.LONGEST)} Zeichen.") }
+        else if (counted?.failed == true) item(key = "fehler") { Instead("Die Suche hat nicht geklappt", "Die App versucht es gleich noch einmal.") }
+        else if (none) item(key = "nichts") { Nothing(counted.plan, scope, viewModel) }
         else if (!counted?.plan?.unknown.isNullOrEmpty()) item(key = "unbekannt") { UnknownFolders(counted.plan.unknown, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
         items(hits.itemCount, key = hits.itemKey { it.id }) { index -> hits[index]?.let { HitRow(it, marks, dates, accounts[it.accountId].takeIf { scope.account == null }, viewModel, onOpen) } }
-        if (counted != null && (missing > 0 || server != null)) serverPart(server, serverHits, missing, viewModel) { HitRow(it, marks, dates, accounts[it.accountId].takeIf { scope.account == null }, viewModel, onOpen) }
+        if (counted != null && !tooLong && (missing > 0 || server != null)) serverPart(server, serverHits, missing, viewModel) { HitRow(it, marks, dates, accounts[it.accountId].takeIf { scope.account == null }, viewModel, onOpen) }
     }
     if (keeping) {
         KeepDialog(
@@ -187,6 +191,15 @@ private fun UnknownFolders(names: List<String>, modifier: Modifier = Modifier) =
     if (names.size == 1) "Kein Ordner heißt „${names.single()}“" else "Diese Ordner gibt es nicht: ${names.joinToString(", ") { "„$it“" }}",
     modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
+
+@Composable
+private fun Instead(title: String, detail: String) = Column(
+    Modifier.fillMaxWidth().padding(32.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+) {
+    Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+    Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
 
 @Composable
 private fun Nothing(plan: SearchPlan, scope: SearchScope, viewModel: SearchViewModel) {

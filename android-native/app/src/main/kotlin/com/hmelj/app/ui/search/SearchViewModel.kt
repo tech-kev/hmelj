@@ -1,6 +1,7 @@
 package com.hmelj.app.ui.search
 
 import android.util.LruCache
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.snapshotFlow
@@ -14,6 +15,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.toRoute
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.sqlite.SQLiteException
 import com.hmelj.app.HmeljApplication
 import com.hmelj.app.data.compose.Suggestion
 import com.hmelj.app.data.compose.Suggestions
@@ -38,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,6 +54,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -71,7 +75,7 @@ data class SearchScope(
 }
 
 /** Zahl der Treffer zu [plan]. */
-data class SearchCount(val plan: SearchPlan, val hits: Int)
+data class SearchCount(val plan: SearchPlan, val hits: Int, /** Die Datenbank hat die Suche nicht beantwortet. */ val failed: Boolean = false)
 
 /** Eine gemerkte Suche mit der Zahl ihrer ungelesenen Treffer, null solange gezählt wird. */
 data class SavedEntry(val search: SavedSearch, val unread: Int?)
@@ -106,7 +110,9 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
 
     /** Null, solange gezählt wird oder nichts zu suchen ist. */
     val count: StateFlow<SearchCount?> = plan.flatMapLatest { plan ->
-        if (plan == null) flowOf(null) else app.mails.countOf(listOf(plan.spec), MOST_COUNTED + 1).map { SearchCount(plan, it.single()) }
+        if (plan == null) flowOf(null)
+        else if (plan.tooLong) flowOf(SearchCount(plan, 0))
+        else app.mails.countOf(listOf(plan.spec), MOST_COUNTED + 1).map { SearchCount(plan, it.single()) }.orWhenFailing(SearchCount(plan, 0, failed = true))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Wie viele Texte die Suche noch nicht kennt. */
@@ -114,7 +120,18 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
         .flatMapLatest { searching -> if (searching) app.offline.observe().map { it.missing } else flowOf(0) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    fun type(value: String) = input.setTextAndPlaceCursorAtEnd(value)
+    /** Ein Fehler der Datenbank beendet nicht die App. Nach einer Pause kommt der nächste Versuch. */
+    private fun <T> Flow<T>.orWhenFailing(shown: T): Flow<T> = retryWhen { error, _ ->
+        if (error !is SQLiteException) return@retryWhen false
+        emit(shown)
+        delay(AGAIN_MS)
+        true
+    }
+
+    /** Ein Zeichen mehr als erlaubt: So zeigt sich, dass es zu viel war, und niemand trägt ein ganzes Buch mit sich herum. */
+    val enteringText = InputTransformation { if (length > SearchPlanner.LONGEST + 1) replace(SearchPlanner.LONGEST + 1, length, "") }
+
+    fun type(value: String) = input.setTextAndPlaceCursorAtEnd(value.take(SearchPlanner.LONGEST + 1))
 
     fun chooseAccount(id: String?) {
         saved[ACCOUNT] = id
@@ -156,7 +173,9 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
     suspend fun people(typed: String): List<Suggestion> = Suggestions.of(typed, emptyList(), emptyList(), app.drafts.contacts(), emptyList()).take(MOST_PEOPLE)
 
     /** Die Suche hat etwas gebracht: Sie steht beim nächsten Mal unter „Zuletzt gesucht“. */
-    fun remember() = app.prefs.addSearch(SearchText.finished(typed))
+    fun remember() {
+        if (plan.value?.tooLong != true) app.prefs.addSearch(SearchText.finished(typed))
+    }
 
     // Auf dem Server
 
@@ -168,7 +187,7 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
 
     /** Nur was die Suche auf dem Handy nicht schon zeigt. */
     val serverHits: StateFlow<List<MailRow>> = combine(findings.map { it?.mails.orEmpty() }.distinctUntilChanged(), plan, ::Pair)
-        .flatMapLatest { (mails, plan) -> if (plan == null || mails.isEmpty()) flowOf(emptyList()) else app.mails.besides(plan.spec, mails) }
+        .flatMapLatest { (mails, plan) -> if (plan == null || mails.isEmpty()) flowOf(emptyList()) else app.mails.besides(plan.spec, mails).orWhenFailing(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun searchOnServer() {
@@ -208,7 +227,7 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
             val plans = all.map { search ->
                 // Das Konto gibt es nicht mehr, oder nicht auf diesem Handy.
                 if (search.accountId != null && accounts.none { it.id == search.accountId }) return@map null
-                SearchPlanner.plan(SearchWish(wordingOf(search, folders), search.accountId, folderOf(search, folders)?.id, unread = true), accounts, folders)
+                SearchPlanner.plan(SearchWish(wordingOf(search, folders), search.accountId, folderOf(search, folders)?.id, unread = true), accounts, folders)?.takeIf { !it.tooLong }
             }
             flow {
                 emit(all.map { SavedEntry(it, null) })
@@ -216,7 +235,7 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
                     val next = counts.iterator()
                     emit(all.zip(plans) { search, plan -> SavedEntry(search, if (plan == null) null else next.next()) })
                 }
-            }
+            }.orWhenFailing(all.map { SavedEntry(it, null) })
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private fun folderOf(search: SavedSearch, folders: List<FolderEntity>): FolderEntity? =
@@ -280,6 +299,7 @@ class SearchViewModel(private val app: HmeljApplication, private val saved: Save
         const val MOST_COUNTED = 999
         private const val MOST_PEOPLE = 6
         private const val TYPING_MS = 150L
+        private const val AGAIN_MS = 5_000L
         private const val MOST_TEXT = 2_000_000
         private const val LONGEST_TEXT = 200_000
         private const val TEXT = "text"

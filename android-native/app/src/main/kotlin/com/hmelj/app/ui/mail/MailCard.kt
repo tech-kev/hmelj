@@ -254,7 +254,7 @@ fun OpenMail(
             }
         }
     }
-    known.wayOut?.let { way -> if (leaving) LeaveDialog(row.id, way, page) { leaving = false } }
+    known.wayOut?.let { way -> if (leaving) LeaveDialog(row.id, way, known.left, page) { leaving = false } }
 }
 
 fun browserEntry(page: MailPage, onBrowser: () -> Unit) =

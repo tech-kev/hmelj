@@ -23,6 +23,7 @@ import com.hmelj.app.data.db.MailPlace
 import com.hmelj.app.data.db.SearchIndex
 import com.hmelj.app.data.db.SearchSpec
 import com.hmelj.app.data.db.SqlQuery
+import com.hmelj.app.data.db.withDatabaseErrors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -64,7 +65,10 @@ class MailRepository(private val db: HmeljDatabase) {
 
     /** Alle Treffer, neueste zuerst. */
     fun search(spec: SearchSpec): Flow<PagingData<MailRow>> =
-        if (spec.isEmpty) flowOf(PagingData.empty()) else paged(SEARCH_PAUSE_MS) { key, size, newer -> searchPage(spec, key, size, newer) }
+        if (spec.isEmpty) flowOf(PagingData.empty()) else paged(SEARCH_PAUSE_MS) { key, size, newer ->
+            // Was der Nutzer davon erfährt, sagt die Zahl der Treffer.
+            withDatabaseErrors({ emptyList() }) { searchPage(spec, key, size, newer) }
+        }
 
     suspend fun searchPage(spec: SearchSpec, key: ListKey?, limit: Int, newer: Boolean = false): List<MailRow> =
         query(MailListQuery.search(spec, limit, key, newer)) { it.toRow() }

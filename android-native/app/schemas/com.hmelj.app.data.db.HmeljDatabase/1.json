@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "9d22ce3c16b076ff38b4f15d7d7c061c",
+    "identityHash": "70cd1834113881647e1accaa42ce2d01",
     "entities": [
       {
         "tableName": "account",
@@ -1318,7 +1318,7 @@
       },
       {
         "tableName": "draft",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `serverDraftId` TEXT NOT NULL, `identityId` TEXT, `fromAddress` TEXT, `fromName` TEXT, `mode` TEXT NOT NULL, `sourceMailId` INTEGER, `original` TEXT, `inReplyTo` TEXT, `referenceIds` TEXT, `recipientsTo` TEXT NOT NULL, `recipientsCc` TEXT NOT NULL, `recipientsBcc` TEXT NOT NULL, `prefilled` TEXT, `subject` TEXT NOT NULL, `bodyHtml` TEXT NOT NULL, `bodyStyle` TEXT, `signatureHtml` TEXT, `signatureId` TEXT, `quoteHtml` TEXT, `quoteAbove` INTEGER NOT NULL, `priority` TEXT NOT NULL, `requestReceipt` INTEGER NOT NULL, `followUpDays` INTEGER, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER, `serverAccountId` TEXT, `serverFolder` TEXT, `serverUid` TEXT, `serverUidv` TEXT, `uploadMark` TEXT, `state` TEXT NOT NULL, `sendKey` TEXT NOT NULL, `sendAt` INTEGER, `queuedAt` INTEGER, `attempts` INTEGER NOT NULL, `notBefore` INTEGER NOT NULL, `handed` INTEGER NOT NULL, `error` TEXT, `errorText` TEXT, `sendId` TEXT, `resend` TEXT, `discard` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` TEXT NOT NULL, `serverDraftId` TEXT NOT NULL, `identityId` TEXT, `fromAddress` TEXT, `fromName` TEXT, `mode` TEXT NOT NULL, `sourceMailId` INTEGER, `original` TEXT, `inReplyTo` TEXT, `referenceIds` TEXT, `recipientsTo` TEXT NOT NULL, `recipientsCc` TEXT NOT NULL, `recipientsBcc` TEXT NOT NULL, `prefilled` TEXT, `subject` TEXT NOT NULL, `bodyHtml` TEXT NOT NULL, `bodyStyle` TEXT, `signatureHtml` TEXT, `signatureId` TEXT, `quoteHtml` TEXT, `quoteAbove` INTEGER NOT NULL, `priority` TEXT NOT NULL, `requestReceipt` INTEGER NOT NULL, `followUpDays` INTEGER, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER, `serverAccountId` TEXT, `serverFolder` TEXT, `serverUid` TEXT, `serverUidv` TEXT, `uploadMark` TEXT, `state` TEXT NOT NULL, `sendKey` TEXT NOT NULL, `sendAt` INTEGER, `queuedAt` INTEGER, `attempts` INTEGER NOT NULL, `notBefore` INTEGER NOT NULL, `handed` INTEGER NOT NULL, `error` TEXT, `errorText` TEXT, `sendId` TEXT, `resend` TEXT, `discard` INTEGER NOT NULL, `fileCount` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1558,6 +1558,12 @@
             "columnName": "discard",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "fileCount",
+            "columnName": "fileCount",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -1685,7 +1691,7 @@
       },
       {
         "tableName": "recall",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `serverId` TEXT NOT NULL, `draftId` INTEGER, `open` INTEGER NOT NULL, `stage` TEXT NOT NULL, `asked` INTEGER NOT NULL, `preview` TEXT, `subject` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `notBefore` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, PRIMARY KEY(`key`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `serverId` TEXT NOT NULL, `draftId` INTEGER, `open` INTEGER NOT NULL, `stage` TEXT NOT NULL, `asked` INTEGER NOT NULL, `preview` TEXT, `subject` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `notBefore` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, `error` TEXT, `errorText` TEXT, PRIMARY KEY(`key`))",
         "fields": [
           {
             "fieldPath": "key",
@@ -1750,6 +1756,16 @@
             "columnName": "attempts",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "error",
+            "columnName": "error",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "errorText",
+            "columnName": "errorText",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -1803,7 +1819,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9d22ce3c16b076ff38b4f15d7d7c061c')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '70cd1834113881647e1accaa42ce2d01')"
     ]
   }
 }
