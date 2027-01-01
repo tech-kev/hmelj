@@ -383,7 +383,7 @@ app.use((req, res, next) => {
 
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
   if (e.abandoned) return; // a search whose browser has hung up: no failure, and nobody to tell
-  if (!e.status || e.status >= 500) {
+  if ((!e.status || e.status >= 500) && !e.paused) { // the rejection itself is in there already
     log.error(`${req.method} ${req.originalUrl}:`, e.stack || e.message);
     // Also into the user's own log (Settings → Log). Only real failures, never
     // a 4xx: a validation complaint is already on screen as a toast and would
@@ -837,9 +837,12 @@ app.use('/api/messages/:folder', (req, res, next) => {
 });
 /* The same for reading one message and its files, with `?uidv=`. Here the answer may
  * come from a cache, where the mail layer has no say: so what is known to have been
- * renumbered is refused at once. */
-app.use('/api/message/:folder/:uid', (req, res, next) => {
+ * renumbered is refused at once. With `uidv` or `app=1` it is the app that asks, and it
+ * waits while the mail server rejects the login (server/loginPause.js). */
+app.use('/api/message/:folder/:uid', (req, res, goOn) => {
   const { accountId } = currentUser();
+  const app = typeof req.query.uidv === 'string' || req.query.app === '1';
+  const next = accountId && app ? () => runWithAccount(accountId, goOn, { heedPause: true }) : goOn;
   if (!accountId || typeof req.query.uidv !== 'string') return next();
   let folder;
   try { folder = decodeURIComponent(req.params.folder); } catch { return next(); }
@@ -5260,12 +5263,15 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
   // Without the reader's image settings, see REMOTE_MARK.
   const neutral = req.body?.neutral === true;
   if (neutral && typeof req.body.uidv === 'string' && renumberedSince(folder, req.body.uidv)) throw uidValidity.renumberedError();
-  const read = (uid) => (whole
-    ? runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: false, neutral }), { purpose: 'sync' })
-    : readMessage(folder, uid, { neutral }));
+  // One rejected login is enough for a whole request, whoever asks. What is in the cache
+  // comes all the same.
+  let rejected = null;
+  const read = (uid) => runWithAccount(currentUserAccountId(), () => readMessage(folder, uid, { keep: !whole, neutral }),
+    { heedPause: neutral || !!rejected, ...(whole ? { purpose: 'sync' } : {}) });
   const messages = [];
   // Tried and not readable, unlike a uid the deadline cut off. `reasons` says for each of
-  // them whether it was the message ('unreadable') or the mail server ('later').
+  // them whether it was the message ('unreadable') or the mail server ('later', or
+  // 'login-rejected': it will not do before the password is changed).
   const failed = [], reasons = {};
   // Uids this server is SURE are gone, told apart from the ones it simply did
   // not get to (the deadline below, or a transient read error). The client
@@ -5288,7 +5294,8 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
       reqLog.debug(`bodies ${folder}/${uid}: skipped — ${e?.message || e}`);
       if (e?.renumbered) throw e;
       failed.push(uid);
-      reasons[uid] = e?.later ? 'later' : 'unreadable';
+      if (e?.loginRejected) rejected = e;
+      reasons[uid] = e?.loginRejected ? 'login-rejected' : e?.later ? 'later' : 'unreadable';
     }
     // Checked after the first one, never before: a request that answers with
     // nothing at all teaches the client nothing and it would simply ask again.
@@ -5296,10 +5303,11 @@ app.post('/api/messages/:folder/bodies', wrap(async (req, res) => {
   }
   // Nothing at all, and only because of the mail server. Only for the app, which asks for
   // the neutral form: the web page tells this from `failed` (public/js/offlineAll.js).
-  if (neutral && failed.length && !messages.length && !gone.length && failed.every((uid) => reasons[uid] === 'later')) {
+  if (neutral && failed.length && !messages.length && !gone.length && failed.every((uid) => reasons[uid] !== 'unreadable')) {
+    if (rejected) return res.status(503).json({ error: rejected.message, code: 'login-rejected', retryAfter: rejected.retryAfter });
     return res.status(503).json({ error: 'The mail server cannot be reached at the moment', code: 'try-again' });
   }
-  await sendJson(req, res, { messages, gone, failed, reasons });
+  await sendJson(req, res, { messages, gone, failed, reasons, ...(rejected ? { retryAfter: rejected.retryAfter } : {}) });
 }));
 
 /**
@@ -5344,7 +5352,7 @@ app.post('/api/actions', wrap(async (req, res) => {
   catch (e) {
     if (!e.later) throw e;
     log.info(`Action ${String(req.body?.id).slice(0, 8)} has to be tried again: ${e.message}`);
-    res.status(503).json({ error: e.message, code: 'try-again' });
+    res.status(503).json({ error: e.message, ...e.answer });
   }
 }));
 appActions.setHooks({

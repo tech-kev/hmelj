@@ -40,6 +40,7 @@
 //    existing nodemailer MailComposer output goes out unchanged.
 import { currentUser } from './session.js';
 import { currentAccount } from './accounts.js';
+import * as loginPause from './loginPause.js';
 import { sortFolderTree } from './folderTree.js';
 import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse.js';
 import { threadKeyFrom, normalizeId } from './threading.js';
@@ -127,8 +128,12 @@ function retryAfterMs(res, attempt) {
  *                 (consent revoked, password changed, token revoked). Drop it,
  *                 force one refresh, retry once. A second 401 is real.
  */
-async function gfetch(path, { method = 'GET', body, headers = {}, raw = false, contentType = 'application/json', once = false } = {}) {
+function gfetch(path, options) {
   const acc = currentAccount();
+  return loginPause.attempt(acc.id, () => gcall(acc, path, options));
+}
+
+async function gcall(acc, path, { method = 'GET', body, headers = {}, raw = false, contentType = 'application/json', once = false } = {}) {
   const uKey = currentUser().userKey;
   const url = /^https?:/i.test(path) ? path : BASE() + path;
 
@@ -805,7 +810,8 @@ export async function getMessageSource(path, uid) {
     gfetch(`/me/messages/${eid(uid)}/$value`, { raw: true, headers: { Accept: '*/*' } }),
     gfetch(`/me/messages/${eid(uid)}?$select=id,isRead,flag,isDraft`).catch(() => null),
   ]);
-  if (!source || !source.length) throw new Error('Message not found');
+  // A 404 is an error already. This one is there and empty.
+  if (!source || !source.length) throw Object.assign(new Error('Microsoft returned no content for this message'), { unreadable: true });
   const result = { source, flags: flagsFrom(meta) };
 
   sourceCache.set(key, { ...result, at: Date.now() });

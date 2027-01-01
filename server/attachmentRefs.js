@@ -16,7 +16,7 @@ import { simpleParser } from 'mailparser';
 import * as mail from './mailClient.js';
 import * as uidValidity from './uidValidity.js';
 import { resolveAccountForSending } from './accounts.js';
-import { runAsAccount, userKey } from './session.js';
+import { runAsAccount, runWithAccount, userKey } from './session.js';
 import { locate, parseMail, refused } from './appActions.js';
 
 /** Alle Anhänge zusammen, in base64 gezählt: so viel, wie eine Anfrage sonst fassen darf. */
@@ -73,7 +73,7 @@ async function filesOf(from, at) {
   try { found = resolveAccountForSending(from.account); } catch { found = null; }
   if (!found?.acc) throw fail(404, 'account-gone', 'The mail account an attached file comes from is not available', { attachment: at });
   const { acc, ownerUser } = found;
-  return runAsAccount(ownerUser, acc.id, async () => {
+  return runAsAccount(ownerUser, acc.id, () => runWithAccount(acc.id, async () => {
     try {
       const here = (await locate({ acc, owner: userKey(ownerUser.username) }, [from], { anyCopy: true })).get(from);
       if (!here) throw gone(at);
@@ -82,7 +82,9 @@ async function filesOf(from, at) {
     } catch (e) {
       if (e.answer) throw e;
       if (e.notFound || e.renumbered || refused(e)) throw gone(at);
-      throw fail(503, 'try-again', `An attached file could not be fetched: ${e.message}`, { attachment: at });
+      const message = `An attached file could not be fetched: ${e.message}`;
+      if (e.loginRejected) throw fail(503, 'login-rejected', message, { attachment: at, retryAfter: e.retryAfter });
+      throw fail(503, 'try-again', message, { attachment: at });
     }
-  });
+  }, { heedPause: true }));
 }

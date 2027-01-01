@@ -40,6 +40,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { currentUser } from './session.js';
 import { currentAccount } from './accounts.js';
+import * as loginPause from './loginPause.js';
 import { sortFolderTree } from './folderTree.js';
 import { parseMessage, parseHeadersBlock, parseAttachment } from './messageParse.js';
 import { threadKeyFrom, normalizeId } from './threading.js';
@@ -146,7 +147,7 @@ function httpError(r, what) {
   const json = jsonOf(r);
   const detail = json?.detail || json?.title || json?.type || r.body?.toString('utf8').slice(0, 300) || `HTTP ${r.status}`;
   if (r.status === 401 || r.status === 403) {
-    return Object.assign(new Error(`The mail server rejected these credentials (${detail}). Check the username and password — an app password works too.`), { status: 400, authFailed: true });
+    return Object.assign(new Error(`The mail server rejected these credentials (${detail}). Check the username and password — an app password works too.`), { status: 400, authFailed: true, httpStatus: r.status, loginRejected: r.status === 401 || what === 'session' });
   }
   if (r.status === 404) return Object.assign(new Error(`Not found on the mail server: ${what} (${detail})`), { status: 404, notFound: true });
   return Object.assign(new Error(`JMAP ${what} failed: HTTP ${r.status} — ${detail}`), { status: r.status >= 400 && r.status < 500 ? 400 : 502, httpStatus: r.status });
@@ -243,13 +244,23 @@ function credsOf(acc) {
   return acc.jmap;
 }
 
+/** One request with the account's own credentials. `soft`: a 401 may only be about the
+ *  session, the caller looks into that. */
+function ask(acc, what, method, url, options, { soft = false } = {}) {
+  return loginPause.attempt(acc.id, async () => {
+    const r = await request(credsOf(acc), method, url, options);
+    if (r.status === 401 && !soft) throw httpError(r, what);
+    return r;
+  }, (r) => r.status !== 401);
+}
+
 async function session(acc = currentAccount(), { fresh = false } = {}) {
   const key = acctKey(acc);
   if (!fresh) {
     const hit = sessions.get(key);
     if (hit) return hit;
   }
-  const s = await fetchSession(credsOf(acc));
+  const s = await loginPause.attempt(acc.id, () => fetchSession(credsOf(acc)));
   sessions.set(key, s);
   return s;
 }
@@ -281,15 +292,16 @@ function usingFor(s) {
 async function jcall(calls, { acc = currentAccount(), retried = false } = {}) {
   const s = await session(acc);
   const methodCalls = calls.map(([name, args, id], i) => [name, { accountId: s.accountId, ...args }, id || `c${i}`]);
-  const r = await request(credsOf(acc), 'POST', s.apiUrl, {
+  const names = calls.map((c) => c[0]).join(', ');
+  const r = await ask(acc, names, 'POST', s.apiUrl, {
     body: { using: usingFor(s), methodCalls },
     headers: { 'Content-Type': 'application/json' },
-  });
+  }, { soft: !retried });
   if (r.status === 401 && !retried) {
     sessions.delete(acctKey(acc));
     return jcall(calls, { acc, retried: true });
   }
-  if (r.status !== 200) throw httpError(r, calls.map((c) => c[0]).join(', '));
+  if (r.status !== 200) throw httpError(r, names);
   const json = jsonOf(r);
   const out = [];
   for (const [name, args, id] of json?.methodResponses || []) {
@@ -852,7 +864,7 @@ async function downloadBlob(blobId, { type = 'message/rfc822', name = 'message.e
   const acc = currentAccount();
   const s = await session(acc);
   const url = expandTemplate(s.downloadUrl, { accountId: s.accountId, blobId, type, name });
-  const r = await request(credsOf(acc), 'GET', url, { headers: { Accept: '*/*' } });
+  const r = await ask(acc, 'download', 'GET', url, { headers: { Accept: '*/*' } });
   if (r.status !== 200) throw httpError(r, 'download');
   return r.body;
 }
@@ -863,7 +875,7 @@ async function uploadBlob(raw, type = 'message/rfc822') {
   const buf = Buffer.from(raw);
   if (buf.length > s.maxUpload) throw Object.assign(new Error(`The message is larger than this server accepts (${Math.round(s.maxUpload / 1e6)} MB)`), { status: 400 });
   const url = expandTemplate(s.uploadUrl, { accountId: s.accountId });
-  const r = await request(credsOf(acc), 'POST', url, { body: buf, headers: { 'Content-Type': type } });
+  const r = await ask(acc, 'upload', 'POST', url, { body: buf, headers: { 'Content-Type': type } });
   if (r.status !== 200 && r.status !== 201) throw httpError(r, 'upload');
   const json = jsonOf(r);
   if (!json?.blobId) throw new Error('The JMAP server accepted the upload but returned no blobId');
@@ -879,7 +891,7 @@ export async function getMessageSource(path, uid) {
   const [m] = await emailGet([uid], ['id', 'blobId', 'keywords']);
   if (!m?.blobId) throw Object.assign(new Error('This message no longer exists on the server.'), { status: 404, notFound: true });
   const source = await downloadBlob(m.blobId);
-  if (!source?.length) throw new Error('Message not found');
+  if (!source?.length) throw Object.assign(new Error('The mail server returned no content for this message'), { unreadable: true });
   const result = { source, flags: flagsFromKeywords(m.keywords) };
 
   sourceCache.set(key, { ...result, at: Date.now() });
@@ -1154,7 +1166,7 @@ export async function openEventStream({ onChange, onClose, pingSeconds = 60 }) {
   const s = await session(acc, { fresh: true });
   if (!s.eventSourceUrl) throw new Error('This JMAP server offers no push channel');
   const url = expandTemplate(s.eventSourceUrl, { types: 'Email,Mailbox', closeafter: 'no', ping: String(pingSeconds) });
-  const r = await request(credsOf(acc), 'GET', url, { stream: true });
+  const r = await ask(acc, 'event source', 'GET', url, { stream: true });
   if (!r.res) throw httpError(r, 'event source');
   const res = r.res;
   let buf = '';

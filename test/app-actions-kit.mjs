@@ -3,6 +3,7 @@
 // Die Fälle stehen in app-actions-cases.mjs, gestartet werden sie von app-actions-*-test.mjs.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import crypto from 'node:crypto'; import { Readable } from 'node:stream';
+import Database from 'better-sqlite3';
 import { startHmelj, startImap, startSmtp, api, freePort, sleep } from './filter-e2e-harness.mjs';
 import { ALL, startGmail } from './mock-gmail.mjs';
 import { startMockEws } from './mock-ews-server.js';
@@ -28,8 +29,9 @@ function tap(t, server, isChange) {
   server.on('request', async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks), text = body.toString();
-    if (t.offline === 401) { res.statusCode = 401; return res.end('{}'); }
-    if (t.offline) return req.socket?.destroy();
+    const greeting = t.name === 'ews' && !/^NTLM TlRMTVNTUAAD/.test(req.headers.authorization || ''); // noch ohne Kennwort
+    if (t.offline === 401 && !greeting) { t.refusals++; res.statusCode = 401; return res.end('{}'); }
+    if (t.offline && t.offline !== 401) return req.socket?.destroy();
     const change = isChange(req, text), f = change ? t.take() : null;
     if (change) t.changes++;
     if (f === 'dead' || f === 'kill-before') { if (f !== 'dead') await t.kill(); return req.socket?.destroy(); }
@@ -79,7 +81,9 @@ const BACKENDS = {
       if (real) server.setCommandHandler(command, (conn, parsed, data, cb) => {
         if (!t.offline) return real(conn, parsed, data, cb);
         if (t.offline !== 401 || !/LOGIN|PLAIN/.test(command)) return conn.socket?.destroy();
-        conn.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'SECTION', section: [{ type: 'ATOM', value: 'AUTHENTICATIONFAILED' }] }, { type: 'TEXT', value: 'Invalid credentials' }] }, 'LOGIN FAIL', parsed, data); return cb();
+        t.refusals++;
+        const [code, text] = t.loginNo || ['AUTHENTICATIONFAILED', 'Invalid credentials'];
+        conn.send({ tag: parsed.tag, command: 'NO', attributes: [{ type: 'SECTION', section: [{ type: 'ATOM', value: code }] }, { type: 'TEXT', value: text }] }, 'LOGIN FAIL', parsed, data); return cb();
       });
     }
     return {
@@ -121,7 +125,7 @@ const BACKENDS = {
     const names = new Map([['inbox', 'INBOX'], ['trash', 'Trash'], ['junk', 'Junk'], ['projekt', 'Projekt Köln'], ['unter', 'Projekt Köln/2026'], ['sent', 'Sent']].map(([k, v]) => [ews.ids[k], v]));
     return {
       input: { type: 'ews', email: 'chef@firma.example', sentFolder: 'Sent', draftsFolder: 'Drafts', trashFolder: 'Trash', junkFolder: 'Junk', archiveFolder: 'Projekt Köln/2026', ews: { url: ews.base, domain: 'FIRMA', user: 'chef', pass: 'geheim' } },
-      target: 'Projekt Köln', archive: 'Projekt Köln/2026', junk: 'Junk', trash: 'Trash',
+      target: 'Projekt Köln', archive: 'Projekt Köln/2026', junk: 'Junk', trash: 'Trash', ews,
       put: (subject) => { const i = ews.items.get(ews.mail(subject, 'Hallo', 60)); i.raw = i.raw.replace(/<ews\d+@/, `<Mail-${++n}@`); },
       see: (subject) => [...ews.items.values()].filter((i) => subjectOf(i.raw) === subject).map((i) => `${names.get(i.folder) || ews.folders.get(i.folder).name}:${flagsOf(i.read, i.flag === 'Flagged')}`),
       close: () => ews.close(),
@@ -148,7 +152,7 @@ const BACKENDS = {
     const nameOf = (id) => names[id] || jm.state.mailboxes.get(id).name;
     return {
       input: { type: 'jmap', email: 'me@example.com', sentFolder: 'Sent Items', trashFolder: 'Deleted Items', junkFolder: 'Junk Mail', archiveFolder: 'Archiv', jmap: { url, user: 'me@example.com', pass: 'secret' } },
-      target: 'INBOX/Biblos', archive: 'Archiv', junk: 'Junk Mail', trash: 'Deleted Items', create: ['Archiv'],
+      target: 'INBOX/Biblos', archive: 'Archiv', junk: 'Junk Mail', trash: 'Deleted Items', create: ['Archiv'], jm,
       put: (subject) => jm.addEmail(Buffer.from(rfc(subject)), { 'mb-inbox': true }, {}, new Date(Date.now() - HOUR).toISOString()),
       see: (subject) => [...jm.state.emails.values()].filter((e) => e.subject === subject).map((e) => `${Object.keys(e.mailboxIds).map(nameOf).join('+')}:${flagsOf(e.keywords.$seen, e.keywords.$flagged)}`),
       close: () => jm.close(),
@@ -168,8 +172,8 @@ async function setUp(name) {
    *   kill-before, kill-after: Hmelj stirbt vor bzw. nach der Ausführung
    *   no: abgelehnt      slow: erst nach einer halben Sekunde
    * changes: wie viele ändernde Befehle er bekam. offline: er nimmt gar nichts mehr an, bei 401
-   * lehnt er die Anmeldung ab. */
-  const t = { dir, smtp, graph, servers, fault: null, changes: 0, offline: false };
+   * lehnt er die Anmeldung ab, refusals zählt das. loginNo: mit welcher Begründung (nur IMAP). */
+  const t = { name, dir, smtp, graph, servers, fault: null, changes: 0, offline: false, refusals: 0, loginNo: null };
   t.take = () => { const f = t.fault; t.fault = null; return f; };
   t.boot = async (more = {}) => { t.app = await startHmelj({ dataDir: dir, port, ...more, extraEnv: { HMELJ_GRAPH_BASE: graph.base, ...more.extraEnv } }); };
   t.kill = async () => { const { app } = t; if (app.child.exitCode === null && !app.child.signalCode) { const gone = new Promise((r) => app.child.once('exit', r)); app.close(); await gone; } };
@@ -230,6 +234,32 @@ async function signUp(t, name) {
   /** Beendet hmelj, startet es neu und meldet sich wieder an. */
   t.restart = async () => { await t.kill(); await t.boot(); await t.login(); };
 }
+
+/* ---------- lesen wie die App ---------- */
+
+/** Inhalte, wie die App sie holt (/bodies). */
+export const ask = (t) => async (uids, more = {}) => {
+  const r = await fetch(`${t.app.base}/api/messages/INBOX/bodies?${t.q}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: t.call.cookie() }, body: JSON.stringify({ uids, neutral: true, whole: true, ...more }) });
+  return { status: r.status, ...(await r.json()) };
+};
+export const uidsOf = (r) => r?.messages?.map((m) => String(m.uid));
+/** hmelj hat von diesen Mails nur noch die Zeile. Den Inhalt neuer holt es sonst von selbst,
+ *  deshalb ist der Mailserver schon gestört (`trouble`), wenn es wieder startet. */
+export async function forget(t, mails, trouble) {
+  await t.kill();
+  const db = new Database([path.join(t.dir, 'cache.sqlite'), path.join(t.dir, 'cache', 'cache.sqlite')].find((x) => fs.existsSync(x)));
+  for (const m of mails) db.prepare('DELETE FROM message_content WHERE folder=? AND uid=?').run(m.folder, String(m.uid));
+  db.close();
+  trouble();
+  await t.boot(); await t.login();
+}
+
+/** Eine Datei einer Mail: ihr Inhalt, sonst Status und `code`. */
+export const file = (t) => async (uid, what, uidv) => {
+  const r = await fetch(`${t.app.base}/api/message/INBOX/${encodeURIComponent(uid)}/${what}${what.includes('?') ? '&' : '?'}${t.q}${uidv === undefined ? '' : `&uidv=${uidv}`}`, { headers: { cookie: t.call.cookie() } });
+  const text = await r.text();
+  return r.status === 200 ? text.trim() : [r.status, text ? JSON.parse(text).code : undefined];
+};
 
 /** Führt Fälle aus. Je Zeile [Art des Mailservers, Fälle] ein eigener Server, alle gleichzeitig. */
 export async function run(...worlds) {

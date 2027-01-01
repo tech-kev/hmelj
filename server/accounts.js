@@ -33,6 +33,7 @@ import { testConnection as jmapTestConnection } from './jmapClient.js';
 // Same deliberate cycle, for the same reason — oauth.js imports encrypt/decrypt
 // and updateOAuthTokens from here, and everything below only touches it from
 // inside a function body.
+import * as loginPause from './loginPause.js';
 import * as oauth from './oauth.js';
 import { assertAllowedHost, hostOfUrl, portOr } from './mailHosts.js';
 
@@ -969,6 +970,7 @@ export function saveAccount(input, existingId = null) {
     store.saveIdentities(ids);
   }
 
+  loginPause.forget(acc.id);
   return listAccounts().find((a) => a.id === acc.id);
 }
 
@@ -988,6 +990,7 @@ export function deleteAccount(accountId) {
   // keying off viewerKey just means that guard is no longer the only thing keeping
   // the write out of somebody else's file.
   saveOwn(loadOwn().filter((a) => a.id !== accountId));
+  loginPause.forget(accountId);
   deleteAccountCache(currentUser().userKey, accountId);
   // The filter high-water marks too: a folder path under a REUSED account id
   // would otherwise inherit a promise that filters had already covered it.
@@ -1121,6 +1124,7 @@ export function attachOAuthSignIn(uKey, accountId, t) {
     }
   }
   saveRawFor(uKey, list);
+  loginPause.forget(accountId);
   alog.info(`${a.label || a.email}: ${migrating ? 'switched from a password to' : 'refreshed'} ${t.provider} sign-in (${field})`);
   return { migrating, field };
 }

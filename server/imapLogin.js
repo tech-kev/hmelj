@@ -24,6 +24,7 @@ import { config } from './config.js';
 import { log } from './log.js';
 import { findUser, createMailboxUser, promoteToAdmin, isMailboxUser, runAsUser, userKey } from './session.js';
 import * as accounts from './accounts.js';
+import * as loginPause from './loginPause.js';
 import * as sync from './sync.js';
 
 const ilog = log.scope('imap-login');
@@ -111,6 +112,7 @@ function ownAccountOnServer(email) {
 async function ensureAccount(email, password) {
   const existing = ownAccountOnServer(email);
   if (existing) {
+    loginPause.accepted(existing.id);
     const full = accounts.getAccount(existing.id);
     if (existing.type === 'jmap') {
       // Same login, other protocol: only the password is brought up to date —

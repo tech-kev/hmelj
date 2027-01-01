@@ -2,53 +2,30 @@
 // gehört die Nummer noch zu derselben Mail? (/bodies, /attachment, /cid in server/index.js)
 //
 //   node --openssl-legacy-provider test/app-bodies-test.mjs
-import fs from 'node:fs'; import path from 'node:path';
-import Database from 'better-sqlite3';
-import { run, same, until, uuid, HOUR, USER } from './app-actions-kit.mjs';
+import { run, same, until, uuid, ask, file, forget, uidsOf, HOUR, USER } from './app-actions-kit.mjs';
 import { parseMessage } from '../server/messageParse.js';
 
-const ask = (t) => async (uids, more = {}) => {
-  const r = await fetch(`${t.app.base}/api/messages/INBOX/bodies?${t.q}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: t.call.cookie() }, body: JSON.stringify({ uids, neutral: true, whole: true, ...more }) });
-  return { status: r.status, ...(await r.json()) };
-};
-const uidsOf = (r) => r?.messages?.map((m) => String(m.uid));
-/** hmelj hat von diesen Mails nur noch die Zeile. Den Inhalt neuer holt es sonst von selbst,
- *  deshalb ist der Mailserver schon gestört (`trouble`), wenn es wieder startet. */
-async function forget(t, mails, trouble) {
-  await t.kill();
-  const db = new Database([path.join(t.dir, 'cache.sqlite'), path.join(t.dir, 'cache', 'cache.sqlite')].find((x) => fs.existsSync(x)));
-  for (const m of mails) db.prepare('DELETE FROM message_content WHERE folder=? AND uid=?').run(m.folder, String(m.uid));
-  db.close();
-  trouble();
-  await t.boot(); await t.login();
-}
-
-/** Eine Datei einer Mail: ihr Inhalt, sonst Status und `code`. */
-const file = (t) => async (uid, what, uidv) => {
-  const r = await fetch(`${t.app.base}/api/message/INBOX/${encodeURIComponent(uid)}/${what}${what.includes('?') ? '&' : '?'}${t.q}${uidv === undefined ? '' : `&uidv=${uidv}`}`, { headers: { cookie: t.call.cookie() } });
-  const text = await r.text();
-  return r.status === 200 ? text.trim() : [r.status, text ? JSON.parse(text).code : undefined];
-};
 const FILES = ['attachment/0', 'cid/bild', 'attachment/0/text', 'attachments.zip'];
 
 /** Der Mailserver ist weg oder nimmt die Anmeldung nicht an. */
 async function away(t) {
   const bodies = ask(t), a = await t.fresh('Erste'), b = await t.fresh('Zweite'), known = await t.fresh('Gelesen');
   await t.call('GET', `/api/message/INBOX/${encodeURIComponent(known.uid)}?${t.q}`); // jetzt in der Datenbank
-  for (const [how, what] of [[true, 'nicht erreichbar'], [401, 'Anmeldung abgelehnt']]) {
+  for (const [how, what, code, why] of [[true, 'nicht erreichbar', 'try-again', 'later'], [401, 'Anmeldung abgelehnt', 'login-rejected', 'login-rejected']]) {
     await forget(t, [a, b], () => { t.offline = how; });
     let r = await bodies([a.uid, b.uid]);
-    same([r.status, r.code, r.messages], [503, 'try-again', undefined], `${t.name}, ${what}: später noch einmal`);
+    same([r.status, r.code, r.messages], [503, code, undefined], `${t.name}, ${what}: später noch einmal`);
     r = await bodies([known.uid, a.uid]);
-    same([r.status, uidsOf(r), r.failed, r.reasons, r.gone], [200, [String(known.uid)], [a.uid], { [a.uid]: 'later' }, []], '  was hmelj selbst hat, kommt trotzdem, die andere später');
+    same([r.status, uidsOf(r), r.failed, r.reasons, r.gone], [200, [String(known.uid)], [a.uid], { [a.uid]: why }, []], '  was hmelj selbst hat, kommt trotzdem, die andere später');
     r = await bodies([a.uid, b.uid], { neutral: undefined });
     same([r.status, r.messages, r.gone, r.failed], [200, [], [], [a.uid, b.uid]], '  die Weboberfläche bekommt dieselbe Antwort wie bisher');
     const got = []; for (const what of FILES) got.push(await file(t)(a.uid, what));
-    same(got, FILES.map(() => [503, 'try-again']), '  Anhänge und Bilder auch');
+    same(got, FILES.map(() => [503, code]), '  Anhänge und Bilder auch');
     const act = await t.raw({ id: uuid(), kind: 'flags', mails: [a], add: ['\\Seen'] });
-    same([act.status, act.body.code], [503, 'try-again'], '  auch eine Aktion ist damit nicht gescheitert');
+    same([act.status, act.body.code], [503, code], '  auch eine Aktion ist damit nicht gescheitert');
     t.offline = false;
     if (how === 401 && t.name === 'graph') return; // Microsoft verlangt dann eine neue Anmeldung
+    await t.call('POST', `/api/sync-now?${t.q}`).catch(() => {}); // eine gelungene Anmeldung beendet die Pause
     r = await until(async () => { const x = await bodies([a.uid, b.uid]); return x.status === 200 && x.messages.length === 2 && x; });
     same([uidsOf(r), r?.failed, r?.reasons], [[String(a.uid), String(b.uid)], [], {}], '  und dann sind sie da');
     same([(await file(t)(a.uid, 'attachment/7'))[1], await file(t)(a.uid, 'cid/fehlt')], [undefined, [404, undefined]], '  eine Datei, die es in der Mail nicht gibt, kommt auch später nicht');

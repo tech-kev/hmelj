@@ -26,6 +26,7 @@
 import * as imap from './mailClient.js';
 import * as cache from './cache.js';
 import * as accounts from './accounts.js';
+import { imapBusy } from './loginPause.js';
 import * as archiveRules from './archiveRules.js';
 import * as mailIndex from './mailIndex.js';
 import * as uidValidity from './uidValidity.js';
@@ -38,7 +39,7 @@ import { store } from './store.js';
 import { config } from './config.js';
 import { isLabelOverlapProne } from './scope.js';
 import { normalizeId } from './threading.js';
-import { currentUser, listUsers, runAsViewer, userKey } from './session.js';
+import { currentUser, listUsers, runAsViewer, runWithAccount, userKey } from './session.js';
 import { HOME_FALLBACK, dropOrigins, isBox, noteOrigins, originKey, recallOrigin } from './refile.js';
 import { log } from './log.js';
 
@@ -226,7 +227,9 @@ async function begin(viewer, accountId, print, req) {
  * Bringt eine Aktion zu Ende und gibt sie zurück. Wirft nur, wenn es später noch einmal
  * zu versuchen ist. Was bis dahin geschah, steht dann schon in der Datei.
  */
-async function carryOut(rec, viewer) {
+const carryOut = (rec, viewer) => runWithAccount(rec.accountId, () => toTheEnd(rec, viewer), { heedPause: true });
+
+async function toTheEnd(rec, viewer) {
   const user = currentUser();
   const ctx = {
     viewer, owner: user.userKey, acc: accounts.currentAccount(), rec, touched: false,
@@ -245,7 +248,7 @@ async function carryOut(rec, viewer) {
       cause = e;
       if (e.renumbered) { refusals++; continue; }
       if (refused(e)) { refusals++; continue; }
-      if (++dropped < 2) { await sleep(300); continue; }
+      if (!e.loginRejected && ++dropped < 2) { await sleep(300); continue; }
       if (ctx.touched) events.broadcastForAccount(ctx.owner, ctx.acc.id);
       if (ctx.saved) await ctx.save();
       throw later(e);
@@ -258,18 +261,21 @@ async function carryOut(rec, viewer) {
   return rec;
 }
 
-/** Nichts Endgültiges: Mailserver nicht erreichbar, überlastet, Anmeldung abgelaufen. */
-export const later = (e) => Object.assign(fail(503, e.message, { code: 'try-again' }), { later: true, cause: e });
+/** Nichts Endgültiges: Mailserver nicht erreichbar, überlastet oder Anmeldung abgelehnt.
+ *  Letzteres mit eigenem `code`: Dann hilft erst ein neues Kennwort (loginPause.js). */
+export function later(e) {
+  const { loginRejected, retryAfter, paused } = e;
+  return Object.assign(fail(503, e.message, loginRejected ? { code: 'login-rejected', retryAfter } : { code: 'try-again' }), { later: true, loginRejected, retryAfter, paused, cause: e });
+}
 
-const BUSY = /\b(UNAVAILABLE|INUSE|LIMIT|SERVERBUG|THROTTLED|CONTACTADMIN)\b/i;
-const EWS_BUSY = /Busy|Timeout|Transient|Unavailable|Concurrency|Exceeded/;
+const EWS_BUSY = /Busy|Timeout|Transient|Unavailable|Concurrency|Exceeded/, EWS_TOO_BIG = /Size(Limit)?Exceeded/;
 /** Der Mailserver hat klar Nein gesagt. Alles andere kann beim nächsten Mal gehen. */
 export function refused(e) {
   if (!e || e.renumbered || e.later || e.authFailed || e.authenticationFailed || e.needsReauth) return false;
   const imapNo = e.responseStatus ? e : e.cause?.responseStatus ? e.cause : null;
-  if (imapNo) return !BUSY.test(`${imapNo.serverResponseCode || ''} ${imapNo.responseText || ''}`) && !/try again|too many|temporar/i.test(imapNo.responseText || '');
+  if (imapNo) return !imapBusy(imapNo);
   if (e.graphStatus) return e.graphStatus >= 400 && e.graphStatus < 500 && ![401, 408, 423, 429].includes(e.graphStatus);
-  if (e.ewsResponseCode) return !EWS_BUSY.test(e.ewsResponseCode);
+  if (e.ewsResponseCode) return !EWS_BUSY.test(e.ewsResponseCode) || EWS_TOO_BIG.test(e.ewsResponseCode);
   if (e.jmapType) return !/^(server|rateLimit)/.test(e.jmapType);
   if (/HTTP (408|423|429)\b/.test(e.message || '')) return false;
   if (e.status) return e.status >= 400 && e.status < 500 && e.status !== 401;
