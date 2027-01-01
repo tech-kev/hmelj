@@ -271,7 +271,7 @@ class RealSendingTest {
 
     @Test
     fun `Eine am Desktop geplante Mail kommt mit Anhang aufs Handy, auch wenn Antworten fehlen`() = runBlocking {
-        val probe = client.delete("api/scheduled/gibt-es-nicht?key=${UUID.randomUUID()}", JsonElement.serializer()) as ServerResult.Rejected
+        val probe = client.delete("api/scheduled/${UUID.randomUUID()}?key=${UUID.randomUUID()}", JsonElement.serializer()) as ServerResult.Rejected
         assumeTrue("Dieser Server kennt das wiederholbare Zurückholen nicht", probe.code == Recalls.GONE)
         val identity = ServerJson.parseToJsonElement(db.accounts().document(Drafts.IDENTITIES)!!.json).jsonArray.first().jsonObject.text("id")
         for (what in listOf("", "request", "response")) {
