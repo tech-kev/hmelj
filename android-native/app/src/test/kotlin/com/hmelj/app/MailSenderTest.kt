@@ -15,6 +15,7 @@ import com.hmelj.app.data.db.ServerDocumentEntity
 import com.hmelj.app.data.mail.MailRepository
 import com.hmelj.app.data.net.ServerClient
 import com.hmelj.app.data.net.ServerJson
+import com.hmelj.app.data.net.WirePerson
 import com.hmelj.app.data.storage.DraftFiles
 import com.hmelj.app.data.storage.FileStore
 import com.hmelj.app.FakeSending.Companion.text
@@ -347,6 +348,48 @@ class MailSenderTest {
         settle(2)
         assertEquals(1, count("Morgen"))
         assertNull(dao.byId(id))
+    }
+
+    // Was in der Mail steht
+
+    @Test
+    fun `Allen antworten nimmt alle mit, aber weder mich noch jemanden doppelt`() = runBlocking {
+        val mail = db.mails().byMessageId("K", "m1").single().id
+        assertEquals(LoadOutcome.DONE, content.loadNow(mail))
+        val source = drafts.source(mail)!!.let { source ->
+            source.copy(details = source.details.copy(
+                from = listOf(WirePerson("Nora", "nora@post.example")), replyTo = listOf(WirePerson("Team", "team@post.example")),
+                to = listOf(WirePerson("Ich", "ALEX@post.example"), WirePerson("Kim", "Kim@Post.example")), cc = listOf(WirePerson("Bo, der Zweite", "bo@post.example"), WirePerson("Kim", "kim@post.example")),
+            ))
+        }
+        val one = dao.byId(drafts.reply(source, all = false))!!
+        assertEquals("Team <team@post.example>", one.recipientsTo)
+        assertEquals("", one.recipientsCc)
+        val all = dao.byId(drafts.reply(source, all = true))!!
+        assertEquals("Team <team@post.example>", all.recipientsTo)
+        assertEquals("Kim <Kim@Post.example>, \"Bo, der Zweite\" <bo@post.example>", all.recipientsCc)
+        assertEquals("<m1>", all.inReplyTo)
+        queue(all.id)
+        settle(2)
+        val body = sending.sends.values.single().body
+        assertEquals("reply", body["original"]!!.jsonObject.text("kind"))
+        assertEquals(all.recipientsCc, body.text("cc"))
+    }
+
+    @Test
+    fun `Priorität, Lesebestätigung und Erinnerung stehen in der Anfrage, ohne Auswahl fehlen sie`() = runBlocking {
+        val plain = write("Schlicht")
+        queue(plain)
+        settle(2)
+        val id = write("Wichtig")
+        update(dao.byId(id)!!.copy(priority = "high", requestReceipt = true, followUpDays = 3))
+        queue(id)
+        settle(2)
+        val (first, second) = listOf("Schlicht", "Wichtig").map { subject -> sending.sends.values.single { it.body.text("subject") == subject }.body }
+        for (name in listOf("priority", "readReceipt", "followUpDays")) assertFalse(name, name in first)
+        assertEquals("high", second.text("priority"))
+        assertEquals("true", second["readReceipt"].toString())
+        assertEquals("3", second["followUpDays"].toString())
     }
 
     // Anhänge
