@@ -52,7 +52,9 @@ function fieldValue(msg, field) {
 // seconds later when the destination folder's turn came round in the same
 // sync cycle. Rules are supposed to fire once per delivered message.
 //
-// So: whenever we relocate a message ourselves, write down where we put it.
+// So: whenever we relocate a message ourselves, write down where we put it. An
+// undo does the same: what it puts back is not new mail, and a filter that took
+// it for some would file it away again at once.
 // sync.js asks before filtering (`claimFiled`), and asking consumes the note,
 // so this only ever suppresses the one poll that first sees our copy — a
 // genuinely new message that later happens to reuse that uid is untouched.
@@ -66,7 +68,7 @@ function fieldValue(msg, field) {
 // return null, and there we simply can't tell which copy is ours.
 // ---------------------------------------------------------------------------
 const FILED_TTL_MS = 6 * 3600e3;
-const FILED_MAX = 5000;
+const FILED_MAX = 50000;
 const filed = new Map();
 
 const filedKey = (userKey, accountId, folder, uid) => JSON.stringify([userKey, accountId, folder, String(uid)]);
@@ -76,13 +78,14 @@ export function noteFiled(destination, uidMap) {
   const u = currentUser();
   const now = Date.now();
   // A destination folder that is hidden or out of sync scope is never polled,
-  // so nothing ever comes to claim its notes. Sweep on the way in.
-  if (filed.size >= FILED_MAX) {
-    for (const [k, exp] of filed) if (exp <= now) filed.delete(k);
-    if (filed.size >= FILED_MAX) filed.clear();
-  }
+  // so nothing ever comes to claim its notes. The oldest go first: an undo may
+  // put back thousands, and the ones just noted are those a poll is about to see.
   for (const newUid of Object.values(uidMap)) {
     filed.set(filedKey(u.userKey, u.accountId, destination, newUid), now + FILED_TTL_MS);
+  }
+  for (const [k, exp] of filed) {
+    if (exp > now && filed.size <= FILED_MAX) break;
+    filed.delete(k);
   }
 }
 

@@ -2090,6 +2090,7 @@
     "No background tasks. Large deletions, moves and unsubscribes show up here.": "Ni opravil v ozadju. Tu se prikažejo večja brisanja, premiki in odjave.",
     "Remove from the list": "Odstrani s seznama",
     "{n} tasks running": "Opravila v teku: {n}",
+    "{n} tasks done": "Končana opravila: {n}",
     "{n} tasks need a look": "Opravila za pregled: {n}",
     "One task needs a look": "Eno opravilo za pregled",
     "Details": "Podrobnosti",

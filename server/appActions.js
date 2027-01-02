@@ -566,7 +566,8 @@ async function carry(ctx, { folder, uidv, what, items }) {
     for (const x of rec.step.items) flagged(ctx, rec.mails[x.i], x, rec.step);
   } else if (what.op === 'move') {
     await intend(what.target);
-    const r = await held(() => hooks.move(folder, uids, what.target));
+    // Zurückgelegt ist nicht neu eingetroffen: kein Filter soll sie gleich wieder wegräumen.
+    const r = await held(() => hooks.move(folder, uids, what.target, { filed: !!rec.of }));
     await arrive(ctx, r?.uidMap, r?.validity);
   } else if (what.op === 'archive') {
     await held(() => archive(ctx, folder, uids, what.home, items, intend));
@@ -774,7 +775,7 @@ async function settle(ctx) {
       const validity = numbering(ctx, step.target);
       ctx.touched = true;
       if (step.op === 'delete') await hooks.mirrorDelete(step.folder, did.map((x) => x.uid), { action: 'moved', destination: step.target, uidMap });
-      else await hooks.mirrorMove(step.folder, did.map((x) => x.uid), step.target, { uidMap, validity }, { filed: step.op === 'archive' });
+      else await hooks.mirrorMove(step.folder, did.map((x) => x.uid), step.target, { uidMap, validity }, { filed: step.op === 'archive' || !!rec.of });
       // Was ein Filter auf dem Weg markiert hat, nimmt die Rücknahme wieder zurück.
       const there = step.op === 'archive' ? await present(ctx, step.target, did.map((x) => found.get(x)), null) : new Map();
       for (const x of did) {

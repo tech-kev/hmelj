@@ -753,9 +753,11 @@ const API = {
   flags: (folder, uids, add, remove, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
     'flags', API._acctId(accountId), { folder, uids, add, remove, uidv },
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/flags', accountId), { uids, add, remove, uidv })),
-  move: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
-    'move', API._acctId(accountId), { folder, uids, target, uidv, ...API._stays(folder, accountId, target) },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/move', accountId), { uids, target, uidv })),
+  // `undo` (here and in refile): they go back to where they just were, so the
+  // filters must not take them for new mail.
+  move: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId), { undo = false } = {}) => API._write(
+    'move', API._acctId(accountId), { folder, uids, target, uidv, ...(undo ? { undo } : {}), ...API._stays(folder, accountId, target) },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/move', accountId), { uids, target, uidv, ...(undo ? { undo } : {}) })),
   copy: (folder, uids, target, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
     'copy', API._acctId(accountId), { folder, uids, target, uidv },
     () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/copy', accountId), { uids, target, uidv })),
@@ -773,9 +775,9 @@ const API = {
   /** Carry out what a calendar mail asks for, where that did not happen by itself. */
   applyInvitation: (folder, uid, accountId) =>
     API.post(API._acct('/api/message/' + encodeURIComponent(folder) + '/' + encodeURIComponent(uid) + '/invitation/apply', accountId), {}),
-  refile: (folder, uids, box, revert, accountId, uidv = API.uidvOf(folder, accountId)) => API._write(
-    'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert, uidv, ...(box === 'archive' ? API._stays(folder, accountId) : {}) },
-    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert, uidv })),
+  refile: (folder, uids, box, revert, accountId, uidv = API.uidvOf(folder, accountId), { undo = false } = {}) => API._write(
+    'refile', API._acctId(accountId), { folder, uids, box, revert: !!revert, uidv, ...(undo ? { undo } : {}), ...(box === 'archive' ? API._stays(folder, accountId) : {}) },
+    () => API.post(API._acct('/api/messages/' + encodeURIComponent(folder) + '/refile', accountId), { uids, box, revert: !!revert, uidv, ...(undo ? { undo } : {}) })),
   // Queued rather than failed when there is no server: the composed message is
   // kept whole (recipients, body, attachments) and goes out on reconnect. The
   // response carries `offline: true` — compose.js says so instead of "Sending…",

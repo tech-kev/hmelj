@@ -2090,6 +2090,7 @@
     "No background tasks. Large deletions, moves and unsubscribes show up here.": "No background tasks. Large deletions, moves and unsubscribes show up here.",
     "Remove from the list": "Remove from the list",
     "{n} tasks running": "{n} tasks running",
+    "{n} tasks done": "{n} tasks done",
     "{n} tasks need a look": "{n} tasks need a look",
     "One task needs a look": "One task needs a look",
     "Details": "Details",

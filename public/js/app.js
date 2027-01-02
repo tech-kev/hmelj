@@ -3269,7 +3269,7 @@ function offerUndoDelete(m, folder, accountId, res, uids = [m.uid]) {
   const wasUnread = (u) => wholly || !!res?.unread?.some((x) => String(x) === String(u));
   const restore = trashUids.length
     ? async () => {
-      const back = await trackMutation(API.move(res.destination, trashUids, folder, accountId, res.validity));
+      const back = await trackMutation(API.move(res.destination, trashUids, folder, accountId, res.validity, { undo: true }));
       const again = uids.filter((u) => wasUnread(u)).map((u) => back?.uidMap?.[res.uidMap[u]]).filter((u) => u !== undefined);
       if (again.length) await API.flags(folder, again, [], ['\\Seen'], accountId, back.validity);
     }
@@ -3447,8 +3447,8 @@ function offerUndoRefile(r, res, already = 0) {
         const landed = mv.uids.map((u) => mv.uidMap[u]).filter((u) => u !== undefined);
         if (!landed.length) continue;
         // Taken out of a folder inside the Archive: back into that one.
-        if (r.here && r.folder !== r.target) { await trackMutation(API.move(mv.target, landed, r.folder, r.accountId, mv.validity)); continue; }
-        const back = await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity));
+        if (r.here && r.folder !== r.target) { await trackMutation(API.move(mv.target, landed, r.folder, r.accountId, mv.validity, { undo: true })); continue; }
+        const back = await trackMutation(API.refile(mv.target, landed, r.box, !r.here, r.accountId, mv.validity, { undo: true }));
         // The flags a filter set on the way are taken back as well.
         for (const f of mv.restore || []) {
           for (const to of back?.moves || []) {
@@ -11593,7 +11593,7 @@ function offerUndoSelection(results, doneText, unread = new Set()) {
     let failed = 0, back = 0, lastError = '';
     for (const g of groups) {
       try {
-        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account, g.res.validity));
+        const res = await trackMutation(API.move(g.res.destination, g.landed, g.folder, g.account, g.res.validity, { undo: true }));
         back += g.landed.length;
         const again = g.uids.filter((u) => unread.has(makeRowKey(g.account, g.folder, u)) || g.res.unread?.some((x) => String(x) === String(u)))
           .map((u) => res?.uidMap?.[g.res.uidMap[u]]).filter((u) => u !== undefined);

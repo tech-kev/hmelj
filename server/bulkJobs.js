@@ -184,6 +184,7 @@ async function applyChunk(chunk) {
   else if (op === 'expunge') { await imap.hardDelete(folder, uids); result = { action: 'expunged' }; }
   else if (op === 'move') {
     result = await imap.moveMessages(folder, uids, target);
+    if (chunk.back) noteFiled(target, result?.uidMap); // put back by an undo, not new mail
     await unreadAgain(target, unread, result?.uidMap);
   }
   else if (op === 'flags') result = await imap.setFlags(folder, uids, { add, remove });
@@ -261,7 +262,7 @@ async function noteIntent(ctx, key, chunk, ownerKey) {
   if (from) {
     ctx.putItem('intent', key, {
       op, folder, dest, from, uidv: chunk.uidv || null, destUidv: uidValidity.current(ownerKey, ctx.job.accountId, dest),
-      messages: [...here].map(([uid, m]) => [uid, m.mark]), unread, restore: chunk.unread || [], index: chunk.index || [],
+      messages: [...here].map(([uid, m]) => [uid, m.mark]), unread, restore: chunk.unread || [], index: chunk.index || [], back: !!chunk.back,
     });
   }
   return op === 'delete' ? unread : [];
@@ -289,6 +290,7 @@ async function recover(ctx, key) {
     for (const [uid, mark] of missing) { const at = byMark.get(mark)?.shift(); if (at !== undefined) uidMap[uid] = at; }
     const uids = missing.map(([u]) => u).filter((u) => uidMap[u] !== undefined);
     if (!uids.length) return 0;
+    if (intent.back) noteFiled(dest, uidMap);
     if (stays) ctx.recovered = new Set([...ctx.recovered || [], ...uids.map((u) => `${folder}\n${u}`)]);
     await unreadAgain(dest, intent.restore, uidMap);
     const chunk = { op, folder, uids, target: dest, index: intent.index };
@@ -406,12 +408,12 @@ async function archiveChunk(ctx, chunk, i, lost) {
   return moves.map((m) => m.target);
 }
 
-function chunksOf(groups, { op, target, add, remove, archive }) {
+function chunksOf(groups, { op, target, add, remove, archive }, back = false) {
   const out = [];
   for (const g of groups) {
     for (let i = 0; i < g.uids.length; i += CHUNK) {
       const uids = g.uids.slice(i, i + CHUNK);
-      out.push({ op, folder: g.folder, uidv: g.uidv || null, uids, target: g.target || target, add, remove, ...(archive ? { archive } : {}), unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
+      out.push({ op, folder: g.folder, uidv: g.uidv || null, uids, target: g.target || target, add, remove, ...(archive ? { archive } : {}), ...(back ? { back } : {}), unread: g.unread?.filter((u) => uids.includes(u)), index: g.index?.filter((r) => uids.includes(r.uid)) });
     }
   }
   return out;
@@ -484,7 +486,7 @@ jobs.register('mail', {
       hold(job.accountId, job.id, folder, uids, { gone: true });
       ctx.save();
     }
-    const chunks = chunksOf(groupsOf(job), payload);
+    const chunks = chunksOf(groupsOf(job), payload, !!job.params.undo);
     const owner = () => jobs.accessFor(job.userId, job.accountId)?.ownerKey;
     const tick = mailTicker(owner, job.accountId);
     const sources = new Set(), targets = new Set();

@@ -272,9 +272,9 @@ const Outbox = (() => {
     switch (op.type) {
       case 'flags': return API.flags(p.folder, p.uids, p.add, p.remove, acct, v);
       case 'delete': return API.deleteMsgs(p.folder, p.uids, acct, v);
-      case 'move': return API.move(p.folder, p.uids, p.target, acct, v);
+      case 'move': return API.move(p.folder, p.uids, p.target, acct, v, p);
       case 'copy': return API.copy(p.folder, p.uids, p.target, acct, v);
-      case 'refile': return API.refile(p.folder, p.uids, p.box, p.revert, acct, v);
+      case 'refile': return API.refile(p.folder, p.uids, p.box, p.revert, acct, v, p);
       case 'returned': return p.done ? API.returnedDone(p.ids) : API.returnedRestore(p.ids);
       case 'send': return API.send(op.sendKey ? { ...p.payload, sendKey: op.sendKey } : p.payload, acct);
       case 'draft': return API.saveDraft(p.payload, acct);

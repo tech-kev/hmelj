@@ -135,14 +135,49 @@ const Tasks = (() => {
 
   /* ---------- data ---------- */
 
+  // The finished tasks one "Undo" stands for. Running the filters over all
+  // inboxes, or deleting across accounts, is one act but a task per account, and
+  // they end within seconds of each other: with a toast each, the last one took
+  // the Undo of the others off the screen.
+  const OFFER_MS = 9000;
+  let offer = null; // { jobs: Map(id -> job), putBack, timer }
+
+  /** Takes a finished task into the Undo on screen, or starts one. False when
+   *  there is nothing to undo, and no Undo on screen that has to stay. */
+  function offerUndo(job) {
+    const putBack = !!job.params?.undo;
+    // What put messages back never shares an Undo with what moved them: that
+    // would move the one half back out again. The panel has both.
+    if (offer && putBack && !offer.putBack) return true;
+    if (offer && offer.putBack !== putBack) { clearTimeout(offer.timer); offer = null; }
+    if (!offer && !job.undoable) return false;
+    offer ||= { jobs: new Map(), putBack, timer: null };
+    const mine = offer;
+    mine.jobs.set(job.id, job);
+    clearTimeout(mine.timer);
+    mine.timer = setTimeout(() => { if (offer === mine) offer = null; }, OFFER_MS + 500);
+    const all = [...mine.jobs.values()];
+    const count = num(all.reduce((n, j) => n + (j.undoable || 0), 0));
+    const text = all.length > 1 ? (putBack ? `${I18n.t('Messages restored')} (${count})` : `${tr('{n} tasks done', { n: num(all.length) })} · ${tr('{n} messages', { n: count })}`)
+      : job.type === 'filters' ? `${title(job)} — ${subline(job)}`
+      : [`${title(job)} — ${I18n.t('Done')}`, already(job)].filter(Boolean).join(' · ');
+    toast(text, OFFER_MS, async () => {
+      clearTimeout(mine.timer);
+      if (offer === mine) offer = null;
+      // Each on its own: one that cannot be put back must not keep the others.
+      for (const j of all) if ((jobs.get(j.id) || j).undoable) await undo(j.id);
+    }, I18n.t('Undo'));
+    return true;
+  }
+
   function finished(job) {
     finishedAt.set(job.id, Date.now());
     setTimeout(paint, FADE_MS + 50);
     if (panelOpen) return;
     const tail = needsYou(job) || job.type === 'unsubscribe';
     if (job.status === 'cancelled') return toast(I18n.t('Task stopped'), 5000, () => open(job.id), I18n.t('Show'));
-    if (job.type === 'filters' && !tail) return toast(`${title(job)} — ${subline(job)}`, 9000, ...(job.undoable ? [() => undo(job.id), I18n.t('Undo')] : []));
-    if (job.undoable && !tail) return toast([`${title(job)} — ${I18n.t('Done')}`, already(job)].filter(Boolean).join(' · '), 9000, () => undo(job.id), I18n.t('Undo'));
+    if (!tail && offerUndo(job)) return undefined;
+    if (job.type === 'filters' && !tail) return toast(`${title(job)} — ${subline(job)}`, 9000);
     if (job.type === 'unsubscribe') return toast(subline(job), 9000, () => open(job.id), I18n.t('Show'));
     if (job.type === 'read' && !tail) return toast(`${title(job)} — ${job.done ? tr('{n} messages marked', { n: num(job.done) }) : I18n.t('Nothing to do')}`, 5000);
     if (tail) return toast(`${title(job)} — ${subline(job)}`, 9000, () => open(job.id), I18n.t('Show'));

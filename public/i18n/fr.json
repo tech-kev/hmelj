@@ -2090,6 +2090,7 @@
     "No background tasks. Large deletions, moves and unsubscribes show up here.": "Aucune tâche en arrière-plan. Les suppressions, déplacements et désabonnements en masse apparaissent ici.",
     "Remove from the list": "Retirer de la liste",
     "{n} tasks running": "{n} tâches en cours",
+    "{n} tasks done": "{n} tâches terminées",
     "{n} tasks need a look": "{n} tâches à vérifier",
     "One task needs a look": "Une tâche à vérifier",
     "Details": "Détails",

@@ -6015,7 +6015,8 @@ async function mirrorMove(folder, uids, target, result, { filed = false } = {}) 
 
 app.post('/api/messages/:folder/move', wrap(async (req, res) => {
   const folder = decodeURIComponent(req.params.folder);
-  const result = await moveAndMirror(folder, req.body.uids, req.body.target);
+  // `undo`: back to where they just were, which is not new mail (filters.js#noteFiled).
+  const result = await moveAndMirror(folder, req.body.uids, req.body.target, { filed: req.body.undo === true });
   events.broadcastForAccount(currentUser().userKey, currentUserAccountId());
   res.json(result);
 }));
@@ -6071,7 +6072,7 @@ app.post('/api/messages/:folder/refile', wrap(async (req, res) => {
   let already = 0; // of Gmail's All Mail: in the Archive before
   const moves = plan ? [] : await archiveRules.file(folder, uids, home, (some, target) => moveAndMirror(folder, some, target, { filed: true }), { onAlready: (list) => { already = list.length; } });
   for (const g of plan || []) {
-    const r = await moveAndMirror(folder, g.uids, g.target);
+    const r = await moveAndMirror(folder, g.uids, g.target, { filed: req.body.undo === true });
     moves.push({ target: g.target, uids: g.uids, uidMap: r.uidMap || null, validity: r.validity });
   }
 

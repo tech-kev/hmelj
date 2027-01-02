@@ -9,6 +9,10 @@ set when the release is tagged — entries are never given one in advance.
 
 ## Unreleased
 
+### Fixed: when several tasks finished shortly after one another, such as the filters run over all inboxes or a large deletion across accounts, "Undo" took back only the last of them. One "Undo" now stands for all of them
+
+### Fixed: a message put back with "Undo" could be taken for new mail by a filter and be filed away again at once. Filters now leave alone what an undo brings back
+
 ## 1.20.1 — 2027-01-01
 
 ### Fixed: the copy a saved or sent draft replaces could stay in the Drafts list for up to half an hour
